@@ -17,29 +17,30 @@ const { greeting = 'Selam, ben Shion! Bir hatta dokun, yol göstereyim.' } = Ast
   </button>
   <div class="bubble" role="status" aria-live="polite" hidden>
     <span class="msg"></span>
-    <button type="button" class="close" aria-label="Shion'u bu oturumda gizle">×</button>
+    <button type="button" class="close" aria-label="Balonu kapat">×</button>
   </div>
 </air-shion>
 
 <script>
-  const HIDE_KEY = 'air:shion-hidden';
   const SEEN_KEY = 'air:shion-seen';
 
   class AirShion extends HTMLElement {
     timer = 0;
     connectedCallback() {
-      if (sessionStorage.getItem(HIDE_KEY)) return this.remove();
       const bubble = this.querySelector<HTMLElement>('.bubble')!;
       const msg = this.querySelector<HTMLElement>('.msg')!;
+      // Balonu kapatıp Shion'u tekrar başlığın arkasına, bakma haline döndürür.
+      const hide = () => {
+        clearTimeout(this.timer);
+        this.classList.remove('out');
+        bubble.hidden = true;
+      };
       const say = (text: string, ms = 4200) => {
         clearTimeout(this.timer);
         msg.textContent = text;
         bubble.hidden = false;
         this.classList.add('out');
-        this.timer = window.setTimeout(() => {
-          this.classList.remove('out');
-          bubble.hidden = true;
-        }, ms);
+        this.timer = window.setTimeout(hide, ms);
       };
 
       this.querySelector('.char')!.addEventListener('click', () => {
@@ -51,10 +52,8 @@ const { greeting = 'Selam, ben Shion! Bir hatta dokun, yol göstereyim.' } = Ast
         ];
         say(lines[Math.floor(Math.random() * lines.length)]);
       });
-      this.querySelector('.close')!.addEventListener('click', () => {
-        sessionStorage.setItem(HIDE_KEY, '1');
-        this.remove();
-      });
+      // × sadece balonu kapatır; Shion kaybolmaz, saklandığı yerden bakmaya devam eder.
+      this.querySelector('.close')!.addEventListener('click', hide);
 
       document.addEventListener('air:progress', (e) => {
         const d = (e as CustomEvent).detail as { code: string; done: boolean };
