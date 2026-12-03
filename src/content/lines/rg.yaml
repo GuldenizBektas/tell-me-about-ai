@@ -1,0 +1,12 @@
+code: rg
+name: RAG Hattı
+shortName: RAG Hattı
+order: 3
+color: "#2A5BA8"
+ink: "#FBF8F2"
+status: soon
+week: 3
+blurb: Modele kendi dokümanlarını okutmak. “Veriyi çek, modele ver” işin küçük kısmı; geri kalanı chunking, arama kalitesi ve ölçmek.
+lead: Modele *kendi dokümanlarını* okutmak. “Veriyi çek, modele ver” işin küçük kısmı; geri kalanı chunking, arama kalitesi ve ölçmek.
+transfers: [ll, ag, pd]
+next: ag

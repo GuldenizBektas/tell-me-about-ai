@@ -1,0 +1,31 @@
+---
+// "Kendini yokla": aç/kapa cevaplı sorular. JS'siz de çalışır (details/summary).
+interface Props { items: { q: string; a: string }[] }
+const { items } = Astro.props;
+---
+
+<div class="selfcheck">
+  {items.map((it) => (
+    <details>
+      <summary>
+        <span class="q">{it.q}</span>
+        <span class="tog" aria-hidden="true"><span class="closed">CEVABI GÖR</span><span class="open">GİZLE</span></span>
+      </summary>
+      <p class="a">{it.a}</p>
+    </details>
+  ))}
+</div>
+
+<style>
+  details { border-top: 1px solid var(--ink); padding: 16px 0; }
+  details:last-child { border-bottom: 1px solid var(--ink); }
+  summary { list-style: none; cursor: pointer; min-height: 44px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  .q { font-size: 19px; font-weight: 600; line-height: 1.4; }
+  .tog { flex: none; font-family: var(--font-mono); font-size: 11px; font-weight: 700; border: 2px solid var(--ink); padding: 6px 10px; }
+  summary:hover .tog { background: var(--lavender); }
+  .open { display: none; }
+  details[open] .open { display: inline; }
+  details[open] .closed { display: none; }
+  .a { margin: 12px 0 0 !important; font-size: 17px; line-height: 1.6; color: var(--ink-2); border-left: 4px solid var(--line); padding-left: 14px; }
+</style>

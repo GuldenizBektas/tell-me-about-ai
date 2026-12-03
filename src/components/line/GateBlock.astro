@@ -1,0 +1,123 @@
+---
+// Hattın kapısı: mini proje + işaretlenebilir geçiş kriterleri + sağda sonraki hattın aktarma bileti.
+import type { Line, Station } from '../../lib/roadmap';
+import { emphasize, lineVars } from '../../lib/roadmap';
+
+interface Props { line: Line; gate: Station; next?: Line }
+const { line, gate, next } = Astro.props;
+const mp = line.data.miniProject;
+const crit = line.data.passCriteria;
+---
+
+<article class="gate" id={gate.code.toLowerCase()}>
+  <div class="dot-col" aria-hidden="true">
+    <span class="gate-dot"><span></span></span>
+  </div>
+  <div class="body">
+    <div class="frame px">
+      <div class="frame-in px inner">
+        <div class="main">
+          <div class="tags">
+            <a href={gate.href} class="pxs code-badge gate-badge">{gate.code} · KAPI</a>
+            <span class="meta">MİNİ PROJE{mp?.duration ? ` · ${mp.duration}` : ''}</span>
+            {!mp && <span class="status-chip" data-status="soon">YAKINDA</span>}
+          </div>
+          <h2>{mp?.title ?? 'Mini proje'}</h2>
+          {mp ? (
+            <p class="lead" set:html={emphasize(mp.body)} />
+          ) : (
+            <p class="lead">Bu hattın kapısı, öğrendiklerini tek bir akşamda bir araya getiren küçük bir proje olacak. Proje ve geçiş kriterleri hat sefere çıkınca burada.</p>
+          )}
+          {crit.length > 0 && (
+            <air-criteria data-line={line.code} class="crit">
+              <span class="crit-h">GEÇİŞ KRİTERİ · HEPSİ İŞARETLİ OLMADAN {next ? `${next.upper} HATTINA` : 'BİTİŞE'} GEÇME</span>
+              {crit.map((c, i) => (
+                <label>
+                  <input type="checkbox" data-i={i} />
+                  <span>{c}</span>
+                </label>
+              ))}
+              <span class="crit-out" aria-live="polite"></span>
+            </air-criteria>
+          )}
+        </div>
+        {next && (
+          <a href={next.href} class="ticket" style={lineVars(next)}>
+            <span class="eyebrow small">AKTARMA BİLETİ</span>
+            <span class="tk-mid">
+              <span class="pxs tk-badge">{next.upper}</span>
+              <span class="tk-name">{next.data.name}</span>
+              <span class="tk-first">{next.first.code} {next.first.title.toLocaleUpperCase('tr-TR')}</span>
+            </span>
+            <span class="tk-foot">SEFER: HAFTA {next.data.week}{next.data.status !== 'open' ? ' · YAKINDA' : ''}</span>
+          </a>
+        )}
+      </div>
+    </div>
+  </div>
+</article>
+
+<script>
+  import { getCriteria, setCriterion } from '../../lib/progress';
+  class AirCriteria extends HTMLElement {
+    connectedCallback() {
+      const line = this.dataset.line!;
+      const boxes = [...this.querySelectorAll<HTMLInputElement>('input[data-i]')];
+      const out = this.querySelector('.crit-out')!;
+      const checked = new Set(getCriteria(line));
+      const render = () => {
+        const n = boxes.filter((b) => b.checked).length;
+        out.textContent = n === boxes.length ? 'Hepsi tamam. Aktarma biletin hazır.' : n ? `${n}/${boxes.length} kriter tamam.` : '';
+      };
+      boxes.forEach((b) => {
+        b.checked = checked.has(Number(b.dataset.i));
+        b.addEventListener('change', () => {
+          setCriterion(line, Number(b.dataset.i), b.checked);
+          render();
+        });
+      });
+      render();
+    }
+  }
+  customElements.define('air-criteria', AirCriteria);
+</script>
+
+<style>
+  .gate { position: relative; display: flex; gap: 32px; padding: 40px 0 0; }
+  .dot-col { width: 104px; flex: none; display: flex; justify-content: center; padding-top: 18px; position: relative; background: var(--cream); }
+  .gate-dot { width: 40px; height: 40px; border-radius: 50%; background: var(--paper); border: 6px solid var(--ink); display: flex; align-items: center; justify-content: center; }
+  .gate-dot span { width: 12px; height: 12px; background: var(--line); }
+  .body { flex: 1; min-width: 0; }
+  .inner { display: flex; flex-wrap: wrap; }
+  .main { flex: 999 1 560px; min-width: 0; padding: 32px 36px; display: flex; flex-direction: column; gap: 16px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .gate-badge { --badge-bg: var(--ink); --badge-fg: var(--cream); font-size: 14px; padding: 6px 10px; }
+  .meta { font-size: 12px; }
+  h2 { margin: 0; font-size: 52px; font-weight: 800; letter-spacing: -0.03em; line-height: 0.95; }
+  .lead { margin: 0; font-size: 18px; line-height: 1.6; max-width: 720px; }
+  .crit { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; }
+  .crit-h { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; border-bottom: 2px solid var(--ink); padding-bottom: 8px; }
+  label { display: flex; gap: 14px; align-items: flex-start; font-size: 16px; line-height: 1.5; cursor: pointer; }
+  input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--line); flex: none; }
+  .crit-out { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); min-height: 1em; }
+  .ticket {
+    flex: 1 1 240px; background: var(--line); color: var(--line-ink); border-left: 2px dashed var(--ink); padding: 32px 28px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 24px; text-decoration: none;
+  }
+  .ticket:hover { color: var(--line-ink); }
+  .ticket:hover .tk-name { text-decoration: underline; }
+  .small { font-size: 11px; }
+  .tk-mid { display: flex; flex-direction: column; gap: 8px; }
+  .tk-badge { align-self: flex-start; width: 64px; height: 56px; display: flex; align-items: center; justify-content: center; background: var(--paper); color: var(--line); font-weight: 800; font-size: 26px; }
+  .tk-name { font-weight: 800; font-size: 30px; letter-spacing: -0.02em; line-height: 1; }
+  .tk-first, .tk-foot { font-family: var(--font-mono); font-size: 12px; }
+  .tk-foot { font-size: 11px; }
+  @media (max-width: 760px) {
+    .dot-col { width: 46px; }
+    .gate { gap: 12px; }
+    .gate-dot { width: 32px; height: 32px; border-width: 5px; }
+    h2 { font-size: 36px; }
+    .main { padding: 24px 20px; }
+    .ticket { border-left: 0; border-top: 2px dashed var(--ink); }
+  }
+</style>

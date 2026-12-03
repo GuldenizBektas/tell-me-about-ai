@@ -1,0 +1,104 @@
+/* İstasyon sayfası (Starlight) düzeni ve makale tipografisi. */
+
+/* Starlight'ın kendi değişkenlerini temaya çek */
+:root, :root[data-theme='light'] {
+  --sl-font: var(--font-sans);
+  --sl-font-mono: var(--font-mono);
+  --sl-color-bg: var(--cream);
+  --sl-color-text: var(--ink);
+  --sl-color-white: var(--ink);
+  --sl-color-black: var(--cream);
+  --sl-color-accent: var(--ink);
+  --sl-color-accent-high: var(--ink);
+  --sl-color-text-accent: var(--ink);
+  --sl-color-hairline: var(--rule);
+  --sl-nav-height: 0rem;
+  --sl-mobile-toc-height: 0rem;
+}
+html { scroll-padding-top: 1.5rem; }
+body { background: var(--cream); color: var(--ink); font-family: var(--font-sans); }
+.sl-main-frame main { padding: 0; }
+
+/* Üç sütun */
+.station-grid {
+  display: grid;
+  grid-template-columns: minmax(200px, 250px) minmax(0, 760px) minmax(220px, 280px);
+  justify-content: space-between;
+  gap: 48px;
+  padding-top: 56px;
+  padding-bottom: 32px;
+  align-items: start;
+}
+.st-toc { position: sticky; top: 24px; }
+@media (max-width: 1180px) {
+  .station-grid { grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); }
+  .st-aside { grid-column: 2; }
+}
+@media (max-width: 860px) {
+  .station-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; padding-top: 32px; }
+  .st-aside { grid-column: auto; }
+  .st-toc { position: static; }
+}
+
+/* İçindekiler: hat renginde mini rail */
+.st-toc .eyebrow { font-size: 11px; }
+.toc-rail { list-style: none; margin: 16px 0 0; padding: 0; position: relative; }
+.toc-rail::before { content: ''; position: absolute; left: 8px; top: 8px; bottom: 8px; width: 5px; background: var(--line); }
+.toc-rail a { position: relative; display: flex; gap: 14px; align-items: center; padding: 8px 0; text-decoration: none; font-size: 15px; font-weight: 600; line-height: 1.25; }
+.toc-rail a:hover span:last-child { text-decoration: underline; }
+.toc-rail .dot { flex: none; width: 21px; height: 21px; border-radius: 50%; background: var(--paper); border: 4px solid var(--line); }
+.toc-soon { display: flex; flex-direction: column; gap: 10px; font-size: 15px; line-height: 1.5; }
+.toc-soon p { margin: 6px 0 0; color: var(--ink-2); }
+.toc-soon a { font-weight: 700; }
+
+/* Makale */
+.station-prose { font-size: 19px; line-height: 1.7; max-width: 760px; }
+.station-prose > p:first-child { font-size: 23px; line-height: 1.5; font-weight: 600; }
+.station-prose p { margin: 0 0 22px; }
+.station-prose em { font-family: var(--font-serif); font-style: italic; font-weight: 400; }
+.station-prose strong, .station-prose b { font-weight: 800; }
+.station-prose a { text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-color: var(--line); }
+
+.station-prose h2,
+.station-prose .sl-heading-wrapper.level-h2 { margin: 56px 0 18px; }
+.station-prose h2 {
+  font-size: 36px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.1;
+  border-left: 8px solid var(--line); padding-left: 16px; color: var(--ink);
+}
+.station-prose .sl-heading-wrapper.level-h2 h2 { margin: 0; }
+.station-prose h3 { margin: 40px 0 12px; font-size: 24px; font-weight: 800; letter-spacing: -0.015em; line-height: 1.2; }
+.station-prose .sl-heading-wrapper { display: flex; align-items: center; gap: 8px; }
+.station-prose .sl-anchor-link { opacity: 0; color: var(--ink-2); }
+.station-prose .sl-heading-wrapper:hover .sl-anchor-link,
+.station-prose .sl-anchor-link:focus-visible { opacity: 1; }
+
+.station-prose ul, .station-prose ol { margin: 0 0 22px; padding-left: 1.3em; }
+.station-prose li { margin: 6px 0; }
+.station-prose ul li::marker { color: var(--line); }
+
+.station-prose blockquote {
+  margin: 40px 0; padding: 0 0 0 24px; border-left: 4px solid var(--ink);
+  font-family: var(--font-serif); font-style: italic; font-size: 29px; line-height: 1.3;
+}
+.station-prose blockquote p { margin: 0; }
+
+.station-prose :not(pre) > code {
+  font-family: var(--font-mono); font-size: 0.85em; background: var(--paper); border: 1px solid var(--rule); padding: 1px 5px;
+}
+
+.station-prose table { width: 100%; border-collapse: collapse; margin: 0 0 22px; font-size: 16px; }
+.station-prose th { text-align: left; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.12em; border-bottom: 2px solid var(--ink); padding: 8px 12px 8px 0; }
+.station-prose td { border-bottom: 1px solid var(--rule); padding: 10px 12px 10px 0; vertical-align: top; }
+
+.station-prose hr { border: 0; border-top: 2px dashed var(--ink); margin: 40px 0; }
+.station-prose img { max-width: 100%; height: auto; }
+
+/* Kod bloğu (Expressive Code): koyu zemin, piksel köşe, dosya adı sekmesi */
+.station-prose .expressive-code { margin: 28px 0; }
+.station-prose .expressive-code figure.frame {
+  clip-path: polygon(0 8px,4px 8px,4px 4px,8px 4px,8px 0,calc(100% - 8px) 0,calc(100% - 8px) 4px,calc(100% - 4px) 4px,calc(100% - 4px) 8px,100% 8px,100% calc(100% - 8px),calc(100% - 4px) calc(100% - 8px),calc(100% - 4px) calc(100% - 4px),calc(100% - 8px) calc(100% - 4px),calc(100% - 8px) 100%,8px 100%,8px calc(100% - 4px),4px calc(100% - 4px),4px calc(100% - 8px),0 calc(100% - 8px));
+}
+.station-prose .expressive-code .frame.has-title .header .title::before {
+  content: ''; display: inline-block; width: 10px; height: 10px; background: var(--line); margin-right: 10px; vertical-align: 0;
+}
+.station-prose .expressive-code .copy button { opacity: 1 !important; }

@@ -1,0 +1,63 @@
+---
+// İstasyon sayfasının düzeni: peron tabelası → üç sütun (içindekiler · makale · kenar notları) → sonraki durak bandı.
+// Starlight'ın sağ kenar çubuğu (right-sidebar slotu) kullanılmıyor; içindekileri kendimiz çiziyoruz.
+import { getRoadmap, neighbours } from '../../lib/roadmap';
+import StationSign from '../station/StationSign.astro';
+import StationAside from '../station/StationAside.astro';
+import ProgressCheckbox from '../station/ProgressCheckbox.astro';
+import NextBand from '../station/NextBand.astro';
+import FooterBar from '../site/FooterBar.astro';
+
+const route = Astro.locals.starlightRoute;
+const rm = await getRoadmap();
+const station = route.entry.data.code ? rm.byCode.get(route.entry.data.code) : undefined;
+const line = station ? rm.lineByCode.get(station.line) : undefined;
+
+let toc: { text: string; slug: string }[] = [];
+if (station?.written) {
+  const items = route.toc?.items ?? [];
+  const top = items[0]?.slug === '_top' ? items.slice(1) : items;
+  toc = top.map((i) => ({ text: i.text, slug: i.slug }));
+  const d = station.entry.data;
+  if (d.resources.length + d.papers.length > 0) toc.push({ text: 'Daha derine', slug: 'daha-derine' });
+}
+
+const nb = station ? neighbours(rm, station) : {};
+const list = station && line ? (station.branch ? line.branchStations : line.stations) : [];
+const position = station ? `${station.branch ? 'ŞUBE ' : ''}${list.indexOf(station) + 1} / ${list.length}` : '';
+const lineCodes = line ? [...line.stations, ...line.branchStations].map((s) => s.code) : [];
+---
+
+{station && line ? (
+  <>
+    <StationSign station={station} line={line} prev={nb.prev} next={nb.next} position={position} />
+    <div class="wrap station-grid" id="icerik">
+      <nav aria-label="Bu istasyonda" class="st-toc">
+        {toc.length > 0 && (
+          <>
+            <span class="eyebrow">BU İSTASYONDA</span>
+            <ol class="toc-rail">
+              {toc.map((t) => (
+                <li><a href={`#${t.slug}`}><span class="dot" aria-hidden="true"></span><span>{t.text}</span></a></li>
+              ))}
+            </ol>
+          </>
+        )}
+        {station.written && <ProgressCheckbox code={station.code} lineLabel={line.upper} lineCodes={lineCodes} />}
+        {!station.written && (
+          <div class="toc-soon">
+            <span class="eyebrow">BU İSTASYONDA</span>
+            <p>Yazı hazırlanıyor. Hat sayfasından sıradaki açık durağa geçebilirsin.</p>
+            <a href={line.href}>{line.data.name} →</a>
+          </div>
+        )}
+      </nav>
+      <div class="st-article"><slot /></div>
+      <div class="st-aside"><StationAside station={station} rm={rm} /></div>
+    </div>
+    <NextBand next={nb.next} rm={rm} label={nb.nextIsTransferLine ? `AKTARMA · ${nb.nextIsTransferLine.data.name.toLocaleUpperCase('tr-TR')}` : undefined} />
+    <FooterBar editUrl={station.written ? route.editUrl?.href : undefined} editLabel="Bu yazıyı GitHub’da düzenle" signature="Yazan: deniz · @askdenizastra" />
+  </>
+) : (
+  <div class="wrap" id="icerik"><slot /></div>
+)}

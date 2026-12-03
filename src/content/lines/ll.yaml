@@ -1,0 +1,34 @@
+code: ll
+name: Model Hattı
+shortName: Model Hattı
+order: 1
+color: "#D9731F"
+ink: "#1B1522"
+status: open
+week: 1
+blurb: LLM’ler nasıl çalışıyor, nasıl eğitiliyor, neden hata yapıyor. Bu hattan sonra “Claude aptallaştı” cümlesini bir daha kurmazsın.
+lead: LLM’ler nasıl çalışıyor, nasıl eğitiliyor, neden hata yapıyor. Bu hattan sonra “Claude aptallaştı” cümlesini *bir daha* kurmazsın.
+intro: Yolculuk bu hattan başlıyor. 22 istasyon uzun görünebilir; çoğu kısa. Ürün ya da iş tarafındaysan ve kod yazmıyorsan LL-12’ye kadar oku, sonra Prompt & Context hattına aktarma yap.
+transfers: [rg, pr, pd]
+resources:
+  - { kind: VİDEO, title: Intro to Large Language Models, source: Andrej Karpathy · video, url: "https://www.youtube.com/watch?v=zjkBMFhNj_g" }
+  - { kind: VİDEO, title: "Transformers, the tech behind LLMs", source: 3Blue1Brown · video, url: "https://www.youtube.com/watch?v=wjZofJX0v4M" }
+  - { kind: BLOG, title: The Illustrated Transformer, source: Jay Alammar · blog, url: "https://jalammar.github.io/illustrated-transformer/" }
+  - { kind: KURS, title: LLM Course, source: Hugging Face · kurs, url: "https://huggingface.co/learn/llm-course" }
+  - { kind: KURS, title: Generative AI for Beginners, source: Microsoft · GitHub kursu, url: "https://github.com/microsoft/generative-ai-for-beginners" }
+  - { kind: KURS, title: Generative AI for Everyone, source: deeplearning.ai · kurs, url: "https://www.deeplearning.ai/courses/generative-ai-for-everyone" }
+branch:
+  code: LL-G
+  name: Generative AI şubesi
+  from: LL-07
+  blurb: Metin dışında üretenler. Ana hattı bitirmek için şart değil.
+miniProject:
+  title: Aynı soru, üç model.
+  duration: BİR AKŞAM
+  body: Aynı soruyu üç modele sor, temperature’ı değiştir, farkları raporla. Basit görünüyor; ama halüsinasyonu, sampling’i ve açık/kapalı model farkını *kendi gözünle* gördüğün ilk yer burası.
+passCriteria:
+  - Aynı soruyu üç farklı modele sordun (en az biri açık model) ve cevapları yan yana koydun.
+  - Temperature’ı en az üç değerde denedin; çeşitliliğin nasıl değiştiğini örnekle gösterebiliyorsun.
+  - Gördüğün en az bir halüsinasyonu LL-12’deki nedenlerden birine bağlayabiliyorsun.
+  - Farkları tek sayfalık bir raporda topladın ve hangi işe hangi modeli seçeceğini savunabiliyorsun.
+next: pr

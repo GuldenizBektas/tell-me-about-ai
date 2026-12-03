@@ -1,0 +1,11 @@
+code: pd
+name: Production Hattı
+shortName: Production Hattı
+order: 6
+color: "#C9A227"
+ink: "#1B1522"
+status: soon
+week: 6
+blurb: "Çalışan demoyu gerçek kullanıcıya açmak. Sistem ne zaman bozuluyor, neye mal oluyor, neden yavaşlıyor: hepsi burada."
+lead: "Çalışan demoyu *gerçek kullanıcıya* açmak. Sistem ne zaman bozuluyor, neye mal oluyor, neden yavaşlıyor: hepsi burada."
+transfers: [ll, rg, ag]

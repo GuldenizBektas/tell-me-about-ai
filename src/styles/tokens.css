@@ -1,0 +1,46 @@
+/* AI Roadmap — tasarım token'ları (Yön A: Peron)
+   Kaynak: design-handoff/data/tokens.css. Fontlar Google Fonts yerine Fontsource ile kendi sunucumuzdan geliyor (fonts.css). */
+
+:root {
+  /* Zeminler */
+  --cream: #F4EEE3;        /* sayfa zemini */
+  --paper: #FBF8F2;        /* kart, harita, istasyon dolgusu */
+  --ink: #1B1522;          /* koyu aubergine: metin, koyu bölümler, çerçeveler */
+  --ink-2: #4A4053;        /* ikincil metin, mono etiketler */
+  --ink-3: #2A2033;        /* reel kartı iç zemini */
+  --lavender: #DCD3EE;     /* vurgu yüzeyi */
+  --lavender-2: #C9BEE3;   /* koyu zemin üstünde ikincil metin */
+  --rule: #D8CFC0;         /* ince ayırıcı çizgiler */
+  --rule-dark: #3A3045;    /* koyu zeminde ayırıcı */
+  --link-hover: #6A3FA3;
+
+  /* Hat renkleri (+ üstündeki metin rengi) */
+  --ll: #D9731F; --ll-ink: var(--ink);
+  --pr: #2C7A51; --pr-ink: var(--paper);
+  --rg: #2A5BA8; --rg-ink: var(--paper);
+  --ag: #6A3FA3; --ag-ink: var(--paper);
+  --mc: #B8323F; --mc-ink: var(--paper);
+  --pd: #C9A227; --pd-ink: var(--ink);
+
+  /* Sayfanın "o anki hattı". Hat ve istasyon sayfaları bunu ezer. */
+  --line: var(--ink);
+  --line-ink: var(--paper);
+
+  /* Tipografi */
+  --font-sans: 'Overpass', system-ui, sans-serif;
+  --font-serif: 'Literata', Georgia, serif;
+  --font-mono: 'Overpass Mono', ui-monospace, monospace;
+
+  /* Ölçü */
+  --page-max: 1440px;
+  --page-pad: 56px;
+  --line-stroke: 10px;
+}
+
+@media (max-width: 760px) {
+  :root { --page-pad: 20px; }
+}
+
+/* Piksel basamaklı köşe (yuvarlak köşe YOK). Çerçeveli kart = dış .px (ink zemin, 2px padding) + iç .px (paper zemin). */
+.px  { clip-path: polygon(0 8px,4px 8px,4px 4px,8px 4px,8px 0,calc(100% - 8px) 0,calc(100% - 8px) 4px,calc(100% - 4px) 4px,calc(100% - 4px) 8px,100% 8px,100% calc(100% - 8px),calc(100% - 4px) calc(100% - 8px),calc(100% - 4px) calc(100% - 4px),calc(100% - 8px) calc(100% - 4px),calc(100% - 8px) 100%,8px 100%,8px calc(100% - 4px),4px calc(100% - 4px),4px calc(100% - 8px),0 calc(100% - 8px)); }
+.pxs { clip-path: polygon(0 6px,3px 6px,3px 3px,6px 3px,6px 0,calc(100% - 6px) 0,calc(100% - 6px) 3px,calc(100% - 3px) 3px,calc(100% - 3px) 6px,100% 6px,100% calc(100% - 6px),calc(100% - 3px) calc(100% - 6px),calc(100% - 3px) calc(100% - 3px),calc(100% - 6px) calc(100% - 3px),calc(100% - 6px) 100%,6px 100%,6px calc(100% - 3px),3px calc(100% - 3px),3px calc(100% - 6px),0 calc(100% - 6px)); }

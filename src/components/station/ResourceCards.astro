@@ -1,0 +1,55 @@
+---
+// Kaynak kartları: ücretsizler önce, makaleler sonda.
+interface Resource { kind?: string; title: string; source: string; url?: string; free?: boolean; note?: string }
+interface Paper { title: string; authors: string; year: number; note?: string; url?: string }
+interface Props { resources?: Resource[]; papers?: Paper[] }
+const { resources = [], papers = [] } = Astro.props;
+
+const cards = [
+  ...[...resources]
+    .sort((a, b) => Number(b.free ?? true) - Number(a.free ?? true))
+    .map((r) => ({
+      kind: r.kind ?? 'KAYNAK',
+      tag: r.free === false ? 'ÜCRETLİ' : 'ÜCRETSİZ',
+      title: r.title,
+      desc: r.note ? `${r.source}. ${r.note}` : r.source,
+      url: r.url,
+    })),
+  ...papers.map((p) => ({
+    kind: 'MAKALE',
+    tag: 'ÜCRETSİZ',
+    title: p.title,
+    desc: `${p.authors} · ${p.year}${p.note ? `. ${p.note}` : ''}`,
+    url: p.url,
+  })),
+];
+---
+
+{cards.length > 0 && (
+  <ul class="res-grid" role="list">
+    {cards.map((c) => {
+      const Tag = c.url ? 'a' : 'div';
+      return (
+        <li>
+          <Tag href={c.url} class="pxs frame card" target={c.url ? '_blank' : undefined} rel={c.url ? 'noopener' : undefined}>
+            <span class="pxs frame-in inner">
+              <span class="kind">{c.kind} · {c.tag}</span>
+              <span class="t">{c.title}{c.url && <span aria-hidden="true"> ↗</span>}</span>
+              <span class="d">{c.desc}</span>
+            </span>
+          </Tag>
+        </li>
+      );
+    })}
+  </ul>
+)}
+
+<style>
+  .res-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+  .card { display: block; height: 100%; text-decoration: none; color: var(--ink); }
+  .inner { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; }
+  .kind { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .t { font-weight: 800; font-size: 18px; line-height: 1.25; }
+  .d { font-size: 14px; line-height: 1.45; color: var(--ink-2); }
+  a.card:hover .t { text-decoration: underline; }
+</style>

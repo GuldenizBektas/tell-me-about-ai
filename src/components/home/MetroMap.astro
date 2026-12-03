@@ -1,0 +1,557 @@
+---
+// Masaüstü metro haritası. SVG build sırasında src/data/metro-map.json'dan çizilir (JS kapalıyken de görünür);
+// seçim, uçuş (zoom), sürükleme ve bilgi kutusu aşağıdaki <script> ile gelir.
+import { mapData } from '../../data/map';
+import { getRoadmap, STATUS, lineRange, stationCount, neighbours, type LineCode } from '../../lib/roadmap';
+
+const rm = await getRoadmap();
+const INK = '#1B1522';
+const INK2 = '#4A4053';
+const PAPER = '#FBF8F2';
+const MONO = 'Overpass Mono, monospace';
+const SANS = 'Overpass, sans-serif';
+const VB = mapData.viewBox;
+const DRAW_ORDER = ['rg', 'pd', 'ag', 'pr', 'mc', 'll', 'llg'] as const;
+// Üç hattın kesiştiği Eval kavşağı tek bir büyük halka olarak çizilir.
+const HIDDEN_RINGS = new Set(['rg_24', 'ag_19']);
+const BIG_RING = 'pd_5';
+
+const mlines = mapData.lines;
+const statusOf = (g: string) => rm.lineByCode.get(g as LineCode)!.data.status;
+const path = (pts: number[][]) => 'M' + pts.map(([x, y]) => `${x} ${y}`).join(' L');
+
+function labelAttrs(x: number, y: number, side: string) {
+  switch (side) {
+    case 'ra': return { transform: `translate(${Math.round(x + 5)} ${Math.round(y - 9)}) rotate(-45)` };
+    case 'rb': return { transform: `translate(${Math.round(x + 6)} ${Math.round(y + 12)}) rotate(45)` };
+    case 'l': return { x: Math.round(x - 14), y: Math.round(y + 4), 'text-anchor': 'end' };
+    default: return { x: Math.round(x + 14), y: Math.round(y + 4) };
+  }
+}
+function keyLabelAttrs(x: number, y: number, side: string) {
+  const o: Record<string, [number, number, string]> = {
+    b: [x, y + 30, 'middle'], bl: [x - 14, y + 30, 'end'], br: [x + 14, y + 30, 'start'], ar: [x + 16, y - 14, 'start'],
+    ar2: [x + 16, y - 12, 'start'], l: [x - 18, y + 5, 'end'], al: [x - 14, y - 16, 'end'], r: [x + 18, y + 5, 'start'],
+  };
+  const [tx, ty, anchor] = o[side] ?? o.r;
+  return { x: Math.round(tx), y: Math.round(ty), 'text-anchor': anchor };
+}
+
+// Bilgi kutusu ve klavye için istasyon verisi
+const stationData: Record<string, unknown> = {};
+for (const [key, l] of Object.entries(mlines)) {
+  l.stations.forEach((ms, i) => {
+    const s = rm.byCode.get(ms.code)!;
+    const line = rm.lineByCode.get(s.line)!;
+    const nb = neighbours(rm, s);
+    const list = s.branch ? line.branchStations : line.stations;
+    stationData[ms.id] = {
+      code: s.code,
+      name: s.title,
+      line: s.line,
+      lineName: line.data.shortName + (s.branch && line.data.branch ? ` · ${line.data.branch.name}` : ''),
+      color: line.data.color,
+      ink: line.data.ink,
+      x: ms.x,
+      y: ms.y,
+      href: s.href,
+      written: s.written,
+      pos: `${list.indexOf(s) + 1}. DURAK / ${list.length}`,
+      xfer: s.transfer.join(' · '),
+      gate: s.isGate,
+      prev: nb.prev?.mapId ?? null,
+      next: nb.next && nb.next.line === s.line ? nb.next.mapId : null,
+      prevCode: nb.prev?.code ?? 'başlangıç',
+      nextCode: nb.next && nb.next.line === s.line ? nb.next.code : 'son durak',
+    };
+    void key; void i;
+  });
+}
+const clientData = {
+  vb0: VB,
+  zoomBoxes: mapData.zoomBoxes,
+  stations: stationData,
+  firsts: Object.fromEntries(rm.lines.map((l) => [l.code, l.first.mapId])),
+};
+const cols = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const rows = ['1', '2', '3', '4', '5'];
+const totalStations = rm.byCode.size;
+const interchangeCount = 11;
+---
+
+<air-metro-map class="metro">
+  <div class="map-meta">
+    <span>AĞ HARİTASI · {rm.lines.length} HAT · {totalStations} İSTASYON · {interchangeCount} AKTARMA · ÖLÇEKSİZDİR</span>
+    <span class="hide-sm">BASILI HARİTA · SÜRÜKLE, DURAĞA DOKUN</span>
+  </div>
+  <div class="map-frame">
+    <div class="cols" aria-hidden="true"><span></span>{cols.map((c) => <span>{c}</span>)}</div>
+    <div class="map-row">
+      <div class="rows" aria-hidden="true">{rows.map((r) => <span>{r}</span>)}</div>
+      <div class="stage" data-stage>
+        <svg viewBox={VB.join(' ')} role="group" aria-label={`LLM Hattı metro haritası: ${rm.lines.length} hat, ${totalStations} istasyon`} data-svg>
+          <path d={`M${mapData.hazirlikLeadIn.from.join(' ')} H${mapData.hazirlikLeadIn.to[0]}`} stroke={INK} stroke-width="3" stroke-dasharray="0.1 7" stroke-linecap="round" fill="none"></path>
+          <a href="#hazirlik" aria-label="Hazırlık bölümü (haritada yok)">
+            <text x="30" y="226" font-family={MONO} font-size="10" font-weight="700" letter-spacing="1" fill={INK}>HAZIRLIK</text>
+          </a>
+
+          {DRAW_ORDER.map((k) => {
+            const l = mlines[k];
+            const g = l.line;
+            const w = k === 'llg' ? 8 : 10;
+            const d = path(l.polyline);
+            return (
+              <g class="ln" data-line={g} data-pick={g}>
+                <path d={d} stroke={PAPER} stroke-width={w + 8} fill="none" stroke-linejoin="round"></path>
+                <path d={d} stroke={l.color} stroke-width={w} fill="none" stroke-linejoin="round" stroke-linecap="round"></path>
+                {statusOf(g) !== 'open' && <path d={d} stroke={PAPER} stroke-width="3" stroke-dasharray="4 10" fill="none" stroke-linejoin="round"></path>}
+              </g>
+            );
+          })}
+
+          {mapData.corridors.length > 0 && <rect x="980" y="862" width="60" height="16" fill={PAPER} stroke={INK} stroke-width="3" class="corridor"></rect>}
+
+          {DRAW_ORDER.map((k) => {
+            const l = mlines[k];
+            return (
+              <g class="ln" data-line={l.line} data-pick={l.line}>
+                {l.stations.map((s) => {
+                  if (HIDDEN_RINGS.has(s.id)) return null;
+                  if (s.interchange) return <circle cx={s.x} cy={s.y} r={s.id === BIG_RING ? 13 : 10.5} fill={PAPER} stroke={INK} stroke-width="4"></circle>;
+                  if (s.gate) return <g><circle cx={s.x} cy={s.y} r="10.5" fill={PAPER} stroke={INK} stroke-width="4"></circle><rect x={s.x - 3.5} y={s.y - 3.5} width="7" height="7" fill={l.color}></rect></g>;
+                  return <circle cx={s.x} cy={s.y} r="5" fill={PAPER} stroke={l.color} stroke-width="3"></circle>;
+                })}
+              </g>
+            );
+          })}
+
+          {DRAW_ORDER.map((k) => {
+            const l = mlines[k];
+            return (
+              <g class="labels" data-labels={l.line} aria-hidden="true">
+                {l.stations.map((s) => (
+                  <text {...labelAttrs(s.x, s.y, s.labelSide)}>
+                    <tspan font-family={MONO} font-size="9" font-weight="700" fill={INK2}>{s.code}</tspan>
+                    <tspan dx="5" font-family={SANS} font-size="12" font-weight="600" fill={INK}>{s.name}</tspan>
+                  </text>
+                ))}
+              </g>
+            );
+          })}
+
+          <g class="keylabels" aria-hidden="true">
+            {Object.values(mlines).flatMap((l) =>
+              l.stations
+                .filter((s) => s.alwaysLabel)
+                .map((s) => (
+                  <text {...keyLabelAttrs(s.x, s.y, s.alwaysLabelSide ?? 'r')} font-family={SANS} font-size="13" font-weight="800" fill={INK} paint-order="stroke" stroke={PAPER} stroke-width="4" stroke-linejoin="round">{s.alwaysLabel}</text>
+                )),
+            )}
+          </g>
+
+          {Object.values(mlines)
+            .filter((l) => l.badge)
+            .map((l) => {
+              const [x, y] = l.badge as number[];
+              const fg = l.line === 'll' || l.line === 'pd' ? INK : PAPER;
+              return (
+                <g class="ln badge" data-line={l.line} data-pick={l.line}>
+                  <rect x={x - 17} y={y - 12} width="34" height="24" fill={l.color} stroke={INK} stroke-width="2"></rect>
+                  <text x={x} y={y + 5} text-anchor="middle" font-family={MONO} font-size="12" font-weight="700" fill={fg}>{l.code}</text>
+                </g>
+              );
+            })}
+
+          <g class="hits">
+            {DRAW_ORDER.flatMap((k) =>
+              mlines[k].stations.map((s) => {
+                const st = rm.byCode.get(s.code)!;
+                const ln = rm.lineByCode.get(st.line)!;
+                return (
+                  <a href={st.href} data-sid={s.id} aria-label={`${s.code} ${st.title}, ${ln.data.name}${st.written ? '' : ', yakında'}`}>
+                    <circle cx={s.x} cy={s.y} r="14" fill="#000" fill-opacity="0"></circle>
+                  </a>
+                );
+              }),
+            )}
+          </g>
+
+          <g class="sel-ring" data-ring style="opacity:0" aria-hidden="true">
+            <circle r="20" fill="none" stroke={INK} stroke-width="3" stroke-dasharray="5 4"></circle>
+          </g>
+          <g class="here" data-here style="opacity:0" aria-hidden="true">
+            <path d="M0 -14 L-12 -34 H12 Z" fill={INK}></path>
+            <rect x="-48" y="-62" width="96" height="26" fill={INK}></rect>
+            <text x="0" y="-44" text-anchor="middle" font-family={MONO} font-size="12" font-weight="700" letter-spacing="1" fill={PAPER}>BURADASIN</text>
+          </g>
+        </svg>
+
+        <div class="controls">
+          <div class="ctl-row">
+            <button type="button" class="pxs lift ctl" data-zoom="in" aria-label="Yakınlaştır">+</button>
+            <button type="button" class="pxs lift ctl" data-zoom="out" aria-label="Uzaklaştır">−</button>
+            <button type="button" class="pxs lift ctl wide" data-reset>TÜM AĞ</button>
+          </div>
+          <span class="hint">SÜRÜKLE · DURAĞA DOKUN</span>
+        </div>
+
+        <div class="px info" data-info>
+          <div class="px info-in" aria-live="polite">
+            <div data-pane="none">
+              <span class="pane-k">HARİTA KILAVUZU</span>
+              <span class="guide-t">Bir hatta dokun, <span class="em">bütün duraklarını</span> açayım.</span>
+              <div class="legend">
+                <div><svg aria-hidden="true" width="34" height="14" viewBox="0 0 34 14"><path d="M0 7 H34" stroke="#D9731F" stroke-width="6"></path><circle cx="17" cy="7" r="4" fill="#FBF8F2" stroke="#D9731F" stroke-width="2.5"></circle></svg>İstasyon: bir konu</div>
+                <div><svg aria-hidden="true" width="34" height="18" viewBox="0 0 34 18"><path d="M0 9 H34" stroke="#2A5BA8" stroke-width="6"></path><circle cx="17" cy="9" r="7" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle></svg>Aktarma</div>
+                <div><svg aria-hidden="true" width="34" height="18" viewBox="0 0 34 18"><path d="M0 9 H34" stroke="#2C7A51" stroke-width="6"></path><circle cx="17" cy="9" r="7" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle><rect x="14.5" y="6.5" width="5" height="5" fill="#2C7A51"></rect></svg>Kapı: mini proje</div>
+                <div><svg aria-hidden="true" width="34" height="14" viewBox="0 0 34 14"><path d="M0 7 H34" stroke="#6A3FA3" stroke-width="6"></path><path d="M0 7 H34" stroke="#FBF8F2" stroke-width="2" stroke-dasharray="3 6"></path></svg>Yakında</div>
+              </div>
+              <div class="shortcuts">
+                <span class="pane-k">KISA YOLLAR</span>
+                <span><b>Kod yazmıyorsan:</b> LL-01 → LL-12’yi oku, sonra PR hattına geç.</span>
+                <span><b>Zaten LLM’le uygulama yapıyorsan:</b> RG ya da AG’den bin, LL’deki eksikleri aktarma istasyonlarından tamamla.</span>
+              </div>
+            </div>
+
+            {rm.lines.map((l) => (
+              <div data-pane={`line-${l.code}`} hidden>
+                <div class="pl-head">
+                  <span class="pxs pl-badge" style={`background:${l.data.color};color:${l.data.ink}`}>{l.upper}</span>
+                  <div class="pl-t">
+                    <span class="pl-name">{l.data.name}</span>
+                    <span class="pl-range">{lineRange(l)} · {stationCount(l)} İSTASYON</span>
+                  </div>
+                </div>
+                <span class="status-chip" data-status={l.data.status}>{STATUS[l.data.status].label} · HAFTA {l.data.week}</span>
+                <p class="pl-blurb">{l.data.blurb}</p>
+                <span class="pl-x">AKTARMA: {l.data.transfers.map((t) => t.toUpperCase()).join(' · ')}</span>
+                <div class="pane-actions spread">
+                  <button type="button" class="pxs lift pbtn" data-first={l.code}>İLK DURAKTAN BAŞLA →</button>
+                  <a href={l.href} class="go" style={`border-color:${l.data.color}`}>Hatta bin →</a>
+                </div>
+              </div>
+            ))}
+
+            <div data-pane="station" hidden>
+              <span class="pane-k" data-f="meta"></span>
+              <div class="ps-head">
+                <span class="pxs ps-badge" data-f="code"></span>
+                <span class="ps-name" data-f="name"></span>
+              </div>
+              <p class="ps-x" data-f="xfer"></p>
+              <div class="pane-actions">
+                <button type="button" class="pxs lift pbtn" data-step="prev"></button>
+                <button type="button" class="pxs lift pbtn" data-step="next"></button>
+                <a class="go push" data-f="go"></a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div role="group" aria-label="Hat seç" class="chips">
+    {rm.lines.map((l) => (
+      <button type="button" class="pxs lift chip" data-chip={l.code} aria-pressed="false">
+        <span class="pxs chip-in">
+          <span class="pxs chip-badge" style={`background:${l.data.color};color:${l.data.ink}`}>{l.upper}</span>
+          <span class="chip-name">{l.data.name}</span>
+          <span class="chip-st">{STATUS[l.data.status].short}</span>
+        </span>
+      </button>
+    ))}
+  </div>
+
+  <script type="application/json" data-map-data set:html={JSON.stringify(clientData)} />
+</air-metro-map>
+
+<script>
+  type SData = {
+    code: string; name: string; line: string; lineName: string; color: string; ink: string; x: number; y: number;
+    href: string; written: boolean; pos: string; xfer: string; gate: boolean; prev: string | null; next: string | null;
+    prevCode: string; nextCode: string;
+  };
+  type MapData = { vb0: number[]; zoomBoxes: Record<string, number[]>; stations: Record<string, SData>; firsts: Record<string, string> };
+
+  const ASPECT = 980 / 1600;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+
+  class AirMetroMap extends HTMLElement {
+    data!: MapData;
+    svg!: SVGSVGElement;
+    vb: number[] = [];
+    sel: string | null = null;
+    st: string | null = null;
+    raf = 0;
+    moved = false;
+    drag: { x: number; y: number; vb: number[]; w: number } | null = null;
+
+    connectedCallback() {
+      this.data = JSON.parse(this.querySelector('[data-map-data]')!.textContent!);
+      this.svg = this.querySelector('[data-svg]')!;
+      this.vb = this.data.vb0.slice();
+      const stage = this.querySelector<HTMLElement>('[data-stage]')!;
+      stage.classList.add('js');
+
+      // Hatta/rozete tıkla → hattı seç
+      this.svg.addEventListener('click', (e) => {
+        const t = e.target as Element;
+        const hit = t.closest('a[data-sid]');
+        if (hit) {
+          const sid = hit.getAttribute('data-sid')!;
+          if (this.moved) { e.preventDefault(); return; }
+          if (this.st === sid) return; // ikinci dokunuş: istasyona in
+          e.preventDefault();
+          this.pickStation(sid);
+          return;
+        }
+        if (this.moved) return;
+        const g = t.closest('[data-pick]');
+        if (g) this.pickLine(g.getAttribute('data-pick')!);
+      });
+
+      // Çipler
+      this.querySelectorAll<HTMLButtonElement>('[data-chip]').forEach((b) =>
+        b.addEventListener('click', () => this.pickLine(b.dataset.chip!)),
+      );
+      // Zoom / reset
+      this.querySelectorAll<HTMLButtonElement>('[data-zoom]').forEach((b) =>
+        b.addEventListener('click', () => this.zoom(b.dataset.zoom === 'in' ? 0.7 : 1 / 0.7)),
+      );
+      this.querySelector('[data-reset]')!.addEventListener('click', () => this.reset());
+      // Bilgi kutusu düğmeleri
+      this.querySelectorAll<HTMLButtonElement>('[data-first]').forEach((b) =>
+        b.addEventListener('click', () => this.pickStation(this.data.firsts[b.dataset.first!])),
+      );
+      this.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) =>
+        b.addEventListener('click', () => {
+          if (!this.st) return;
+          const s = this.data.stations[this.st];
+          const target = b.dataset.step === 'prev' ? s.prev : s.next;
+          if (target) this.pickStation(target);
+        }),
+      );
+
+      // Sürükleme (5px eşik; sonrası tıklamayı yutar). Bilgi kutusu ve düğmeler sürüklemez.
+      stage.addEventListener('pointerdown', (e) => {
+        const t = e.target as Element;
+        if (t.closest('button, [data-info], .controls')) return;
+        if (e.button !== 0) return;
+        const rc = stage.getBoundingClientRect();
+        this.drag = { x: e.clientX, y: e.clientY, vb: this.vb.slice(), w: rc.width };
+        this.moved = false;
+      });
+      window.addEventListener('pointermove', (e) => {
+        const d = this.drag;
+        if (!d) return;
+        const dx = e.clientX - d.x;
+        const dy = e.clientY - d.y;
+        if (!this.moved && Math.abs(dx) + Math.abs(dy) > 5) {
+          this.moved = true;
+          stage.classList.add('dragging');
+        }
+        if (!this.moved) return;
+        const u = d.vb[2] / d.w;
+        this.setVB([d.vb[0] - dx * u, d.vb[1] - dy * u, d.vb[2], d.vb[3]]);
+      });
+      const up = () => {
+        if (!this.drag) return;
+        this.drag = null;
+        stage.classList.remove('dragging');
+        setTimeout(() => (this.moved = false), 0);
+      };
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+
+      // Bilet otomatı ile konuşma
+      document.addEventListener('air:here', (e) => this.setHere((e as CustomEvent).detail?.sid ?? null, (e as CustomEvent).detail?.visible));
+      document.addEventListener('air:show', (e) => {
+        const sid = (e as CustomEvent).detail?.sid as string | null;
+        this.scrollIntoView({ behavior: reduce.matches ? 'auto' : 'smooth', block: 'start' });
+        if (sid) this.pickStation(sid);
+        else this.pickLine('ll', true);
+      });
+
+      this.render();
+    }
+
+    setVB(v: number[]) {
+      this.vb = v;
+      this.svg.setAttribute('viewBox', v.map((n) => n.toFixed(1)).join(' '));
+    }
+
+    flyTo(t: number[]) {
+      cancelAnimationFrame(this.raf);
+      if (reduce.matches) return this.setVB(t);
+      const from = this.vb.slice();
+      const t0 = performance.now();
+      const D = 420;
+      const step = (now: number) => {
+        const k = Math.min(1, (now - t0) / D);
+        const e = 1 - Math.pow(1 - k, 3);
+        this.setVB(from.map((v, i) => v + (t[i] - v) * e));
+        if (k < 1) this.raf = requestAnimationFrame(step);
+      };
+      this.raf = requestAnimationFrame(step);
+    }
+
+    zoom(f: number) {
+      const [x, y, w, h] = this.vb;
+      const nw = Math.max(320, Math.min(1600, w * f));
+      const nh = nw * ASPECT;
+      this.flyTo([x + (w - nw) / 2, y + (h - nh) / 2, nw, nh]);
+    }
+
+    reset() {
+      this.sel = null;
+      this.st = null;
+      this.flyTo(this.data.vb0);
+      this.render();
+    }
+
+    pickLine(code: string, keep = false) {
+      if (!keep && this.sel === code && this.st === null) return this.reset();
+      this.sel = code;
+      this.st = null;
+      this.flyTo(this.data.zoomBoxes[code]);
+      this.render();
+    }
+
+    pickStation(sid: string) {
+      const s = this.data.stations[sid];
+      if (this.sel !== s.line) this.flyTo(this.data.zoomBoxes[s.line]);
+      this.sel = s.line;
+      this.st = sid;
+      this.render();
+    }
+
+    setHere(sid: string | null, visible = true) {
+      const here = this.querySelector<SVGGElement>('[data-here]')!;
+      if (!visible) { here.style.opacity = '0'; return; }
+      const p = sid ? this.data.stations[sid] : { x: 40, y: 240 };
+      here.setAttribute('transform', `translate(${p.x} ${p.y})`);
+      here.style.opacity = '1';
+    }
+
+    render() {
+      const { sel, st } = this;
+      this.querySelectorAll<SVGElement>('.ln').forEach((g) => {
+        g.style.opacity = sel === null || g.dataset.line === sel ? '1' : '0.14';
+      });
+      this.querySelectorAll<SVGElement>('[data-labels]').forEach((g) => {
+        g.style.opacity = g.dataset.labels === sel ? '1' : '0';
+      });
+      this.querySelector<SVGElement>('.keylabels')!.style.opacity = sel === null ? '1' : '0';
+      this.querySelectorAll<HTMLButtonElement>('[data-chip]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.chip === sel)));
+
+      const ring = this.querySelector<SVGGElement>('[data-ring]')!;
+      const panes = this.querySelectorAll<HTMLElement>('[data-pane]');
+      let show = 'none';
+      if (st) {
+        const s = this.data.stations[st];
+        ring.setAttribute('transform', `translate(${s.x} ${s.y})`);
+        ring.style.opacity = '1';
+        show = 'station';
+        const f = (k: string) => this.querySelector<HTMLElement>(`[data-pane="station"] [data-f="${k}"]`)!;
+        f('meta').textContent = `${s.lineName.toLocaleUpperCase('tr-TR')} · ${s.pos}`;
+        f('code').textContent = s.code;
+        f('code').style.background = s.color;
+        f('code').style.color = s.ink;
+        f('name').textContent = s.name;
+        f('xfer').textContent = s.xfer
+          ? `Aktarma: ${s.xfer}. Buradan diğer hatta geçebilirsin.`
+          : s.gate
+            ? 'Kapı istasyonu: mini proje. Geçiş kriterini tamamla, sonraki hatta geç.'
+            : 'Aktarma yok. Hat boyunca devam.';
+        const go = f('go') as HTMLAnchorElement;
+        go.href = s.href;
+        go.textContent = s.written ? 'İstasyona in →' : 'YAKINDA · rayı gör →';
+        go.style.borderColor = s.color;
+        const [pb, nb] = this.querySelectorAll<HTMLButtonElement>('[data-step]');
+        pb.textContent = `← ${s.prevCode}`;
+        pb.disabled = !s.prev;
+        nb.textContent = `${s.nextCode} →`;
+        nb.disabled = !s.next;
+      } else {
+        ring.style.opacity = '0';
+        if (sel) show = `line-${sel}`;
+      }
+      panes.forEach((p) => (p.hidden = p.dataset.pane !== show));
+    }
+  }
+  customElements.define('air-metro-map', AirMetroMap);
+</script>
+
+<style>
+  .metro { display: block; }
+  .map-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; color: var(--ink-2); margin-bottom: 10px; }
+  .map-frame { border: 2px solid var(--ink); background: var(--paper); }
+  .cols { display: grid; grid-template-columns: 24px repeat(8, minmax(0, 1fr)); border-bottom: 1px solid var(--ink); font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); }
+  .cols span { text-align: center; padding: 3px 0; border-left: 1px solid var(--rule); }
+  .cols span:first-child { border-left: 0; }
+  .map-row { display: flex; }
+  .rows { width: 24px; flex: none; border-right: 1px solid var(--ink); display: flex; flex-direction: column; font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); }
+  .rows span { flex: 1; display: flex; align-items: center; justify-content: center; border-top: 1px solid var(--rule); }
+  .rows span:first-child { border-top: 0; }
+  .stage { position: relative; flex: 1; min-width: 0; aspect-ratio: 1600 / 980; overflow: hidden; }
+  .stage.js { touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  .stage.dragging { cursor: grabbing; }
+  svg[data-svg] { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .ln, .labels, .keylabels, .sel-ring, .here { transition: opacity .2s ease; }
+  .labels { opacity: 0; pointer-events: none; }
+  .keylabels, .sel-ring, .here { pointer-events: none; }
+  .ln { cursor: pointer; }
+  .hits a { cursor: pointer; }
+  .hits a:focus { outline: none; }
+  .hits a:focus-visible circle { stroke: var(--ink); stroke-width: 3; stroke-dasharray: 3 3; fill-opacity: 0; }
+  @media (prefers-reduced-motion: reduce) { .ln, .labels, .keylabels, .sel-ring, .here { transition: none; } }
+
+  .controls { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+  .ctl-row { display: flex; gap: 6px; }
+  .ctl { width: 44px; height: 44px; border: 0; background: var(--ink); color: var(--cream); font-weight: 800; font-size: 22px; }
+  .ctl.wide { width: auto; padding: 0 14px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; }
+  .hint { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; color: var(--ink-2); background: var(--paper); padding: 3px 6px; }
+
+  .info { position: absolute; left: 15.6%; top: 38.8%; width: 30.6%; height: 39.8%; background: var(--ink); padding: 2px; cursor: auto; }
+  .info-in { height: 100%; background: var(--paper); padding: 16px 18px; overflow: auto; }
+  .info-in > div { height: 100%; display: flex; flex-direction: column; gap: 10px; }
+  .info-in > div[hidden] { display: none; }
+  .pane-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .guide-t { font-weight: 800; font-size: 22px; line-height: 1.1; letter-spacing: -0.01em; }
+  .guide-t .em { font-size: 18px; }
+  .legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; font-size: 13px; }
+  .legend div { display: flex; align-items: center; gap: 8px; }
+  .shortcuts { border-top: 2px dashed var(--ink); padding-top: 10px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; line-height: 1.4; }
+  .pl-head, .ps-head { display: flex; align-items: center; gap: 12px; }
+  .pl-badge { width: 48px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; }
+  .pl-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .pl-name, .ps-name { font-weight: 800; font-size: 24px; letter-spacing: -0.02em; line-height: 1.05; }
+  .pl-range, .pl-x { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  [data-pane] .status-chip { align-self: flex-start; }
+  .pl-blurb { margin: 0; font-size: 15px; line-height: 1.5; }
+  .ps-badge { flex: none; padding: 7px 10px; font-family: var(--font-mono); font-weight: 700; font-size: 15px; }
+  .ps-x { margin: 0; font-size: 14px; line-height: 1.45; }
+  .pane-actions { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .pane-actions.spread { justify-content: space-between; }
+  .pbtn { min-height: 40px; border: 0; padding: 0 12px; background: var(--lavender); color: var(--ink); font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .pbtn:disabled { opacity: 0.4; cursor: default; transform: none; }
+  .go { font-weight: 800; font-size: 15px; text-decoration: none; border-bottom: 3px solid var(--ink); }
+  .go.push { margin-left: auto; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .chip { border: 0; padding: 2px; background: var(--ink); }
+  .chip-in { display: flex; align-items: center; gap: 10px; padding: 7px 14px 7px 7px; min-height: 30px; background: var(--paper); color: var(--ink); }
+  .chip[aria-pressed='true'] .chip-in { background: var(--ink); color: var(--cream); }
+  .chip-badge { width: 38px; height: 30px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; }
+  .chip-name { font-weight: 600; font-size: 15px; }
+  .chip-st { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; opacity: 0.75; }
+
+  @media (max-width: 1100px) {
+    .info { left: auto; right: 12px; top: auto; bottom: 12px; width: min(360px, 60%); height: auto; max-height: 70%; }
+    .info-in > div { height: auto; }
+  }
+  @media (max-width: 760px) {
+    .metro { display: none; }
+  }
+</style>

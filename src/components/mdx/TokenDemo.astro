@@ -1,0 +1,74 @@
+---
+// İnteraktif token örneği: dil değiştirince bölünme değişir. Her dil sunucuda çizilir; JS sadece görünürlüğü değiştirir.
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  splits: Record<string, { label: string; tokens: string[] }>;
+  note?: string;
+}
+const { n, label, splits, note } = Astro.props;
+const langs = Object.entries(splits);
+const first = langs[0][0];
+const SHADES = ['#F7D9BE', '#DCD3EE'];
+---
+
+<air-token-demo>
+  <Figure n={n} label={label}>
+    <div slot="controls" role="group" aria-label="Dil seç" class="langs">
+      {langs.map(([id, l]) => (
+        <button type="button" class="pxs" data-lang={id} aria-pressed={id === first ? 'true' : 'false'}>
+          {l.label.toLocaleUpperCase('tr-TR')}
+        </button>
+      ))}
+    </div>
+    {langs.map(([id, l]) => (
+      <div class="panel" data-panel={id} hidden={id !== first}>
+        <ol class="tokens" aria-label={`${l.label}: ${l.tokens.length} token`}>
+          {l.tokens.map((t, i) => (
+            <li>
+              <span class="tok" style={`background:${SHADES[i % 2]}`}>{t}</span>
+              <span class="id">#{i + 1}</span>
+            </li>
+          ))}
+        </ol>
+        <div class="foot">
+          <span>{l.tokens.length} TOKEN</span>
+          {note && <span class="note">{note}</span>}
+        </div>
+      </div>
+    ))}
+  </Figure>
+</air-token-demo>
+
+<script>
+  class AirTokenDemo extends HTMLElement {
+    connectedCallback() {
+      const buttons = [...this.querySelectorAll<HTMLButtonElement>('[data-lang]')];
+      const panels = [...this.querySelectorAll<HTMLElement>('[data-panel]')];
+      buttons.forEach((b) =>
+        b.addEventListener('click', () => {
+          buttons.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+          panels.forEach((p) => (p.hidden = p.dataset.panel !== b.dataset.lang));
+        }),
+      );
+    }
+  }
+  customElements.define('air-token-demo', AirTokenDemo);
+</script>
+
+<style>
+  .langs { display: flex; gap: 6px; }
+  .langs button {
+    border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+    background: var(--lavender); color: var(--ink);
+  }
+  .langs button[aria-pressed='true'] { background: var(--ink); color: var(--cream); }
+  .tokens { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tokens li { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0; }
+  .tok { padding: 8px 10px; font-family: var(--font-mono); font-size: 18px; line-height: 1.2; white-space: pre; border: 2px solid var(--ink); }
+  .id { font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); line-height: 1; }
+  .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; border-top: 2px dashed var(--ink); padding-top: 12px; margin-top: 20px; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
+  .note { color: var(--ink-2); }
+</style>

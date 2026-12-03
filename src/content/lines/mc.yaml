@@ -1,0 +1,12 @@
+code: mc
+name: MCP Hattı
+shortName: MCP Hattı
+order: 5
+color: "#B8323F"
+ink: "#FBF8F2"
+status: soon
+week: 5
+blurb: Agent’ı dış dünyaya bağlayan standart. Bağlamak kolay; ama her server context’ini yer ve yeni bir saldırı yüzeyi açar.
+lead: Agent’ı dış dünyaya bağlayan standart. Bağlamak kolay; ama her server context’ini yer ve *yeni bir saldırı yüzeyi* açar.
+transfers: [ag, pr]
+next: pd

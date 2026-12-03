@@ -1,0 +1,1770 @@
+{
+ "viewBox": [
+  0,
+  20,
+  1600,
+  980
+ ],
+ "note": "Koordinatlar viewBox birimi. Çizgiler yalnızca 0/45/90 derece. AG-20 ↔ PD-08 yürüme koridoru (rect x=980 y=862 w=60 h=16). MC hattı LL hattının altından istasyonsuz geçer (LL çizgisi zemin renginde 8px casing ile üstte çizilir).",
+ "corridors": [
+  {
+   "from": "ag_20",
+   "to": "pd_8"
+  }
+ ],
+ "hazirlikLeadIn": {
+  "from": [
+   30,
+   240
+  ],
+  "to": [
+   106,
+   240
+  ]
+ },
+ "zoomBoxes": {
+  "ll": [
+   10,
+   -66,
+   1620,
+   992
+  ],
+  "pr": [
+   303,
+   -30,
+   1273,
+   780
+  ],
+  "rg": [
+   -77,
+   60,
+   1453,
+   890
+  ],
+  "ag": [
+   529,
+   330,
+   1143,
+   700
+  ],
+  "mc": [
+   535,
+   44,
+   835,
+   511
+  ],
+  "pd": [
+   377,
+   60,
+   1665,
+   1020
+  ]
+ },
+ "lines": {
+  "ll": {
+   "line": "ll",
+   "code": "LL",
+   "color": "#D9731F",
+   "status": "open",
+   "polyline": [
+    [
+     120,
+     240
+    ],
+    [
+     1380,
+     240
+    ],
+    [
+     1460,
+     320
+    ],
+    [
+     1460,
+     800
+    ]
+   ],
+   "stations": [
+    {
+     "id": "ll_1",
+     "code": "LL-01",
+     "name": "LLM nedir",
+     "x": 120.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_2",
+     "code": "LL-02",
+     "name": "Tokenization",
+     "x": 160.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_3",
+     "code": "LL-03",
+     "name": "Embedding",
+     "x": 200.0,
+     "y": 240.0,
+     "interchange": "RG-02",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": "Embedding",
+     "alwaysLabelSide": "br"
+    },
+    {
+     "id": "ll_4",
+     "code": "LL-04",
+     "name": "Transformer",
+     "x": 250.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_5",
+     "code": "LL-05",
+     "name": "Attention",
+     "x": 300.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_6",
+     "code": "LL-06",
+     "name": "Sonraki token",
+     "x": 350.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_7",
+     "code": "LL-07",
+     "name": "Pre-training",
+     "x": 400.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_8",
+     "code": "LL-08",
+     "name": "Instruction tuning",
+     "x": 460.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_9",
+     "code": "LL-09",
+     "name": "RLHF ve DPO",
+     "x": 520.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_10",
+     "code": "LL-10",
+     "name": "Context window",
+     "x": 580.0,
+     "y": 240.0,
+     "interchange": "PR-20",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": "Context window",
+     "alwaysLabelSide": "bl"
+    },
+    {
+     "id": "ll_11",
+     "code": "LL-11",
+     "name": "Sampling ayarları",
+     "x": 780.0,
+     "y": 240.0,
+     "interchange": "PR-16",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": "Sampling",
+     "alwaysLabelSide": "br"
+    },
+    {
+     "id": "ll_12",
+     "code": "LL-12",
+     "name": "Halüsinasyon",
+     "x": 900.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_13",
+     "code": "LL-13",
+     "name": "Fine-tuning, LoRA",
+     "x": 1020.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_14",
+     "code": "LL-14",
+     "name": "Quantization",
+     "x": 1140.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_15",
+     "code": "LL-15",
+     "name": "KV cache",
+     "x": 1260.0,
+     "y": 240.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_16",
+     "code": "LL-16",
+     "name": "Inference",
+     "x": 1380.0,
+     "y": 240.0,
+     "interchange": "PD-02",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": "Inference",
+     "alwaysLabelSide": "ar"
+    },
+    {
+     "id": "ll_17",
+     "code": "LL-17",
+     "name": "Açık ve kapalı",
+     "x": 1449.9,
+     "y": 309.9,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_18",
+     "code": "LL-18",
+     "name": "Küçük modeller",
+     "x": 1460.0,
+     "y": 404.6,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_19",
+     "code": "LL-19",
+     "name": "Reasoning",
+     "x": 1460.0,
+     "y": 503.4,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_20",
+     "code": "LL-20",
+     "name": "Benchmark",
+     "x": 1460.0,
+     "y": 602.3,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_21",
+     "code": "LL-21",
+     "name": "Sorumlu AI",
+     "x": 1460.0,
+     "y": 701.1,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ll_22",
+     "code": "LL-22",
+     "name": "Mini proje",
+     "x": 1460.0,
+     "y": 800.0,
+     "interchange": null,
+     "gate": true,
+     "labelSide": "r",
+     "alwaysLabel": null
+    }
+   ],
+   "badge": [
+    60,
+    284
+   ]
+  },
+  "llg": {
+   "line": "ll",
+   "code": "LL-G",
+   "color": "#D9731F",
+   "status": "open",
+   "polyline": [
+    [
+     400,
+     240
+    ],
+    [
+     400,
+     60
+    ]
+   ],
+   "stations": [
+    {
+     "id": "llg_1",
+     "code": "LL-G1",
+     "name": "Üretken modeller",
+     "x": 400,
+     "y": 195,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "llg_2",
+     "code": "LL-G2",
+     "name": "Diffusion",
+     "x": 400,
+     "y": 150,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "llg_3",
+     "code": "LL-G3",
+     "name": "GAN ve VAE",
+     "x": 400,
+     "y": 105,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "llg_4",
+     "code": "LL-G4",
+     "name": "Multimodal",
+     "x": 400,
+     "y": 60,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    }
+   ],
+   "badge": null
+  },
+  "pr": {
+   "line": "pr",
+   "code": "PR",
+   "color": "#2C7A51",
+   "status": "soon",
+   "polyline": [
+    [
+     900,
+     640
+    ],
+    [
+     1240,
+     640
+    ],
+    [
+     1240,
+     560
+    ],
+    [
+     880,
+     560
+    ],
+    [
+     840,
+     520
+    ],
+    [
+     780,
+     460
+    ],
+    [
+     780,
+     240
+    ],
+    [
+     780,
+     80
+    ],
+    [
+     580,
+     80
+    ],
+    [
+     580,
+     240
+    ],
+    [
+     580,
+     320
+    ]
+   ],
+   "stations": [
+    {
+     "id": "pr_1",
+     "code": "PR-01",
+     "name": "Prompt anatomisi",
+     "x": 900.0,
+     "y": 640.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_2",
+     "code": "PR-02",
+     "name": "Net talimat",
+     "x": 959.8,
+     "y": 640.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_3",
+     "code": "PR-03",
+     "name": "System prompt",
+     "x": 1019.5,
+     "y": 640.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_4",
+     "code": "PR-04",
+     "name": "Rol verme",
+     "x": 1079.3,
+     "y": 640.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_5",
+     "code": "PR-05",
+     "name": "Zero-shot",
+     "x": 1139.0,
+     "y": 640.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_6",
+     "code": "PR-06",
+     "name": "Few-shot",
+     "x": 1198.8,
+     "y": 640.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_7",
+     "code": "PR-07",
+     "name": "Chain-of-thought",
+     "x": 1240.0,
+     "y": 621.5,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_8",
+     "code": "PR-08",
+     "name": "Şablonlar",
+     "x": 1240.0,
+     "y": 561.7,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_9",
+     "code": "PR-09",
+     "name": "Ayraçlar",
+     "x": 1182.0,
+     "y": 560.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_10",
+     "code": "PR-10",
+     "name": "JSON çıktı",
+     "x": 1122.2,
+     "y": 560.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_11",
+     "code": "PR-11",
+     "name": "Bağlam vermek",
+     "x": 1062.5,
+     "y": 560.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_12",
+     "code": "PR-12",
+     "name": "Kısıtlar",
+     "x": 1002.7,
+     "y": 560.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_13",
+     "code": "PR-13",
+     "name": "Prompt chaining",
+     "x": 942.9,
+     "y": 560.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_14",
+     "code": "PR-14",
+     "name": "Self-consistency",
+     "x": 883.2,
+     "y": 560.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_15",
+     "code": "PR-15",
+     "name": "ReAct",
+     "x": 840.0,
+     "y": 520.0,
+     "interchange": "AG-03",
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": "ReAct",
+     "alwaysLabelSide": "l"
+    },
+    {
+     "id": "pr_16",
+     "code": "PR-16",
+     "name": "Temperature",
+     "x": 780.0,
+     "y": 240.0,
+     "interchange": "LL-11",
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_17",
+     "code": "PR-17",
+     "name": "Prompt injection",
+     "x": 780.0,
+     "y": 160.0,
+     "interchange": "MC-18",
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": "Injection",
+     "alwaysLabelSide": "ar2"
+    },
+    {
+     "id": "pr_18",
+     "code": "PR-18",
+     "name": "Dene, iyileştir",
+     "x": 680.0,
+     "y": 80.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_19",
+     "code": "PR-19",
+     "name": "Değerlendirme",
+     "x": 580.0,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_20",
+     "code": "PR-20",
+     "name": "Context engineering",
+     "x": 580.0,
+     "y": 240.0,
+     "interchange": "LL-10",
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pr_21",
+     "code": "PR-21",
+     "name": "Mini proje",
+     "x": 580.0,
+     "y": 320.0,
+     "interchange": null,
+     "gate": true,
+     "labelSide": "l",
+     "alwaysLabel": null
+    }
+   ],
+   "badge": [
+    900,
+    604
+   ]
+  },
+  "rg": {
+   "line": "rg",
+   "code": "RG",
+   "color": "#2A5BA8",
+   "status": "soon",
+   "polyline": [
+    [
+     200,
+     170
+    ],
+    [
+     200,
+     780
+    ],
+    [
+     260,
+     840
+    ],
+    [
+     880,
+     840
+    ],
+    [
+     960,
+     760
+    ],
+    [
+     1040,
+     760
+    ],
+    [
+     1040,
+     700
+    ]
+   ],
+   "stations": [
+    {
+     "id": "rg_1",
+     "code": "RG-01",
+     "name": "Neden RAG",
+     "x": 200.0,
+     "y": 170.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_2",
+     "code": "RG-02",
+     "name": "Embedding’ler",
+     "x": 200.0,
+     "y": 240.0,
+     "interchange": "LL-03",
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_3",
+     "code": "RG-03",
+     "name": "Embedding modelleri",
+     "x": 200.0,
+     "y": 304.7,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_4",
+     "code": "RG-04",
+     "name": "Benzerlik",
+     "x": 200.0,
+     "y": 369.3,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_5",
+     "code": "RG-05",
+     "name": "Vektör DB",
+     "x": 200.0,
+     "y": 434.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_6",
+     "code": "RG-06",
+     "name": "kNN ve ANN",
+     "x": 200.0,
+     "y": 498.7,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_7",
+     "code": "RG-07",
+     "name": "HNSW, IVF, PQ",
+     "x": 200.0,
+     "y": 563.3,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_8",
+     "code": "RG-08",
+     "name": "Araçlar",
+     "x": 200.0,
+     "y": 628.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_9",
+     "code": "RG-09",
+     "name": "RAG mimarisi",
+     "x": 200.0,
+     "y": 692.7,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_10",
+     "code": "RG-10",
+     "name": "Doküman yükleme",
+     "x": 200.0,
+     "y": 757.3,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_11",
+     "code": "RG-11",
+     "name": "Chunking",
+     "x": 229.7,
+     "y": 809.7,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_12",
+     "code": "RG-12",
+     "name": "Indexing",
+     "x": 281.8,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_13",
+     "code": "RG-13",
+     "name": "Top-k retrieval",
+     "x": 346.5,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_14",
+     "code": "RG-14",
+     "name": "Metadata filtre",
+     "x": 411.1,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_15",
+     "code": "RG-15",
+     "name": "Hibrit arama",
+     "x": 475.8,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_16",
+     "code": "RG-16",
+     "name": "Re-ranking",
+     "x": 540.5,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_17",
+     "code": "RG-17",
+     "name": "Query rewriting",
+     "x": 605.1,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_18",
+     "code": "RG-18",
+     "name": "Augmentation",
+     "x": 669.8,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_19",
+     "code": "RG-19",
+     "name": "Grounding",
+     "x": 734.5,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_20",
+     "code": "RG-20",
+     "name": "Recall ve gecikme",
+     "x": 799.1,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_21",
+     "code": "RG-21",
+     "name": "Multi-hop",
+     "x": 863.8,
+     "y": 840.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_22",
+     "code": "RG-22",
+     "name": "GraphRAG",
+     "x": 914.3,
+     "y": 805.7,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_23",
+     "code": "RG-23",
+     "name": "Agentic RAG",
+     "x": 960.0,
+     "y": 760.0,
+     "interchange": "AG-01",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_24",
+     "code": "RG-24",
+     "name": "RAG eval",
+     "x": 1040.0,
+     "y": 760.0,
+     "interchange": "AG-19 · PD-05",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "rg_25",
+     "code": "RG-25",
+     "name": "Mini proje",
+     "x": 1040.0,
+     "y": 700.0,
+     "interchange": null,
+     "gate": true,
+     "labelSide": "l",
+     "alwaysLabel": null
+    }
+   ],
+   "badge": [
+    200,
+    130
+   ]
+  },
+  "ag": {
+   "line": "ag",
+   "code": "AG",
+   "color": "#6A3FA3",
+   "status": "soon",
+   "polyline": [
+    [
+     960,
+     760
+    ],
+    [
+     880,
+     760
+    ],
+    [
+     840,
+     720
+    ],
+    [
+     840,
+     480
+    ],
+    [
+     880,
+     440
+    ],
+    [
+     1260,
+     440
+    ],
+    [
+     1300,
+     480
+    ],
+    [
+     1300,
+     720
+    ],
+    [
+     1260,
+     760
+    ],
+    [
+     1040,
+     760
+    ],
+    [
+     1040,
+     920
+    ]
+   ],
+   "stations": [
+    {
+     "id": "ag_1",
+     "code": "AG-01",
+     "name": "Agent nedir",
+     "x": 960.0,
+     "y": 760.0,
+     "interchange": "RG-23",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": "Agentic RAG",
+     "alwaysLabelSide": "al"
+    },
+    {
+     "id": "ag_2",
+     "code": "AG-02",
+     "name": "Döngü",
+     "x": 840.0,
+     "y": 688.3,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_3",
+     "code": "AG-03",
+     "name": "ReAct",
+     "x": 840.0,
+     "y": 520.0,
+     "interchange": "PR-15",
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_4",
+     "code": "AG-04",
+     "name": "Tool calling",
+     "x": 841.2,
+     "y": 478.8,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_5",
+     "code": "AG-05",
+     "name": "Planlama",
+     "x": 870.6,
+     "y": 449.4,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_6",
+     "code": "AG-06",
+     "name": "Kısa hafıza",
+     "x": 908.4,
+     "y": 440.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_7",
+     "code": "AG-07",
+     "name": "Uzun hafıza",
+     "x": 950.1,
+     "y": 440.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_8",
+     "code": "AG-08",
+     "name": "Öz eleştiri",
+     "x": 991.7,
+     "y": 440.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_9",
+     "code": "AG-09",
+     "name": "Multi-agent",
+     "x": 1033.4,
+     "y": 440.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_10",
+     "code": "AG-10",
+     "name": "Orchestrator",
+     "x": 1075.0,
+     "y": 440.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_11",
+     "code": "AG-11",
+     "name": "Routing",
+     "x": 1116.7,
+     "y": 440.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_12",
+     "code": "AG-12",
+     "name": "Framework’ler",
+     "x": 1158.3,
+     "y": 440.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_13",
+     "code": "AG-13",
+     "name": "MCP",
+     "x": 1200.0,
+     "y": 440.0,
+     "interchange": "MC-01",
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": "MCP",
+     "alwaysLabelSide": "ar"
+    },
+    {
+     "id": "ag_14",
+     "code": "AG-14",
+     "name": "Bilgisayar kullanımı",
+     "x": 1292.2,
+     "y": 472.2,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_15",
+     "code": "AG-15",
+     "name": "Sandbox",
+     "x": 1300.0,
+     "y": 574.5,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_16",
+     "code": "AG-16",
+     "name": "Human-in-the-loop",
+     "x": 1300.0,
+     "y": 680.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_17",
+     "code": "AG-17",
+     "name": "Guardrail, izin",
+     "x": 1251.0,
+     "y": 760.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_18",
+     "code": "AG-18",
+     "name": "State, checkpoint",
+     "x": 1145.5,
+     "y": 760.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_19",
+     "code": "AG-19",
+     "name": "Agent eval",
+     "x": 1040.0,
+     "y": 760.0,
+     "interchange": "RG-24 · PD-05",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_20",
+     "code": "AG-20",
+     "name": "Maliyet, gecikme",
+     "x": 1040.0,
+     "y": 870.0,
+     "interchange": "PD-08",
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "ag_21",
+     "code": "AG-21",
+     "name": "Mini proje",
+     "x": 1040.0,
+     "y": 920.0,
+     "interchange": null,
+     "gate": true,
+     "labelSide": "r",
+     "alwaysLabel": null
+    }
+   ],
+   "badge": [
+    1344,
+    440
+   ]
+  },
+  "mc": {
+   "line": "mc",
+   "code": "MC",
+   "color": "#B8323F",
+   "status": "soon",
+   "polyline": [
+    [
+     1200,
+     440
+    ],
+    [
+     1200,
+     200
+    ],
+    [
+     1160,
+     160
+    ],
+    [
+     780,
+     160
+    ],
+    [
+     645,
+     160
+    ]
+   ],
+   "stations": [
+    {
+     "id": "mc_1",
+     "code": "MC-01",
+     "name": "MCP nedir",
+     "x": 1200.0,
+     "y": 440.0,
+     "interchange": "AG-13",
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_2",
+     "code": "MC-02",
+     "name": "N×M problemi",
+     "x": 1200.0,
+     "y": 403.8,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_3",
+     "code": "MC-03",
+     "name": "Host, client, server",
+     "x": 1200.0,
+     "y": 367.5,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_4",
+     "code": "MC-04",
+     "name": "JSON-RPC",
+     "x": 1200.0,
+     "y": 331.2,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_5",
+     "code": "MC-05",
+     "name": "Tools",
+     "x": 1200.0,
+     "y": 295.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_6",
+     "code": "MC-06",
+     "name": "Resources",
+     "x": 1200.0,
+     "y": 200.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "r",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_7",
+     "code": "MC-07",
+     "name": "Prompts",
+     "x": 1174.3,
+     "y": 174.3,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_8",
+     "code": "MC-08",
+     "name": "Sampling",
+     "x": 1143.8,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_9",
+     "code": "MC-09",
+     "name": "Capabilities",
+     "x": 1107.4,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_10",
+     "code": "MC-10",
+     "name": "stdio",
+     "x": 1071.0,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_11",
+     "code": "MC-11",
+     "name": "Streamable HTTP",
+     "x": 1034.7,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_12",
+     "code": "MC-12",
+     "name": "Yaşam döngüsü",
+     "x": 998.3,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_13",
+     "code": "MC-13",
+     "name": "Tool şemaları",
+     "x": 961.9,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_14",
+     "code": "MC-14",
+     "name": "OAuth",
+     "x": 925.5,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_15",
+     "code": "MC-15",
+     "name": "Server yazmak",
+     "x": 889.1,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_16",
+     "code": "MC-16",
+     "name": "Bağlamak",
+     "x": 852.8,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_17",
+     "code": "MC-17",
+     "name": "Lokal ve remote",
+     "x": 816.4,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_18",
+     "code": "MC-18",
+     "name": "Injection, poisoning",
+     "x": 780.0,
+     "y": 160.0,
+     "interchange": "PR-17",
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_19",
+     "code": "MC-19",
+     "name": "İzin ve onay",
+     "x": 735.0,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_20",
+     "code": "MC-20",
+     "name": "Inspector",
+     "x": 690.0,
+     "y": 160.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "mc_21",
+     "code": "MC-21",
+     "name": "Mini proje",
+     "x": 645.0,
+     "y": 160.0,
+     "interchange": null,
+     "gate": true,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    }
+   ],
+   "badge": [
+    1000,
+    120
+   ]
+  },
+  "pd": {
+   "line": "pd",
+   "code": "PD",
+   "color": "#C9A227",
+   "status": "soon",
+   "polyline": [
+    [
+     1380,
+     170
+    ],
+    [
+     1380,
+     760
+    ],
+    [
+     1320,
+     820
+    ],
+    [
+     1100,
+     820
+    ],
+    [
+     1040,
+     760
+    ],
+    [
+     980,
+     820
+    ],
+    [
+     980,
+     970
+    ],
+    [
+     1380,
+     970
+    ]
+   ],
+   "stations": [
+    {
+     "id": "pd_1",
+     "code": "PD-01",
+     "name": "Demo ≠ production",
+     "x": 1380.0,
+     "y": 170.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_2",
+     "code": "PD-02",
+     "name": "Model servis",
+     "x": 1380.0,
+     "y": 240.0,
+     "interchange": "LL-16",
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_3",
+     "code": "PD-03",
+     "name": "API, streaming",
+     "x": 1380.0,
+     "y": 543.2,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_4",
+     "code": "PD-04",
+     "name": "Regression testi",
+     "x": 1318.4,
+     "y": 820.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_5",
+     "code": "PD-05",
+     "name": "Eval",
+     "x": 1040.0,
+     "y": 760.0,
+     "interchange": "RG-24 · AG-19",
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": "Eval",
+     "alwaysLabelSide": "ar"
+    },
+    {
+     "id": "pd_6",
+     "code": "PD-06",
+     "name": "Observability",
+     "x": 1008.2,
+     "y": 791.8,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "rb",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_7",
+     "code": "PD-07",
+     "name": "Rate limit, retry",
+     "x": 980.0,
+     "y": 825.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_8",
+     "code": "PD-08",
+     "name": "Token bütçesi",
+     "x": 980.0,
+     "y": 870.0,
+     "interchange": "AG-20",
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": "Maliyet",
+     "alwaysLabelSide": "l"
+    },
+    {
+     "id": "pd_9",
+     "code": "PD-09",
+     "name": "LLM router",
+     "x": 980.0,
+     "y": 953.3,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "l",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_10",
+     "code": "PD-10",
+     "name": "Semantic cache",
+     "x": 1046.7,
+     "y": 970.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_11",
+     "code": "PD-11",
+     "name": "Güvenlik, PII",
+     "x": 1130.0,
+     "y": 970.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_12",
+     "code": "PD-12",
+     "name": "Uzun agent’lar",
+     "x": 1213.3,
+     "y": 970.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_13",
+     "code": "PD-13",
+     "name": "Versiyonlama",
+     "x": 1296.7,
+     "y": 970.0,
+     "interchange": null,
+     "gate": false,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    },
+    {
+     "id": "pd_14",
+     "code": "PD-14",
+     "name": "Final proje",
+     "x": 1380.0,
+     "y": 970.0,
+     "interchange": null,
+     "gate": true,
+     "labelSide": "ra",
+     "alwaysLabel": null
+    }
+   ],
+   "badge": [
+    1380,
+    130
+   ]
+  }
+ }
+}

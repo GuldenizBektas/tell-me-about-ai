@@ -1,0 +1,77 @@
+/* Bütün sayfalarda ortak temel stiller ve küçük yardımcı sınıflar. */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--ink); }
+a:hover { color: var(--link-hover); }
+
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+button { font: inherit; color: inherit; cursor: pointer; }
+
+img, svg { max-width: 100%; }
+
+/* Düzen */
+.wrap { max-width: var(--page-max); margin: 0 auto; padding-left: var(--page-pad); padding-right: var(--page-pad); }
+
+/* Tipografi yardımcıları */
+.mono { font-family: var(--font-mono); }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+.meta { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; color: var(--ink-2); }
+.em { font-family: var(--font-serif); font-style: italic; font-weight: 400; }
+.section-rule { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; border-bottom: 2px solid var(--ink); padding-bottom: 10px; }
+
+.navb { color: var(--ink); text-decoration: none; }
+.navb:hover { text-decoration: underline; color: var(--ink); }
+
+.lift { cursor: pointer; transition: transform .12s ease; }
+.lift:hover { transform: translateY(-2px); }
+@media (prefers-reduced-motion: reduce) { .lift, .lift:hover { transition: none; transform: none; } }
+
+/* Çerçeveli piksel kart: <div class="frame px"><div class="frame-in px">…</div></div> */
+.frame { background: var(--ink); padding: 2px; }
+.frame-in { background: var(--paper); height: 100%; }
+
+/* Kod rozeti (LL-02 gibi) */
+.code-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--badge-bg, var(--line)); color: var(--badge-fg, var(--line-ink));
+  font-family: var(--font-mono); font-weight: 700; font-size: 13px; line-height: 1; padding: 6px 9px;
+  text-decoration: none; white-space: nowrap;
+}
+
+/* Durum çipi (SEFERDE / SIRADAKİ / YAKINDA) */
+.status-chip {
+  display: inline-block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em;
+  padding: 4px 8px; line-height: 1.2; white-space: nowrap;
+}
+.status-chip[data-status='open'] { background: var(--ink); color: var(--cream); }
+.status-chip[data-status='next'] { background: var(--pd); color: var(--ink); }
+.status-chip[data-status='soon'] { background: var(--lavender); color: var(--ink); }
+.status-chip[data-status='draft'] { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+
+/* Aktarma rozeti */
+.xfer-badge {
+  display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  padding: 4px 9px 4px 5px; background: var(--paper); border: 2px solid var(--ink); color: var(--ink); text-decoration: none; white-space: nowrap;
+}
+
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+.skip-link { position: absolute; left: 8px; top: -60px; z-index: 100; background: var(--ink); color: var(--cream); padding: 10px 14px; font-family: var(--font-mono); font-size: 12px; }
+.skip-link:focus { top: 8px; color: var(--cream); }

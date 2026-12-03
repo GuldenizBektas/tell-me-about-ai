@@ -1,0 +1,59 @@
+---
+// Gövdesi henüz yazılmamış istasyonun yerine çıkan kart. Tasarımdaki "Yakında: ray hâlâ döşeniyor" dilinde.
+import type { Station, Line } from '../../lib/roadmap';
+import { SITE, r } from '../../config';
+import ResourceCards from './ResourceCards.astro';
+
+interface Props { station: Station; line: Line }
+const { station, line } = Astro.props;
+const d = station.entry.data;
+const hasRes = d.resources.length + d.papers.length > 0;
+const lineSoon = line.data.status !== 'open';
+---
+
+<div class="soon">
+  <div class="frame px">
+    <div class="frame-in px inner">
+      <div class="eyebrow-row">
+        <svg aria-hidden="true" width="44" height="14" viewBox="0 0 44 14">
+          <path d="M0 7 H44" stroke="var(--line)" stroke-width="6"></path>
+          <path d="M0 7 H44" stroke="#FBF8F2" stroke-width="2" stroke-dasharray="3 6"></path>
+        </svg>
+        <span class="eyebrow">YAKINDA · RAY DÖŞENİYOR</span>
+      </div>
+      <h2>Bu istasyonda ray <span class="em">hâlâ</span> döşeniyor.</h2>
+      {d.why ? (
+        <p class="why"><b>Bu durakta ne var:</b> {d.why}</p>
+      ) : (
+        <p class="why">{station.code} {station.shortName} konusunun yazısı hazırlanıyor.</p>
+      )}
+      <p class="note">
+        {lineSoon
+          ? `${line.data.name} ${line.data.week}. haftada sefere çıkacak. O zamana kadar haritadan bu hattın güzergâhına bakabilir, açık hatlardan devam edebilirsin.`
+          : `${line.data.name} seferde; bu istasyonun yazısı sırada. Hat boyunca devam edebilir, yazısı hazır duraklardan okuyabilirsin.`}
+      </p>
+      <div class="links">
+        <a href={line.href}>{line.upper} hat sayfasına dön →</a>
+        <a href={r('#harita')}>Haritada gör →</a>
+        {SITE.repoUrl && <a href={SITE.repoUrl}>Yazı çıkınca haberin olsun: repo’yu takibe al ↗</a>}
+      </div>
+    </div>
+  </div>
+  {hasRes && (
+    <section class="res">
+      <h2 class="res-h">Şimdilik bunlarla başla</h2>
+      <ResourceCards resources={d.resources} papers={d.papers} />
+    </section>
+  )}
+</div>
+
+<style>
+  .inner { background: var(--lavender); padding: 28px 30px; display: flex; flex-direction: column; gap: 14px; }
+  .eyebrow-row { display: flex; align-items: center; gap: 12px; }
+  h2 { margin: 0; font-size: 36px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.1; }
+  .why { margin: 0; font-size: 19px; line-height: 1.6; }
+  .note { margin: 0; font-size: 16px; line-height: 1.6; color: var(--ink-2); }
+  .links { display: flex; flex-wrap: wrap; gap: 10px 24px; font-weight: 700; font-size: 15px; margin-top: 4px; }
+  .res { margin-top: 48px; }
+  .res-h { font-size: 30px; border-left: 8px solid var(--line); padding-left: 16px; margin-bottom: 18px; }
+</style>

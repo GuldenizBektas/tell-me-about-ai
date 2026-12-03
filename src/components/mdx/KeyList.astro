@@ -1,0 +1,21 @@
+---
+// Solunda kısa mono anahtar olan madde listesi ("Bu neden önemli?" gibi).
+interface Props { items: { k: string; t: string; d: string }[] }
+const { items } = Astro.props;
+---
+
+<dl class="keylist">
+  {items.map((it) => (
+    <div class="row">
+      <dt>{it.k}</dt>
+      <dd><b>{it.t}</b> {it.d}</dd>
+    </div>
+  ))}
+</dl>
+
+<style>
+  .keylist { margin: 0 0 22px; border-top: 2px solid var(--ink); }
+  .row { display: flex; gap: 18px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
+  dt { flex: none; width: 56px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; padding-top: 4px; }
+  dd { margin: 0; font-size: 18px; line-height: 1.55; }
+</style>

@@ -1,0 +1,213 @@
+---
+// Hat sayfasındaki dikey rail üzerinde durak listesi. Detayı olan duraklar aç/kapa (JS yoksa hepsi açık kalır).
+import type { Line, Roadmap, Station } from '../../lib/roadmap';
+import { SITE, r } from '../../config';
+
+interface Props { line: Line; rm: Roadmap }
+const { line, rm } = Astro.props;
+const soon = line.data.status !== 'open';
+
+const hasDetail = (s: Station) => {
+  const d = s.entry.data;
+  return Boolean(d.quip || d.resources.length || d.papers.length || d.reel);
+};
+const items = line.stations.filter((s) => !s.isGate);
+const gateCount = line.stations.length - items.length;
+const detailed = items.filter(hasDetail);
+const xferLabel = (s: Station) =>
+  s.transfer
+    .map((c) => {
+      const t = rm.byCode.get(c)!;
+      return `${t.code} · ${rm.lineByCode.get(t.line)!.data.shortName}`;
+    })
+    .join(' / ');
+---
+
+<air-station-list class="wrap list-sec">
+  <div class="section-rule">
+    <span class="eyebrow">DURAKLAR · {items.length}{gateCount ? ' + KAPI' : ''}</span>
+    {detailed.length > 0 && <button type="button" class="tog-all" data-toggle-all hidden>detayları kapat</button>}
+  </div>
+  <div class="rail-wrap">
+    <div aria-hidden="true" class:list={['rail', { soon }]}></div>
+    {items.map((s) => {
+      const d = s.entry.data;
+      const big = hasDetail(s);
+      return (
+        <article class:list={['st', { big, unwritten: !s.written }]} id={s.code.toLowerCase()} data-code={s.code}>
+          <div class="dot-col" aria-hidden="true">
+            <span class:list={['dot', { xfer: s.transfer.length > 0 }]}></span>
+          </div>
+          <div class="body">
+            <div class="head">
+              <a href={s.href} class="pxs code-badge">{s.code}</a>
+              <h2><a href={s.href}>{s.title}</a></h2>
+              {s.transfer.length > 0 && (
+                <span class="xfer-badge">
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle></svg>
+                  AKTARMA · {xferLabel(s)}
+                </span>
+              )}
+              {s.branchesHere && line.data.branch && (
+                <a href="#sube" class="branch-link">ŞUBE ↘ {line.data.branch.code} · {line.data.branch.name.toLocaleUpperCase('tr-TR')}</a>
+              )}
+              {!s.written && <span class="status-chip" data-status="soon">YAKINDA</span>}
+              <span class="done-chip" hidden>BİTİRDİN</span>
+              {big && (
+                <button type="button" class="tog" aria-expanded="true" aria-controls={`detay-${s.code}`} data-toggle hidden>KAPAT −</button>
+              )}
+            </div>
+            {d.why && <p class="why">{d.why}</p>}
+            {d.prepHint && <a href={r('#hazirlik')} class="prep">Temelin eksikse önce Hazırlık bölümüne bak →</a>}
+            {big && (
+              <div class="detail" id={`detay-${s.code}`}>
+                <div class="detail-main">
+                  {d.quip && <p class="quip em">“{d.quip}”</p>}
+                  <div class="cols">
+                    {d.resources.length > 0 && (
+                      <div class="col">
+                        <span class="col-h">İSTASYON KAYNAKLARI · ÜCRETSİZ ÖNCE</span>
+                        {[...d.resources].sort((a, b) => Number(b.free) - Number(a.free)).map((r) => (
+                          <a href={r.url} class="res" target="_blank" rel="noopener">
+                            <span class="res-t"><span class="t">{r.title}</span><span class="s">{r.source}</span></span>
+                            <span class="tag">{r.free ? 'ÜCRETSİZ' : 'ÜCRETLİ'}</span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    {d.papers.length > 0 && (
+                      <div class="col">
+                        <span class="col-h">OKUNACAK MAKALE</span>
+                        {d.papers.map((p) => (
+                          <a href={p.url} class="paper" target="_blank" rel="noopener">
+                            <span class="em pt">{p.title}</span>
+                            <span class="s">{p.authors} · {p.year}</span>
+                            {p.note && <span class="pn">{p.note}</span>}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <a href={s.href} class="go">{s.written ? `İstasyona in: ${s.code} →` : `${s.code} · yazısı yakında →`}</a>
+                </div>
+                {d.reel && (
+                  <a href={d.reel.url ?? s.href} class="pxs reel">
+                    <span class="reel-in">
+                      <span class="reel-top"><span>REEL</span><span>{d.reel.duration}</span></span>
+                      <svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" class="play"><rect x="1.5" y="1.5" width="41" height="41" fill="none" stroke="#F4EEE3" stroke-width="3"></rect><path d="M17 13 L31 22 L17 31 Z" fill="#F4EEE3"></path></svg>
+                      <span class="reel-t">{d.reel.title}</span>
+                    </span>
+                    <span class="reel-foot">{SITE.handle} · {d.reel.url ? 'İzle ↗' : 'Yakında'}</span>
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </article>
+      );
+    })}
+    <slot />
+  </div>
+</air-station-list>
+
+<script>
+  import { getDone } from '../../lib/progress';
+
+  class AirStationList extends HTMLElement {
+    connectedCallback() {
+      const toggles = [...this.querySelectorAll<HTMLButtonElement>('[data-toggle]')];
+      const all = this.querySelector<HTMLButtonElement>('[data-toggle-all]');
+      const set = (b: HTMLButtonElement, open: boolean) => {
+        b.setAttribute('aria-expanded', String(open));
+        b.textContent = open ? 'KAPAT −' : 'AÇ +';
+        document.getElementById(b.getAttribute('aria-controls')!)!.hidden = !open;
+      };
+      const sync = () => {
+        if (!all) return;
+        all.textContent = toggles.every((b) => b.getAttribute('aria-expanded') === 'true') ? 'detayları kapat' : 'detayları aç';
+      };
+      toggles.forEach((b) => {
+        b.hidden = false;
+        b.addEventListener('click', () => {
+          set(b, b.getAttribute('aria-expanded') !== 'true');
+          sync();
+        });
+      });
+      if (all) {
+        all.hidden = false;
+        all.addEventListener('click', () => {
+          const open = !toggles.every((b) => b.getAttribute('aria-expanded') === 'true');
+          toggles.forEach((b) => set(b, open));
+          sync();
+        });
+      }
+      // Bitirilen istasyonlara küçük işaret
+      const done = getDone();
+      this.querySelectorAll<HTMLElement>('[data-code]').forEach((el) => {
+        const chip = el.querySelector<HTMLElement>('.done-chip');
+        if (chip && el.dataset.code! in done) chip.hidden = false;
+      });
+    }
+  }
+  customElements.define('air-station-list', AirStationList);
+</script>
+
+<style>
+  .list-sec { display: block; padding-top: 40px; padding-bottom: 24px; }
+  .tog-all { border: 0; background: transparent; font-family: var(--font-mono); font-size: 12px; text-decoration: underline; padding: 8px 10px; min-height: 44px; }
+  .tog-all:hover { background: var(--lavender); }
+  .rail-wrap { position: relative; }
+  .rail { position: absolute; left: 47px; top: 0; bottom: 0; width: 10px; background: var(--line); }
+  .rail.soon { background-image: repeating-linear-gradient(to bottom, transparent 0 6px, var(--cream) 6px 9px, transparent 9px 14px); background-size: 3px 100%; background-repeat: repeat-y; background-position: center; }
+  .st { position: relative; display: flex; gap: 32px; padding: 18px 0; border-bottom: 1px solid var(--rule); }
+  .st.big { padding: 32px 0; }
+  .dot-col { width: 104px; flex: none; display: flex; justify-content: center; padding-top: 6px; }
+  .dot { position: relative; width: 22px; height: 22px; border-radius: 50%; background: var(--paper); border: 5px solid var(--line); }
+  .dot.xfer { width: 26px; height: 26px; border: 6px solid var(--ink); }
+  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+  .unwritten .code-badge { background: color-mix(in srgb, var(--line) 28%, var(--paper)); color: var(--ink); }
+  h2 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; }
+  .big h2 { font-size: 36px; }
+  h2 a { text-decoration: none; }
+  h2 a:hover { text-decoration: underline; color: var(--ink); }
+  .branch-link { font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 5px 9px; border: 2px dashed var(--ink); text-decoration: none; }
+  .done-chip { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; padding: 4px 8px; background: var(--line); color: var(--line-ink); }
+  .tog { margin-left: auto; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 12px; font-weight: 700; padding: 8px 14px; min-height: 44px; }
+  .tog:hover { background: var(--lavender); }
+  .why { margin: 0; font-size: 16px; line-height: 1.55; max-width: 820px; color: var(--ink-2); }
+  .big .why { font-size: 18px; color: var(--ink); }
+  .prep { align-self: flex-start; font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .detail { display: flex; flex-wrap: wrap; gap: 32px; margin-top: 6px; }
+  .detail[hidden] { display: none; }
+  .detail-main { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  .quip { margin: 0; font-size: 24px; line-height: 1.2; color: color-mix(in srgb, var(--line) 70%, var(--ink)); }
+  .cols { display: flex; flex-wrap: wrap; gap: 24px; }
+  .col { flex: 1 1 300px; min-width: 0; }
+  .col-h { display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; border-bottom: 2px solid var(--ink); padding-bottom: 8px; }
+  .res { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--rule); text-decoration: none; }
+  .res-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .t { font-weight: 600; font-size: 16px; }
+  .res:hover .t { text-decoration: underline; }
+  .s { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .tag { flex: none; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; padding: 3px 6px; background: var(--ink); color: var(--cream); }
+  .paper { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--rule); text-decoration: none; }
+  .pt { font-size: 18px; line-height: 1.2; }
+  .paper:hover .pt { text-decoration: underline; }
+  .pn { font-size: 14px; color: var(--ink-2); }
+  .go { align-self: flex-start; font-weight: 800; font-size: 17px; text-decoration: none; border-bottom: 3px solid var(--line); padding-bottom: 2px; }
+  .reel { flex: 0 0 200px; align-self: flex-start; background: var(--ink); color: var(--cream); text-decoration: none; display: flex; flex-direction: column; }
+  .reel:hover { color: var(--cream); }
+  .reel-in { height: 250px; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; background: var(--ink-3); }
+  .reel-top { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; }
+  .play { align-self: center; }
+  .reel-t { font-weight: 600; font-size: 15px; line-height: 1.25; }
+  .reel-foot { padding: 10px 14px; font-family: var(--font-mono); font-size: 11px; border-top: 2px dashed var(--cream); }
+  @media (max-width: 760px) {
+    .rail { left: 19px; width: 8px; }
+    .dot-col { width: 46px; }
+    .st { gap: 12px; }
+    .big h2 { font-size: 28px; }
+    .tog { margin-left: 0; }
+  }
+</style>

@@ -1,0 +1,31 @@
+---
+// Kesikli çizgiyle ayrılmış adım kutuları. code: mono satır (opsiyonel), note: açıklama.
+interface Step { label?: string; code?: string; note?: string }
+interface Props { steps: Step[]; n?: number; caption?: string }
+const { steps, n, caption } = Astro.props;
+---
+
+<figure class="steps-fig">
+  <ol class="steps" style={`--n:${steps.length}`}>
+    {steps.map((s, i) => (
+      <li>
+        <span class="lbl">{(s.label ?? `Adım ${i + 1}`).toLocaleUpperCase('tr-TR')}</span>
+        {s.code && <span class="code">{s.code}</span>}
+        {s.note && <span class="note">{s.note}</span>}
+      </li>
+    ))}
+  </ol>
+  {caption && <figcaption>{n !== undefined ? `ŞEKİL ${n} · ` : ''}{caption}</figcaption>}
+</figure>
+
+<style>
+  .steps-fig { margin: 32px 0; padding: 0; }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); border: 2px solid var(--ink); background: var(--paper); }
+  li { padding: 18px 18px 20px; border-right: 2px dashed var(--ink); display: flex; flex-direction: column; gap: 10px; margin: 0; }
+  li:last-child { border-right: 0; }
+  .lbl { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .code { font-family: var(--font-mono); font-size: 17px; white-space: pre-wrap; line-height: 1.6; }
+  .note { font-size: 14px; line-height: 1.45; color: var(--ink-2); }
+  figcaption { margin-top: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); letter-spacing: 0.06em; }
+  @media (max-width: 860px) { .steps { grid-template-columns: 1fr; } li { border-right: 0; border-bottom: 2px dashed var(--ink); } li:last-child { border-bottom: 0; } }
+</style>

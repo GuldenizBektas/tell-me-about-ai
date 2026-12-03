@@ -1,0 +1,83 @@
+---
+// Üst künye: mono satır (şemsiye site › LLM Hattı) + "LLM Hattı by deniz" + menü + çift çizgi.
+// Hat/istasyon sayfalarında çizginin ve "ŞU AN" karesinin rengi o hattın rengi (--line).
+import { SITE, r } from '../../config';
+import Shion from './Shion.astro';
+
+interface Props {
+  /** "LL · LLM HATTI" gibi; verilirse sol üstte renkli kareyle "ŞU AN: …" yazar. Yoksa baskı satırı. */
+  current?: string;
+  /** Ana sayfada çizgi nötr (ink), hat sayfalarında hat renginde. */
+  tone?: 'neutral' | 'line';
+  /** Ana sayfadaysak menü linkleri sayfa içi çapalara gider. */
+  home?: boolean;
+}
+const { current, tone = 'neutral', home = false } = Astro.props;
+const p = home ? '' : r();
+const nav = [
+  { label: 'Harita', href: `${p}#harita` },
+  { label: 'Hatlar', href: r('hatlar/') },
+  { label: 'Hazırlık', href: `${p}#hazirlik` },
+  { label: 'Nereden binmeliyim?', href: `${p}#bilet` },
+  { label: 'Tarife', href: `${p}#tarife` },
+  ...(SITE.repoUrl ? [{ label: 'GitHub ↗', href: SITE.repoUrl }] : []),
+];
+---
+
+<a class="skip-link" href="#icerik">İçeriğe geç</a>
+<header class="masthead wrap" data-tone={tone}>
+  <div class="top">
+    <span class="left">
+      <a href="/" class="navb umbrella">{SITE.name.toUpperCase()}</a>
+      <span aria-hidden="true">›</span>
+      {current ? (
+        <span class="now"><span class="sq" aria-hidden="true"></span>ŞU AN: {current}</span>
+      ) : (
+        <span>{SITE.title.toLocaleUpperCase('tr-TR')} · {SITE.edition}</span>
+      )}
+    </span>
+    <span class="hide-sm">AÇIK KAYNAK · TÜRKÇE · HER HAFTA BİR HAT</span>
+    <a href={SITE.social.instagram} class="navb handle">{SITE.handle}</a>
+  </div>
+  <div class="row">
+    <div class="brand-wrap">
+      <a href={r()} class="navb brand" aria-label={`${SITE.title} ana sayfa`}>
+        <span class="title">{SITE.title}</span>
+        <span class="by em">{SITE.byline}</span>
+      </a>
+      <Shion />
+    </div>
+    <nav aria-label="Ana menü">
+      {nav.map((n) => <a href={n.href} class="navb">{n.label}</a>)}
+    </nav>
+  </div>
+  <div class="rule" aria-hidden="true"></div>
+</header>
+
+<style>
+  .masthead { padding-top: 20px; }
+  .top {
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.12em; color: var(--ink-2);
+  }
+  .left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .umbrella { color: var(--ink-2); font-weight: 700; }
+  .now { display: flex; align-items: center; gap: 8px; }
+  .sq { width: 10px; height: 10px; background: var(--line); display: inline-block; }
+  .handle { color: var(--ink-2); }
+  .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 20px; padding: 14px 0 16px; }
+  .brand-wrap { position: relative; }
+  .brand { position: relative; z-index: 2; display: flex; align-items: baseline; gap: 14px; background: var(--cream); padding-right: 4px; }
+  .brand:hover { text-decoration: none; }
+  .title { font-weight: 800; font-size: 52px; letter-spacing: -0.045em; line-height: 0.9; }
+  .by { font-size: 22px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px 26px; font-size: 17px; font-weight: 600; }
+  .rule { border-top: 3px solid var(--ink); border-bottom: 1px solid var(--ink); height: 3px; }
+  [data-tone='line'] .rule { border-top: 6px solid var(--line); }
+  @media (max-width: 760px) {
+    .title { font-size: 38px; }
+    .by { font-size: 18px; }
+    nav { font-size: 15px; gap: 6px 16px; }
+    .hide-sm { display: none; }
+  }
+</style>

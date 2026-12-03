@@ -1,0 +1,12 @@
+code: ag
+name: Agent Hattı
+shortName: Agent Hattı
+order: 4
+color: "#6A3FA3"
+ink: "#FBF8F2"
+status: soon
+week: 4
+blurb: Düşünen, araç kullanan, sonucu kontrol eden döngüler. Haritada da bir döngü. Demo kurmak kolay; güvenilir çalıştırmak bu hattın asıl konusu.
+lead: Düşünen, araç kullanan, sonucu kontrol eden döngüler. Demo kurmak kolay; *güvenilir çalıştırmak* bu hattın asıl konusu.
+transfers: [rg, pr, mc, pd]
+next: mc

@@ -1,0 +1,11 @@
+/* Kendi sunucumuzdan font (Fontsource). Türkçe karakterler latin-ext alt kümesinde; unicode-range sayesinde yalnızca gerekenler iner. */
+@import '@fontsource/overpass/400.css';
+@import '@fontsource/overpass/600.css';
+@import '@fontsource/overpass/800.css';
+@import '@fontsource/overpass/900.css';
+@import '@fontsource/overpass/400-italic.css';
+@import '@fontsource/overpass-mono/400.css';
+@import '@fontsource/overpass-mono/600.css';
+@import '@fontsource/overpass-mono/700.css';
+@import '@fontsource/literata/400-italic.css';
+@import '@fontsource/literata/500-italic.css';

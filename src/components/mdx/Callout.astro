@@ -1,0 +1,25 @@
+---
+// Lavanta piksel kart. type="hata" → "SIK YAPILAN HATA". Başka türler için label ver.
+interface Props {
+  type?: 'hata' | 'not' | 'ipucu' | 'uyari';
+  label?: string;
+}
+const LABELS = { hata: 'SIK YAPILAN HATA', not: 'NOT', ipucu: 'İPUCU', uyari: 'DİKKAT' };
+const { type = 'not', label } = Astro.props;
+---
+
+<aside class="callout frame px" aria-label={label ?? LABELS[type]}>
+  <div class="frame-in px inner">
+    <span class="eyebrow lbl">{label ?? LABELS[type]}</span>
+    <div class="body"><slot /></div>
+  </div>
+</aside>
+
+<style>
+  .callout { margin: 36px 0; }
+  .inner { background: var(--lavender); padding: 22px 24px; display: flex; flex-direction: column; gap: 8px; }
+  .lbl { font-size: 11px; }
+  .body { font-size: 17px; line-height: 1.6; }
+  .body :global(p) { margin: 0 0 10px; }
+  .body :global(p:last-child) { margin: 0; }
+</style>

@@ -1,0 +1,24 @@
+---
+import { r } from '../config';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Masthead from '../components/site/Masthead.astro';
+import HomeFooter from '../components/site/HomeFooter.astro';
+---
+
+<BaseLayout title="Bu durak yok" noindex>
+  <Masthead />
+  <main id="icerik" class="wrap nf">
+    <span class="eyebrow">404 · HATALI PERON</span>
+    <h1>Bu durak <span class="em">haritada</span> yok.</h1>
+    <p>Link eski olabilir ya da istasyonun kodu değişmiş olabilir. Haritadan devam et.</p>
+    <a href={r('#harita')} class="go">Haritaya dön →</a>
+  </main>
+  <HomeFooter />
+</BaseLayout>
+
+<style>
+  .nf { padding-top: 72px; padding-bottom: 96px; display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
+  h1 { margin: 0; font-size: 64px; font-weight: 800; letter-spacing: -0.035em; line-height: 0.95; }
+  p { margin: 0; font-size: 19px; color: var(--ink-2); }
+  .go { font-weight: 800; font-size: 18px; text-decoration: none; border-bottom: 3px solid var(--ink); }
+</style>

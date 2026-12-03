@@ -1,0 +1,10 @@
+---
+// Makalenin içinde elle kaynak listesi gerekiyorsa. (Frontmatter'daki kaynaklar zaten sayfa sonunda "Daha derine" olarak çıkıyor.)
+import ResourceCards from '../station/ResourceCards.astro';
+import type { ComponentProps } from 'astro/types';
+type Cards = ComponentProps<typeof ResourceCards>;
+interface Props { items?: Cards['resources']; papers?: Cards['papers'] }
+const { items = [], papers = [] } = Astro.props;
+---
+<div class="mdx-res"><ResourceCards resources={items} papers={papers} /></div>
+<style>.mdx-res { margin: 28px 0; }</style>

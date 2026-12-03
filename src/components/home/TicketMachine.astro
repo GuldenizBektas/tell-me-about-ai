@@ -1,0 +1,153 @@
+---
+import { r } from '../../config';
+// "Nereden binmeliyim?" bilet otomatı: 4 evet/hayır sorusu → sağda delikli kenarlı bilet.
+// Sonuç haritaya BURADASIN işareti düşürür (air:here), "Haritada göster" o durağa uçar (air:show).
+import { QUESTIONS } from '../../data/ticket';
+import { getRoadmap } from '../../lib/roadmap';
+
+const rm = await getRoadmap();
+const lineColors = Object.fromEntries(rm.lines.map((l) => [l.code, { color: l.data.color, ink: l.data.ink, href: l.first.href }]));
+---
+
+<air-ticket class="wrap bilet">
+  <div class="left">
+    <div class="kicker">BİLET OTOMATI · 4 SORU</div>
+    <h2>Nereden binmeliyim?</h2>
+    <p class="intro">Herkese “önce matematik” demeyeceğim. Dört evet/hayır sorusu, <span class="em">sana uyan</span> istasyon. İlk iki sorudaki eksikler kimseyi durdurmuyor; LL hattına binip hazırlığı yan yana yürütebilirsin.</p>
+    {QUESTIONS.map((q, qi) => (
+      <fieldset>
+        <legend><span class="num">{String(qi + 1).padStart(2, '0')}/04</span><span class="q">{q}</span></legend>
+        <div class="opts">
+          {['Evet', 'Hayır'].map((label, oi) => (
+            <button type="button" class="pxs lift opt" data-q={qi} data-o={oi} aria-pressed="false">
+              <span class="pxs opt-in">{label}</span>
+            </button>
+          ))}
+        </div>
+      </fieldset>
+    ))}
+  </div>
+
+  <div class="right">
+    <div class="frame px">
+      <div class="frame-in px ticket">
+        <div class="t-main" aria-live="polite">
+          <div class="t-top"><span>AI ROADMAP · TEK YÖN</span><span data-t="answered">0/4</span></div>
+          <div class="perf" aria-hidden="true"></div>
+          <span class="t-k">BİNİŞ İSTASYONU</span>
+          <div class="t-st">
+            <span class="pxs t-badge" data-t="code">—</span>
+            <span class="t-name" data-t="name">Bilet bekliyor</span>
+          </div>
+          <div class="t-grid">
+            <div><span class="t-l">HAT</span><span class="t-v" data-t="line">—</span></div>
+            <div><span class="t-l">AKTARMA</span><span class="t-v" data-t="transfer">—</span></div>
+          </div>
+          <p class="t-why" data-t="why">Cevapladıkça bilet basılıyor. Dördü de dolunca binmen gereken istasyonu ve nedenini yazacağım.</p>
+          <div class="t-actions">
+            <a href="#harita" class="t-show" data-show>Haritada göster →</a>
+            <a href={r('ll/')} class="t-go" data-go hidden>Durağa git →</a>
+          </div>
+        </div>
+        <div class="stub" aria-hidden="true"><span>GEÇERLİ · SÜRESİZ · ÜCRETSİZ</span></div>
+      </div>
+    </div>
+    <p class="fine">Bilet bir öneri, kural değil. Haritada istediğin istasyona yürüyebilirsin.</p>
+  </div>
+  <script type="application/json" data-colors set:html={JSON.stringify(lineColors)} />
+</air-ticket>
+
+<script>
+  import { route, type Ticket } from '../../data/ticket';
+
+  class AirTicket extends HTMLElement {
+    ans: (0 | 1 | null)[] = [null, null, null, null];
+    result: Ticket | null = null;
+    connectedCallback() {
+      const colors = JSON.parse(this.querySelector('[data-colors]')!.textContent!) as Record<string, { color: string; ink: string; href: string }>;
+      const f = (k: string) => this.querySelector<HTMLElement>(`[data-t="${k}"]`)!;
+      const go = this.querySelector<HTMLAnchorElement>('[data-go]')!;
+
+      const render = () => {
+        this.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((b) =>
+          b.setAttribute('aria-pressed', String(this.ans[Number(b.dataset.q)] === Number(b.dataset.o))),
+        );
+        f('answered').textContent = `${this.ans.filter((x) => x !== null).length}/4`;
+        const r = (this.result = route(this.ans));
+        const c = r?.lid ? colors[r.lid] : null;
+        f('code').textContent = r ? r.code : '—';
+        f('code').style.background = c ? c.color : r ? '#1B1522' : '#DCD3EE';
+        f('code').style.color = c ? c.ink : r ? '#F4EEE3' : '#1B1522';
+        f('name').textContent = r ? r.name : 'Bilet bekliyor';
+        f('line').textContent = r ? r.line : '—';
+        f('transfer').textContent = r ? r.transfer : '—';
+        f('why').textContent = r
+          ? r.why
+          : 'Cevapladıkça bilet basılıyor. Dördü de dolunca binmen gereken istasyonu ve nedenini yazacağım.';
+        go.hidden = !r;
+        go.href = r?.lid ? colors[r.lid].href : '#hazirlik';
+        go.textContent = r?.lid ? `${r.code} durağına git →` : 'Hazırlık bölümüne git →';
+        document.dispatchEvent(new CustomEvent('air:here', { detail: { sid: r?.sid ?? null, visible: !!r, code: r?.code } }));
+      };
+
+      this.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((b) =>
+        b.addEventListener('click', () => {
+          this.ans[Number(b.dataset.q)] = Number(b.dataset.o) as 0 | 1;
+          render();
+        }),
+      );
+      this.querySelector('[data-show]')!.addEventListener('click', (e) => {
+        // Telefonda harita gizli; o zaman link liste haline (#harita) normal şekilde gitsin.
+        if (!document.querySelector<HTMLElement>('air-metro-map')?.offsetParent) return;
+        e.preventDefault();
+        document.dispatchEvent(new CustomEvent('air:show', { detail: { sid: this.result?.sid ?? null } }));
+      });
+    }
+  }
+  customElements.define('air-ticket', AirTicket);
+</script>
+
+<style>
+  .bilet { display: flex; flex-wrap: wrap; gap: 64px; align-items: flex-start; padding-top: 72px; padding-bottom: 88px; }
+  .left { flex: 1 1 600px; min-width: 0; }
+  .kicker { font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.14em; color: var(--ink-2); border-left: 6px solid var(--ink); padding-left: 12px; }
+  h2 { font-size: 68px; font-weight: 800; letter-spacing: -0.035em; line-height: 0.95; margin: 18px 0 14px; }
+  .intro { font-size: 19px; line-height: 1.55; max-width: 580px; color: var(--ink-2); margin: 0; }
+  .intro .em { font-size: 20px; color: var(--ink); }
+  fieldset { border: 0; padding: 0; margin: 34px 0 0; min-width: 0; }
+  legend { padding: 0; margin-bottom: 14px; display: flex; align-items: baseline; gap: 14px; }
+  .num { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--ink-2); }
+  .q { font-size: 23px; font-weight: 600; letter-spacing: -0.01em; }
+  .opts { display: flex; flex-wrap: wrap; gap: 10px; }
+  .opt { border: 0; padding: 2px; background: var(--ink); }
+  .opt-in { display: block; padding: 12px 18px; font-size: 16px; font-weight: 500; background: var(--paper); color: var(--ink); }
+  .opt[aria-pressed='true'] .opt-in { background: var(--ink); color: var(--cream); }
+
+  .right { flex: 0 1 440px; min-width: 300px; }
+  .ticket { display: flex; }
+  .t-main { flex: 1; padding: 26px 26px 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .t-top { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.12em; color: var(--ink-2); }
+  .perf { height: 0; border-top: 2px dashed var(--ink); }
+  .t-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+  .t-st { display: flex; align-items: center; gap: 14px; }
+  .t-badge { flex: none; padding: 10px 12px; font-family: var(--font-mono); font-weight: 700; font-size: 18px; background: var(--lavender); color: var(--ink); }
+  .t-name { font-weight: 800; font-size: 34px; letter-spacing: -0.02em; line-height: 1; }
+  .t-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; font-family: var(--font-mono); font-size: 11px; }
+  .t-grid div { display: flex; flex-direction: column; gap: 3px; }
+  .t-l { color: var(--ink-2); }
+  .t-v { font-weight: 700; }
+  .t-why { margin: 0; font-size: 15px; line-height: 1.5; }
+  .t-actions { display: flex; flex-wrap: wrap; gap: 10px 20px; }
+  .t-show, .t-go { font-weight: 800; font-size: 16px; text-decoration: none; border-bottom: 3px solid var(--ink); padding-bottom: 2px; }
+  .t-go[hidden] { display: none; }
+  .stub { width: 62px; flex: none; border-left: 2px dashed var(--ink); display: flex; align-items: center; justify-content: center; background: var(--lavender); }
+  .stub span { writing-mode: vertical-rl; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.2em; }
+  .fine { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); line-height: 1.6; margin: 14px 4px 0; }
+  @media (max-width: 760px) {
+    .bilet { padding-top: 48px; padding-bottom: 56px; gap: 40px; }
+    h2 { font-size: 44px; }
+    .q { font-size: 19px; }
+    .right { min-width: 0; flex-basis: 100%; }
+    .t-name { font-size: 26px; }
+  }
+</style>

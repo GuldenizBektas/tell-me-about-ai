@@ -1,0 +1,24 @@
+---
+// Hat ve istasyon sayfalarının en altındaki koyu şerit.
+import { SITE } from '../../config';
+interface Props {
+  editUrl?: string;
+  editLabel?: string;
+  signature?: string;
+}
+const { editUrl, editLabel = 'Bu sayfayı GitHub’da düzenle', signature = `${SITE.author} · ${SITE.handle}` } = Astro.props;
+---
+
+<div class="bar">
+  <div class="wrap inner">
+    {editUrl ? <a href={editUrl}>{editLabel} ↗</a> : <span>Açık kaynak · Türkçe</span>}
+    <span>{signature}</span>
+  </div>
+</div>
+
+<style>
+  .bar { background: var(--ink); color: var(--lavender-2); }
+  .inner { padding-top: 18px; padding-bottom: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; font-family: var(--font-mono); font-size: 12px; }
+  a { color: var(--lavender-2); }
+  a:hover { color: var(--cream); }
+</style>

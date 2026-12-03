@@ -1,0 +1,82 @@
+---
+// Haritanın liste hali. Telefonda haritanın yerine geçer (hatlar alt alta, aktarmalar yatay bağlantı);
+// masaüstünde "Haritayı liste olarak gör" altında kapalı durur ve ekran okuyucular için aynı bilgiyi verir.
+import { getRoadmap, STATUS, lineVars } from '../../lib/roadmap';
+
+const rm = await getRoadmap();
+const xferLine = (code: string) => {
+  const s = rm.byCode.get(code)!;
+  return { s, l: rm.lineByCode.get(s.line)! };
+};
+---
+
+<details class="maplist" data-maplist>
+  <summary><span class="eyebrow">Haritayı liste olarak gör</span><span aria-hidden="true" class="plus">+</span></summary>
+  <div class="lines">
+    {rm.lines.map((l) => (
+      <section class="ml" style={lineVars(l)} aria-labelledby={`ml-${l.code}`}>
+        <h3 id={`ml-${l.code}`}>
+          <span class="pxs badge">{l.upper}</span>
+          <a href={l.href}>{l.data.name}</a>
+          <span class="status-chip" data-status={l.data.status}>{STATUS[l.data.status].short}</span>
+        </h3>
+        <ol class:list={['rail', { soon: l.data.status !== 'open' }]}>
+          {l.stations.map((s) => (
+            <li class:list={{ xfer: s.transfer.length > 0, gate: s.isGate }}>
+              <span class="dot" aria-hidden="true"></span>
+              <a href={s.href}><span class="code">{s.code}</span> {s.shortName}</a>
+              {!s.written && <span class="sr-only">(yakında)</span>}
+              {s.transfer.map((c) => {
+                const { s: t, l: tl } = xferLine(c);
+                return (
+                  <a href={t.href} class="x" style={lineVars(tl)} aria-label={`Aktarma: ${t.code} ${t.shortName}, ${tl.data.name}`}>
+                    <span aria-hidden="true">⇄</span> {t.code}
+                  </a>
+                );
+              })}
+              {s.branchesHere && l.branchStations.length > 0 && (
+                <ol class="branch">
+                  {l.branchStations.map((b) => (
+                    <li><span class="dot" aria-hidden="true"></span><a href={b.href}><span class="code">{b.code}</span> {b.shortName}</a></li>
+                  ))}
+                </ol>
+              )}
+            </li>
+          ))}
+        </ol>
+      </section>
+    ))}
+  </div>
+</details>
+
+<script>
+  // Telefonda liste açık gelsin (harita gizli).
+  document.querySelectorAll<HTMLDetailsElement>('[data-maplist]').forEach((d) => {
+    if (matchMedia('(max-width: 760px)').matches) d.open = true;
+  });
+</script>
+
+<style>
+  .maplist { margin-top: 18px; border-top: 2px solid var(--ink); }
+  summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; padding: 12px 0; min-height: 44px; }
+  summary::-webkit-details-marker { display: none; }
+  .plus { font-family: var(--font-mono); font-weight: 700; }
+  .maplist[open] .plus { transform: rotate(45deg); }
+  .lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 28px 32px; padding: 8px 0 12px; }
+  h3 { margin: 0 0 10px; display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 800; }
+  h3 a { text-decoration: none; }
+  .badge { width: 38px; height: 30px; display: flex; align-items: center; justify-content: center; font-size: 14px; background: var(--line); color: var(--line-ink); }
+  .rail { list-style: none; margin: 0; padding: 0 0 0 4px; position: relative; }
+  .rail::before { content: ''; position: absolute; left: 12px; top: 6px; bottom: 6px; width: 6px; background: var(--line); }
+  .rail.soon::before { background-image: repeating-linear-gradient(to bottom, transparent 0 4px, var(--paper) 4px 7px); background-size: 2px 100%; background-repeat: repeat-y; background-position: center; }
+  li { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 4px 0 4px 30px; font-size: 15px; line-height: 1.3; }
+  .dot { position: absolute; left: 4px; top: 7px; width: 14px; height: 14px; border-radius: 50%; background: var(--paper); border: 3px solid var(--line); }
+  .xfer > .dot, .gate > .dot { width: 18px; height: 18px; left: 2px; top: 5px; border: 4px solid var(--ink); }
+  li > a { text-decoration: none; }
+  li > a:hover { text-decoration: underline; }
+  .code { font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--ink-2); }
+  .x { font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 2px 6px; background: var(--line); color: var(--line-ink); text-decoration: none; }
+  .branch { list-style: none; margin: 4px 0 4px 0; padding: 0 0 0 18px; flex-basis: 100%; border-left: 3px dashed var(--line); }
+  .branch li { padding-left: 24px; }
+  .branch .dot { left: 0; }
+</style>

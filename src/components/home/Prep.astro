@@ -1,0 +1,44 @@
+---
+// Hazırlık bölümü: haritada yok; LL'ye binip yan yana yürütülebilir.
+import { getEntry } from 'astro:content';
+const prep = await getEntry('prep', 'hazirlik');
+const groups = prep?.data.groups ?? [];
+---
+
+<section id="hazirlik" class="prep">
+  <div class="wrap inner">
+    <div class="txt">
+      <div class="k">
+        <svg aria-hidden="true" width="60" height="10" viewBox="0 0 60 10"><path d="M3 5 H57" stroke="#1B1522" stroke-width="3" stroke-dasharray="0.1 7" stroke-linecap="round"></path></svg>
+        <span class="eyebrow">HAZIRLIK · HARİTADA YOK</span>
+      </div>
+      <h2>Temelin eksikse <span class="em">önce buraya</span> bak.</h2>
+      <p>Matematik, ML ve deep learning ayrı hat değil. LLM Hattı doğrudan Model Hattı’ndan başlıyor; eksiğin varsa bunları LL’ye binip yan yana yürütebilirsin.</p>
+    </div>
+    <div class="grid">
+      {groups.map((g) => (
+        <div class="pxs frame">
+          <div class="pxs frame-in card">
+            <h3>{g.title}</h3>
+            {g.items.map((it) => <a href={it.url} target="_blank" rel="noopener">{it.name} ↗</a>)}
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<style>
+  .prep { border-top: 2px solid var(--ink); background: var(--lavender); }
+  .inner { padding-top: 44px; padding-bottom: 48px; display: flex; flex-wrap: wrap; gap: 32px 56px; align-items: flex-start; }
+  .txt { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  .k { display: flex; align-items: center; gap: 12px; }
+  h2 { margin: 0; font-size: 44px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
+  .txt p { margin: 0; font-size: 17px; line-height: 1.55; max-width: 460px; }
+  .grid { flex: 999 1 720px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+  .card { padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+  h3 { margin: 0; font-weight: 800; font-size: 19px; }
+  .card a { font-size: 14px; line-height: 1.35; text-decoration: none; border-bottom: 1px solid var(--lavender-2); padding-bottom: 6px; }
+  .card a:hover { text-decoration: underline; }
+  @media (max-width: 760px) { h2 { font-size: 34px; } }
+</style>

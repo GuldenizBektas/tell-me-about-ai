@@ -1,0 +1,87 @@
+---
+// Koyu sefer tarifesi: gerçek <table>, hat koleksiyonundan üretilir.
+import { getRoadmap, STATUS, lineRange, stationCount } from '../../lib/roadmap';
+import { SITE } from '../../config';
+
+interface Props { headingLevel?: 'h1' | 'h2' }
+const { headingLevel = 'h2' } = Astro.props;
+const H = headingLevel;
+const rm = await getRoadmap();
+const order = rm.lines.map((l) => l.upper).join(' → ');
+---
+
+<section id="tarife" class="tarife">
+  <div class="wrap inner">
+    <div class="head">
+      <div>
+        <div class="kicker">SEFER TARİFESİ</div>
+        <H class="h">Hangi hat açık?</H>
+        <p class="p">Sefer sırası {order}, her hafta bir hat. Açık hatlarda istasyonlar yazıldıkça açılıyor. <span class="em">Yakında</span> yazanlarda ray hâlâ döşeniyor.</p>
+      </div>
+      <span class="side">HAZIRLIK BÖLÜMÜ LL İLE BİRLİKTE AÇILDI</span>
+    </div>
+    <div class="scroll">
+      <table>
+        <caption class="sr-only">Hatlar, güzergâhları ve durumları</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="w">HAT</th>
+            <th scope="col">GÜZERGÂH</th>
+            <th scope="col">DURAKLAR</th>
+            <th scope="col">İSTASYON</th>
+            <th scope="col">YAZILAN</th>
+            <th scope="col">AKTARMA</th>
+            <th scope="col">SEFER</th>
+            <th scope="col" class="r">DURUM</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rm.lines.map((l) => (
+            <tr>
+              <td><a href={l.href} class="pxs badge" style={`background:${l.data.color};color:${l.data.ink}`} aria-label={l.data.name}>{l.upper}</a></td>
+              <th scope="row" class="name"><a href={l.href}>{l.data.name}</a></th>
+              <td class="m">{lineRange(l)}</td>
+              <td class="m">{stationCount(l)}</td>
+              <td class="m">{l.writtenCount}</td>
+              <td class="m">{l.data.transfers.map((t) => t.toUpperCase()).join(' · ')}</td>
+              <td class="m strong">HAFTA {l.data.week}</td>
+              <td class="r"><span class="st" data-status={l.data.status}>{STATUS[l.data.status].label}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Yeni hat açılınca haberin olsun: {SITE.repoUrl ? <a href={SITE.repoUrl}>repo’yu GitHub’da takibe al</a> : 'repo’yu GitHub’da takibe al'}{SITE.social.substack ? <> ya da <a href={SITE.social.substack}>Substack’e abone ol</a></> : ''}.</p>
+  </div>
+</section>
+
+<style>
+  .tarife { background: var(--ink); color: var(--cream); }
+  .inner { padding-top: 72px; padding-bottom: 80px; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 32px; }
+  .kicker { font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.14em; color: var(--lavender-2); border-left: 6px solid var(--cream); padding-left: 12px; }
+  .h { font-size: 56px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; margin: 18px 0 12px; }
+  .p { font-size: 18px; line-height: 1.55; max-width: 620px; margin: 0; color: var(--lavender); }
+  .p .em { font-size: 19px; color: var(--cream); }
+  .side { font-family: var(--font-mono); font-size: 12px; color: var(--lavender-2); }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 16px; }
+  thead th { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.12em; color: var(--lavender-2); text-align: left; padding: 0 0 12px; font-weight: 500; }
+  .w { width: 72px; }
+  tbody tr { border-top: 1px solid var(--rule-dark); }
+  td, tbody th { padding: 14px 16px 14px 0; text-align: left; }
+  .badge { width: 48px; height: 40px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 17px; text-decoration: none; }
+  .name { font-weight: 600; font-size: 21px; }
+  .name a { color: var(--cream); text-decoration: none; }
+  .name a:hover { text-decoration: underline; }
+  .m { font-family: var(--font-mono); font-size: 13px; color: var(--lavender); }
+  .strong { color: var(--cream); }
+  .r { text-align: right; padding-right: 0; }
+  .st { display: inline-block; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; padding: 5px 10px; box-shadow: inset 0 0 0 1px var(--cream); }
+  .st[data-status='open'] { background: var(--cream); color: var(--ink); }
+  .st[data-status='next'] { background: var(--pd); color: var(--ink); }
+  .st[data-status='soon'] { background: transparent; color: var(--cream); }
+  .note { font-family: var(--font-mono); font-size: 12px; color: var(--lavender-2); margin: 28px 0 0; }
+  .note a { color: var(--cream); }
+  @media (max-width: 760px) { .h { font-size: 40px; } .inner { padding-top: 48px; padding-bottom: 56px; } }
+</style>

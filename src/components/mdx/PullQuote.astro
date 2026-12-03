@@ -1,0 +1,9 @@
+---
+// Literata italik alıntı, solda ink çizgi.
+---
+<blockquote class="pull"><slot /></blockquote>
+
+<style>
+  .pull { margin: 40px 0; padding: 0 0 0 24px; border-left: 4px solid var(--ink); font-family: var(--font-serif); font-style: italic; font-size: 29px; line-height: 1.3; }
+  .pull :global(p) { margin: 0; }
+</style>

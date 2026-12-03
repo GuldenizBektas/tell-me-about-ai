@@ -1,0 +1,12 @@
+code: pr
+name: Prompt & Context Hattı
+shortName: Prompt & Context
+order: 2
+color: "#2C7A51"
+ink: "#FBF8F2"
+status: next
+week: 2
+blurb: Prompt yazmak dilek cümlesi kurmak değil, modele çalışma masası hazırlamak. Son durak context engineering, çünkü asıl iş orada.
+lead: Prompt yazmak dilek cümlesi kurmak değil, modele *çalışma masası* hazırlamak. Son durak context engineering, çünkü asıl iş orada.
+transfers: [ll, ag, mc]
+next: rg

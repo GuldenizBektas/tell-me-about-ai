@@ -1,0 +1,27 @@
+---
+// Makale gövdesi. Gövde boşsa (istasyon yazılmamış) YAKINDA kartı çıkar; yazılmışsa sonuna "Daha derine" eklenir.
+// Stiller: src/styles/station.css (.station-prose)
+import { getRoadmap } from '../../lib/roadmap';
+import ComingSoon from '../station/ComingSoon.astro';
+import ResourceCards from '../station/ResourceCards.astro';
+
+const route = Astro.locals.starlightRoute;
+const rm = await getRoadmap();
+const station = route.entry.data.code ? rm.byCode.get(route.entry.data.code) : undefined;
+const line = station ? rm.lineByCode.get(station.line) : undefined;
+const d = route.entry.data;
+---
+
+{station && line && !station.written ? (
+  <ComingSoon station={station} line={line} />
+) : (
+  <div class="station-prose">
+    <slot />
+    {station && d.resources.length + d.papers.length > 0 && (
+      <>
+        <h2 id="daha-derine">Daha derine</h2>
+        <ResourceCards resources={d.resources} papers={d.papers} />
+      </>
+    )}
+  </div>
+)}

@@ -1,0 +1,115 @@
+---
+title: Token ve tokenization
+code: LL-02
+line: ll
+order: 2
+shortName: Tokenization
+subtitle: Model kelime görmez. Peki ne görür?
+description: Bir LLM metni nasıl görür? Token, BPE ve Türkçe metnin neden daha çok token tuttuğu.
+why: Model kelime görmez, token görür. Türkçe bir cümlenin neden İngilizcesinden daha çok token tuttuğunu, yani neden daha pahalı ve yavaş olduğunu burada anlıyorsun.
+quip: Prompt’un faturası kelimeyle değil, token’la kesilir.
+readingMinutes: 12
+practiceMinutes: 30
+updated: 2026-12-03
+resources:
+  - kind: VİDEO
+    title: Let’s build the GPT Tokenizer
+    source: Andrej Karpathy · video
+    note: Bir tokenizer’ı sıfırdan yazıyor.
+    url: https://www.youtube.com/watch?v=zduSFxRajkE
+  - kind: REPO
+    title: tiktoken
+    source: OpenAI · GitHub repo, kendin dene
+    note: Aşağıdaki kodun kütüphanesi.
+    url: https://github.com/openai/tiktoken
+papers:
+  - title: Neural Machine Translation of Rare Words with Subword Units
+    authors: Sennrich, Haddow, Birch
+    year: 2016
+    note: BPE’nin NLP’ye girdiği makale. 3. bölüm yeter.
+    url: https://arxiv.org/abs/1508.07909
+reel:
+  title: Türkçe neden daha çok token yiyor?
+  duration: "0:52"
+sideNote: Aynı modelin farklı sürümleri farklı tokenizer kullanabilir. Maliyet karşılaştırırken bunu unutma.
+seeAlso: [LL-10, PD-08, RG-11]
+---
+
+import { TokenDemo, Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+
+Bir LLM’e “Merhaba” yazdığında model bu kelimeyi görmüyor. Önce metin küçük parçalara bölünüyor, her parça bir sayıya çevriliyor ve model sadece bu sayı dizisiyle çalışıyor. Bu parçalara *token* diyoruz.
+
+Kulağa küçük bir teknik detay gibi geliyor ama değil. Fatura token’la kesiliyor, context window token’la ölçülüyor, “model neden bir kelimedeki harfleri sayamıyor” sorusunun cevabı da burada. Türkçe yazıyorsan bu istasyon seni daha da yakından ilgilendiriyor.
+
+## Token nedir?
+
+Token bir kelime de olabilir, kelimenin bir parçası da, tek bir noktalama işareti de. Sık geçen parçalar tek token olur; nadir olanlar birkaç parçaya bölünür. İngilizce ağırlıklı verilerle eğitilmiş bir tokenizer, İngilizce kelimeleri genelde bütün halinde tanır. Türkçe ekler ise çoğu zaman ayrı parçalara düşer.
+
+<TokenDemo
+  n={1}
+  label="Aynı cümle, iki dil"
+  splits={{
+    tr: { label: 'Türkçe', tokens: ['Yap', 'ay', ' zek', 'â', 'yı', ' öğ', 'ren', 'iyor', 'um', '.'] },
+    en: { label: 'İngilizce', tokens: ['I', ' am', ' learning', ' AI', '.'] },
+  }}
+  note="Temsili bölünme; gerçek sonuç tokenizer’a göre değişir."
+/>
+
+<PullQuote>Prompt’un faturası kelimeyle değil, token’la kesilir.</PullQuote>
+
+## BPE: parçalar nereden geliyor?
+
+Bugünkü modellerin çoğu bir BPE (Byte Pair Encoding) türevi kullanıyor. Fikir basit: metni önce en küçük parçalara, yani karakterlere ya da byte’lara böl. Sonra eğitim verisinde yan yana en sık geçen ikiliyi bul ve tek bir parça olarak birleştir. Bunu, sözlük istediğin boyuta gelene kadar tekrarla.
+
+<Steps
+  n={2}
+  caption="“yapay yapay yapma” üzerinde temsili birleştirme adımları"
+  steps={[
+    { label: 'Adım 1', code: 'y a p a y · y a p a y · y a p m a', note: 'Her şey tek tek karakter.' },
+    { label: 'Adım 2', code: 'ya p a y · ya p a y · ya p m a', note: 'En sık ikili “y a” → “ya”.' },
+    { label: 'Adım 3', code: 'yap a y · yap a y · yap m a', note: 'Sonra “ya p” → “yap”.' },
+    { label: 'Adım 4', code: 'yapay · yapay · yap ma', note: '“yap a y” birleşti; “yapma” iki parça kaldı.' },
+  ]}
+/>
+
+Sonuç: sık geçen kelimeler ve ekler tek token olur, nadir kelimeler parçalanır. Sözlük, eğitim verisinde ne çok geçtiyse ona göre şekillenir. Türkçe verinin az olduğu bir tokenizer, Türkçe metni daha çok parçaya böler; bu da aynı içerik için daha çok token, yani daha yüksek maliyet ve daha dolu bir context demek.
+
+## Kendin dene
+
+Tahmin etmek yerine ölç. Aşağıdaki kod aynı cümlenin Türkçe ve İngilizce hallerini sayıyor ve her token’ı ayrı ayrı gösteriyor. Önce sonucu tahmin et, sonra çalıştır.
+
+```python title="tokenizer_dene.py"
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")
+
+for metin in ["Yapay zekâyı öğreniyorum.", "I am learning AI."]:
+    ids = enc.encode(metin)
+    parcalar = [enc.decode([i]) for i in ids]
+    print(len(ids), parcalar)
+```
+
+## Bu neden önemli?
+
+<KeyList
+  items={[
+    { k: '₺', t: 'Maliyet.', d: 'API’ler token başına ücret alıyor. Aynı içerik Türkçe yazıldığında daha çok token tutabilir.' },
+    { k: 'CTX', t: 'Context window.', d: 'Modelin sınırı token’la ölçülüyor; daha çok parçaya bölünen metin pencereyi daha hızlı doldurur.' },
+    { k: 'ABC', t: 'Harf sayma.', d: 'Model kelimeyi harf harf değil parça parça görüyor; “bu kelimede kaç r var” sorusunda bu yüzden şaşırabiliyor.' },
+    { k: 'MS', t: 'Hız.', d: 'Model cevabı token token üretiyor; daha çok token, daha uzun bekleme.' },
+  ]}
+/>
+
+<Callout type="hata">
+“1 token ≈ 4 karakter” kuralını Türkçe metne uygulamak. Bu kabaca İngilizce için söylenen bir şey. Türkçe metinde maliyet ya da context hesabı yapacaksan tahmin etme, kendi metninden bir örnek alıp say.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Aynı paragrafın Türkçesi neden İngilizcesinden daha pahalıya gelebilir?', a: 'Tokenizer’ın sözlüğü çoğunlukla İngilizce veriyle oluştuğu için Türkçe kelimeler ve ekler daha fazla parçaya bölünüyor. Daha çok token, daha yüksek ücret demek.' },
+    { q: 'BPE sözlüğe hangi parçaları ekliyor?', a: 'Eğitim verisinde yan yana en sık geçen ikilileri. Bu birleştirme, sözlük hedeflenen boyuta gelene kadar tekrarlanıyor.' },
+    { q: 'Model bir kelimedeki harfleri saymakta neden zorlanabiliyor?', a: 'Çünkü kelimeyi harf olarak değil, birkaç harften oluşan token’lar olarak görüyor. Harfler token’ın içinde görünmez kalıyor.' },
+  ]}
+/>

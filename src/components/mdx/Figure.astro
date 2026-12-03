@@ -1,0 +1,38 @@
+---
+// Çerçeveli piksel kart + mono "ŞEKİL n" etiketi. "controls" slotuna sağ üst köşe için düğme koyabilirsin.
+interface Props {
+  n?: number;
+  label?: string;
+  caption?: string;
+  /** false: çerçevesiz, sadece altta açıklama */
+  framed?: boolean;
+}
+const { n, label, caption, framed = true } = Astro.props;
+const head = [n !== undefined && `ŞEKİL ${n}`, label?.toLocaleUpperCase('tr-TR')].filter(Boolean).join(' · ');
+---
+
+<figure class="fig">
+  {framed ? (
+    <div class="frame px">
+      <div class="frame-in px inner">
+        {(head || Astro.slots.has('controls')) && (
+          <div class="head">
+            <span>{head}</span>
+            <slot name="controls" />
+          </div>
+        )}
+        <slot />
+      </div>
+    </div>
+  ) : (
+    <slot />
+  )}
+  {caption && <figcaption>{n !== undefined && !framed ? `ŞEKİL ${n} · ` : ''}{caption}</figcaption>}
+</figure>
+
+<style>
+  .fig { margin: 32px 0; padding: 0; }
+  .inner { padding: 24px 26px; display: flex; flex-direction: column; gap: 20px; }
+  .head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+  figcaption { margin-top: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); letter-spacing: 0.06em; line-height: 1.5; }
+</style>

@@ -1,0 +1,3 @@
+{
+  "redirects": [{ "source": "/", "destination": "/llm-hatti/", "permanent": false }]
+}

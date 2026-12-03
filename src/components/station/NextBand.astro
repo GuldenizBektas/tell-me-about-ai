@@ -1,0 +1,52 @@
+---
+import { r } from '../../config';
+// Sayfanın altındaki hat renginde "Sonraki durak" bandı. Sonraki durak başka hattaysa (kapıdan sonra) o hattın renginde.
+import type { Station, Roadmap } from '../../lib/roadmap';
+import { lineVars } from '../../lib/roadmap';
+
+interface Props { next?: Station; rm: Roadmap; label?: string }
+const { next, rm, label } = Astro.props;
+const nextLine = next ? rm.lineByCode.get(next.line)! : undefined;
+const xfer = next?.transfer.map((c) => {
+  const t = rm.byCode.get(c)!;
+  return `${t.code} ${rm.lineByCode.get(t.line)!.data.name.toLocaleUpperCase('tr-TR')}`;
+});
+---
+
+{next && nextLine ? (
+  <a href={next.href} class="band" style={lineVars(nextLine)}>
+    <div class="wrap inner">
+      <div class="txt">
+        <span class="eyebrow">{label ?? 'SONRAKİ DURAK'} · {next.code}</span>
+        <span class="t">{next.title} →</span>
+        {!next.written && <span class="soon">YAKINDA</span>}
+      </div>
+      {xfer && xfer.length > 0 && (
+        <span class="xfer-badge">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle></svg>
+          AKTARMA · {xfer.join(' · ')}
+        </span>
+      )}
+    </div>
+  </a>
+) : (
+  <a href={r('#harita')} class="band" style="--line:var(--lavender);--line-ink:var(--ink)">
+    <div class="wrap inner">
+      <div class="txt">
+        <span class="eyebrow">SON DURAK</span>
+        <span class="t">Haritaya dön →</span>
+      </div>
+    </div>
+  </a>
+)}
+
+<style>
+  .band { display: block; background: var(--line); color: var(--line-ink); text-decoration: none; border-top: 6px solid var(--ink); margin-top: 48px; }
+  .band:hover { color: var(--line-ink); }
+  .band:hover .t { text-decoration: underline; }
+  .inner { padding-top: 30px; padding-bottom: 30px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 20px; }
+  .txt { display: flex; flex-direction: column; gap: 6px; }
+  .t { font-weight: 800; font-size: 40px; letter-spacing: -0.03em; line-height: 1; }
+  .soon { align-self: flex-start; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; padding: 3px 7px; box-shadow: inset 0 0 0 2px currentColor; }
+  @media (max-width: 760px) { .t { font-size: 28px; } }
+</style>

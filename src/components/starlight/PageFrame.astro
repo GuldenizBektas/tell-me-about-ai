@@ -1,0 +1,29 @@
+---
+import { r } from '../../config';
+// İstasyon sayfalarının çerçevesi: künye + konum çizgisi + içerik. Starlight'ın üst çubuğu ve yan menüsü yok.
+import Masthead from '../site/Masthead.astro';
+import Breadcrumb from '../site/Breadcrumb.astro';
+import { getRoadmap, lineVars } from '../../lib/roadmap';
+
+const { entry } = Astro.locals.starlightRoute;
+const rm = await getRoadmap();
+const station = entry.data.code ? rm.byCode.get(entry.data.code) : undefined;
+const line = station ? rm.lineByCode.get(station.line) : undefined;
+---
+
+<div class="sl-frame" style={line ? lineVars(line) : undefined}>
+  <Masthead
+    tone={line ? 'line' : 'neutral'}
+    current={station && line ? `${station.code} · ${line.data.name.toLocaleUpperCase('tr-TR')}` : undefined}
+  />
+  {station && line && (
+    <Breadcrumb
+      items={[
+        { label: 'HARİTA', href: r('#harita') },
+        { label: `${line.upper} · ${line.data.name.toLocaleUpperCase('tr-TR')}`, href: line.href },
+        { label: station.code },
+      ]}
+    />
+  )}
+  <div class="sl-main-frame"><slot /></div>
+</div>

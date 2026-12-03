@@ -1,0 +1,25 @@
+---
+interface Props {
+  items: { label: string; href?: string }[];
+}
+const { items } = Astro.props;
+---
+
+<nav aria-label="Konum" class="crumbs wrap">
+  <ol>
+    {items.map((it, i) => (
+      <li>
+        {i > 0 && <span aria-hidden="true">/</span>}
+        {it.href ? <a href={it.href}>{it.label}</a> : <span aria-current="page" class="here">{it.label}</span>}
+      </li>
+    ))}
+  </ol>
+</nav>
+
+<style>
+  .crumbs { padding-top: 18px; padding-bottom: 14px; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; color: var(--ink-2); }
+  ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+  li { display: flex; gap: 10px; }
+  a { color: var(--ink-2); }
+  .here { color: var(--ink); font-weight: 700; }
+</style>

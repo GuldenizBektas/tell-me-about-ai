@@ -1,0 +1,47 @@
+---
+// "Bu istasyonu bitirdim" kutusu. İlerleme localStorage'da (src/lib/progress.ts).
+interface Props {
+  code: string;
+  lineLabel: string; // "LL"
+  lineCodes: string[]; // hattaki bütün istasyon kodları (sayaç için)
+}
+const { code, lineLabel, lineCodes } = Astro.props;
+---
+
+<air-progress data-code={code} data-line={lineLabel} data-codes={lineCodes.join(',')} class="progress">
+  <label>
+    <input type="checkbox" />
+    <span>Bu istasyonu bitirdim</span>
+  </label>
+  <span class="count" aria-live="polite"></span>
+</air-progress>
+
+<script>
+  import { isDone, setDone, countDone } from '../../lib/progress';
+
+  class AirProgress extends HTMLElement {
+    connectedCallback() {
+      const code = this.dataset.code!;
+      const codes = (this.dataset.codes ?? '').split(',');
+      const box = this.querySelector('input')!;
+      const out = this.querySelector('.count')!;
+      const render = () => {
+        out.textContent = `${this.dataset.line} hattında ${countDone(codes)}/${codes.length} tamam.`;
+      };
+      box.checked = isDone(code);
+      render();
+      box.addEventListener('change', () => {
+        setDone(code, box.checked);
+        render();
+      });
+    }
+  }
+  customElements.define('air-progress', AirProgress);
+</script>
+
+<style>
+  .progress { margin-top: 28px; border-top: 2px solid var(--ink); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+  label { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; font-size: 15px; line-height: 1.4; }
+  input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--line); flex: none; }
+  .count { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); min-height: 1em; }
+</style>

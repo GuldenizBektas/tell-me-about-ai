@@ -1,0 +1,42 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Masthead from '../../components/site/Masthead.astro';
+import HomeFooter from '../../components/site/HomeFooter.astro';
+import MetroMap from '../../components/home/MetroMap.astro';
+import MetroMapMobile from '../../components/home/MetroMapMobile.astro';
+import Prep from '../../components/home/Prep.astro';
+import TicketMachine from '../../components/home/TicketMachine.astro';
+import Timetable from '../../components/home/Timetable.astro';
+import { SITE } from '../../config';
+---
+
+<BaseLayout>
+  <Masthead home />
+  <div class="notice">
+    <div class="wrap notice-in">
+      <span class="tag">SERVİS DUYURUSU</span>
+      <span>{SITE.announcement}</span>
+    </div>
+  </div>
+  <main id="icerik">
+    <h1 class="sr-only">LLM Hattı: Türkçe AI yol haritası</h1>
+    <section id="harita" class="wrap harita" aria-label="Ağ haritası">
+      <MetroMap />
+      <MetroMapMobile />
+    </section>
+    <Prep />
+    <section id="bilet" class="bilet-sec" aria-label="Bilet otomatı">
+      <TicketMachine />
+    </section>
+    <Timetable />
+  </main>
+  <HomeFooter />
+</BaseLayout>
+
+<style>
+  .notice { background: var(--lavender); border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); margin-top: 14px; }
+  .notice-in { padding-top: 10px; padding-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-family: var(--font-mono); font-size: 12px; }
+  .tag { background: var(--ink); color: var(--cream); padding: 3px 8px; letter-spacing: 0.1em; font-weight: 700; }
+  .harita { padding-top: 24px; padding-bottom: 36px; scroll-margin-top: 12px; }
+  .bilet-sec { border-top: 2px solid var(--ink); }
+</style>

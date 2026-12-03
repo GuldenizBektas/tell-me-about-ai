@@ -1,0 +1,118 @@
+---
+// Shion: künyedeki "LLM Hattı" başlığının arkasında saklanır, sağ kenarından bakar;
+// arada bir tamamen çıkıp el sallar ve konuşma balonunda kısa bir şey söyler.
+// Masthead içinde, başlığın kardeşi olarak durur (başlığın krem zemini onu örter).
+// Tetikleyiciler: ilk ziyaret, "Bu istasyonu bitirdim" (air:progress), bilet otomatı sonucu (air:here), tıklama.
+// Görseller: public/shion/{peek,done}.svg (~/Documents/shion-session-tracker/design), yatay çevrilmiş.
+interface Props {
+  greeting?: string;
+}
+const { greeting = 'Selam, ben Shion! Bir hatta dokun, yol göstereyim.' } = Astro.props;
+---
+
+<air-shion data-greeting={greeting}>
+  <button type="button" class="char" aria-label="Shion ile selamlaş">
+    <img class="peek" src="/shion/peek.svg" alt="" width="120" height="120" />
+    <img class="wave" src="/shion/done.svg" alt="" width="120" height="120" />
+  </button>
+  <div class="bubble" role="status" aria-live="polite" hidden>
+    <span class="msg"></span>
+    <button type="button" class="close" aria-label="Shion'u bu oturumda gizle">×</button>
+  </div>
+</air-shion>
+
+<script>
+  const HIDE_KEY = 'air:shion-hidden';
+  const SEEN_KEY = 'air:shion-seen';
+
+  class AirShion extends HTMLElement {
+    timer = 0;
+    connectedCallback() {
+      if (sessionStorage.getItem(HIDE_KEY)) return this.remove();
+      const bubble = this.querySelector<HTMLElement>('.bubble')!;
+      const msg = this.querySelector<HTMLElement>('.msg')!;
+      const say = (text: string, ms = 4200) => {
+        clearTimeout(this.timer);
+        msg.textContent = text;
+        bubble.hidden = false;
+        this.classList.add('out');
+        this.timer = window.setTimeout(() => {
+          this.classList.remove('out');
+          bubble.hidden = true;
+        }, ms);
+      };
+
+      this.querySelector('.char')!.addEventListener('click', () => {
+        const lines = [
+          'Takıldığın yerde aktarma istasyonlarına bak.',
+          'Bir istasyonu bitirince işaretle, ilerlemeni tutarım.',
+          'Haritada sürükleyerek gezebilirsin.',
+          'Emin değilsen bilet otomatına sor.',
+        ];
+        say(lines[Math.floor(Math.random() * lines.length)]);
+      });
+      this.querySelector('.close')!.addEventListener('click', () => {
+        sessionStorage.setItem(HIDE_KEY, '1');
+        this.remove();
+      });
+
+      document.addEventListener('air:progress', (e) => {
+        const d = (e as CustomEvent).detail as { code: string; done: boolean };
+        if (d.done) say(`Tebrikler! ${d.code} tamam.`);
+      });
+      document.addEventListener('air:here', (e) => {
+        const d = (e as CustomEvent).detail as { visible?: boolean; code?: string };
+        if (d.visible && d.code) say(`Biletin hazır: ${d.code}. Haritada işaretledim.`);
+      });
+
+      if (!localStorage.getItem(SEEN_KEY)) {
+        localStorage.setItem(SEEN_KEY, '1');
+        window.setTimeout(() => say(this.dataset.greeting!, 5200), 900);
+      }
+    }
+  }
+  customElements.define('air-shion', AirShion);
+</script>
+
+<style>
+  /* Başlığın sağ kenarının arkasında; başlık (z-index 2, krem zemin) onu örter. */
+  air-shion {
+    position: absolute; z-index: 1; left: 100%; bottom: -8px;
+    display: flex; align-items: flex-end; gap: 6px; pointer-events: none;
+  }
+  .char {
+    pointer-events: auto; position: relative; flex: none; width: 72px; height: 72px; padding: 0; border: 0; background: none;
+    /* Bakış: kesik kenarı başlığın kenarına denk gelir, biraz arkasında durur */
+    transform: translateX(2px); transition: transform .4s steps(5);
+  }
+  .char img { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; transform: scaleX(-1); }
+  .wave { opacity: 0; }
+  .char:hover, .char:focus-visible { transform: translateX(8px); }
+  air-shion.out .char { transform: translateX(12px); }
+  air-shion.out .peek { opacity: 0; }
+  air-shion.out .wave { opacity: 1; }
+
+  .bubble {
+    pointer-events: auto; position: relative; width: max-content; max-width: 260px; margin: 0 0 40px 4px;
+    background: var(--paper); border: 2px solid var(--ink); padding: 9px 30px 9px 12px;
+    font-family: var(--font-sans); font-size: 14px; line-height: 1.4; font-weight: 600; letter-spacing: 0; color: var(--ink);
+    box-shadow: 4px 4px 0 var(--ink);
+  }
+  .bubble[hidden] { display: none; }
+  .bubble::before {
+    content: ''; position: absolute; left: -8px; bottom: 12px; width: 10px; height: 10px;
+    background: var(--paper); border-left: 2px solid var(--ink); border-bottom: 2px solid var(--ink); transform: rotate(45deg);
+  }
+  .close { position: absolute; top: 2px; right: 4px; border: 0; background: none; font-family: var(--font-mono); font-size: 16px; line-height: 1; padding: 4px; color: var(--ink-2); }
+  .close:hover { color: var(--ink); }
+
+  @media (max-width: 760px) {
+    air-shion { bottom: -6px; }
+    .char { width: 54px; height: 54px; transform: translateX(2px); }
+    air-shion.out .char { transform: translateX(8px); }
+    .bubble { position: absolute; right: -6px; bottom: 64px; margin: 0; width: 220px; max-width: calc(100vw - 40px); font-size: 13px; }
+    .bubble::before { left: auto; right: 24px; bottom: -7px; transform: rotate(-45deg); }
+  }
+  @media (prefers-reduced-motion: reduce) { .char { transition: none; } }
+  @media print { air-shion { display: none; } }
+</style>
