@@ -1,19 +1,15 @@
 ---
 import { SITE } from '../../config';
-const links = [
-  SITE.repoUrl && { label: 'GitHub', href: SITE.repoUrl },
-  SITE.social.substack && { label: 'Substack', href: SITE.social.substack },
-  SITE.social.instagram && { label: 'Instagram', href: SITE.social.instagram },
-  SITE.social.youtube && { label: 'YouTube', href: SITE.social.youtube },
-].filter(Boolean) as { label: string; href: string }[];
+import SocialLinks from './SocialLinks.astro';
 ---
 
 <footer class="home-foot">
   <div class="wrap inner">
     <p>Bu harita bir şirketin değil, AI’ı production’a çıkarmış tek bir kişinin <span class="em">fikirli</span> rotası. Katılmadığın bir istasyon mu var? {SITE.repoUrl ? <a href={SITE.repoUrl}>PR aç</a> : 'PR aç'}, tartışalım.</p>
     <div class="links">
-      {links.map((l) => <a href={l.href}>{l.label}</a>)}
-      <span>{SITE.author} · {SITE.handle}</span>
+      <span class="k">TAKİP ET</span>
+      <SocialLinks variant="labeled" size={18} />
+      <span class="sig">{SITE.author} · {SITE.handle}</span>
     </div>
   </div>
 </footer>
@@ -23,6 +19,7 @@ const links = [
   .inner { padding-top: 32px; padding-bottom: 40px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px; align-items: flex-end; }
   p { margin: 0; font-size: 17px; line-height: 1.5; max-width: 620px; }
   .em { font-size: 18px; }
-  .links { display: flex; flex-wrap: wrap; gap: 20px; font-family: var(--font-mono); font-size: 12px; }
-  .links span { color: var(--ink-2); }
+  .links { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+  .k { font-size: 11px; letter-spacing: 0.12em; color: var(--ink-2); }
+  .sig { font-weight: 400; font-size: 12px; color: var(--ink-2); }
 </style>

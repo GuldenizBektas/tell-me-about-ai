@@ -3,6 +3,7 @@
 // Hat/istasyon sayfalarında çizginin ve "ŞU AN" karesinin rengi o hattın rengi (--line).
 import { SITE, r } from '../../config';
 import Shion from './Shion.astro';
+import SocialLinks from './SocialLinks.astro';
 
 interface Props {
   /** "LL · LLM HATTI" gibi; verilirse sol üstte renkli kareyle "ŞU AN: …" yazar. Yoksa baskı satırı. */
@@ -36,8 +37,7 @@ const nav = [
         <span>{SITE.title.toLocaleUpperCase('tr-TR')} · {SITE.edition}</span>
       )}
     </span>
-    <span class="hide-sm">AÇIK KAYNAK · TÜRKÇE · HER HAFTA BİR HAT</span>
-    <a href={SITE.social.instagram} class="navb handle">{SITE.handle}</a>
+    <span class="follow"><a href={SITE.social.instagram} class="navb handle">{SITE.handle}</a><SocialLinks size={14} /></span>
   </div>
   <div class="row">
     <div class="brand-wrap">
@@ -65,6 +65,7 @@ const nav = [
   .now { display: flex; align-items: center; gap: 8px; }
   .sq { width: 10px; height: 10px; background: var(--line); display: inline-block; }
   .handle { color: var(--ink-2); }
+  .follow { display: flex; align-items: center; gap: 12px; }
   .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 20px; padding: 14px 0 16px; }
   .brand-wrap { position: relative; }
   .brand { position: relative; z-index: 2; display: flex; align-items: baseline; gap: 14px; background: var(--cream); padding-right: 4px; }

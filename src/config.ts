@@ -20,9 +20,13 @@ export const SITE = {
   repoUrl: '',
   /** Repo'daki varsayılan dal. */
   repoBranch: 'main',
+  /** Takip linkleri (künye, alt bilgi). Boş bırakılan gizlenir. */
   social: {
     instagram: 'https://www.instagram.com/askdenizastra/',
-    substack: '',
+    linkedin: 'https://www.linkedin.com/in/guldenizbektas/',
+    substack: 'https://substack.com/@givingyouvision',
+    podcast: 'https://open.spotify.com/show/6Sc5K6nElR6BF4d1CapeAK',
+    github: 'https://github.com/GuldenizBektas',
     youtube: '',
   },
 } as const;
