@@ -4,20 +4,23 @@ interface Resource { kind?: string; title: string; source: string; url?: string;
 interface Paper { title: string; authors: string; year: number; note?: string; url?: string }
 interface Props { resources?: Resource[]; papers?: Paper[] }
 const { resources = [], papers = [] } = Astro.props;
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
+const C = t.common;
 
 const cards = [
   ...[...resources]
     .sort((a, b) => Number(b.free ?? true) - Number(a.free ?? true))
     .map((r) => ({
-      kind: r.kind ?? 'KAYNAK',
-      tag: r.free === false ? 'ÜCRETLİ' : 'ÜCRETSİZ',
+      kind: r.kind ?? C.resource,
+      tag: r.free === false ? C.paid : C.free,
       title: r.title,
       desc: r.note ? `${r.source}. ${r.note}` : r.source,
       url: r.url,
     })),
   ...papers.map((p) => ({
-    kind: 'MAKALE',
-    tag: 'ÜCRETSİZ',
+    kind: C.paper,
+    tag: C.free,
     title: p.title,
     desc: `${p.authors} · ${p.year}${p.note ? `. ${p.note}` : ''}`,
     url: p.url,

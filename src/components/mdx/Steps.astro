@@ -3,19 +3,21 @@
 interface Step { label?: string; code?: string; note?: string }
 interface Props { steps: Step[]; n?: number; caption?: string }
 const { steps, n, caption } = Astro.props;
+import { i18n } from '../../i18n';
+const { t, up } = i18n(Astro.url);
 ---
 
 <figure class="steps-fig">
   <ol class="steps" style={`--n:${steps.length}`}>
     {steps.map((s, i) => (
       <li>
-        <span class="lbl">{(s.label ?? `Adım ${i + 1}`).toLocaleUpperCase('tr-TR')}</span>
+        <span class="lbl">{up(s.label ?? `${t.mdx.step} ${i + 1}`)}</span>
         {s.code && <span class="code">{s.code}</span>}
         {s.note && <span class="note">{s.note}</span>}
       </li>
     ))}
   </ol>
-  {caption && <figcaption>{n !== undefined ? `ŞEKİL ${n} · ` : ''}{caption}</figcaption>}
+  {caption && <figcaption>{n !== undefined ? `${t.mdx.figure} ${n} · ` : ''}{caption}</figcaption>}
 </figure>
 
 <style>

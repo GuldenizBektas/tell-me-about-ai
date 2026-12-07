@@ -1,0 +1,11 @@
+---
+import LinePage from '../../../views/LinePage.astro';
+import { getRoadmap, type LineCode } from '../../../lib/roadmap';
+
+export async function getStaticPaths() {
+  const rm = await getRoadmap();
+  return rm.lines.map((l) => ({ params: { line: l.code } }));
+}
+---
+
+<LinePage code={Astro.params.line as LineCode} />

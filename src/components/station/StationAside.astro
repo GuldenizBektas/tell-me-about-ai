@@ -5,44 +5,47 @@ import { SITE } from '../../config';
 
 interface Props { station: Station; rm: Roadmap }
 const { station, rm } = Astro.props;
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
+const S = t.station;
 const d = station.entry.data;
 const see = d.seeAlso.map((c) => rm.byCode.get(c)!);
 const Reel = d.reel?.url ? 'a' : 'div';
 ---
 
-<aside aria-label="Kenar notları" class="aside">
+<aside aria-label={S.asideAria} class="aside">
   {d.reel && (
     <Reel href={d.reel.url} class="pxs reel" target={d.reel.url ? '_blank' : undefined} rel={d.reel.url ? 'noopener' : undefined}>
       <span class="reel-in">
-        <span class="reel-top"><span>BU KONUNUN REEL’İ</span><span>{d.reel.duration}</span></span>
+        <span class="reel-top"><span>{S.reel}</span><span>{d.reel.duration}</span></span>
         <svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" class="play">
           <rect x="1.5" y="1.5" width="41" height="41" fill="none" stroke="#F4EEE3" stroke-width="3"></rect>
           <path d="M17 13 L31 22 L17 31 Z" fill="#F4EEE3"></path>
         </svg>
         <span class="reel-t">{d.reel.title}</span>
       </span>
-      <span class="reel-foot">{SITE.handle} · {d.reel.url ? 'İzle ↗' : 'Yakında'}</span>
+      <span class="reel-foot">{SITE.handle} · {d.reel.url ? t.common.watch : t.common.soonTitle}</span>
     </Reel>
   )}
   {d.sideNote && (
     <div class="block">
-      <span class="eyebrow">KENAR NOTU</span>
+      <span class="eyebrow">{S.sideNote}</span>
       <p class="em note">{d.sideNote}</p>
     </div>
   )}
   {see.length > 0 && (
     <div class="block">
-      <span class="eyebrow">BU KONU NEREDE KARŞINA ÇIKACAK</span>
+      <span class="eyebrow">{S.seeAlso}</span>
       {see.map((s) => (
         <a href={s.href} class="see">
-          {s.code} {s.shortName}{s.transfer.length > 0 && <span aria-label="aktarma istasyonu"> ◎</span>}
+          {s.code} {s.shortName}{s.transfer.length > 0 && <span aria-label={S.xferStation}> ◎</span>}
         </a>
       ))}
     </div>
   )}
   {station.transfer.length > 0 && (
     <div class="block">
-      <span class="eyebrow">AKTARMA</span>
+      <span class="eyebrow">{t.common.transfer}</span>
       {station.transfer.map((c) => {
         const t = rm.byCode.get(c)!;
         const l = rm.lineByCode.get(t.line)!;

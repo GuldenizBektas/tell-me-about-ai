@@ -5,6 +5,9 @@ import { emphasize, lineVars } from '../../lib/roadmap';
 
 interface Props { line: Line; gate: Station; next?: Line }
 const { line, gate, next } = Astro.props;
+import { i18n } from '../../i18n';
+const { t, up } = i18n(Astro.url);
+const L = t.line;
 const mp = line.data.miniProject;
 const crit = line.data.passCriteria;
 ---
@@ -18,19 +21,19 @@ const crit = line.data.passCriteria;
       <div class="frame-in px inner">
         <div class="main">
           <div class="tags">
-            <a href={gate.href} class="pxs code-badge gate-badge">{gate.code} · KAPI</a>
-            <span class="meta">MİNİ PROJE{mp?.duration ? ` · ${mp.duration}` : ''}</span>
-            {!mp && <span class="status-chip" data-status="soon">YAKINDA</span>}
+            <a href={gate.href} class="pxs code-badge gate-badge">{gate.code} · {t.common.gate}</a>
+            <span class="meta">{L.miniProject}{mp?.duration ? ` · ${mp.duration}` : ''}</span>
+            {!mp && <span class="status-chip" data-status="soon">{t.common.soon}</span>}
           </div>
-          <h2>{mp?.title ?? 'Mini proje'}</h2>
+          <h2>{mp?.title ?? L.miniProjectTitle}</h2>
           {mp ? (
             <p class="lead" set:html={emphasize(mp.body)} />
           ) : (
-            <p class="lead">Bu hattın kapısı, öğrendiklerini tek bir akşamda bir araya getiren küçük bir proje olacak. Proje ve geçiş kriterleri hat sefere çıkınca burada.</p>
+            <p class="lead">{L.gateSoon}</p>
           )}
           {crit.length > 0 && (
-            <air-criteria data-line={line.code} class="crit">
-              <span class="crit-h">GEÇİŞ KRİTERİ · HEPSİ İŞARETLİ OLMADAN {next ? `${next.upper} HATTINA` : 'BİTİŞE'} GEÇME</span>
+            <air-criteria data-line={line.code} data-all={L.critAll} data-some={L.critSome} class="crit">
+              <span class="crit-h">{L.criteria(next ? next.upper : null)}</span>
               {crit.map((c, i) => (
                 <label>
                   <input type="checkbox" data-i={i} />
@@ -43,13 +46,13 @@ const crit = line.data.passCriteria;
         </div>
         {next && (
           <a href={next.href} class="ticket" style={lineVars(next)}>
-            <span class="eyebrow small">AKTARMA BİLETİ</span>
+            <span class="eyebrow small">{L.ticketH}</span>
             <span class="tk-mid">
               <span class="pxs tk-badge">{next.upper}</span>
               <span class="tk-name">{next.data.name}</span>
-              <span class="tk-first">{next.first.code} {next.first.title.toLocaleUpperCase('tr-TR')}</span>
+              <span class="tk-first">{next.first.code} {up(next.first.title)}</span>
             </span>
-            <span class="tk-foot">SEFER: HAFTA {next.data.week}{next.data.status !== 'open' ? ' · YAKINDA' : ''}</span>
+            <span class="tk-foot">{L.service}: {t.common.week} {next.data.week}{next.data.status !== 'open' ? ` · ${t.common.soon}` : ''}</span>
           </a>
         )}
       </div>
@@ -67,7 +70,12 @@ const crit = line.data.passCriteria;
       const checked = new Set(getCriteria(line));
       const render = () => {
         const n = boxes.filter((b) => b.checked).length;
-        out.textContent = n === boxes.length ? 'Hepsi tamam. Aktarma biletin hazır.' : n ? `${n}/${boxes.length} kriter tamam.` : '';
+        out.textContent =
+          n === boxes.length
+            ? this.dataset.all!
+            : n
+              ? this.dataset.some!.replace('{n}', String(n)).replace('{total}', String(boxes.length))
+              : '';
       };
       boxes.forEach((b) => {
         b.checked = checked.has(Number(b.dataset.i));

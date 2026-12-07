@@ -2,6 +2,8 @@
 // Takip linkleri: logo + (isteğe bağlı) ad. Adresler src/config.ts → SITE.social; boş olan gizlenir.
 // Logolar tek renk (currentColor), bulunduğu yerin yazı rengini alır.
 import { SITE } from '../../config';
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
 
 interface Props {
   /** icons: sadece logo · labeled: logo + ad */
@@ -33,7 +35,7 @@ const items = (Object.keys(ICONS) as (keyof typeof ICONS)[])
   <ul class:list={['social', variant]} style={`--s:${size}px`}>
     {items.map((i) => (
       <li>
-        <a href={i.href} rel="me noopener" target="_blank" aria-label={`${i.label}: takip et`} title={i.label}>
+        <a href={i.href} rel="me noopener" target="_blank" aria-label={`${i.label}: ${t.footer.followAria}`} title={i.label}>
           <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" set:html={ICONS[i.k]} />
           {variant === 'labeled' && <span>{i.label}</span>}
         </a>

@@ -1,17 +1,25 @@
 ---
-import { r } from '../config';
+// Tek bir 404 sayfası var (Vercel /404.html'i her adreste sunar); bu yüzden iki dili birlikte gösterir.
+import { ui, routeFor } from '../i18n';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Masthead from '../components/site/Masthead.astro';
 import HomeFooter from '../components/site/HomeFooter.astro';
+const tr = ui.tr.notFound;
+const en = ui.en.notFound;
 ---
 
-<BaseLayout title="Bu durak yok" noindex>
+<BaseLayout title={tr.title} noindex>
   <Masthead />
   <main id="icerik" class="wrap nf">
-    <span class="eyebrow">404 · HATALI PERON</span>
-    <h1>Bu durak <span class="em">haritada</span> yok.</h1>
-    <p>Link eski olabilir ya da istasyonun kodu değişmiş olabilir. Haritadan devam et.</p>
-    <a href={r('#harita')} class="go">Haritaya dön →</a>
+    <span class="eyebrow">{tr.k}</span>
+    <h1 set:html={tr.h} />
+    <p>{tr.p}</p>
+    <a href={routeFor('tr')('#harita')} class="go">{ui.tr.common.backToMap} →</a>
+    <div lang="en" class="other">
+      <span class="eyebrow">{en.k}</span>
+      <p><b set:html={en.h} /> {en.p}</p>
+      <a href={routeFor('en')('#harita')} class="go">{ui.en.common.backToMap} →</a>
+    </div>
   </main>
   <HomeFooter />
 </BaseLayout>
@@ -21,4 +29,6 @@ import HomeFooter from '../components/site/HomeFooter.astro';
   h1 { margin: 0; font-size: 64px; font-weight: 800; letter-spacing: -0.035em; line-height: 0.95; }
   p { margin: 0; font-size: 19px; color: var(--ink-2); }
   .go { font-weight: 800; font-size: 18px; text-decoration: none; border-bottom: 3px solid var(--ink); }
+  .other { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--rule); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+  .other p { font-size: 17px; }
 </style>

@@ -1,10 +1,13 @@
 ---
 // Hat sayfasındaki dikey rail üzerinde durak listesi. Detayı olan duraklar aç/kapa (JS yoksa hepsi açık kalır).
 import type { Line, Roadmap, Station } from '../../lib/roadmap';
-import { SITE, r } from '../../config';
+import { SITE } from '../../config';
+import { i18n } from '../../i18n';
 
 interface Props { line: Line; rm: Roadmap }
 const { line, rm } = Astro.props;
+const { t, r, up } = i18n(Astro.url);
+const L = t.line;
 const soon = line.data.status !== 'open';
 
 const hasDetail = (s: Station) => {
@@ -23,10 +26,10 @@ const xferLabel = (s: Station) =>
     .join(' / ');
 ---
 
-<air-station-list class="wrap list-sec">
+<air-station-list class="wrap list-sec" data-i18n={JSON.stringify({ close: L.close, open: L.open, closeAll: L.closeAll, openAll: L.openAll })}>
   <div class="section-rule">
-    <span class="eyebrow">DURAKLAR · {items.length}{gateCount ? ' + KAPI' : ''}</span>
-    {detailed.length > 0 && <button type="button" class="tog-all" data-toggle-all hidden>detayları kapat</button>}
+    <span class="eyebrow">{L.stopsH} · {items.length}{gateCount ? L.plusGate : ''}</span>
+    {detailed.length > 0 && <button type="button" class="tog-all" data-toggle-all hidden>{L.closeAll}</button>}
   </div>
   <div class="rail-wrap">
     <div aria-hidden="true" class:list={['rail', { soon }]}></div>
@@ -45,20 +48,20 @@ const xferLabel = (s: Station) =>
               {s.transfer.length > 0 && (
                 <span class="xfer-badge">
                   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle></svg>
-                  AKTARMA · {xferLabel(s)}
+                  {t.common.transfer} · {xferLabel(s)}
                 </span>
               )}
               {s.branchesHere && line.data.branch && (
-                <a href="#sube" class="branch-link">ŞUBE ↘ {line.data.branch.code} · {line.data.branch.name.toLocaleUpperCase('tr-TR')}</a>
+                <a href="#sube" class="branch-link">{t.common.branch} ↘ {line.data.branch.code} · {up(line.data.branch.name)}</a>
               )}
-              {!s.written && <span class="status-chip" data-status="soon">YAKINDA</span>}
-              <span class="done-chip" hidden>BİTİRDİN</span>
+              {!s.written && <span class="status-chip" data-status="soon">{t.common.soon}</span>}
+              <span class="done-chip" hidden>{L.done}</span>
               {big && (
-                <button type="button" class="tog" aria-expanded="true" aria-controls={`detay-${s.code}`} data-toggle hidden>KAPAT −</button>
+                <button type="button" class="tog" aria-expanded="true" aria-controls={`detay-${s.code}`} data-toggle hidden>{L.close}</button>
               )}
             </div>
             {d.why && <p class="why">{d.why}</p>}
-            {d.prepHint && <a href={r('#hazirlik')} class="prep">Temelin eksikse önce Hazırlık bölümüne bak →</a>}
+            {d.prepHint && <a href={r('#hazirlik')} class="prep">{L.prepHint}</a>}
             {big && (
               <div class="detail" id={`detay-${s.code}`}>
                 <div class="detail-main">
@@ -66,18 +69,18 @@ const xferLabel = (s: Station) =>
                   <div class="cols">
                     {d.resources.length > 0 && (
                       <div class="col">
-                        <span class="col-h">İSTASYON KAYNAKLARI · ÜCRETSİZ ÖNCE</span>
+                        <span class="col-h">{L.stationRes}</span>
                         {[...d.resources].sort((a, b) => Number(b.free) - Number(a.free)).map((r) => (
                           <a href={r.url} class="res" target="_blank" rel="noopener">
                             <span class="res-t"><span class="t">{r.title}</span><span class="s">{r.source}</span></span>
-                            <span class="tag">{r.free ? 'ÜCRETSİZ' : 'ÜCRETLİ'}</span>
+                            <span class="tag">{r.free ? t.common.free : t.common.paid}</span>
                           </a>
                         ))}
                       </div>
                     )}
                     {d.papers.length > 0 && (
                       <div class="col">
-                        <span class="col-h">OKUNACAK MAKALE</span>
+                        <span class="col-h">{L.paperH}</span>
                         {d.papers.map((p) => (
                           <a href={p.url} class="paper" target="_blank" rel="noopener">
                             <span class="em pt">{p.title}</span>
@@ -88,16 +91,16 @@ const xferLabel = (s: Station) =>
                       </div>
                     )}
                   </div>
-                  <a href={s.href} class="go">{s.written ? `İstasyona in: ${s.code} →` : `${s.code} · yazısı yakında →`}</a>
+                  <a href={s.href} class="go">{s.written ? L.goStation(s.code) : L.goSoon(s.code)}</a>
                 </div>
                 {d.reel && (
                   <a href={d.reel.url ?? s.href} class="pxs reel">
                     <span class="reel-in">
-                      <span class="reel-top"><span>REEL</span><span>{d.reel.duration}</span></span>
+                      <span class="reel-top"><span>{t.station.reelShort}</span><span>{d.reel.duration}</span></span>
                       <svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" class="play"><rect x="1.5" y="1.5" width="41" height="41" fill="none" stroke="#F4EEE3" stroke-width="3"></rect><path d="M17 13 L31 22 L17 31 Z" fill="#F4EEE3"></path></svg>
                       <span class="reel-t">{d.reel.title}</span>
                     </span>
-                    <span class="reel-foot">{SITE.handle} · {d.reel.url ? 'İzle ↗' : 'Yakında'}</span>
+                    <span class="reel-foot">{SITE.handle} · {d.reel.url ? t.common.watch : t.common.soonTitle}</span>
                   </a>
                 )}
               </div>
@@ -115,16 +118,17 @@ const xferLabel = (s: Station) =>
 
   class AirStationList extends HTMLElement {
     connectedCallback() {
+      const T = JSON.parse(this.dataset.i18n!) as { close: string; open: string; closeAll: string; openAll: string };
       const toggles = [...this.querySelectorAll<HTMLButtonElement>('[data-toggle]')];
       const all = this.querySelector<HTMLButtonElement>('[data-toggle-all]');
       const set = (b: HTMLButtonElement, open: boolean) => {
         b.setAttribute('aria-expanded', String(open));
-        b.textContent = open ? 'KAPAT −' : 'AÇ +';
+        b.textContent = open ? T.close : T.open;
         document.getElementById(b.getAttribute('aria-controls')!)!.hidden = !open;
       };
       const sync = () => {
         if (!all) return;
-        all.textContent = toggles.every((b) => b.getAttribute('aria-expanded') === 'true') ? 'detayları kapat' : 'detayları aç';
+        all.textContent = toggles.every((b) => b.getAttribute('aria-expanded') === 'true') ? T.closeAll : T.openAll;
       };
       toggles.forEach((b) => {
         b.hidden = false;

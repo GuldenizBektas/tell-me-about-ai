@@ -1,11 +1,14 @@
 ---
 // Gövdesi henüz yazılmamış istasyonun yerine çıkan kart. Tasarımdaki "Yakında: ray hâlâ döşeniyor" dilinde.
 import type { Station, Line } from '../../lib/roadmap';
-import { SITE, r } from '../../config';
+import { SITE } from '../../config';
+import { i18n } from '../../i18n';
 import ResourceCards from './ResourceCards.astro';
 
 interface Props { station: Station; line: Line }
 const { station, line } = Astro.props;
+const { t, r } = i18n(Astro.url);
+const S = t.station;
 const d = station.entry.data;
 const hasRes = d.resources.length + d.papers.length > 0;
 const lineSoon = line.data.status !== 'open';
@@ -19,29 +22,27 @@ const lineSoon = line.data.status !== 'open';
           <path d="M0 7 H44" stroke="var(--line)" stroke-width="6"></path>
           <path d="M0 7 H44" stroke="#FBF8F2" stroke-width="2" stroke-dasharray="3 6"></path>
         </svg>
-        <span class="eyebrow">YAKINDA · RAY DÖŞENİYOR</span>
+        <span class="eyebrow">{S.soonK}</span>
       </div>
-      <h2>Bu istasyonda ray <span class="em">hâlâ</span> döşeniyor.</h2>
+      <h2 set:html={S.soonH} />
       {d.why ? (
-        <p class="why"><b>Bu durakta ne var:</b> {d.why}</p>
+        <p class="why"><b>{S.whatsHere}</b> {d.why}</p>
       ) : (
-        <p class="why">{station.code} {station.shortName} konusunun yazısı hazırlanıyor.</p>
+        <p class="why">{S.preparing(station.code, station.shortName)}</p>
       )}
       <p class="note">
-        {lineSoon
-          ? `${line.data.name} ${line.data.week}. haftada sefere çıkacak. O zamana kadar haritadan bu hattın güzergâhına bakabilir, açık hatlardan devam edebilirsin.`
-          : `${line.data.name} seferde; bu istasyonun yazısı sırada. Hat boyunca devam edebilir, yazısı hazır duraklardan okuyabilirsin.`}
+        {lineSoon ? S.lineSoon(line.data.name, line.data.week) : S.lineOpen(line.data.name)}
       </p>
       <div class="links">
-        <a href={line.href}>{line.upper} hat sayfasına dön →</a>
-        <a href={r('#harita')}>Haritada gör →</a>
-        {SITE.repoUrl && <a href={SITE.repoUrl}>Yazı çıkınca haberin olsun: repo’yu takibe al ↗</a>}
+        <a href={line.href}>{S.backToLine(line.upper)}</a>
+        <a href={r('#harita')}>{S.seeOnMap}</a>
+        {SITE.repoUrl && <a href={SITE.repoUrl}>{S.watchRepo}</a>}
       </div>
     </div>
   </div>
   {hasRes && (
     <section class="res">
-      <h2 class="res-h">Şimdilik bunlarla başla</h2>
+      <h2 class="res-h">{S.startWith}</h2>
       <ResourceCards resources={d.resources} papers={d.papers} />
     </section>
   )}

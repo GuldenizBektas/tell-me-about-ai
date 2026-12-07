@@ -2,6 +2,8 @@
 // "Kendini yokla": aç/kapa cevaplı sorular. JS'siz de çalışır (details/summary).
 interface Props { items: { q: string; a: string }[] }
 const { items } = Astro.props;
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
 ---
 
 <div class="selfcheck">
@@ -9,7 +11,7 @@ const { items } = Astro.props;
     <details>
       <summary>
         <span class="q">{it.q}</span>
-        <span class="tog" aria-hidden="true"><span class="closed">CEVABI GÖR</span><span class="open">GİZLE</span></span>
+        <span class="tog" aria-hidden="true"><span class="closed">{t.mdx.showAnswer}</span><span class="open">{t.mdx.hide}</span></span>
       </summary>
       <p class="a">{it.a}</p>
     </details>

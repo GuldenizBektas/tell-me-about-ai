@@ -6,12 +6,14 @@ interface Props {
   lineCodes: string[]; // hattaki bütün istasyon kodları (sayaç için)
 }
 const { code, lineLabel, lineCodes } = Astro.props;
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
 ---
 
-<air-progress data-code={code} data-line={lineLabel} data-codes={lineCodes.join(',')} class="progress">
+<air-progress data-code={code} data-line={lineLabel} data-codes={lineCodes.join(',')} data-count={t.station.count} class="progress">
   <label>
     <input type="checkbox" />
-    <span>Bu istasyonu bitirdim</span>
+    <span>{t.station.finished}</span>
   </label>
   <span class="count" aria-live="polite"></span>
 </air-progress>
@@ -26,7 +28,10 @@ const { code, lineLabel, lineCodes } = Astro.props;
       const box = this.querySelector('input')!;
       const out = this.querySelector('.count')!;
       const render = () => {
-        out.textContent = `${this.dataset.line} hattında ${countDone(codes)}/${codes.length} tamam.`;
+        out.textContent = this.dataset.count!
+          .replace('{line}', this.dataset.line!)
+          .replace('{n}', String(countDone(codes)))
+          .replace('{total}', String(codes.length));
       };
       box.checked = isDone(code);
       render();

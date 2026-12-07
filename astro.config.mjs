@@ -43,13 +43,14 @@ export default defineConfig({
   site,
   trailingSlash: 'always',
   // Şemsiye sitenin ana sayfası henüz yok; kök adres LLM Hattı'na gider.
-  redirects: { '/': '/llm-hatti/' },
+  redirects: { '/': '/llm-hatti/', '/en/': '/en/llm-hatti/' },
   integrations: [
     starlight({
-      title: 'LLM Hattı',
+      title: { tr: 'LLM Hattı', en: 'LLM Line' },
       description: 'Türkçe, açık kaynak AI yol haritası.',
+      // Türkçe kök adreste, İngilizce /en/ altında. Arayüz metinleri: src/i18n/index.ts
       defaultLocale: 'root',
-      locales: { root: { label: 'Türkçe', lang: 'tr' } },
+      locales: { root: { label: 'Türkçe', lang: 'tr' }, en: { label: 'English', lang: 'en' } },
       favicon: '/favicon.svg',
       disable404Route: true,
       // Arama arayüzü tasarımda yok; açılınca burayı true yap ve Masthead'e Search ekle.

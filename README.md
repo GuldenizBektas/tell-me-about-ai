@@ -108,6 +108,17 @@ MDX bileşenleri (`src/components/mdx`): `Figure`, `TokenDemo`, `Steps`, `PullQu
 
 "Bu istasyonu bitirdim" ve geçiş kriterleri tarayıcının localStorage'ında tutulur (`air:progress:v1`, `air:criteria:v1`).
 
+### İki dil (TR / EN)
+
+Türkçe kök adreste (`/llm-hatti/…`), İngilizce `/en/llm-hatti/…` altında. Künyedeki `TR · EN` düğmesi aynı sayfanın diğer diline gider.
+
+- **Arayüz metinleri:** `src/i18n/index.ts`. Yeni bir metin eklerken iki dile de ekle; TypeScript eksik anahtarı yakalar. Bileşenler dili adresten okur: `const { lang, t, r } = i18n(Astro.url)`.
+- **İstasyonlar:** İngilizcesi aynı yolda `src/content/docs/en/llm-hatti/<hat>/<kod>.mdx`. Sıra, aktarma, kapı gibi yapı her zaman Türkçe dosyadan gelir; İngilizce dosyada sadece metinler (başlık, `why`, gövde…) değişir. İngilizcesi olmayan istasyon Türkçe haliyle görünür.
+- **Hatlar ve Hazırlık:** `src/content/lines/en/*.yaml`, `src/content/prep/en/hazirlik.yaml`.
+- **Bilet otomatı:** `src/data/ticket.ts` → `TICKET.tr` / `TICKET.en`.
+
+Bir istasyonu Türkçe yazıp yayınladığında İngilizce dosyasının gövdesini de doldurmayı unutma; yoksa İngilizce sayfada "yakında" kartı çıkar.
+
 ### Yayın
 
 `main`'e her push Vercel'de production'ı günceller; başka bir branch önizleme linki verir. Özel domain alınca Vercel'de `SITE_URL=https://alanadi.com` ortam değişkenini ekle.

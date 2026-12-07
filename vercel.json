@@ -1,3 +1,7 @@
 {
-  "redirects": [{ "source": "/", "destination": "/llm-hatti/", "permanent": false }]
+  "redirects": [
+    { "source": "/", "destination": "/llm-hatti/", "permanent": false },
+    { "source": "/en", "destination": "/en/llm-hatti/", "permanent": false },
+    { "source": "/en/", "destination": "/en/llm-hatti/", "permanent": false }
+  ]
 }

@@ -2,17 +2,19 @@
 // Hat ve istasyon sayfalarının en altındaki koyu şerit.
 import { SITE } from '../../config';
 import SocialLinks from './SocialLinks.astro';
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
 interface Props {
   editUrl?: string;
   editLabel?: string;
   signature?: string;
 }
-const { editUrl, editLabel = 'Bu sayfayı GitHub’da düzenle', signature = `${SITE.author} · ${SITE.handle}` } = Astro.props;
+const { editUrl, editLabel = t.footer.editPage, signature = `${SITE.author} · ${SITE.handle}` } = Astro.props;
 ---
 
 <div class="bar">
   <div class="wrap inner">
-    {editUrl ? <a href={editUrl}>{editLabel} ↗</a> : <span>Açık kaynak · Türkçe</span>}
+    {editUrl ? <a href={editUrl}>{editLabel} ↗</a> : <span>{t.footer.openSource}</span>}
     <span class="right"><SocialLinks size={16} /><span>{signature}</span></span>
   </div>
 </div>

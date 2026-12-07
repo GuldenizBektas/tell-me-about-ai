@@ -1,0 +1,12 @@
+code: mc
+name: MCP Line
+shortName: MCP Line
+order: 5
+color: "#B8323F"
+ink: "#FBF8F2"
+status: soon
+week: 5
+blurb: The standard that connects an agent to the outside world. Connecting is easy; but every server eats into your context and opens a new attack surface.
+lead: The standard that connects an agent to the outside world. Connecting is easy; but every server eats into your context and opens *a new attack surface*.
+transfers: [ag, pr]
+next: pd

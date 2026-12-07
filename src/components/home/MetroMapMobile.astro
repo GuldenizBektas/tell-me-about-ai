@@ -1,9 +1,12 @@
 ---
 // Haritanın liste hali. Telefonda haritanın yerine geçer (hatlar alt alta, aktarmalar yatay bağlantı);
 // masaüstünde "Haritayı liste olarak gör" altında kapalı durur ve ekran okuyucular için aynı bilgiyi verir.
-import { getRoadmap, STATUS, lineVars } from '../../lib/roadmap';
+import { getRoadmap, lineVars } from '../../lib/roadmap';
+import { i18n } from '../../i18n';
 
-const rm = await getRoadmap();
+const { lang, t } = i18n(Astro.url);
+const rm = await getRoadmap(lang);
+const T = t.map.xferAria;
 const xferLine = (code: string) => {
   const s = rm.byCode.get(code)!;
   return { s, l: rm.lineByCode.get(s.line)! };
@@ -11,25 +14,25 @@ const xferLine = (code: string) => {
 ---
 
 <details class="maplist" data-maplist>
-  <summary><span class="eyebrow">Haritayı liste olarak gör</span><span aria-hidden="true" class="plus">+</span></summary>
+  <summary><span class="eyebrow">{t.map.listToggle}</span><span aria-hidden="true" class="plus">+</span></summary>
   <div class="lines">
     {rm.lines.map((l) => (
       <section class="ml" style={lineVars(l)} aria-labelledby={`ml-${l.code}`}>
         <h3 id={`ml-${l.code}`}>
           <span class="pxs badge">{l.upper}</span>
           <a href={l.href}>{l.data.name}</a>
-          <span class="status-chip" data-status={l.data.status}>{STATUS[l.data.status].short}</span>
+          <span class="status-chip" data-status={l.data.status}>{t.status[l.data.status].short}</span>
         </h3>
         <ol class:list={['rail', { soon: l.data.status !== 'open' }]}>
           {l.stations.map((s) => (
             <li class:list={{ xfer: s.transfer.length > 0, gate: s.isGate }}>
               <span class="dot" aria-hidden="true"></span>
               <a href={s.href}><span class="code">{s.code}</span> {s.shortName}</a>
-              {!s.written && <span class="sr-only">(yakında)</span>}
+              {!s.written && <span class="sr-only">({t.common.soonLower})</span>}
               {s.transfer.map((c) => {
                 const { s: t, l: tl } = xferLine(c);
                 return (
-                  <a href={t.href} class="x" style={lineVars(tl)} aria-label={`Aktarma: ${t.code} ${t.shortName}, ${tl.data.name}`}>
+                  <a href={t.href} class="x" style={lineVars(tl)} aria-label={T(t.code, t.shortName, tl.data.name)}>
                     <span aria-hidden="true">⇄</span> {t.code}
                   </a>
                 );

@@ -1,0 +1,19 @@
+groups:
+  - title: Python
+    items:
+      - { name: Python for Everybody, url: "https://www.py4e.com" }
+  - title: Math
+    items:
+      - { name: 3Blue1Brown · Essence of Linear Algebra, url: "https://www.3blue1brown.com/topics/linear-algebra" }
+      - { name: 3Blue1Brown · Essence of Calculus, url: "https://www.3blue1brown.com/topics/calculus" }
+      - { name: Khan Academy · Statistics and Probability, url: "https://www.khanacademy.org/math/statistics-probability" }
+      - { name: Mathematics for Machine Learning, url: "https://mml-book.github.io" }
+  - title: Machine learning
+    items:
+      - { name: Andrew Ng · Machine Learning Specialization, url: "https://www.coursera.org/specializations/machine-learning-introduction" }
+      - { name: scikit-learn User Guide, url: "https://scikit-learn.org/stable/user_guide.html" }
+  - title: Deep learning
+    items:
+      - { name: 3Blue1Brown · Neural Networks, url: "https://www.3blue1brown.com/topics/neural-networks" }
+      - { name: "Karpathy · Neural Networks: Zero to Hero", url: "https://karpathy.ai/zero-to-hero.html" }
+      - { name: fast.ai · Practical Deep Learning, url: "https://course.fast.ai" }

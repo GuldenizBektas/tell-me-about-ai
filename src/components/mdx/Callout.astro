@@ -4,7 +4,8 @@ interface Props {
   type?: 'hata' | 'not' | 'ipucu' | 'uyari';
   label?: string;
 }
-const LABELS = { hata: 'SIK YAPILAN HATA', not: 'NOT', ipucu: 'İPUCU', uyari: 'DİKKAT' };
+import { i18n } from '../../i18n';
+const LABELS = i18n(Astro.url).t.mdx.callout;
 const { type = 'not', label } = Astro.props;
 ---
 

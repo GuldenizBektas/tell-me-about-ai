@@ -4,20 +4,23 @@
 // Masthead içinde, başlığın kardeşi olarak durur (başlığın krem zemini onu örter).
 // Tetikleyiciler: ilk ziyaret, "Bu istasyonu bitirdim" (air:progress), bilet otomatı sonucu (air:here), tıklama.
 // Görseller: public/shion/{peek,done}.svg (~/Documents/shion-session-tracker/design), yatay çevrilmiş.
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
 interface Props {
   greeting?: string;
 }
-const { greeting = 'Selam, ben Shion! Bir hatta dokun, yol göstereyim.' } = Astro.props;
+const { greeting = t.shion.greeting } = Astro.props;
+const strings = { tips: t.shion.tips, done: t.shion.done, ticket: t.shion.ticket };
 ---
 
-<air-shion data-greeting={greeting}>
-  <button type="button" class="char" aria-label="Shion ile selamlaş">
+<air-shion data-greeting={greeting} data-i18n={JSON.stringify(strings)}>
+  <button type="button" class="char" aria-label={t.shion.aria}>
     <img class="peek" src="/shion/peek.svg" alt="" width="120" height="120" />
     <img class="wave" src="/shion/done.svg" alt="" width="120" height="120" />
   </button>
   <div class="bubble" role="status" aria-live="polite" hidden>
     <span class="msg"></span>
-    <button type="button" class="close" aria-label="Balonu kapat">×</button>
+    <button type="button" class="close" aria-label={t.shion.close}>×</button>
   </div>
 </air-shion>
 
@@ -27,6 +30,7 @@ const { greeting = 'Selam, ben Shion! Bir hatta dokun, yol göstereyim.' } = Ast
   class AirShion extends HTMLElement {
     timer = 0;
     connectedCallback() {
+      const t = JSON.parse(this.dataset.i18n!) as { tips: string[]; done: string; ticket: string };
       const bubble = this.querySelector<HTMLElement>('.bubble')!;
       const msg = this.querySelector<HTMLElement>('.msg')!;
       // Balonu kapatıp Shion'u tekrar başlığın arkasına, bakma haline döndürür.
@@ -44,24 +48,18 @@ const { greeting = 'Selam, ben Shion! Bir hatta dokun, yol göstereyim.' } = Ast
       };
 
       this.querySelector('.char')!.addEventListener('click', () => {
-        const lines = [
-          'Takıldığın yerde aktarma istasyonlarına bak.',
-          'Bir istasyonu bitirince işaretle, ilerlemeni tutarım.',
-          'Haritada sürükleyerek gezebilirsin.',
-          'Emin değilsen bilet otomatına sor.',
-        ];
-        say(lines[Math.floor(Math.random() * lines.length)]);
+        say(t.tips[Math.floor(Math.random() * t.tips.length)]);
       });
       // × sadece balonu kapatır; Shion kaybolmaz, saklandığı yerden bakmaya devam eder.
       this.querySelector('.close')!.addEventListener('click', hide);
 
       document.addEventListener('air:progress', (e) => {
         const d = (e as CustomEvent).detail as { code: string; done: boolean };
-        if (d.done) say(`Tebrikler! ${d.code} tamam.`);
+        if (d.done) say(t.done.replace('{code}', d.code));
       });
       document.addEventListener('air:here', (e) => {
         const d = (e as CustomEvent).detail as { visible?: boolean; code?: string };
-        if (d.visible && d.code) say(`Biletin hazır: ${d.code}. Haritada işaretledim.`);
+        if (d.visible && d.code) say(t.ticket.replace('{code}', d.code));
       });
 
       if (!localStorage.getItem(SEEN_KEY)) {

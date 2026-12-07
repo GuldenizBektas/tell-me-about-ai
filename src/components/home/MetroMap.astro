@@ -2,9 +2,12 @@
 // Masaüstü metro haritası. SVG build sırasında src/data/metro-map.json'dan çizilir (JS kapalıyken de görünür);
 // seçim, uçuş (zoom), sürükleme ve bilgi kutusu aşağıdaki <script> ile gelir.
 import { mapData } from '../../data/map';
-import { getRoadmap, STATUS, lineRange, stationCount, neighbours, type LineCode } from '../../lib/roadmap';
+import { getRoadmap, lineRange, stationCount, neighbours, type LineCode } from '../../lib/roadmap';
+import { i18n } from '../../i18n';
 
-const rm = await getRoadmap();
+const { lang, t } = i18n(Astro.url);
+const M = t.map;
+const rm = await getRoadmap(lang);
 const INK = '#1B1522';
 const INK2 = '#4A4053';
 const PAPER = '#FBF8F2';
@@ -56,13 +59,13 @@ for (const [key, l] of Object.entries(mlines)) {
       y: ms.y,
       href: s.href,
       written: s.written,
-      pos: `${list.indexOf(s) + 1}. DURAK / ${list.length}`,
+      pos: M.pos(list.indexOf(s) + 1, list.length),
       xfer: s.transfer.join(' · '),
       gate: s.isGate,
       prev: nb.prev?.mapId ?? null,
       next: nb.next && nb.next.line === s.line ? nb.next.mapId : null,
-      prevCode: nb.prev?.code ?? 'başlangıç',
-      nextCode: nb.next && nb.next.line === s.line ? nb.next.code : 'son durak',
+      prevCode: nb.prev?.code ?? M.start,
+      nextCode: nb.next && nb.next.line === s.line ? nb.next.code : M.end,
     };
     void key; void i;
   });
@@ -72,7 +75,9 @@ const clientData = {
   zoomBoxes: mapData.zoomBoxes,
   stations: stationData,
   firsts: Object.fromEntries(rm.lines.map((l) => [l.code, l.first.mapId])),
+  t: { xferText: M.xferText, gateText: M.gateText, noXfer: M.noXfer, goWritten: M.goWritten, goSoon: M.goSoon },
 };
+const keyLabel = (s: string) => (M.keyLabels as Record<string, string>)[s] ?? s;
 const cols = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 const rows = ['1', '2', '3', '4', '5'];
 const totalStations = rm.byCode.size;
@@ -81,18 +86,18 @@ const interchangeCount = 11;
 
 <air-metro-map class="metro">
   <div class="map-meta">
-    <span>AĞ HARİTASI · {rm.lines.length} HAT · {totalStations} İSTASYON · {interchangeCount} AKTARMA · ÖLÇEKSİZDİR</span>
-    <span class="hide-sm">BASILI HARİTA · SÜRÜKLE, DURAĞA DOKUN</span>
+    <span>{M.meta(rm.lines.length, totalStations, interchangeCount)}</span>
+    <span class="hide-sm">{M.metaRight}</span>
   </div>
   <div class="map-frame">
     <div class="cols" aria-hidden="true"><span></span>{cols.map((c) => <span>{c}</span>)}</div>
     <div class="map-row">
       <div class="rows" aria-hidden="true">{rows.map((r) => <span>{r}</span>)}</div>
       <div class="stage" data-stage>
-        <svg viewBox={VB.join(' ')} role="group" aria-label={`LLM Hattı metro haritası: ${rm.lines.length} hat, ${totalStations} istasyon`} data-svg>
+        <svg viewBox={VB.join(' ')} role="group" aria-label={M.svgAria(rm.lines.length, totalStations)} data-svg>
           <path d={`M${mapData.hazirlikLeadIn.from.join(' ')} H${mapData.hazirlikLeadIn.to[0]}`} stroke={INK} stroke-width="3" stroke-dasharray="0.1 7" stroke-linecap="round" fill="none"></path>
-          <a href="#hazirlik" aria-label="Hazırlık bölümü (haritada yok)">
-            <text x="30" y="226" font-family={MONO} font-size="10" font-weight="700" letter-spacing="1" fill={INK}>HAZIRLIK</text>
+          <a href="#hazirlik" aria-label={M.prepAria}>
+            <text x="30" y="226" font-family={MONO} font-size="10" font-weight="700" letter-spacing="1" fill={INK}>{M.prepLabel}</text>
           </a>
 
           {DRAW_ORDER.map((k) => {
@@ -132,7 +137,7 @@ const interchangeCount = 11;
                 {l.stations.map((s) => (
                   <text {...labelAttrs(s.x, s.y, s.labelSide)}>
                     <tspan font-family={MONO} font-size="9" font-weight="700" fill={INK2}>{s.code}</tspan>
-                    <tspan dx="5" font-family={SANS} font-size="12" font-weight="600" fill={INK}>{s.name}</tspan>
+                    <tspan dx="5" font-family={SANS} font-size="12" font-weight="600" fill={INK}>{rm.byCode.get(s.code)!.shortName}</tspan>
                   </text>
                 ))}
               </g>
@@ -144,7 +149,7 @@ const interchangeCount = 11;
               l.stations
                 .filter((s) => s.alwaysLabel)
                 .map((s) => (
-                  <text {...keyLabelAttrs(s.x, s.y, s.alwaysLabelSide ?? 'r')} font-family={SANS} font-size="13" font-weight="800" fill={INK} paint-order="stroke" stroke={PAPER} stroke-width="4" stroke-linejoin="round">{s.alwaysLabel}</text>
+                  <text {...keyLabelAttrs(s.x, s.y, s.alwaysLabelSide ?? 'r')} font-family={SANS} font-size="13" font-weight="800" fill={INK} paint-order="stroke" stroke={PAPER} stroke-width="4" stroke-linejoin="round">{keyLabel(s.alwaysLabel!)}</text>
                 )),
             )}
           </g>
@@ -168,7 +173,7 @@ const interchangeCount = 11;
                 const st = rm.byCode.get(s.code)!;
                 const ln = rm.lineByCode.get(st.line)!;
                 return (
-                  <a href={st.href} data-sid={s.id} aria-label={`${s.code} ${st.title}, ${ln.data.name}${st.written ? '' : ', yakında'}`}>
+                  <a href={st.href} data-sid={s.id} aria-label={`${s.code} ${st.title}, ${ln.data.name}${st.written ? '' : `, ${t.common.soonLower}`}`}>
                     <circle cx={s.x} cy={s.y} r="14" fill="#000" fill-opacity="0"></circle>
                   </a>
                 );
@@ -181,35 +186,35 @@ const interchangeCount = 11;
           </g>
           <g class="here" data-here style="opacity:0" aria-hidden="true">
             <path d="M0 -14 L-12 -34 H12 Z" fill={INK}></path>
-            <rect x="-48" y="-62" width="96" height="26" fill={INK}></rect>
-            <text x="0" y="-44" text-anchor="middle" font-family={MONO} font-size="12" font-weight="700" letter-spacing="1" fill={PAPER}>BURADASIN</text>
+            <rect x={lang === 'tr' ? -48 : -60} y="-62" width={lang === 'tr' ? 96 : 120} height="26" fill={INK}></rect>
+            <text x="0" y="-44" text-anchor="middle" font-family={MONO} font-size="12" font-weight="700" letter-spacing="1" fill={PAPER}>{M.here}</text>
           </g>
         </svg>
 
         <div class="controls">
           <div class="ctl-row">
-            <button type="button" class="pxs lift ctl" data-zoom="in" aria-label="Yakınlaştır">+</button>
-            <button type="button" class="pxs lift ctl" data-zoom="out" aria-label="Uzaklaştır">−</button>
-            <button type="button" class="pxs lift ctl wide" data-reset>TÜM AĞ</button>
+            <button type="button" class="pxs lift ctl" data-zoom="in" aria-label={M.zoomIn}>+</button>
+            <button type="button" class="pxs lift ctl" data-zoom="out" aria-label={M.zoomOut}>−</button>
+            <button type="button" class="pxs lift ctl wide" data-reset>{M.all}</button>
           </div>
-          <span class="hint">SÜRÜKLE · DURAĞA DOKUN</span>
+          <span class="hint">{M.hint}</span>
         </div>
 
         <div class="px info" data-info>
           <div class="px info-in" aria-live="polite">
             <div data-pane="none">
-              <span class="pane-k">HARİTA KILAVUZU</span>
-              <span class="guide-t">Bir hatta dokun, <span class="em">bütün duraklarını</span> açayım.</span>
+              <span class="pane-k">{M.guide}</span>
+              <span class="guide-t" set:html={M.guideT} />
               <div class="legend">
-                <div><svg aria-hidden="true" width="34" height="14" viewBox="0 0 34 14"><path d="M0 7 H34" stroke="#D9731F" stroke-width="6"></path><circle cx="17" cy="7" r="4" fill="#FBF8F2" stroke="#D9731F" stroke-width="2.5"></circle></svg>İstasyon: bir konu</div>
-                <div><svg aria-hidden="true" width="34" height="18" viewBox="0 0 34 18"><path d="M0 9 H34" stroke="#2A5BA8" stroke-width="6"></path><circle cx="17" cy="9" r="7" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle></svg>Aktarma</div>
-                <div><svg aria-hidden="true" width="34" height="18" viewBox="0 0 34 18"><path d="M0 9 H34" stroke="#2C7A51" stroke-width="6"></path><circle cx="17" cy="9" r="7" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle><rect x="14.5" y="6.5" width="5" height="5" fill="#2C7A51"></rect></svg>Kapı: mini proje</div>
-                <div><svg aria-hidden="true" width="34" height="14" viewBox="0 0 34 14"><path d="M0 7 H34" stroke="#6A3FA3" stroke-width="6"></path><path d="M0 7 H34" stroke="#FBF8F2" stroke-width="2" stroke-dasharray="3 6"></path></svg>Yakında</div>
+                <div><svg aria-hidden="true" width="34" height="14" viewBox="0 0 34 14"><path d="M0 7 H34" stroke="#D9731F" stroke-width="6"></path><circle cx="17" cy="7" r="4" fill="#FBF8F2" stroke="#D9731F" stroke-width="2.5"></circle></svg>{M.legStation}</div>
+                <div><svg aria-hidden="true" width="34" height="18" viewBox="0 0 34 18"><path d="M0 9 H34" stroke="#2A5BA8" stroke-width="6"></path><circle cx="17" cy="9" r="7" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle></svg>{M.legXfer}</div>
+                <div><svg aria-hidden="true" width="34" height="18" viewBox="0 0 34 18"><path d="M0 9 H34" stroke="#2C7A51" stroke-width="6"></path><circle cx="17" cy="9" r="7" fill="#FBF8F2" stroke="#1B1522" stroke-width="3"></circle><rect x="14.5" y="6.5" width="5" height="5" fill="#2C7A51"></rect></svg>{M.legGate}</div>
+                <div><svg aria-hidden="true" width="34" height="14" viewBox="0 0 34 14"><path d="M0 7 H34" stroke="#6A3FA3" stroke-width="6"></path><path d="M0 7 H34" stroke="#FBF8F2" stroke-width="2" stroke-dasharray="3 6"></path></svg>{M.legSoon}</div>
               </div>
               <div class="shortcuts">
-                <span class="pane-k">KISA YOLLAR</span>
-                <span><b>Kod yazmıyorsan:</b> LL-01 → LL-12’yi oku, sonra PR hattına geç.</span>
-                <span><b>Zaten LLM’le uygulama yapıyorsan:</b> RG ya da AG’den bin, LL’deki eksikleri aktarma istasyonlarından tamamla.</span>
+                <span class="pane-k">{M.shortcuts}</span>
+                <span set:html={M.sc1} />
+                <span set:html={M.sc2} />
               </div>
             </div>
 
@@ -219,15 +224,15 @@ const interchangeCount = 11;
                   <span class="pxs pl-badge" style={`background:${l.data.color};color:${l.data.ink}`}>{l.upper}</span>
                   <div class="pl-t">
                     <span class="pl-name">{l.data.name}</span>
-                    <span class="pl-range">{lineRange(l)} · {stationCount(l)} İSTASYON</span>
+                    <span class="pl-range">{lineRange(l)} · {stationCount(l)} {t.common.stations}</span>
                   </div>
                 </div>
-                <span class="status-chip" data-status={l.data.status}>{STATUS[l.data.status].label} · HAFTA {l.data.week}</span>
+                <span class="status-chip" data-status={l.data.status}>{t.status[l.data.status].label} · {t.common.week} {l.data.week}</span>
                 <p class="pl-blurb">{l.data.blurb}</p>
-                <span class="pl-x">AKTARMA: {l.data.transfers.map((t) => t.toUpperCase()).join(' · ')}</span>
+                <span class="pl-x">{M.xferLine}: {l.data.transfers.map((t) => t.toUpperCase()).join(' · ')}</span>
                 <div class="pane-actions spread">
-                  <button type="button" class="pxs lift pbtn" data-first={l.code}>İLK DURAKTAN BAŞLA →</button>
-                  <a href={l.href} class="go" style={`border-color:${l.data.color}`}>Hatta bin →</a>
+                  <button type="button" class="pxs lift pbtn" data-first={l.code}>{M.startFirst}</button>
+                  <a href={l.href} class="go" style={`border-color:${l.data.color}`}>{M.board}</a>
                 </div>
               </div>
             ))}
@@ -251,13 +256,13 @@ const interchangeCount = 11;
     </div>
   </div>
 
-  <div role="group" aria-label="Hat seç" class="chips">
+  <div role="group" aria-label={M.pickLine} class="chips">
     {rm.lines.map((l) => (
       <button type="button" class="pxs lift chip" data-chip={l.code} aria-pressed="false">
         <span class="pxs chip-in">
           <span class="pxs chip-badge" style={`background:${l.data.color};color:${l.data.ink}`}>{l.upper}</span>
           <span class="chip-name">{l.data.name}</span>
-          <span class="chip-st">{STATUS[l.data.status].short}</span>
+          <span class="chip-st">{t.status[l.data.status].short}</span>
         </span>
       </button>
     ))}
@@ -272,7 +277,10 @@ const interchangeCount = 11;
     href: string; written: boolean; pos: string; xfer: string; gate: boolean; prev: string | null; next: string | null;
     prevCode: string; nextCode: string;
   };
-  type MapData = { vb0: number[]; zoomBoxes: Record<string, number[]>; stations: Record<string, SData>; firsts: Record<string, string> };
+  type MapData = {
+    vb0: number[]; zoomBoxes: Record<string, number[]>; stations: Record<string, SData>; firsts: Record<string, string>;
+    t: { xferText: string; gateText: string; noXfer: string; goWritten: string; goSoon: string };
+  };
 
   const ASPECT = 980 / 1600;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
@@ -454,19 +462,16 @@ const interchangeCount = 11;
         ring.style.opacity = '1';
         show = 'station';
         const f = (k: string) => this.querySelector<HTMLElement>(`[data-pane="station"] [data-f="${k}"]`)!;
-        f('meta').textContent = `${s.lineName.toLocaleUpperCase('tr-TR')} · ${s.pos}`;
+        f('meta').textContent = `${s.lineName.toLocaleUpperCase(document.documentElement.lang === 'en' ? 'en-US' : 'tr-TR')} · ${s.pos}`;
         f('code').textContent = s.code;
         f('code').style.background = s.color;
         f('code').style.color = s.ink;
         f('name').textContent = s.name;
-        f('xfer').textContent = s.xfer
-          ? `Aktarma: ${s.xfer}. Buradan diğer hatta geçebilirsin.`
-          : s.gate
-            ? 'Kapı istasyonu: mini proje. Geçiş kriterini tamamla, sonraki hatta geç.'
-            : 'Aktarma yok. Hat boyunca devam.';
+        const T = this.data.t;
+        f('xfer').textContent = s.xfer ? T.xferText.replace('{x}', s.xfer) : s.gate ? T.gateText : T.noXfer;
         const go = f('go') as HTMLAnchorElement;
         go.href = s.href;
-        go.textContent = s.written ? 'İstasyona in →' : 'YAKINDA · rayı gör →';
+        go.textContent = s.written ? T.goWritten : T.goSoon;
         go.style.borderColor = s.color;
         const [pb, nb] = this.querySelectorAll<HTMLButtonElement>('[data-step]');
         pb.textContent = `← ${s.prevCode}`;

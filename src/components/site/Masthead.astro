@@ -1,7 +1,8 @@
 ---
 // Üst künye: mono satır (şemsiye site › LLM Hattı) + "LLM Hattı by deniz" + menü + çift çizgi.
 // Hat/istasyon sayfalarında çizginin ve "ŞU AN" karesinin rengi o hattın rengi (--line).
-import { SITE, r } from '../../config';
+import { SITE } from '../../config';
+import { i18n, switchPath, prefix } from '../../i18n';
 import Shion from './Shion.astro';
 import SocialLinks from './SocialLinks.astro';
 
@@ -14,40 +15,45 @@ interface Props {
   home?: boolean;
 }
 const { current, tone = 'neutral', home = false } = Astro.props;
+const { lang, t, r, up } = i18n(Astro.url);
+const other = lang === 'tr' ? 'en' : 'tr';
 const p = home ? '' : r();
 const nav = [
-  { label: 'Harita', href: `${p}#harita` },
-  { label: 'Hatlar', href: r('hatlar/') },
-  { label: 'Hazırlık', href: `${p}#hazirlik` },
-  { label: 'Nereden binmeliyim?', href: `${p}#bilet` },
-  { label: 'Tarife', href: `${p}#tarife` },
+  { label: t.nav.map, href: `${p}#harita` },
+  { label: t.nav.lines, href: r('hatlar/') },
+  { label: t.nav.prep, href: `${p}#hazirlik` },
+  { label: t.nav.where, href: `${p}#bilet` },
+  { label: t.nav.timetable, href: `${p}#tarife` },
   ...(SITE.repoUrl ? [{ label: 'GitHub ↗', href: SITE.repoUrl }] : []),
 ];
 ---
 
-<a class="skip-link" href="#icerik">İçeriğe geç</a>
+<a class="skip-link" href="#icerik">{t.nav.skip}</a>
 <header class="masthead wrap" data-tone={tone}>
   <div class="top">
     <span class="left">
-      <a href="/" class="navb umbrella">{SITE.name.toUpperCase()}</a>
+      <a href={`${prefix(lang)}/`} class="navb umbrella">{SITE.name.toUpperCase()}</a>
       <span aria-hidden="true">›</span>
       {current ? (
-        <span class="now"><span class="sq" aria-hidden="true"></span>ŞU AN: {current}</span>
+        <span class="now"><span class="sq" aria-hidden="true"></span>{t.nav.now}: {current}</span>
       ) : (
-        <span>{SITE.title.toLocaleUpperCase('tr-TR')} · {SITE.edition}</span>
+        <span>{up(t.site.title)} · {t.site.edition}</span>
       )}
     </span>
-    <span class="follow"><a href={SITE.social.instagram} class="navb handle">{SITE.handle}</a><SocialLinks size={14} /></span>
+    <span class="follow">
+      <a href={switchPath(Astro.url, other)} hreflang={other} lang={other} class="navb lang" aria-label={t.nav.switchLabel}>{lang.toUpperCase()} <span aria-hidden="true">·</span> <b>{other.toUpperCase()}</b></a>
+      <a href={SITE.social.instagram} class="navb handle">{SITE.handle}</a><SocialLinks size={14} />
+    </span>
   </div>
   <div class="row">
     <div class="brand-wrap">
-      <a href={r()} class="navb brand" aria-label={`${SITE.title} ana sayfa`}>
-        <span class="title">{SITE.title}</span>
-        <span class="by em">{SITE.byline}</span>
+      <a href={r()} class="navb brand" aria-label={`${t.site.title} ${t.nav.home}`}>
+        <span class="title">{t.site.title}</span>
+        <span class="by em">{t.site.byline}</span>
       </a>
       <Shion />
     </div>
-    <nav aria-label="Ana menü">
+    <nav aria-label={t.nav.main}>
       {nav.map((n) => <a href={n.href} class="navb">{n.label}</a>)}
     </nav>
   </div>
@@ -65,6 +71,10 @@ const nav = [
   .now { display: flex; align-items: center; gap: 8px; }
   .sq { width: 10px; height: 10px; background: var(--line); display: inline-block; }
   .handle { color: var(--ink-2); }
+  .lang { color: var(--ink-2); border: 1.5px solid var(--ink-2); padding: 1px 6px; letter-spacing: 0.08em; }
+  .lang b { color: var(--ink); }
+  .lang:hover { text-decoration: none; background: var(--ink); color: var(--cream); }
+  .lang:hover b { color: var(--cream); }
   .follow { display: flex; align-items: center; gap: 12px; }
   .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 20px; padding: 14px 0 16px; }
   .brand-wrap { position: relative; }

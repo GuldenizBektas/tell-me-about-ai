@@ -1,18 +1,5 @@
 ---
-// /llm-hatti/hatlar/ — bütün hatlar (tarife + liste hali harita).
-import BaseLayout from '../../layouts/BaseLayout.astro';
-import Masthead from '../../components/site/Masthead.astro';
-import Breadcrumb from '../../components/site/Breadcrumb.astro';
-import Timetable from '../../components/home/Timetable.astro';
-import HomeFooter from '../../components/site/HomeFooter.astro';
-import { r } from '../../config';
+import LinesPage from '../../views/LinesPage.astro';
 ---
 
-<BaseLayout title="Hatlar" description="LLM Hattı'nın altı hattı: LLM, Prompt & Context, RAG, Agent, MCP ve Production.">
-  <Masthead />
-  <Breadcrumb items={[{ label: 'HARİTA', href: r('#harita') }, { label: 'HATLAR' }]} />
-  <main id="icerik">
-    <Timetable headingLevel="h1" />
-  </main>
-  <HomeFooter />
-</BaseLayout>
+<LinesPage />

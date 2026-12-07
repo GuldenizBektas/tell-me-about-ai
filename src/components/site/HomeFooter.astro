@@ -1,13 +1,16 @@
 ---
 import { SITE } from '../../config';
 import SocialLinks from './SocialLinks.astro';
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
+const pr = SITE.repoUrl ? `<a href="${SITE.repoUrl}">${t.footer.pr}</a>` : t.footer.pr;
 ---
 
 <footer class="home-foot">
   <div class="wrap inner">
-    <p>Bu harita bir şirketin değil, AI’ı production’a çıkarmış tek bir kişinin <span class="em">fikirli</span> rotası. Katılmadığın bir istasyon mu var? {SITE.repoUrl ? <a href={SITE.repoUrl}>PR aç</a> : 'PR aç'}, tartışalım.</p>
+    <p set:html={t.footer.opinion(pr)} />
     <div class="links">
-      <span class="k">TAKİP ET</span>
+      <span class="k">{t.footer.follow}</span>
       <SocialLinks variant="labeled" size={18} />
       <span class="sig">{SITE.author} · {SITE.handle}</span>
     </div>

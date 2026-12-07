@@ -4,6 +4,7 @@ import '../styles/fonts.css';
 import '../styles/tokens.css';
 import '../styles/base.css';
 import { SITE } from '../config';
+import { i18n, LANGS, OG_LOCALE, switchPath } from '../i18n';
 
 interface Props {
   title?: string;
@@ -12,26 +13,29 @@ interface Props {
   style?: string;
   noindex?: boolean;
 }
-const { title, description = SITE.description, style, noindex = false } = Astro.props;
-const fullTitle = title ? `${title} · ${SITE.title}` : `${SITE.title} ${SITE.byline} · ${SITE.name}`;
+const { lang, t } = i18n(Astro.url);
+const { title, description = t.site.description, style, noindex = false } = Astro.props;
+const fullTitle = title ? `${title} · ${t.site.title}` : `${t.site.title} ${t.site.byline} · ${SITE.name}`;
 const canonical = Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined;
+const alternates = Astro.site ? LANGS.map((l) => ({ l, href: new URL(switchPath(Astro.url, l), Astro.site).href })) : [];
 ---
 
 <!doctype html>
-<html lang="tr" style={style}>
+<html lang={lang} style={style}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
     {canonical && <link rel="canonical" href={canonical} />}
+    {!noindex && alternates.map((a) => <link rel="alternate" hreflang={a.l} href={a.href} />)}
     {noindex && <meta name="robots" content="noindex" />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <meta name="theme-color" content="#F4EEE3" />
     <meta property="og:type" content="website" />
-    <meta property="og:locale" content="tr_TR" />
-    <meta property="og:site_name" content={SITE.title} />
+    <meta property="og:locale" content={OG_LOCALE[lang]} />
+    <meta property="og:site_name" content={t.site.title} />
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
     {canonical && <meta property="og:url" content={canonical} />}

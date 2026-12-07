@@ -1,8 +1,8 @@
 import { defineCollection } from 'astro:content';
 import { glob } from 'astro/loaders';
 import { z } from 'astro/zod';
-import { docsLoader } from '@astrojs/starlight/loaders';
-import { docsSchema } from '@astrojs/starlight/schema';
+import { docsLoader, i18nLoader } from '@astrojs/starlight/loaders';
+import { docsSchema, i18nSchema } from '@astrojs/starlight/schema';
 
 export const LINE_CODES = ['ll', 'pr', 'rg', 'ag', 'mc', 'pd'] as const;
 const lineCode = z.enum(LINE_CODES);
@@ -27,9 +27,9 @@ const paper = z.object({
   url: z.url().optional(),
 });
 
-/** Hatlar: src/content/lines/*.yaml */
+/** Hatlar: src/content/lines/*.yaml (Türkçe), src/content/lines/en/*.yaml (İngilizce) */
 const lines = defineCollection({
-  loader: glob({ pattern: '*.yaml', base: './src/content/lines' }),
+  loader: glob({ pattern: '**/*.yaml', base: './src/content/lines' }),
   schema: z.object({
     code: lineCode,
     name: z.string(), // "LLM Hattı"
@@ -56,9 +56,9 @@ const lines = defineCollection({
   }),
 });
 
-/** Hazırlık bölümü: src/content/prep/*.yaml */
+/** Hazırlık bölümü: src/content/prep/hazirlik.yaml, İngilizcesi prep/en/hazirlik.yaml */
 const prep = defineCollection({
-  loader: glob({ pattern: '*.yaml', base: './src/content/prep' }),
+  loader: glob({ pattern: '**/*.yaml', base: './src/content/prep' }),
   schema: z.object({
     groups: z.array(
       z.object({ title: z.string(), items: z.array(z.object({ name: z.string(), url: z.url() })) }),
@@ -67,7 +67,8 @@ const prep = defineCollection({
 });
 
 /**
- * İstasyonlar: Starlight'ın docs koleksiyonu (src/content/docs/hat/<hat>/<kod>.mdx).
+ * İstasyonlar: Starlight'ın docs koleksiyonu (src/content/docs/llm-hatti/<hat>/<kod>.mdx).
+ * İngilizcesi aynı yolda en/ altında (src/content/docs/en/llm-hatti/<hat>/<kod>.mdx).
  * Gövdesi boş olan istasyon otomatik olarak YAKINDA sayılır (src/lib/roadmap.ts → isWritten).
  */
 const docs = defineCollection({
@@ -102,4 +103,7 @@ const docs = defineCollection({
   }),
 });
 
-export const collections = { docs, lines, prep };
+/** Starlight'ın kendi arayüz metinleri (src/content/i18n/*.json). Sitenin metinleri src/i18n/index.ts'te. */
+const i18n = defineCollection({ loader: i18nLoader(), schema: i18nSchema() });
+
+export const collections = { docs, lines, prep, i18n };

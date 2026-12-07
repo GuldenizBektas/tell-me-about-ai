@@ -1,12 +1,15 @@
 ---
 // Koyu sefer tarifesi: gerçek <table>, hat koleksiyonundan üretilir.
-import { getRoadmap, STATUS, lineRange, stationCount } from '../../lib/roadmap';
+import { getRoadmap, lineRange, stationCount } from '../../lib/roadmap';
 import { SITE } from '../../config';
+import { i18n } from '../../i18n';
 
 interface Props { headingLevel?: 'h1' | 'h2' }
 const { headingLevel = 'h2' } = Astro.props;
 const H = headingLevel;
-const rm = await getRoadmap();
+const { lang, t } = i18n(Astro.url);
+const T = t.timetable;
+const rm = await getRoadmap(lang);
 const order = rm.lines.map((l) => l.upper).join(' → ');
 ---
 
@@ -14,25 +17,25 @@ const order = rm.lines.map((l) => l.upper).join(' → ');
   <div class="wrap inner">
     <div class="head">
       <div>
-        <div class="kicker">SEFER TARİFESİ</div>
-        <H class="h">Hangi hat açık?</H>
-        <p class="p">Sefer sırası {order}, her hafta bir hat. Açık hatlarda istasyonlar yazıldıkça açılıyor. <span class="em">Yakında</span> yazanlarda ray hâlâ döşeniyor.</p>
+        <div class="kicker">{T.kicker}</div>
+        <H class="h">{T.h}</H>
+        <p class="p" set:html={T.p(order)} />
       </div>
-      <span class="side">HAZIRLIK BÖLÜMÜ LL İLE BİRLİKTE AÇILDI</span>
+      <span class="side">{T.side}</span>
     </div>
     <div class="scroll">
       <table>
-        <caption class="sr-only">Hatlar, güzergâhları ve durumları</caption>
+        <caption class="sr-only">{T.caption}</caption>
         <thead>
           <tr>
-            <th scope="col" class="w">HAT</th>
-            <th scope="col">GÜZERGÂH</th>
-            <th scope="col">DURAKLAR</th>
-            <th scope="col">İSTASYON</th>
-            <th scope="col">YAZILAN</th>
-            <th scope="col">AKTARMA</th>
-            <th scope="col">SEFER</th>
-            <th scope="col" class="r">DURUM</th>
+            <th scope="col" class="w">{T.cols[0]}</th>
+            <th scope="col">{T.cols[1]}</th>
+            <th scope="col">{T.cols[2]}</th>
+            <th scope="col">{T.cols[3]}</th>
+            <th scope="col">{T.cols[4]}</th>
+            <th scope="col">{T.cols[5]}</th>
+            <th scope="col">{T.cols[6]}</th>
+            <th scope="col" class="r">{T.cols[7]}</th>
           </tr>
         </thead>
         <tbody>
@@ -44,14 +47,14 @@ const order = rm.lines.map((l) => l.upper).join(' → ');
               <td class="m">{stationCount(l)}</td>
               <td class="m">{l.writtenCount}</td>
               <td class="m">{l.data.transfers.map((t) => t.toUpperCase()).join(' · ')}</td>
-              <td class="m strong">HAFTA {l.data.week}</td>
-              <td class="r"><span class="st" data-status={l.data.status}>{STATUS[l.data.status].label}</span></td>
+              <td class="m strong">{t.common.week} {l.data.week}</td>
+              <td class="r"><span class="st" data-status={l.data.status}>{t.status[l.data.status].label}</span></td>
             </tr>
           ))}
         </tbody>
       </table>
     </div>
-    <p class="note">Yeni hat açılınca haberin olsun: {SITE.repoUrl ? <a href={SITE.repoUrl}>repo’yu GitHub’da takibe al</a> : 'repo’yu GitHub’da takibe al'}{SITE.social.substack ? <> ya da <a href={SITE.social.substack}>Substack’e abone ol</a></> : ''}.</p>
+    <p class="note">{T.notePre}{SITE.repoUrl ? <a href={SITE.repoUrl}>{T.noteRepo}</a> : T.noteRepo}{SITE.social.substack ? <>{T.noteOr}<a href={SITE.social.substack}>{T.noteSub}</a></> : ''}.</p>
   </div>
 </section>
 

@@ -5,8 +5,10 @@ import { getRoadmap } from '../../lib/roadmap';
 import ComingSoon from '../station/ComingSoon.astro';
 import ResourceCards from '../station/ResourceCards.astro';
 
+import { i18n } from '../../i18n';
+const { lang, t } = i18n(Astro.url);
 const route = Astro.locals.starlightRoute;
-const rm = await getRoadmap();
+const rm = await getRoadmap(lang);
 const station = route.entry.data.code ? rm.byCode.get(route.entry.data.code) : undefined;
 const line = station ? rm.lineByCode.get(station.line) : undefined;
 const d = route.entry.data;
@@ -19,7 +21,7 @@ const d = route.entry.data;
     <slot />
     {station && d.resources.length + d.papers.length > 0 && (
       <>
-        <h2 id="daha-derine">Daha derine</h2>
+        <h2 id={t.station.deeperId}>{t.station.deeper}</h2>
         <ResourceCards resources={d.resources} papers={d.papers} />
       </>
     )}

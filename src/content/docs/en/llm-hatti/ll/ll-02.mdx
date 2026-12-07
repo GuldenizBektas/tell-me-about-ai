@@ -1,0 +1,115 @@
+---
+title: Tokens and tokenization
+code: LL-02
+line: ll
+order: 2
+shortName: Tokenization
+subtitle: The model doesn’t see words. So what does it see?
+description: How does an LLM see text? Tokens, BPE, and why some languages cost more tokens than others.
+why: The model doesn’t see words, it sees tokens. This is where you understand why the same sentence can take more tokens in one language than another, which means it costs more and runs slower.
+quip: Your prompt is billed in tokens, not words.
+readingMinutes: 12
+practiceMinutes: 30
+updated: 2026-12-03
+resources:
+  - kind: VIDEO
+    title: Let’s build the GPT Tokenizer
+    source: Andrej Karpathy · video
+    note: He writes a tokenizer from scratch.
+    url: https://www.youtube.com/watch?v=zduSFxRajkE
+  - kind: REPO
+    title: tiktoken
+    source: OpenAI · GitHub repo, try it yourself
+    note: The library behind the code below.
+    url: https://github.com/openai/tiktoken
+papers:
+  - title: Neural Machine Translation of Rare Words with Subword Units
+    authors: Sennrich, Haddow, Birch
+    year: 2016
+    note: The paper that brought BPE into NLP. Section 3 is enough.
+    url: https://arxiv.org/abs/1508.07909
+reel:
+  title: Why does Turkish eat more tokens?
+  duration: "0:52"
+sideNote: Different versions of the same model can use different tokenizers. Keep that in mind when you compare costs.
+seeAlso: [LL-10, PD-08, RG-11]
+---
+
+import { TokenDemo, Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+
+When you type “Hello” to an LLM, the model never sees that word. The text is first split into small pieces, each piece is turned into a number, and the model only ever works with that sequence of numbers. We call these pieces *tokens*.
+
+It sounds like a small technical detail, but it isn’t. You’re billed in tokens, the context window is measured in tokens, and the answer to “why can’t the model count the letters in a word” lives here too. And if you write in a language other than English, this station matters to you even more.
+
+## What is a token?
+
+A token can be a whole word, part of a word, or a single punctuation mark. Common pieces become a single token; rare ones get split into several. A tokenizer trained mostly on English data usually recognizes English words whole. Suffixes in a language like Turkish, on the other hand, often end up as separate pieces.
+
+<TokenDemo
+  n={1}
+  label="Same sentence, two languages"
+  splits={{
+    en: { label: 'English', tokens: ['I', ' am', ' learning', ' AI', '.'] },
+    tr: { label: 'Turkish', tokens: ['Yap', 'ay', ' zek', 'â', 'yı', ' öğ', 'ren', 'iyor', 'um', '.'] },
+  }}
+  note="Illustrative split; the real result depends on the tokenizer."
+/>
+
+<PullQuote>Your prompt is billed in tokens, not words.</PullQuote>
+
+## BPE: where do the pieces come from?
+
+Most models today use some variant of BPE (Byte Pair Encoding). The idea is simple: first split the text into the smallest pieces, meaning characters or bytes. Then find the pair that appears next to each other most often in the training data and merge it into a single piece. Repeat until the vocabulary reaches the size you want.
+
+<Steps
+  n={2}
+  caption="Illustrative merge steps on “token token tokyo”"
+  steps={[
+    { label: 'Step 1', code: 't o k e n · t o k e n · t o k y o', note: 'Everything is a single character.' },
+    { label: 'Step 2', code: 'to k e n · to k e n · to k y o', note: 'The most frequent pair “t o” → “to”.' },
+    { label: 'Step 3', code: 'tok e n · tok e n · tok y o', note: 'Then “to k” → “tok”.' },
+    { label: 'Step 4', code: 'token · token · tok y o', note: '“tok e n” merged; “tokyo” is still split.' },
+  ]}
+/>
+
+The result: common words and suffixes become single tokens, rare words get split up. The vocabulary takes its shape from whatever showed up most in the training data. A tokenizer that saw little Turkish will split Turkish text into more pieces, and that means more tokens for the same content, so a higher cost and a fuller context.
+
+## Try it yourself
+
+Measure instead of guessing. The code below counts the Turkish and English versions of the same sentence and shows each token separately. Guess the result first, then run it.
+
+```python title="try_tokenizer.py"
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")
+
+for text in ["Yapay zekâyı öğreniyorum.", "I am learning AI."]:
+    ids = enc.encode(text)
+    pieces = [enc.decode([i]) for i in ids]
+    print(len(ids), pieces)
+```
+
+## Why does this matter?
+
+<KeyList
+  items={[
+    { k: '$', t: 'Cost.', d: 'APIs charge per token. The same content can take more tokens when it’s written in Turkish.' },
+    { k: 'CTX', t: 'Context window.', d: 'The model’s limit is measured in tokens; text that splits into more pieces fills the window faster.' },
+    { k: 'ABC', t: 'Counting letters.', d: 'The model sees a word piece by piece, not letter by letter; that’s why “how many r’s are in this word” can trip it up.' },
+    { k: 'MS', t: 'Speed.', d: 'The model generates its answer token by token; more tokens, longer wait.' },
+  ]}
+/>
+
+<Callout type="hata">
+Applying the “1 token ≈ 4 characters” rule to non-English text. That’s a rough rule of thumb for English. If you’re estimating cost or context for Turkish or another language, don’t guess: take a sample of your own text and count it.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why can the Turkish version of a paragraph cost more than the English one?', a: 'The tokenizer’s vocabulary was built mostly from English data, so Turkish words and suffixes get split into more pieces. More tokens means a higher bill.' },
+    { q: 'Which pieces does BPE add to the vocabulary?', a: 'The pairs that appear next to each other most often in the training data. This merging repeats until the vocabulary reaches the target size.' },
+    { q: 'Why can a model struggle to count the letters in a word?', a: 'Because it doesn’t see the word as letters, it sees tokens made of several letters. The letters stay hidden inside the token.' },
+  ]}
+/>

@@ -1,11 +1,13 @@
 ---
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
 interface Props {
   items: { label: string; href?: string }[];
 }
 const { items } = Astro.props;
 ---
 
-<nav aria-label="Konum" class="crumbs wrap">
+<nav aria-label={t.nav.breadcrumb} class="crumbs wrap">
   <ol>
     {items.map((it, i) => (
       <li>

@@ -1,0 +1,12 @@
+code: ag
+name: Agent Line
+shortName: Agent Line
+order: 4
+color: "#6A3FA3"
+ink: "#FBF8F2"
+status: soon
+week: 4
+blurb: Loops that think, use tools and check their own results. It’s a loop on the map too. Building a demo is easy; running it reliably is what this line is really about.
+lead: Loops that think, use tools and check their own results. Building a demo is easy; *running it reliably* is what this line is really about.
+transfers: [rg, pr, mc, pd]
+next: mc

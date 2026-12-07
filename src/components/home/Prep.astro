@@ -1,7 +1,9 @@
 ---
 // Hazırlık bölümü: haritada yok; LL'ye binip yan yana yürütülebilir.
 import { getEntry } from 'astro:content';
-const prep = await getEntry('prep', 'hazirlik');
+import { i18n } from '../../i18n';
+const { lang, t } = i18n(Astro.url);
+const prep = (lang !== 'tr' && (await getEntry('prep', `${lang}/hazirlik`))) || (await getEntry('prep', 'hazirlik'));
 const groups = prep?.data.groups ?? [];
 ---
 
@@ -10,10 +12,10 @@ const groups = prep?.data.groups ?? [];
     <div class="txt">
       <div class="k">
         <svg aria-hidden="true" width="60" height="10" viewBox="0 0 60 10"><path d="M3 5 H57" stroke="#1B1522" stroke-width="3" stroke-dasharray="0.1 7" stroke-linecap="round"></path></svg>
-        <span class="eyebrow">HAZIRLIK · HARİTADA YOK</span>
+        <span class="eyebrow">{t.prep.k}</span>
       </div>
-      <h2>Temelin eksikse <span class="em">önce buraya</span> bak.</h2>
-      <p>Matematik, ML ve deep learning ayrı hat değil. LLM Hattı doğrudan Model Hattı’ndan başlıyor; eksiğin varsa bunları LL’ye binip yan yana yürütebilirsin.</p>
+      <h2 set:html={t.prep.h} />
+      <p>{t.prep.p}</p>
     </div>
     <div class="grid">
       {groups.map((g) => (

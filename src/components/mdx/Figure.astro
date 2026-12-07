@@ -8,7 +8,10 @@ interface Props {
   framed?: boolean;
 }
 const { n, label, caption, framed = true } = Astro.props;
-const head = [n !== undefined && `ŞEKİL ${n}`, label?.toLocaleUpperCase('tr-TR')].filter(Boolean).join(' · ');
+import { i18n } from '../../i18n';
+const { t, up } = i18n(Astro.url);
+const FIG = t.mdx.figure;
+const head = [n !== undefined && `${FIG} ${n}`, label && up(label)].filter(Boolean).join(' · ');
 ---
 
 <figure class="fig">
@@ -27,7 +30,7 @@ const head = [n !== undefined && `ŞEKİL ${n}`, label?.toLocaleUpperCase('tr-TR
   ) : (
     <slot />
   )}
-  {caption && <figcaption>{n !== undefined && !framed ? `ŞEKİL ${n} · ` : ''}{caption}</figcaption>}
+  {caption && <figcaption>{n !== undefined && !framed ? `${FIG} ${n} · ` : ''}{caption}</figcaption>}
 </figure>
 
 <style>

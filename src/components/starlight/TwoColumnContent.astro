@@ -8,8 +8,12 @@ import ProgressCheckbox from '../station/ProgressCheckbox.astro';
 import NextBand from '../station/NextBand.astro';
 import FooterBar from '../site/FooterBar.astro';
 
+import { i18n } from '../../i18n';
+import { SITE } from '../../config';
+const { lang, t, up } = i18n(Astro.url);
+const S = t.station;
 const route = Astro.locals.starlightRoute;
-const rm = await getRoadmap();
+const rm = await getRoadmap(lang);
 const station = route.entry.data.code ? rm.byCode.get(route.entry.data.code) : undefined;
 const line = station ? rm.lineByCode.get(station.line) : undefined;
 
@@ -19,12 +23,12 @@ if (station?.written) {
   const top = items[0]?.slug === '_top' ? items.slice(1) : items;
   toc = top.map((i) => ({ text: i.text, slug: i.slug }));
   const d = station.entry.data;
-  if (d.resources.length + d.papers.length > 0) toc.push({ text: 'Daha derine', slug: 'daha-derine' });
+  if (d.resources.length + d.papers.length > 0) toc.push({ text: S.deeper, slug: S.deeperId });
 }
 
 const nb = station ? neighbours(rm, station) : {};
 const list = station && line ? (station.branch ? line.branchStations : line.stations) : [];
-const position = station ? `${station.branch ? 'ŞUBE ' : ''}${list.indexOf(station) + 1} / ${list.length}` : '';
+const position = station ? `${station.branch ? S.branchPos : ''}${list.indexOf(station) + 1} / ${list.length}` : '';
 const lineCodes = line ? [...line.stations, ...line.branchStations].map((s) => s.code) : [];
 ---
 
@@ -32,10 +36,10 @@ const lineCodes = line ? [...line.stations, ...line.branchStations].map((s) => s
   <>
     <StationSign station={station} line={line} prev={nb.prev} next={nb.next} position={position} />
     <div class="wrap station-grid" id="icerik">
-      <nav aria-label="Bu istasyonda" class="st-toc">
+      <nav aria-label={S.tocAria} class="st-toc">
         {toc.length > 0 && (
           <>
-            <span class="eyebrow">BU İSTASYONDA</span>
+            <span class="eyebrow">{S.inThis}</span>
             <ol class="toc-rail">
               {toc.map((t) => (
                 <li><a href={`#${t.slug}`}><span class="dot" aria-hidden="true"></span><span>{t.text}</span></a></li>
@@ -46,8 +50,8 @@ const lineCodes = line ? [...line.stations, ...line.branchStations].map((s) => s
         {station.written && <ProgressCheckbox code={station.code} lineLabel={line.upper} lineCodes={lineCodes} />}
         {!station.written && (
           <div class="toc-soon">
-            <span class="eyebrow">BU İSTASYONDA</span>
-            <p>Yazı hazırlanıyor. Hat sayfasından sıradaki açık durağa geçebilirsin.</p>
+            <span class="eyebrow">{S.inThis}</span>
+            <p>{S.writing}</p>
             <a href={line.href}>{line.data.name} →</a>
           </div>
         )}
@@ -55,8 +59,8 @@ const lineCodes = line ? [...line.stations, ...line.branchStations].map((s) => s
       <div class="st-article"><slot /></div>
       <div class="st-aside"><StationAside station={station} rm={rm} /></div>
     </div>
-    <NextBand next={nb.next} rm={rm} label={nb.nextIsTransferLine ? `AKTARMA · ${nb.nextIsTransferLine.data.name.toLocaleUpperCase('tr-TR')}` : undefined} />
-    <FooterBar editUrl={station.written ? route.editUrl?.href : undefined} editLabel="Bu yazıyı GitHub’da düzenle" signature="Yazan: deniz · @askdenizastra" />
+    <NextBand next={nb.next} rm={rm} label={nb.nextIsTransferLine ? `${S.transferBand} · ${up(nb.nextIsTransferLine.data.name)}` : undefined} />
+    <FooterBar editUrl={station.written ? route.editUrl?.href : undefined} editLabel={t.footer.editPost} signature={`${t.footer.writtenBy}: ${SITE.author} · ${SITE.handle}`} />
   </>
 ) : (
   <div class="wrap" id="icerik"><slot /></div>

@@ -2,18 +2,15 @@
 // Sayfalar istasyon sırasını, aktarmaları ve durumları buradan alır; hiçbir sayfada elle tekrar yazılmaz.
 import { getCollection, type CollectionEntry } from 'astro:content';
 import { mapData, type MapStation } from '../data/map';
-import { r } from '../config';
+import { routeFor, prefix, formatDate, ui, DEFAULT_LANG, type Lang } from '../i18n';
 
 export type LineCode = 'll' | 'pr' | 'rg' | 'ag' | 'mc' | 'pd';
 export type LineStatus = 'open' | 'next' | 'soon';
 export type DocEntry = CollectionEntry<'docs'>;
 export type LineEntry = CollectionEntry<'lines'>;
 
-export const STATUS: Record<LineStatus, { label: string; short: string }> = {
-  open: { label: 'SEFERDE', short: 'AÇIK' },
-  next: { label: 'SIRADAKİ', short: 'SIRADA' },
-  soon: { label: 'YAKINDA', short: 'YAKINDA' },
-};
+/** Türkçe durum etiketleri; dile göre olanı için ui[lang].status. */
+export const STATUS: Record<LineStatus, { label: string; short: string }> = ui.tr.status;
 
 export interface Station {
   id: string; // docs id: hat/ll/ll-02
@@ -53,6 +50,7 @@ export interface Line {
 }
 
 export interface Roadmap {
+  lang: Lang;
   lines: Line[];
   byCode: Map<string, Station>;
   lineByCode: Map<LineCode, Line>;
@@ -64,28 +62,42 @@ for (const [mapKey, l] of Object.entries(mapData.lines)) {
 }
 
 export const isWritten = (entry: DocEntry) => (entry.body ?? '').trim().length > 0;
-export const stationHref = (id: string) => `/${id}/`;
-export const lineHref = (code: string) => r(`${code}/`);
+/** Türkçe docs id'si (llm-hatti/ll/ll-02) → o dildeki adres. */
+export const stationHref = (id: string, lang: Lang = DEFAULT_LANG) => `${prefix(lang)}/${id}/`;
+export const lineHref = (code: string, lang: Lang = DEFAULT_LANG) => routeFor(lang)(`${code}/`);
 
-let cache: Promise<Roadmap> | undefined;
+/** İçerik id'lerinde dil öneki: Türkçe kökte (ll, llm-hatti/ll/ll-02), İngilizce en/ altında. */
+const LANG_DIR = /^en\//;
+const isLang = (id: string, lang: Lang) => (lang === 'tr' ? !LANG_DIR.test(id) : id.startsWith(`${lang}/`));
+const bareId = (id: string) => id.replace(LANG_DIR, '');
 
-export function getRoadmap(): Promise<Roadmap> {
-  cache ??= build();
-  return cache;
+const cache = new Map<Lang, Promise<Roadmap>>();
+
+export function getRoadmap(lang: Lang = DEFAULT_LANG): Promise<Roadmap> {
+  if (!cache.has(lang)) cache.set(lang, build(lang));
+  return cache.get(lang)!;
 }
 
-async function build(): Promise<Roadmap> {
-  const [lineEntries, docs] = await Promise.all([getCollection('lines'), getCollection('docs')]);
+async function build(lang: Lang): Promise<Roadmap> {
+  const [allLines, allDocs] = await Promise.all([getCollection('lines'), getCollection('docs')]);
+  // Yapı (sıra, aktarma, kapı) Türkçe dosyalardan gelir. Çevirisi olan istasyon/hat, metnini çeviriden alır;
+  // çevirisi henüz olmayan Türkçe haliyle görünür (Starlight o adreste Türkçe içeriği gösterir).
+  const trDocs = allDocs.filter((e) => isLang(e.id, 'tr'));
+  const tDocs = new Map(allDocs.filter((e) => lang !== 'tr' && isLang(e.id, lang)).map((e) => [bareId(e.id), e]));
+  const tLines = new Map(allLines.filter((e) => lang !== 'tr' && isLang(e.id, lang)).map((e) => [bareId(e.id), e]));
+  const lineEntries = allLines.filter((e) => isLang(e.id, 'tr')).map((e) => tLines.get(e.id) ?? e);
   const byCode = new Map<string, Station>();
 
-  for (const entry of docs) {
-    const d = entry.data;
-    if (!d.code || !d.line) continue;
+  for (const base of trDocs) {
+    const b = base.data;
+    if (!b.code || !b.line) continue;
+    const entry = tDocs.get(base.id) ?? base;
+    const d = { ...entry.data, code: b.code, line: b.line, order: b.order, transfer: b.transfer, isGate: b.isGate, branch: b.branch, branchesHere: b.branchesHere };
     const m = mapByCode.get(d.code);
     if (!m) throw new Error(`[roadmap] ${d.code} (${entry.id}) haritada yok: src/data/metro-map.json`);
     if (byCode.has(d.code)) throw new Error(`[roadmap] ${d.code} iki kez tanımlı`);
     byCode.set(d.code, {
-      id: entry.id,
+      id: base.id,
       code: d.code,
       line: d.line,
       order: d.order ?? 0,
@@ -98,7 +110,7 @@ async function build(): Promise<Roadmap> {
       branch: d.branch,
       branchesHere: d.branchesHere,
       written: isWritten(entry),
-      href: stationHref(entry.id),
+      href: stationHref(base.id, lang),
       mapId: m.id,
       x: m.x,
       y: m.y,
@@ -129,7 +141,7 @@ async function build(): Promise<Roadmap> {
         code,
         upper: code.toUpperCase(),
         data: e.data,
-        href: lineHref(code),
+        href: lineHref(code, lang),
         stations,
         branchStations,
         writtenCount: [...stations, ...branchStations].filter((s) => s.written).length,
@@ -143,7 +155,7 @@ async function build(): Promise<Roadmap> {
     if (l.data.next && !lines.some((x) => x.code === l.data.next)) throw new Error(`[roadmap] ${l.upper}.next bilinmeyen hat: ${l.data.next}`);
   }
 
-  return { lines, byCode, lineByCode: new Map(lines.map((l) => [l.code, l])) };
+  return { lang, lines, byCode, lineByCode: new Map(lines.map((l) => [l.code, l])) };
 }
 
 /** Hat boyunca önceki/sonraki durak. Şube LL-07'den ayrılır, LL-08'e geri bağlanır; kapıdan sonra sıradaki hattın ilk durağı gelir. */
@@ -188,5 +200,4 @@ export function emphasize(text: string): string {
 /** Hat renklerini CSS değişkeni olarak ver: style={lineVars(line)} */
 export const lineVars = (l: { data: { color: string; ink: string } }) => `--line:${l.data.color};--line-ink:${l.data.ink};`;
 
-export const trDate = (d: Date) =>
-  d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Istanbul' }).toLocaleUpperCase('tr-TR');
+export const trDate = (d: Date, lang: Lang = DEFAULT_LANG) => formatDate(d, lang);

@@ -1,24 +1,27 @@
 ---
-import { r } from '../../config';
+import { i18n } from '../../i18n';
 // "Nereden binmeliyim?" bilet otomatı: 4 evet/hayır sorusu → sağda delikli kenarlı bilet.
 // Sonuç haritaya BURADASIN işareti düşürür (air:here), "Haritada göster" o durağa uçar (air:show).
-import { QUESTIONS } from '../../data/ticket';
+import { TICKET } from '../../data/ticket';
 import { getRoadmap } from '../../lib/roadmap';
 
-const rm = await getRoadmap();
+const { lang, t, r } = i18n(Astro.url);
+const tk = TICKET[lang];
+const rm = await getRoadmap(lang);
+const clientStrings = { waiting: t.ticket.waiting, whyEmpty: t.ticket.whyEmpty, goCode: t.ticket.goCode, goPrep: t.ticket.goPrep };
 const lineColors = Object.fromEntries(rm.lines.map((l) => [l.code, { color: l.data.color, ink: l.data.ink, href: l.first.href }]));
 ---
 
 <air-ticket class="wrap bilet">
   <div class="left">
-    <div class="kicker">BİLET OTOMATI · 4 SORU</div>
-    <h2>Nereden binmeliyim?</h2>
-    <p class="intro">Herkese “önce matematik” demeyeceğim. Dört evet/hayır sorusu, <span class="em">sana uyan</span> istasyon. İlk iki sorudaki eksikler kimseyi durdurmuyor; LL hattına binip hazırlığı yan yana yürütebilirsin.</p>
-    {QUESTIONS.map((q, qi) => (
+    <div class="kicker">{t.ticket.kicker}</div>
+    <h2>{t.ticket.h}</h2>
+    <p class="intro" set:html={t.ticket.intro} />
+    {tk.questions.map((q, qi) => (
       <fieldset>
         <legend><span class="num">{String(qi + 1).padStart(2, '0')}/04</span><span class="q">{q}</span></legend>
         <div class="opts">
-          {['Evet', 'Hayır'].map((label, oi) => (
+          {[t.ticket.yes, t.ticket.no].map((label, oi) => (
             <button type="button" class="pxs lift opt" data-q={qi} data-o={oi} aria-pressed="false">
               <span class="pxs opt-in">{label}</span>
             </button>
@@ -32,39 +35,44 @@ const lineColors = Object.fromEntries(rm.lines.map((l) => [l.code, { color: l.da
     <div class="frame px">
       <div class="frame-in px ticket">
         <div class="t-main" aria-live="polite">
-          <div class="t-top"><span>LLM HATTI · TEK YÖN</span><span data-t="answered">0/4</span></div>
+          <div class="t-top"><span>{t.ticket.top}</span><span data-t="answered">0/4</span></div>
           <div class="perf" aria-hidden="true"></div>
-          <span class="t-k">BİNİŞ İSTASYONU</span>
+          <span class="t-k">{t.ticket.boarding}</span>
           <div class="t-st">
             <span class="pxs t-badge" data-t="code">—</span>
-            <span class="t-name" data-t="name">Bilet bekliyor</span>
+            <span class="t-name" data-t="name">{t.ticket.waiting}</span>
           </div>
           <div class="t-grid">
-            <div><span class="t-l">HAT</span><span class="t-v" data-t="line">—</span></div>
-            <div><span class="t-l">AKTARMA</span><span class="t-v" data-t="transfer">—</span></div>
+            <div><span class="t-l">{t.ticket.line}</span><span class="t-v" data-t="line">—</span></div>
+            <div><span class="t-l">{t.ticket.transfer}</span><span class="t-v" data-t="transfer">—</span></div>
           </div>
-          <p class="t-why" data-t="why">Cevapladıkça bilet basılıyor. Dördü de dolunca binmen gereken istasyonu ve nedenini yazacağım.</p>
+          <p class="t-why" data-t="why">{t.ticket.whyEmpty}</p>
           <div class="t-actions">
-            <a href="#harita" class="t-show" data-show>Haritada göster →</a>
-            <a href={r('ll/')} class="t-go" data-go hidden>Durağa git →</a>
+            <a href="#harita" class="t-show" data-show>{t.ticket.show}</a>
+            <a href={r('ll/')} class="t-go" data-go hidden>{t.ticket.goStop}</a>
           </div>
         </div>
-        <div class="stub" aria-hidden="true"><span>GEÇERLİ · SÜRESİZ · ÜCRETSİZ</span></div>
+        <div class="stub" aria-hidden="true"><span>{t.ticket.stub}</span></div>
       </div>
     </div>
-    <p class="fine">Bilet bir öneri, kural değil. Haritada istediğin istasyona yürüyebilirsin.</p>
+    <p class="fine">{t.ticket.fine}</p>
   </div>
   <script type="application/json" data-colors set:html={JSON.stringify(lineColors)} />
+  <script type="application/json" data-ticket set:html={JSON.stringify({ data: tk, t: clientStrings })} />
 </air-ticket>
 
 <script>
-  import { route, type Ticket } from '../../data/ticket';
+  import { route, type Ticket, type TicketData } from '../../data/ticket';
 
   class AirTicket extends HTMLElement {
     ans: (0 | 1 | null)[] = [null, null, null, null];
     result: Ticket | null = null;
     connectedCallback() {
       const colors = JSON.parse(this.querySelector('[data-colors]')!.textContent!) as Record<string, { color: string; ink: string; href: string }>;
+      const { data, t } = JSON.parse(this.querySelector('[data-ticket]')!.textContent!) as {
+        data: TicketData;
+        t: { waiting: string; whyEmpty: string; goCode: string; goPrep: string };
+      };
       const f = (k: string) => this.querySelector<HTMLElement>(`[data-t="${k}"]`)!;
       const go = this.querySelector<HTMLAnchorElement>('[data-go]')!;
 
@@ -73,20 +81,18 @@ const lineColors = Object.fromEntries(rm.lines.map((l) => [l.code, { color: l.da
           b.setAttribute('aria-pressed', String(this.ans[Number(b.dataset.q)] === Number(b.dataset.o))),
         );
         f('answered').textContent = `${this.ans.filter((x) => x !== null).length}/4`;
-        const r = (this.result = route(this.ans));
+        const r = (this.result = route(this.ans, data));
         const c = r?.lid ? colors[r.lid] : null;
         f('code').textContent = r ? r.code : '—';
         f('code').style.background = c ? c.color : r ? '#1B1522' : '#DCD3EE';
         f('code').style.color = c ? c.ink : r ? '#F4EEE3' : '#1B1522';
-        f('name').textContent = r ? r.name : 'Bilet bekliyor';
+        f('name').textContent = r ? r.name : t.waiting;
         f('line').textContent = r ? r.line : '—';
         f('transfer').textContent = r ? r.transfer : '—';
-        f('why').textContent = r
-          ? r.why
-          : 'Cevapladıkça bilet basılıyor. Dördü de dolunca binmen gereken istasyonu ve nedenini yazacağım.';
+        f('why').textContent = r ? r.why : t.whyEmpty;
         go.hidden = !r;
         go.href = r?.lid ? colors[r.lid].href : '#hazirlik';
-        go.textContent = r?.lid ? `${r.code} durağına git →` : 'Hazırlık bölümüne git →';
+        go.textContent = r?.lid ? t.goCode.replace('{code}', r.code) : t.goPrep;
         document.dispatchEvent(new CustomEvent('air:here', { detail: { sid: r?.sid ?? null, visible: !!r, code: r?.code } }));
       };
 

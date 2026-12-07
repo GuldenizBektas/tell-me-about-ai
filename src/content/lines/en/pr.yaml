@@ -1,0 +1,12 @@
+code: pr
+name: Prompt & Context Line
+shortName: Prompt & Context
+order: 2
+color: "#2C7A51"
+ink: "#FBF8F2"
+status: next
+week: 2
+blurb: Writing a prompt isn’t making a wish, it’s setting up the model’s workbench. The last stop is context engineering, because that’s where the real work is.
+lead: Writing a prompt isn’t making a wish, it’s setting up the model’s *workbench*. The last stop is context engineering, because that’s where the real work is.
+transfers: [ll, ag, mc]
+next: rg

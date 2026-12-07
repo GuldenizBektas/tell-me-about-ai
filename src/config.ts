@@ -12,7 +12,7 @@ export const SITE = {
   handle: '@askdenizastra',
   description:
     'Türkçe, açık kaynak AI yol haritası: LLM, Prompt & Context, RAG, Agent, MCP ve Production hatları. Her istasyon bir konu, her hafta bir hat.',
-  /** Masthead'deki baskı satırı. Yeni baskıda güncelle. */
+  /** Masthead'deki baskı satırı. Yeni baskıda güncelle (İngilizcesi: src/i18n/index.ts → en.site). */
   edition: 'BASKI 05 · 3 ARALIK 2026',
   announcement:
     'Model Hattı ve Hazırlık bölümü seferde. Sıradaki hat Prompt & Context; her hafta bir hat daha açılıyor.',

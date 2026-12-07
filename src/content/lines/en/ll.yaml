@@ -1,0 +1,34 @@
+code: ll
+name: Model Line
+shortName: Model Line
+order: 1
+color: "#D9731F"
+ink: "#1B1522"
+status: open
+week: 1
+blurb: How LLMs work, how they’re trained, why they make mistakes. After this line you’ll never say “Claude got dumber” again.
+lead: How LLMs work, how they’re trained, why they make mistakes. After this line you’ll *never* say “Claude got dumber” again.
+intro: The journey starts on this line. 22 stations may look like a lot; most of them are short. If you’re on the product or business side and don’t write code, read up to LL-12, then transfer to the Prompt & Context line.
+transfers: [rg, pr, pd]
+resources:
+  - { kind: VIDEO, title: Intro to Large Language Models, source: Andrej Karpathy · video, url: "https://www.youtube.com/watch?v=zjkBMFhNj_g" }
+  - { kind: VIDEO, title: "Transformers, the tech behind LLMs", source: 3Blue1Brown · video, url: "https://www.youtube.com/watch?v=wjZofJX0v4M" }
+  - { kind: BLOG, title: The Illustrated Transformer, source: Jay Alammar · blog, url: "https://jalammar.github.io/illustrated-transformer/" }
+  - { kind: COURSE, title: LLM Course, source: Hugging Face · course, url: "https://huggingface.co/learn/llm-course" }
+  - { kind: COURSE, title: Generative AI for Beginners, source: Microsoft · GitHub course, url: "https://github.com/microsoft/generative-ai-for-beginners" }
+  - { kind: COURSE, title: Generative AI for Everyone, source: deeplearning.ai · course, url: "https://www.deeplearning.ai/courses/generative-ai-for-everyone" }
+branch:
+  code: LL-G
+  name: Generative AI branch
+  from: LL-07
+  blurb: Models that generate more than text. You don’t need it to finish the main line.
+miniProject:
+  title: Same question, three models.
+  duration: ONE EVENING
+  body: Ask three models the same question, change the temperature, report the differences. It looks simple, but this is the first place you see hallucination, sampling and the open vs closed model gap *with your own eyes*.
+passCriteria:
+  - You asked three different models the same question (at least one open model) and put the answers side by side.
+  - You tried at least three temperature values and can show with examples how the variety changed.
+  - You can tie at least one hallucination you saw to one of the causes from LL-12.
+  - You gathered the differences in a one-page report and can defend which model you’d pick for which job.
+next: pr

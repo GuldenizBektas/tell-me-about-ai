@@ -1,8 +1,7 @@
 ---
-import { r } from '../../config';
+import { i18n, formatDate } from '../../i18n';
 // Koyu peron tabelası: ← önceki durak · kod rozeti + başlık + alt başlık · sonraki durak →, altında mono meta satırı.
 import type { Station, Line } from '../../lib/roadmap';
-import { trDate } from '../../lib/roadmap';
 
 interface Props {
   station: Station;
@@ -13,25 +12,27 @@ interface Props {
 }
 const { station, line, prev, next, position } = Astro.props;
 const d = station.entry.data;
+const { lang, t, r } = i18n(Astro.url);
+const S = t.station;
 const meta = [
-  d.readingMinutes && `OKUMA · ~${d.readingMinutes} DK`,
-  d.practiceMinutes && `PRATİK · ~${d.practiceMinutes} DK`,
-  `HAT İLERLEMESİ · ${position}`,
-  `AKTARMA · ${station.transfer.length ? station.transfer.join(', ') : 'YOK'}`,
-  station.written ? d.updated && `SON GÜNCELLEME · ${trDate(d.updated)}` : 'DURUM · YAKINDA',
+  d.readingMinutes && S.reading(d.readingMinutes),
+  d.practiceMinutes && S.practice(d.practiceMinutes),
+  `${S.progress} · ${position}`,
+  `${t.common.transfer} · ${station.transfer.length ? station.transfer.join(', ') : S.xferNone}`,
+  station.written ? d.updated && `${S.updated} · ${formatDate(d.updated, lang)}` : S.statusSoon,
 ].filter(Boolean);
 ---
 
-<section class="sign" aria-label="Peron tabelası">
+<section class="sign" aria-label={S.signAria}>
   <div class="wrap row">
     {prev ? (
       <a href={prev.href} class="side">
-        <span class="k">← ÖNCEKİ · {prev.code}</span>
+        <span class="k">{S.prev} · {prev.code}</span>
         <span class="n">{prev.title}</span>
       </a>
     ) : (
       <a href={line.href} class="side">
-        <span class="k">← HAT BAŞI</span>
+        <span class="k">{S.lineStart}</span>
         <span class="n">{line.data.name}</span>
       </a>
     )}
@@ -44,13 +45,13 @@ const meta = [
     </div>
     {next ? (
       <a href={next.href} class="side right">
-        <span class="k">SONRAKİ · {next.code} →</span>
+        <span class="k">{S.next} · {next.code} →</span>
         <span class="n">{next.title}</span>
       </a>
     ) : (
       <a href={r('#harita')} class="side right">
-        <span class="k">SON DURAK →</span>
-        <span class="n">Haritaya dön</span>
+        <span class="k">{t.common.lastStop} →</span>
+        <span class="n">{t.common.backToMap}</span>
       </a>
     )}
   </div>

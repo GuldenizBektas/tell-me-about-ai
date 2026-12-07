@@ -1,0 +1,11 @@
+code: pd
+name: Production Line
+shortName: Production Line
+order: 6
+color: "#C9A227"
+ink: "#1B1522"
+status: soon
+week: 6
+blurb: "Opening a working demo up to real users. When the system breaks, what it costs, why it slows down: it’s all here."
+lead: "Opening a working demo up to *real users*. When the system breaks, what it costs, why it slows down: it’s all here."
+transfers: [ll, rg, ag]

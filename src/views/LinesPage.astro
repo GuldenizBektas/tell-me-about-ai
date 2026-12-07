@@ -1,0 +1,19 @@
+---
+// /llm-hatti/hatlar/ — bütün hatlar (tarife + liste hali harita).
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Masthead from '../components/site/Masthead.astro';
+import Breadcrumb from '../components/site/Breadcrumb.astro';
+import Timetable from '../components/home/Timetable.astro';
+import HomeFooter from '../components/site/HomeFooter.astro';
+import { i18n } from '../i18n';
+const { t, r } = i18n(Astro.url);
+---
+
+<BaseLayout title={t.linesPage.title} description={t.linesPage.description}>
+  <Masthead />
+  <Breadcrumb items={[{ label: t.common.mapCrumb, href: r('#harita') }, { label: t.common.linesCrumb }]} />
+  <main id="icerik">
+    <Timetable headingLevel="h1" />
+  </main>
+  <HomeFooter />
+</BaseLayout>

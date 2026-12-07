@@ -9,6 +9,8 @@ interface Props {
   note?: string;
 }
 const { n, label, splits, note } = Astro.props;
+import { i18n } from '../../i18n';
+const { t, up } = i18n(Astro.url);
 const langs = Object.entries(splits);
 const first = langs[0][0];
 const SHADES = ['#F7D9BE', '#DCD3EE'];
@@ -16,10 +18,10 @@ const SHADES = ['#F7D9BE', '#DCD3EE'];
 
 <air-token-demo>
   <Figure n={n} label={label}>
-    <div slot="controls" role="group" aria-label="Dil seç" class="langs">
+    <div slot="controls" role="group" aria-label={t.mdx.pickLang} class="langs">
       {langs.map(([id, l]) => (
         <button type="button" class="pxs" data-lang={id} aria-pressed={id === first ? 'true' : 'false'}>
-          {l.label.toLocaleUpperCase('tr-TR')}
+          {up(l.label)}
         </button>
       ))}
     </div>
@@ -34,7 +36,7 @@ const SHADES = ['#F7D9BE', '#DCD3EE'];
           ))}
         </ol>
         <div class="foot">
-          <span>{l.tokens.length} TOKEN</span>
+          <span>{l.tokens.length} {t.mdx.token}</span>
           {note && <span class="note">{note}</span>}
         </div>
       </div>
