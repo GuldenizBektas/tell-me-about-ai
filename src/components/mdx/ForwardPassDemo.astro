@@ -1,0 +1,214 @@
+---
+// Oyuncak boyutlarda bir forward pass: token → id → embedding → bloklar → logit → olasılık.
+// Sayılar temsili; amaç her aşamada verinin şeklini ve neye dönüştüğünü göstermek.
+// stages: 5 aşamanın başlığı ve açıklaması (sırayla): id, embedding, bloklar, LM head, softmax.
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  tokens: string[];
+  ids: number[];
+  emb: number[][];
+  hidden: number[][];
+  vocab: string[];
+  logits: number[];
+  stages: { title: string; note: string }[];
+  maskLabel: string;
+  note?: string;
+}
+const { n, label, tokens, ids, emb, hidden, vocab, logits, stages, maskLabel, note } = Astro.props;
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+
+const mx = Math.max(...logits);
+const ex = logits.map((z) => Math.exp(z - mx));
+const sum = ex.reduce((a, b) => a + b, 0);
+const probs = ex.map((e) => e / sum);
+const order = probs.map((p, i) => i).sort((a, b) => probs[b] - probs[a]);
+const T = tokens.length;
+const fmt = (v: number) => (v >= 0 ? ' ' : '') + v.toFixed(1);
+const cell = (v: number) => {
+  const a = Math.min(1, Math.abs(v)).toFixed(2);
+  return v >= 0 ? `background:rgba(217,115,31,${a})` : `background:rgba(106,63,163,${a})`;
+};
+const lmax = Math.max(...logits.map(Math.abs));
+const shape = [`[${T}]`, `[${T}] → [${T}, ${emb[0].length}]`, `[${T}, ${emb[0].length}] → [${T}, ${emb[0].length}]`, `[${emb[0].length}] → [${vocab.length}]`, `[${vocab.length}] → [${vocab.length}]`];
+---
+
+<air-forward-pass>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+
+    <ol class="rail" role="tablist">
+      {stages.map((s, i) => (
+        <li><button type="button" role="tab" data-tab={i} aria-selected={i === 0 ? 'true' : 'false'}><span class="no">{i + 1}</span>{s.title}</button></li>
+      ))}
+    </ol>
+
+    {stages.map((s, i) => (
+      <section class="panel" data-panel={i} hidden={i !== 0} role="tabpanel">
+        <div class="phead">
+          <span class="k">{M.stage} {i + 1}/{stages.length} · {s.title}</span>
+          <code class="shape">{shape[i]}</code>
+        </div>
+
+        {i === 0 && (
+          <ol class="toks">
+            {tokens.map((tk, j) => (
+              <li><span class="chip">{tk}</span><span class="arrow">↓</span><span class="id">{ids[j]}</span></li>
+            ))}
+          </ol>
+        )}
+
+        {(i === 1 || i === 2) && (
+          <div class={i === 2 ? 'blk' : ''}>
+            {i === 2 && (
+              <div class="mask">
+                <span class="k">{maskLabel}</span>
+                <div class="grid" style={`--t:${T}`}>
+                  <span></span>
+                  {tokens.map((tk) => (<span class="ch">{tk.trim()}</span>))}
+                  {tokens.map((row, r) => (
+                    <>
+                      <span class="rh">{row.trim()}</span>
+                      {tokens.map((_, c) => (<span class={c <= r ? 'on' : 'off'}>{c <= r ? '✓' : ''}</span>))}
+                    </>
+                  ))}
+                </div>
+              </div>
+            )}
+            <table class="vecs">
+              <tbody>
+                {tokens.map((tk, j) => (
+                  <tr>
+                    <th><span class="chip sm">{tk}</span></th>
+                    {(i === 1 ? emb : hidden)[j].map((v) => (<td style={cell(v)}>{fmt(v)}</td>))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {i === 3 && (
+          <div class="lm">
+            <div class="last">
+              <span class="chip sm">{tokens[T - 1]}</span>
+              <span class="vec">{hidden[T - 1].map((v) => (<span style={cell(v)}>{fmt(v)}</span>))}</span>
+            </div>
+            <ol class="bars">
+              {vocab.map((w, j) => (
+                <li>
+                  <span class="tok">{w}</span>
+                  <span class="lbar">
+                    <span class={logits[j] >= 0 ? 'pos' : 'neg'} style={`width:${(Math.abs(logits[j]) / lmax) * 50}%`}></span>
+                  </span>
+                  <span class="pct">{logits[j].toFixed(1)}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {i === 4 && (
+          <ol class="bars">
+            {order.map((j, k) => (
+              <li class={k === 0 ? 'top' : ''}>
+                <span class="tok">{vocab[j]}</span>
+                <span class="bar"><span style={`width:${probs[j] * 100}%`}></span></span>
+                <span class="pct">{(probs[j] * 100).toFixed(1)}%</span>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        <p class="pnote" set:html={s.note} />
+      </section>
+    ))}
+    {note && <p class="note">{note}</p>}
+  </Figure>
+</air-forward-pass>
+
+<script>
+  class AirForwardPass extends HTMLElement {
+    i = 0;
+    connectedCallback() {
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const panels = [...this.querySelectorAll<HTMLElement>('[data-panel]')];
+      const prev = this.querySelector<HTMLButtonElement>('[data-prev]')!;
+      const next = this.querySelector<HTMLButtonElement>('[data-next]')!;
+      const show = (i: number) => {
+        this.i = Math.max(0, Math.min(panels.length - 1, i));
+        tabs.forEach((t, k) => t.setAttribute('aria-selected', String(k === this.i)));
+        panels.forEach((p, k) => (p.hidden = k !== this.i));
+        prev.disabled = this.i === 0;
+        next.disabled = this.i === panels.length - 1;
+      };
+      tabs.forEach((t, k) => t.addEventListener('click', () => show(k)));
+      prev.addEventListener('click', () => show(this.i - 1));
+      next.addEventListener('click', () => show(this.i + 1));
+      show(0);
+    }
+  }
+  customElements.define('air-forward-pass', AirForwardPass);
+</script>
+
+<style>
+  .ctl { display: flex; gap: 6px; }
+  .ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .ctl .go { background: var(--ink); color: var(--cream); }
+  .ctl button:disabled { opacity: 0.4; cursor: default; }
+  .rail { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  .rail li { margin: 0; }
+  .rail button { width: 100%; min-height: 44px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 11px; font-weight: 700; text-align: left; padding: 6px 8px; display: flex; gap: 6px; align-items: center; cursor: pointer; color: var(--ink); }
+  .rail button[aria-selected='true'] { background: var(--ll); }
+  .no { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; border: 2px solid var(--ink); background: var(--paper); font-size: 10px; }
+  .panel { display: flex; flex-direction: column; gap: 18px; }
+  .panel[hidden] { display: none; }
+  .phead { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .shape { font-family: var(--font-mono); font-size: 13px; background: var(--lavender); padding: 4px 8px; }
+  .chip { display: inline-block; padding: 8px 10px; font-family: var(--font-mono); font-size: 17px; line-height: 1.2; white-space: pre; border: 2px solid var(--ink); background: #F7D9BE; }
+  .chip.sm { font-size: 13px; padding: 4px 8px; }
+  .toks { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px; }
+  .toks li { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0; font-family: var(--font-mono); }
+  .arrow { color: var(--ink-2); }
+  .id { font-size: 16px; font-weight: 700; border: 2px dashed var(--ink); padding: 4px 8px; }
+  .vecs { border-collapse: separate; border-spacing: 4px; font-family: var(--font-mono); font-size: 13px; margin: 0; width: auto; }
+  .vecs th { text-align: left; padding: 0 8px 0 0; border: 0; background: none; }
+  .vecs td { min-width: 52px; text-align: center; padding: 8px 4px; border: 2px solid var(--ink); white-space: pre; }
+  .blk { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+  .mask { display: flex; flex-direction: column; gap: 8px; }
+  .grid { display: grid; grid-template-columns: auto repeat(var(--t), 34px); gap: 3px; font-family: var(--font-mono); font-size: 10px; }
+  .grid span { display: grid; place-items: center; min-height: 28px; }
+  .grid .on { background: var(--ll); border: 2px solid var(--ink); font-size: 13px; }
+  .grid .off { background: var(--paper); border: 2px dashed var(--ink-2); }
+  .grid .ch { writing-mode: vertical-rl; transform: rotate(180deg); min-height: 60px; }
+  .grid .rh { justify-content: end; padding-right: 6px; }
+  .lm { display: flex; flex-direction: column; gap: 14px; }
+  .last { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .vec { display: inline-flex; gap: 4px; font-family: var(--font-mono); font-size: 13px; }
+  .vec span { min-width: 52px; text-align: center; padding: 6px 4px; border: 2px solid var(--ink); white-space: pre; }
+  .bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .bars li { display: grid; grid-template-columns: minmax(80px, 140px) 1fr 56px; align-items: center; gap: 10px; margin: 0; font-family: var(--font-mono); font-size: 14px; }
+  .tok { white-space: pre; }
+  .bar { height: 18px; background: var(--paper); border: 2px solid var(--ink); }
+  .bar span { display: block; height: 100%; background: var(--lavender); }
+  .top .bar span { background: var(--ll); }
+  .lbar { position: relative; height: 18px; background: var(--paper); border: 2px solid var(--ink); }
+  .lbar::before { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; border-left: 2px solid var(--ink); }
+  .lbar span { position: absolute; top: 0; bottom: 0; }
+  .lbar .pos { left: 50%; background: var(--ll); }
+  .lbar .neg { right: 50%; background: #6A3FA3; }
+  .pct { text-align: right; }
+  .pnote { margin: 0; font-size: 16px; line-height: 1.6; border-top: 2px dashed var(--ink); padding-top: 14px; }
+  .note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+  @media (max-width: 720px) {
+    .rail { grid-template-columns: 1fr; }
+  }
+</style>

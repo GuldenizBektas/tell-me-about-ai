@@ -1,0 +1,96 @@
+---
+// Cross-entropy sezgisi: kaydırıcı = modelin doğru token'a verdiği olasılık, grafik = −ln(p).
+// readouts: p eşiklerine göre gösterilecek cümleler (büyükten küçüğe: [eşik, metin]).
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  sliderLabel: string;
+  lossLabel: string;
+  readouts: [number, string][];
+  note?: string;
+}
+const { n, label, sliderLabel, lossLabel, readouts, note } = Astro.props;
+
+// −ln(p) eğrisi, p ∈ [0.01, 1], loss ∈ [0, 4.6]
+const W = 560, H = 220, PAD = 36;
+const X = (p: number) => PAD + (p - 0.01) / 0.99 * (W - PAD * 1.5);
+const Y = (l: number) => H - PAD + -l / 4.7 * (H - PAD * 1.6);
+const pts: string[] = [];
+for (let i = 0; i <= 200; i++) { const p = 0.01 + (0.99 * i) / 200; pts.push(`${X(p).toFixed(1)},${Y(-Math.log(p)).toFixed(1)}`); }
+const data = JSON.stringify({ readouts, W, H, PAD });
+---
+
+<air-loss-demo data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="row">
+      <label class="lab">
+        <span class="k">{sliderLabel}</span>
+        <input type="range" min="1" max="100" value="50" data-p />
+      </label>
+      <div class="nums">
+        <span><span class="k">p</span><b data-pv>50%</b></span>
+        <span><span class="k">{lossLabel}</span><b data-lv>0.69</b></span>
+      </div>
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="−ln(p)">
+      <line x1={PAD} y1={H - PAD} x2={W - PAD / 2} y2={H - PAD} class="ax" />
+      <line x1={PAD} y1={PAD / 2} x2={PAD} y2={H - PAD} class="ax" />
+      {[0, 1, 2, 3, 4].map((l) => (<text x={PAD - 8} y={Y(l) + 4} text-anchor="end">{l}</text>))}
+      {[0.01, 0.25, 0.5, 0.75, 1].map((p) => (<text x={X(p)} y={H - PAD + 18} text-anchor="middle">{p === 0.01 ? '0' : p}</text>))}
+      <polyline points={pts.join(' ')} class="curve" />
+      <line data-guide class="guide" x1="0" y1="0" x2="0" y2="0" />
+      <circle data-dot r="7" class="dot" cx={X(0.5)} cy={Y(Math.log(2))} />
+    </svg>
+    <p class="read" data-read aria-live="polite"></p>
+    {note && <p class="note">{note}</p>}
+  </Figure>
+</air-loss-demo>
+
+<script>
+  class AirLossDemo extends HTMLElement {
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!);
+      const { W, H, PAD } = d;
+      const X = (p: number) => PAD + ((p - 0.01) / 0.99) * (W - PAD * 1.5);
+      const Y = (l: number) => H - PAD + (-l / 4.7) * (H - PAD * 1.6);
+      const input = this.querySelector<HTMLInputElement>('[data-p]')!;
+      const dot = this.querySelector<SVGCircleElement>('[data-dot]')!;
+      const guide = this.querySelector<SVGLineElement>('[data-guide]')!;
+      const upd = () => {
+        const p = Math.max(0.01, Number(input.value) / 100);
+        const l = -Math.log(p);
+        this.querySelector('[data-pv]')!.textContent = `${Math.round(p * 100)}%`;
+        this.querySelector('[data-lv]')!.textContent = l.toFixed(2);
+        dot.setAttribute('cx', String(X(p)));
+        dot.setAttribute('cy', String(Y(l)));
+        guide.setAttribute('x1', String(X(p))); guide.setAttribute('x2', String(X(p)));
+        guide.setAttribute('y1', String(H - PAD)); guide.setAttribute('y2', String(Y(l)));
+        const r = (d.readouts as [number, string][]).find(([th]) => p >= th);
+        this.querySelector('[data-read]')!.textContent = r ? r[1] : '';
+      };
+      input.addEventListener('input', upd);
+      upd();
+    }
+  }
+  customElements.define('air-loss-demo', AirLossDemo);
+</script>
+
+<style>
+  .row { display: flex; flex-wrap: wrap; gap: 20px; align-items: end; justify-content: space-between; }
+  .lab { flex: 1 1 260px; display: flex; flex-direction: column; gap: 8px; }
+  .k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  input[type='range'] { width: 100%; accent-color: var(--ll); min-height: 32px; }
+  .nums { display: flex; gap: 24px; font-family: var(--font-mono); }
+  .nums > span { display: flex; flex-direction: column; gap: 4px; }
+  .nums b { font-size: 26px; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  svg text { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-2); }
+  .ax { stroke: var(--ink); stroke-width: 2; }
+  .curve { fill: none; stroke: var(--ink); stroke-width: 3; }
+  .guide { stroke: var(--ll); stroke-width: 2; stroke-dasharray: 4 4; }
+  .dot { fill: var(--ll); stroke: var(--ink); stroke-width: 2; }
+  .read { margin: 0; font-size: 16px; line-height: 1.5; min-height: 3em; }
+  .note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

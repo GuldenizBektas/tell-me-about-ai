@@ -8,3 +8,6 @@ export { default as Callout } from './Callout.astro';
 export { default as KeyList } from './KeyList.astro';
 export { default as SelfCheck } from './SelfCheck.astro';
 export { default as Resources } from './Resources.astro';
+export { default as NextTokenDemo } from './NextTokenDemo.astro';
+export { default as ForwardPassDemo } from './ForwardPassDemo.astro';
+export { default as LossDemo } from './LossDemo.astro';

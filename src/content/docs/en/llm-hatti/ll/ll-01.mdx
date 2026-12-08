@@ -4,6 +4,403 @@ code: "LL-01"
 line: "ll"
 order: 1
 shortName: "What is an LLM"
+subtitle: One giant model, one job. Look at the text so far and predict the next token.
+description: "What does an LLM actually do inside? Next-token prediction, a sentence passing through the model, logits and softmax, training with cross-entropy, parameters and scale. With interactive examples."
 why: "We lock in the idea that an LLM is really a giant “next word predictor”. Everything else is built on top of that."
+quip: It looks like it’s chatting, but it’s picking one token at a time.
 prepHint: true
+readingMinutes: 30
+practiceMinutes: 30
+updated: 2026-12-08
+resources:
+  - kind: VIDEO
+    title: Large Language Models explained briefly
+    source: 3Blue1Brown · video
+    note: A visual summary in 8 minutes. Watch it before or after this page.
+    url: https://www.youtube.com/watch?v=LPZh9BOjkQs
+  - kind: VIDEO
+    title: Intro to Large Language Models
+    source: Andrej Karpathy · video
+    note: The big picture in an hour. Training, scale and assistant models.
+    url: https://www.youtube.com/watch?v=zjkBMFhNj_g
+  - kind: VIDEO
+    title: "Let’s build GPT: from scratch, in code, spelled out"
+    source: Andrej Karpathy · video
+    note: Writes the forward pass and the loss from this page in PyTorch, from scratch. Great to watch toward the end of the line.
+    url: https://www.youtube.com/watch?v=kCc8FmEb1nY
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown et al. (OpenAI)
+    year: 2020
+    note: GPT-3. Shows that at scale, a model can pick up a new task from examples in the prompt. The introduction is enough.
+    url: https://arxiv.org/abs/2005.14165
+  - title: Scaling Laws for Neural Language Models
+    authors: Kaplan et al. (OpenAI)
+    year: 2020
+    note: How loss falls as parameters, data and compute grow. The plots on the first pages are enough.
+    url: https://arxiv.org/abs/2001.08361
+  - title: Training Compute-Optimal Large Language Models
+    authors: Hoffmann et al. (DeepMind)
+    year: 2022
+    note: Chinchilla. The “about 20 tokens per parameter” rule comes from here.
+    url: https://arxiv.org/abs/2203.15556
+sideNote: This station builds the big picture. We cover tokens in detail in LL-02, embeddings in LL-03, the inside of a transformer block in LL-04 and LL-05, and sampling settings in LL-11. Here we only look at what each one does.
+seeAlso: [LL-02, LL-06, LL-15]
 ---
+
+import { NextTokenDemo, ForwardPassDemo, LossDemo, Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+
+When you talk to ChatGPT or Claude, it feels like there’s a system on the other side that understands your question and fetches the answer from somewhere. What actually happens inside is much more narrowly defined. An LLM is a function that looks at the text so far and answers one question with probabilities: what piece comes next? What we call an answer is that function being called in a loop, hundreds of times.
+
+In this station we open that function up step by step. First we’ll look at how it works from the outside, then we’ll pass a sentence through the model, then we’ll see how the model learns to do this. There will be formulas, but I’ll unpack each one symbol by symbol; you should be able to follow the page even if you skip the math.
+
+## 1. From the outside: one job
+
+Think of the word suggestions on your phone’s keyboard. Type “see you” and it offers a few ways to continue. An LLM does basically the same thing, just much better: it can take thousands of words into account at once, and it predicts with the knowledge of something that has read a large part of the internet.
+
+Two small corrections. First, the model works with *tokens*, not words. A token is sometimes a word, sometimes part of a word, sometimes a single punctuation mark. The details are in LL-02; for now “token ≈ piece of a word” is enough. Second, the model doesn’t give a single guess. It gives a probability for **every** token in its vocabulary. Then one of them is picked, appended to the text, and the same question is asked again.
+
+Try it yourself below. Every time you click, the model shows the probabilities for the next token, and the most likely one gets appended to the text.
+
+<NextTokenDemo
+  n={1}
+  label="The generation loop"
+  prompt="The capital of Türkiye is"
+  steps={[
+    { cands: [{ tok: ' Ankara', p: 0.91 }, { tok: ' Istanbul', p: 0.04 }, { tok: ' a', p: 0.02 }, { tok: ' the', p: 0.01 }, { tok: ' located', p: 0.01 }] },
+    { cands: [{ tok: '.', p: 0.80 }, { tok: ',', p: 0.12 }, { tok: ' and', p: 0.04 }, { tok: ' (', p: 0.02 }] },
+    { cands: [{ tok: '⟨end⟩', p: 0.71, stop: true }, { tok: ' Ankara', p: 0.09 }, { tok: ' It', p: 0.06 }, { tok: ' The', p: 0.04 }] },
+  ]}
+  note="Illustrative probabilities. The most likely token is picked at each step (greedy). Real assistants add a bit of randomness; that’s what LL-11 is about."
+/>
+
+The `⟨end⟩` at the last step is a special token. When the model wants to say “the text ends here”, it picks that token and the loop stops. So even when the model goes quiet is decided by the same mechanism: a token prediction.
+
+The idea I want to lock in here is this: the model never produces an “answer”. At every step it produces a list of probabilities. The answer is the sum of choices made from those lists, one after another. Hallucination, temperature, and “why does it give a different answer every time” all come from here.
+
+<PullQuote>The model doesn’t produce an answer; it produces a list of probabilities at every step.</PullQuote>
+
+## 2. The same idea, as a formula
+
+Now let’s write the same thing in math, because that’s the notation you’ll keep running into in papers and docs.
+
+Write a sentence as a sequence of tokens: `x₁, x₂, …, x_T`. Here `x₁` is the first token, `x_T` the last, and `T` the total number of tokens. A language model’s job is to say how “likely” such a sequence is. LLMs do it piece by piece:
+
+```text
+P(x₁, x₂, …, x_T) = P(x₁) · P(x₂ | x₁) · P(x₃ | x₁, x₂) · … · P(x_T | x₁, …, x_T₋₁)
+```
+
+Let’s read the symbols:
+
+- `P(...)`: a probability, a number between 0 and 1.
+- `P(x₃ | x₁, x₂)`: the vertical bar reads as “given”. “The probability that the third token is x₃, given that the first two are x₁ and x₂.”
+- The dots (`·`): multiplication.
+
+So the probability of a sentence is the product of each token’s probability “given everything before it”. The short way to write it:
+
+```text
+P(x₁, …, x_T) = ∏ₜ P(xₜ | x<ₜ)
+```
+
+`∏` is a capital pi and means “multiply them all”; `x<ₜ` means “all the tokens before t”. The formula looks scary, but it’s exactly what you did in Figure 1: one probability per step, then the next step.
+
+A concrete example: given “The capital of Türkiye is”, if “ Ankara” has probability 0.91, then “.” has 0.80, then `⟨end⟩` has 0.71, the whole continuation has probability `0.91 × 0.80 × 0.71 ≈ 0.52`. Even a model that’s confident at every step can give a fairly low probability to a long sentence as a whole. That’s how multiplication works.
+
+What the model learns is the function that computes this conditional probability. In papers you’ll see it written as `P_θ(xₜ | x<ₜ)`; `θ` (theta) stands for the model’s parameters, meaning all the adjustable numbers inside it. Because it only looks at the past at each step and predicts what comes next, this kind of model is called *autoregressive* (it feeds its own output back in as input).
+
+## 3. Let’s pass a sentence through the model
+
+We’ve seen what it does from the outside. Now let’s look at what happens inside. Turning a piece of text into a list of probabilities by running it through the model is called a *forward pass*. Almost every LLM today does this with an architecture called the *decoder-only transformer*; GPT, Claude, Llama, Gemma and Qwen are all in this family.
+
+The figure below is a toy-sized copy of a real model. In real models each token is represented by hundreds or thousands of numbers, and the vocabulary has tens of thousands of tokens. Here each token is 4 numbers and the vocabulary is 6 tokens. The numbers are made up, but at every stage the shape of the data and what it turns into are the same as in a real model. Step through the stages, then move on to the explanations below.
+
+<ForwardPassDemo
+  n={2}
+  label="A forward pass, toy-sized"
+  tokens={['The', ' capital', ' of', ' Türkiye', ' is']}
+  ids={[464, 3139, 286, 44951, 318]}
+  emb={[[0.2, -0.4, 0.1, 0.3], [0.8, -0.3, 0.5, 0.1], [-0.2, 0.6, -0.1, 0.4], [0.3, 0.2, 0.9, -0.5], [-0.4, 0.1, 0.2, 0.7]]}
+  hidden={[[0.1, -0.3, 0.2, 0.3], [0.7, -0.2, 0.6, 0.2], [0.4, 0.5, 0.3, 0.1], [0.6, 0.3, 0.8, -0.3], [0.9, 0.6, 0.7, -0.4]]}
+  vocab={[' Ankara', ' Istanbul', ' a', ' the', ' located', '.']}
+  logits={[4.1, 1.2, 0.4, 0.1, -0.5, -1.0]}
+  maskLabel="WHO CAN LOOK AT WHOM"
+  stages={[
+    { title: 'Token → id', note: 'The tokenizer splits the text into pieces and turns each piece into its index in the vocabulary. The model never sees the text; it only sees these numbers.' },
+    { title: 'Embedding', note: 'Each id points to a row in a huge table. The numbers in that row are the token’s vector. Orange cells are positive values, purple cells negative. At this stage each token’s vector depends only on the token itself; “ is” starts with the same vector in every sentence.' },
+    { title: 'Transformer blocks', note: 'This is where tokens look at each other and their vectors change. The table on the left shows who can look at whom: each token can only see itself and what came before. Notice how the vectors on the right have changed; the last token, “ is”, now carries the context “The capital of Türkiye is”.' },
+    { title: 'LM head → logits', note: 'We take only the last token’s vector, compare it with every token in the vocabulary and give each one a score. These scores are called <em>logits</em>. A logit is not a probability: it can be negative, and they don’t add up to 1.' },
+    { title: 'Softmax → probabilities', note: 'Softmax turns the logits into probabilities between 0 and 1 that add up to 1. Large logits stand out even more. The probability list you saw in Figure 1 is exactly this.' },
+  ]}
+  note="Illustrative numbers. In a real model, vectors have between 768 and 16,000 numbers, and the vocabulary has between 30,000 and 250,000 tokens."
+/>
+
+Now let’s unpack each stage a bit more.
+
+### Token → id
+
+The tokenizer has a fixed vocabulary. In GPT-2 that vocabulary has 50,257 tokens. Each token has an index, and the text gets converted into those indices. As far as the model is concerned, there’s no such thing as “capital”, there’s a number like `3139`. How that vocabulary is built, and why some languages get split into more pieces, is the topic of LL-02.
+
+### Embedding: from a number to a vector
+
+The number `3139` doesn’t carry any meaning by itself; `3140` isn’t a word “close” to it. So we turn each id into a *vector*, a list of numbers. For that, the model has a table inside: one row for every token in the vocabulary, `d` numbers in every row. In GPT-2 small `d = 768`, so the table is 50,257 rows × 768 columns.
+
+These numbers start out random. During training they get adjusted so that tokens appearing in similar contexts end up with vectors close to each other. In the end, the vectors for “cat” and “dog” are closer than the vectors for “cat” and “tax”. You can think of a vector as the token’s coordinates in a space of meaning. The details, and how position information gets added, are in LL-03.
+
+### Transformer blocks: tokens look at each other
+
+At the embedding stage, each token is on its own. The word “bank” starts with the same vector in “I sat on the river bank” and in “I put money in the bank”. Transformer blocks solve this: each token looks at the other tokens and updates its own vector based on context. This looking is called *attention* (LL-05).
+
+A block has two parts:
+
+1. **Attention:** each token decides which earlier tokens matter to it and gathers information from them.
+2. **MLP (feed-forward):** each token’s vector goes through a small neural network on its own. A big part of what the model knows is thought to live here.
+
+GPT-2 small stacks 12 of these blocks; large models have 80, 100 or more. A block doesn’t change the shape of the vectors (`[T, 768]` in, `[T, 768]` out), but it enriches what they contain. The vector that comes out of the last block carries a summary of the whole text up to that position.
+
+Look at the “who can look at whom” table in Figure 2. Each token can only see itself and what came before it, never what comes after. This is called the *causal mask*. We’ll see why it matters in the training section.
+
+### LM head: from a vector to scores
+
+From the vectors coming out of the last block, we take only the one at the **last position**, because the question we care about is “what comes after the end of the text”. That vector gets compared with the vector of every token in the vocabulary, and out comes a score for each token. These scores are called *logits*. In GPT-2 that’s 50,257 numbers.
+
+By “compare” I technically mean a multiplication: if two vectors point in the same direction the score is large, if they point in opposite directions it’s negative. So the model gives high scores to the tokens that are “most similar” to its last vector.
+
+### Softmax: from scores to probabilities
+
+Logits aren’t probabilities: they can be negative, and they don’t add up to 1. The function that turns them into probabilities is called *softmax*:
+
+```text
+softmax(zᵢ) = e^(zᵢ) / Σⱼ e^(zⱼ)
+```
+
+Let’s read it: `zᵢ` is the logit of token i. `e^(zᵢ)` is its exponential (e ≈ 2.718); this turns even negative numbers into positive ones and makes large numbers much larger. `Σⱼ` means “sum over all tokens”. So we divide each token’s exponential score by the sum of all exponential scores. The result is between 0 and 1, and everything adds up to 1.
+
+Let’s do one by hand. Say three tokens have logits 2, 1 and 0:
+
+| Token | Logit `z` | `e^z` | Probability |
+|---|---|---|---|
+| A | 2 | 7.39 | 7.39 / 11.11 ≈ **66.5%** |
+| B | 1 | 2.72 | 2.72 / 11.11 ≈ **24.5%** |
+| C | 0 | 1.00 | 1.00 / 11.11 ≈ **9.0%** |
+
+The logits are only 1 point apart, but the gap between the probabilities is much bigger. Softmax pushes the leader further ahead. This is exactly where temperature comes in: it divides the logits by a number before softmax. Dividing by more than 1 shrinks the gaps and makes the choices more random; dividing by less than 1 widens them and makes the model more decisive (LL-11).
+
+## 4. How does the model learn this?
+
+So far I’ve described how a trained model works. But where do those numbers in the embedding table and the blocks come from? At the start they’re all random. The model gets corrected billions of times with the loop below.
+
+<Steps
+  n={3}
+  caption="One turn of the training loop"
+  steps={[
+    { label: '1 · Predict', code: 'P(next token)', note: 'Run a piece of text through the model and get a probability list for every position.' },
+    { label: '2 · Check', code: 'P(right token) = ?', note: 'Look at how much probability the model gave to the token that actually comes next in the text.' },
+    { label: '3 · Measure', code: 'loss = −ln P', note: 'Turn that probability into a single “error” number. The lower the probability, the bigger the penalty.' },
+    { label: '4 · Correct', code: 'θ ← θ − η·∇L', note: 'Nudge every parameter a tiny bit in the direction that reduces the error.' },
+  ]}
+/>
+
+### Where do the labels come from?
+
+In machine learning, someone usually has to label the data: “this photo is a cat, this one is a dog”. A language model doesn’t need that, because the right answer is in the text itself. Shift a sentence by one token and the labels appear on their own:
+
+| What the model sees | What it should predict |
+|---|---|
+| The | capital |
+| The capital | of |
+| The capital of | Türkiye |
+| The capital of Türkiye | is |
+| The capital of Türkiye is | Ankara |
+
+That’s why this is called *self-supervised* learning, and why raw text from the internet can become training data without anyone labeling it.
+
+Now it’s clear why the causal mask matters. If the model could see “capital” while sitting at “The”, it would just copy the thing it’s supposed to predict. The mask prevents that. And as a bonus, all 5 rows of that table can be computed in a **single** forward pass: since every position only looks at its past, they can all make their predictions at the same time without interfering with each other. A 1,000-token text is 1,000 training examples in one pass. That’s one reason LLMs can be trained efficiently on so much data.
+
+### Loss: turning the error into one number
+
+If the model gave the right token a high probability, good; if low, bad. The number used to measure this is called the *loss*, and language models use *cross-entropy*. For a single position the formula is very simple:
+
+```text
+loss = −ln P(right token)
+```
+
+`ln` is the natural logarithm. Why a logarithm, and why the minus sign? Try the slider:
+
+<LossDemo
+  n={4}
+  label="Cross-entropy loss"
+  sliderLabel="PROBABILITY THE MODEL GAVE THE RIGHT TOKEN"
+  lossLabel="LOSS"
+  readouts={[
+    [0.9, 'The model is almost sure about the right token. The loss is close to zero; there’s not much to learn from this example.'],
+    [0.4, 'The model put the right token up front but isn’t sure. The loss is medium.'],
+    [0.1, 'The model gave the right token little chance. The loss is starting to climb fast.'],
+    [0, 'The model barely expected the right token at all. The loss is huge; this is one of the examples that will change the parameters the most.'],
+  ]}
+  note="As the probability goes to 1 the loss goes to 0; as the probability goes to 0 the loss goes to infinity."
+/>
+
+The shape of the curve matters. At 100% probability the loss is 0; the model is perfect. Drop to 50% and the loss is 0.69. Drop to 1% and it’s 4.6. So the logarithm draws a very sharp line between “a bit wrong” and “badly wrong”. The minus sign is only there to make the result positive, since the log of a probability is always negative.
+
+The loss for a whole text is the average of the loss at every position:
+
+```text
+L(θ) = −(1/T) · Σₜ ln P_θ(xₜ | x<ₜ)
+```
+
+`L(θ)` is “the loss you get with parameters θ”, and `(1/T) · Σₜ` is “add up all T positions and divide by T”, in other words the average. The whole point of training is to make this single number smaller.
+
+A handy reference point: imagine a model that knows nothing and gives every token the same probability. GPT-2’s vocabulary has 50,257 tokens, so it would give each one `1/50,257`. Its loss would be `−ln(1/50,257) = ln 50,257 ≈ 10.8`. A model starting training has a loss around there; as training goes on it drops below 3.
+
+The loss has a more intuitive sibling: *perplexity*, which is `e^loss`. You can read it as “on average, how many options is the model torn between at each step”. 50,257 for the random model, around 10 to 20 for a good one.
+
+### Correcting: gradient descent
+
+Let’s also unpack the `θ ← θ − η·∇L` formula from step 4. `∇L` (the gradient) answers, for every parameter, “if I increase this number a little, does the loss go up or down, and by how much”. `η` (eta, the *learning rate*) is how big a step to take, usually a very small number. The formula says: move every parameter a tiny step in the direction that lowers the loss.
+
+Imagine trying to get down a mountain in fog. You can’t see the bottom, but you can feel the slope under your feet. At every step you take a small step in the steepest downhill direction. The gradient is that slope, the learning rate is the length of your step. The algorithm that quickly computes this slope for billions of parameters is called *backpropagation*; to go deeper, check the resources in the Prep section.
+
+Run this loop over trillions of tokens and something surprising happens. To predict well, the model is forced to learn things the objective never mentions. To predict the next token in a Python file with low loss, it has to model the syntax; in a physics book, some physics; on the last page of a detective novel, the plot. Grammar, world knowledge and reasoning patterns are all by-products of this one objective.
+
+## 5. Parameters: where does the model’s knowledge live?
+
+You’ve probably heard people talk about “a 7B model” or “a 70B model”. B means billion, and that number is the model’s parameter count. A parameter is any one of the numbers that get adjusted during training. Everything the model “knows”, grammar and the fact that Ankara is the capital alike, is spread across these numbers. There’s no separate fact table or database.
+
+These numbers sit in matrices (tables of numbers), and the model mostly does one operation: multiply a vector by a matrix. That’s really just a weighted sum. A small example: if your input vector is `[1, 2]` and your weights are `[0.5, −1]`, the output is `0.5·1 + (−1)·2 = −1.5`. The weights are the parameters. In a real model these multiplications happen with vectors of 768 or 4,096 numbers and millions of weights, but the logic is the same.
+
+In a transformer, the parameters sit in roughly three places:
+
+<KeyList
+  items={[
+    { k: 'EMB', t: 'Embedding table.', d: 'Vocabulary size × d. In GPT-2, 50,257 × 768 ≈ 38.6 million. Many models reuse this table for the LM head instead of keeping separate parameters.' },
+    { k: 'ATT', t: 'Attention.', d: 'Four d × d matrices in every block: ≈ 4·d². In GPT-2, about 2.4 million per block.' },
+    { k: 'MLP', t: 'Feed-forward.', d: 'Two matrices in every block that widen the vector 4× and shrink it back: ≈ 8·d². In GPT-2, about 4.7 million per block. Most of the parameters live here.' },
+  ]}
+/>
+
+Add them up and you get about `12·d²` per block. For GPT-2 small:
+
+```text
+blocks:    12 blocks × 12 × 768²  ≈  85 million
+embedding: 50,257 × 768           ≈  39 million
+total                             ≈ 124 million
+```
+
+GPT-2 small’s official parameter count is 124 million too. This rough calculation is enough to match the number on any model card.
+
+### What the parameter count means in practice: memory
+
+Every parameter takes up memory. Today models are usually stored as 16-bit numbers (fp16 or bf16), which is 2 bytes per parameter.
+
+| Model | Parameters | Weights only (16-bit) |
+|---|---|---|
+| GPT-2 small | 124M | ≈ 0.25 GB |
+| A 7B model | 7 billion | ≈ 14 GB |
+| A 70B model | 70 billion | ≈ 140 GB |
+
+That’s the first calculation for whether you can run a model on your own machine. A 7B model at 16 bits doesn’t fit in the memory of most laptops. Squeezing the numbers down to 8 or 4 bits to make them fit is called *quantization* (LL-14). Running a model also needs memory on top of the weights; we’ll see that in the KV cache station (LL-15).
+
+## 6. How big is “large”?
+
+The word “large” covers three things at once: parameter count, training data, and compute spent.
+
+For compute there’s a handy shortcut. Training a model with `N` parameters on `D` tokens takes roughly this many operations (FLOPs, floating point operations):
+
+```text
+training cost ≈ 6 · N · D  FLOPs
+```
+
+Why 6? For each token, the forward pass does about 2 operations per parameter (one multiply, one add), and the backward pass about 4. Example: training a 7-billion-parameter model on 2 trillion tokens is `6 × 7×10⁹ × 2×10¹² ≈ 8.4×10²²` operations. That means thousands of GPUs running for weeks. That’s why training a large model from scratch is something only a few companies do.
+
+### Scaling laws
+
+In 2020, Kaplan and colleagues showed something important: as you grow the model, the data and the compute, the loss falls in a predictable way. So you can roughly predict how a bigger model will turn out before you train it. That predictability is what gives big labs the confidence to commit to training runs that cost billions of dollars.
+
+In 2022, DeepMind’s Chinchilla paper made a correction: if your compute budget is fixed, the balance point between parameters and data is about 20 tokens per parameter. Many large models up to then had been trained on too little data for their size. Today small models are trained far past that ratio, on thousands of tokens per parameter. The reason is practical: you train once, but the model gets run millions of times. A small, over-trained model is cheap to run.
+
+### The surprise that comes with scale: in-context learning
+
+As models grow, they don’t just get a little better, they start doing things they couldn’t do when they were small. That’s the most talked-about finding of the GPT-3 paper. A large enough model can do a new task just from a few examples in the prompt, without any change to its weights:
+
+```text
+English → French
+cat → chat
+house → maison
+book → ?
+```
+
+The model was never specifically trained for this task; it’s just answering “what comes next in this pattern”. This is called *in-context learning*, and the entire Prompt & Context line (PR) is built on it.
+
+## 7. Try it yourself
+
+Now see everything on this page in a real model. The code below downloads GPT-2 small (about 500 MB) and does four things. Before running each part, guess the result.
+
+```python title="inside_an_llm.py"
+# pip install transformers torch
+import math
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2").eval()
+
+# 1) Parameter count. Compare with the calculation in section 5.
+print(f"{sum(p.numel() for p in model.parameters()):,}")
+
+text = "The capital of France is"
+ids = tok(text, return_tensors="pt").input_ids
+print(ids)                                   # stage 1: token ids
+
+with torch.no_grad():
+    out = model(ids, labels=ids)
+
+# 2) Shape of the logits tensor: [batch, T, vocabulary size]
+print(out.logits.shape)
+
+# Softmax over the last position's logits, top 5 tokens
+probs = out.logits[0, -1].softmax(-1)
+for p, i in zip(*probs.topk(5)):
+    print(f"{tok.decode(i)!r:12} {p:.1%}")
+
+# 3) Loss and perplexity for this sentence
+print(f"loss={out.loss.item():.2f}  perplexity={math.exp(out.loss.item()):.1f}")
+
+# 4) Generation without generate(), writing the loop by hand (greedy)
+for _ in range(10):
+    with torch.no_grad():
+        next_id = model(ids).logits[0, -1].argmax()
+    ids = torch.cat([ids, next_id.view(1, 1)], dim=1)
+print(tok.decode(ids[0]))
+```
+
+What to look for:
+
+- **Part 1:** You should see a number close to 124 million. Did your hand calculation hold up?
+- **Part 2:** The shape is `[1, T, 50257]`. The `T` in the middle is the number of tokens in the sentence. There’s a separate logit list for every position; we only used the last one. “ Paris” is very likely near the top of the list, but it isn’t the only option.
+- **Part 3:** Compare the loss with 10.8. How “familiar” does the model find this sentence compared with a random model? Then swap the text for a string of nonsense words and run it again; watch how the loss goes up.
+- **Part 4:** This loop is exactly what you did by clicking in Figure 1. There’s a problem, though: for every new token it recomputes the whole sequence from scratch. Think about how wasteful that is on a long text. KV cache (LL-15) removes exactly this repeated work.
+
+## 8. Base models and assistants
+
+The model you get at the end of the training I’ve described so far (*pre-training*) is called a *base model*. A base model only continues text. Type “What is the capital of Türkiye?” and instead of answering it might write the next question on an exam sheet, because in the training data questions often sit next to other questions.
+
+Chat assistants like ChatGPT or Claude use the same architecture and the same “next token” objective, but get two more stages of training on top: first with thousands of instruction and answer examples (*instruction tuning*, LL-08), then with preference data showing which answers people found better (*RLHF* or *DPO*, LL-09).
+
+The chat itself is really one piece of text too. Your messages and the model’s replies are laid out one after another as a single token sequence, marked with special tokens. The model is still predicting the next token; its probabilities have just been shifted toward “what would a good assistant write here”.
+
+<Callout type="hata">
+Thinking the model pulls its knowledge from a database or the internet. An LLM only computes `P_θ(xₜ | x<ₜ)`; it doesn’t look anything up. A correct answer and a wrong answer stated with confidence come from the same mechanism: a high-probability continuation (LL-12). Assistants that search the web do it with a separate tool and put what they find into the context; that’s what the RAG and Agent lines are about.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What exactly does an LLM produce at the end of a single forward pass?', a: 'A logit (score) for every token in the vocabulary. Run the last position’s logits through softmax and you get a probability list for the next token. The model doesn’t produce an “answer”; the answer is made of choices from these lists, one after another.' },
+    { q: 'What’s the difference between a logit and a probability?', a: 'A logit is an unbounded score; it can be negative and logits don’t add up to 1. Softmax turns them into probabilities between 0 and 1 that add up to 1, and pushes large scores further ahead.' },
+    { q: 'Why does nobody need to label data to train a language model?', a: 'Because the label is in the text itself. For every position, the right answer is the next token in the text. Shifting the text by one token is enough; this is called self-supervised learning.' },
+    { q: 'What does the causal mask do?', a: 'It makes sure each token can only look at itself and what came before. That way the model can’t see the token it’s supposed to predict during training, and every position in a text can be used as a training example at the same time, in a single forward pass.' },
+    { q: 'What’s the loss when the model gives the right token 50%? And 1%?', a: '−ln(0.5) ≈ 0.69 and −ln(0.01) ≈ 4.6. Because of the logarithm, big misses get punished much harder.' },
+    { q: 'Roughly how many parameters does a model with d = 4096 and 32 blocks have, excluding the embedding? How much space do the weights take at 16 bits?', a: '12 × 4096² × 32 ≈ 6.4 billion. With the embedding, that’s about a 7-billion-parameter model. At 2 bytes per parameter, the weights take ≈ 13 to 14 GB.' },
+  ]}
+/>

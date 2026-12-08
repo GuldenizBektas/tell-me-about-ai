@@ -1,0 +1,135 @@
+---
+// Üretim döngüsü demosu: her tıklamada model bir dağılım gösterir, en olası token seçilip metne eklenir.
+// steps[i].cands: o anki metin için aday token'lar ve olasılıkları. İlk aday seçilen (greedy) token.
+// Seçilen token stop ise (stop: true) döngü biter.
+import Figure from './Figure.astro';
+
+interface Cand { tok: string; p: number; stop?: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  prompt: string;
+  steps: { cands: Cand[] }[];
+  note?: string;
+}
+const { n, label, prompt, steps, note } = Astro.props;
+import { i18n } from '../../i18n';
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+const data = JSON.stringify({ prompt, steps, done: M.done });
+---
+
+<air-next-token data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="ctl">
+      <button type="button" class="pxs go" data-go>{M.nextToken}</button>
+      <button type="button" class="pxs" data-reset>{M.reset}</button>
+    </div>
+    <div class="ctx">
+      <span class="k">{M.context}</span>
+      <p class="text" aria-live="polite"><span data-text>{prompt}</span><span class="caret" aria-hidden="true"></span></p>
+    </div>
+    <div class="dist">
+      <span class="k">{M.candidates}</span>
+      <ol class="bars" data-bars>
+        {steps[0].cands.map((c, i) => (
+          <li class={i === 0 ? 'top' : ''}>
+            <span class="tok">{c.tok}</span>
+            <span class="bar"><span style={`width:${c.p * 100}%`}></span></span>
+            <span class="pct">{Math.round(c.p * 100)}%</span>
+          </li>
+        ))}
+      </ol>
+      <p class="done" data-done hidden></p>
+    </div>
+    {note && <p class="note">{note}</p>}
+  </Figure>
+</air-next-token>
+
+<script>
+  type Cand = { tok: string; p: number; stop?: boolean };
+  type Demo = { prompt: string; steps: { cands: Cand[] }[]; done: string };
+
+  class AirNextToken extends HTMLElement {
+    i = 0;
+    d!: Demo;
+    connectedCallback() {
+      this.d = JSON.parse(this.dataset.demo!);
+      this.querySelector('[data-go]')!.addEventListener('click', () => this.step());
+      this.querySelector('[data-reset]')!.addEventListener('click', () => this.reset());
+    }
+    $<T extends HTMLElement>(s: string) { return this.querySelector<T>(s)!; }
+    render() {
+      const step = this.d.steps[this.i];
+      const ol = this.$('[data-bars]');
+      ol.innerHTML = '';
+      if (!step) return;
+      step.cands.forEach((c, k) => {
+        const li = document.createElement('li');
+        if (k === 0) li.className = 'top';
+        li.innerHTML = `<span class="tok"></span><span class="bar"><span></span></span><span class="pct">${Math.round(c.p * 100)}%</span>`;
+        li.querySelector('.tok')!.textContent = c.tok;
+        (li.querySelector('.bar span') as HTMLElement).style.width = `${c.p * 100}%`;
+        ol.appendChild(li);
+      });
+    }
+    step() {
+      const step = this.d.steps[this.i];
+      const go = this.$<HTMLButtonElement>('[data-go]');
+      if (!step) return;
+      const pick = step.cands[0];
+      const top = this.$('[data-bars] li.top');
+      top.classList.add('picked');
+      go.disabled = true;
+      setTimeout(() => {
+        if (pick.stop) {
+          const done = this.$('[data-done]');
+          done.textContent = this.d.done;
+          done.hidden = false;
+          this.$('[data-bars]').innerHTML = '';
+          this.i = this.d.steps.length;
+          return;
+        }
+        const span = document.createElement('mark');
+        span.textContent = pick.tok;
+        this.$('[data-text]').appendChild(span);
+        this.i++;
+        this.render();
+        go.disabled = this.i >= this.d.steps.length;
+      }, 550);
+    }
+    reset() {
+      this.i = 0;
+      this.$('[data-text]').textContent = this.d.prompt;
+      this.$('[data-done]').hidden = true;
+      this.$<HTMLButtonElement>('[data-go]').disabled = false;
+      this.render();
+    }
+  }
+  customElements.define('air-next-token', AirNextToken);
+</script>
+
+<style>
+  .ctl { display: flex; gap: 6px; }
+  .ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .ctl .go { background: var(--ink); color: var(--cream); }
+  .ctl button:disabled { opacity: 0.4; cursor: default; }
+  .k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 8px; }
+  .text { margin: 0; font-family: var(--font-mono); font-size: 20px; line-height: 1.5; white-space: pre-wrap; }
+  .text :global(mark) { background: #F7D9BE; color: var(--ink); padding: 0 1px; animation: pop 0.35s ease-out; }
+  .caret { display: inline-block; width: 10px; height: 1.1em; vertical-align: -0.15em; background: var(--ink); margin-left: 2px; animation: blink 1s steps(1) infinite; }
+  .bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .bars :global(li) { display: grid; grid-template-columns: minmax(90px, 160px) 1fr 48px; align-items: center; gap: 10px; margin: 0; font-family: var(--font-mono); font-size: 14px; }
+  .bars :global(.tok) { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .bars :global(.bar) { height: 18px; background: var(--paper); border: 2px solid var(--ink); }
+  .bars :global(.bar span) { display: block; height: 100%; background: var(--lavender); transition: width 0.4s; }
+  .bars :global(li.top .bar span) { background: var(--ll); }
+  .bars :global(li.picked) { animation: flash 0.5s ease-out; }
+  .bars :global(.pct) { text-align: right; }
+  .done { margin: 0; font-family: var(--font-mono); font-size: 14px; font-weight: 700; }
+  .note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @keyframes blink { 50% { opacity: 0; } }
+  @keyframes pop { from { background: var(--ll); } }
+  @keyframes flash { 50% { transform: translateX(6px); } }
+  @media (prefers-reduced-motion: reduce) { .caret, .text :global(mark), .bars :global(li.picked) { animation: none; } }
+</style>

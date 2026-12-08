@@ -4,6 +4,404 @@ code: "LL-01"
 line: "ll"
 order: 1
 shortName: "LLM nedir"
+subtitle: Koca bir model, tek bir iş. Önündeki metne bakıp sıradaki token’ı tahmin etmek.
+description: "Bir LLM içeride ne yapıyor? Sonraki token tahmini, bir cümlenin modelin içinden geçişi, logit ve softmax, cross-entropy ile eğitim, parametreler ve ölçek. Etkileşimli örneklerle."
 why: "Bir LLM’in aslında devasa bir “sonraki kelime tahmincisi” olduğunu oturtuyoruz. Geri kalan her şey bunun üstüne kurulu."
+quip: Sohbet ediyor gibi görünüyor ama her seferinde tek bir token seçiyor.
 prepHint: true
+readingMinutes: 30
+practiceMinutes: 30
+updated: 2026-12-07
+resources:
+  - kind: VİDEO
+    title: Large Language Models explained briefly
+    source: 3Blue1Brown · video
+    note: 8 dakikada görsel özet. Bu yazıdan önce ya da sonra izle.
+    url: https://www.youtube.com/watch?v=LPZh9BOjkQs
+  - kind: VİDEO
+    title: Intro to Large Language Models
+    source: Andrej Karpathy · video
+    note: Bir saatte büyük resim. Eğitim, ölçek ve asistan modeller.
+    url: https://www.youtube.com/watch?v=zjkBMFhNj_g
+  - kind: VİDEO
+    title: "Let’s build GPT: from scratch, in code, spelled out"
+    source: Andrej Karpathy · video
+    note: Buradaki forward pass’i ve loss’u sıfırdan PyTorch’la yazıyor. Hattın sonuna doğru izlemek için ideal.
+    url: https://www.youtube.com/watch?v=kCc8FmEb1nY
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown ve diğerleri (OpenAI)
+    year: 2020
+    note: GPT-3. Ölçek büyüyünce modelin prompt’taki örneklerden yeni görev öğrenebildiğini gösteriyor. Giriş bölümü yeter.
+    url: https://arxiv.org/abs/2005.14165
+  - title: Scaling Laws for Neural Language Models
+    authors: Kaplan ve diğerleri (OpenAI)
+    year: 2020
+    note: Loss’un parametre, veri ve hesaplamayla nasıl düştüğü. İlk sayfalardaki grafikler yeter.
+    url: https://arxiv.org/abs/2001.08361
+  - title: Training Compute-Optimal Large Language Models
+    authors: Hoffmann ve diğerleri (DeepMind)
+    year: 2022
+    note: Chinchilla. Parametre başına ~20 token kuralı buradan geliyor.
+    url: https://arxiv.org/abs/2203.15556
+sideNote: Bu istasyon büyük resmi kuruyor. Token’ı LL-02’de, embedding’i LL-03’te, transformer bloğunun içini LL-04 ve LL-05’te, örnekleme ayarlarını LL-11’de ayrıntılı açıyoruz. Burada her birine sadece “ne iş yapıyor” kadar bakıyoruz.
+seeAlso: [LL-02, LL-06, LL-15]
 ---
+
+import { NextTokenDemo, ForwardPassDemo, LossDemo, Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+
+ChatGPT ya da Claude ile konuşurken karşında soruyu anlayıp cevabı bir yerden getiren bir sistem varmış gibi hissediyorsun. İçeride olan şey çok daha dar tanımlı. Bir LLM, önündeki metne bakıp “bundan sonra hangi parça gelir” sorusuna olasılıklarla cevap veren bir fonksiyon. Cevap dediğimiz şey, bu fonksiyonun döngüde yüzlerce kez çağrılması.
+
+Bu istasyonda o fonksiyonu adım adım açıyoruz. Önce dışarıdan nasıl çalıştığına bakacağız, sonra bir cümleyi modelin içinden geçireceğiz, sonra modelin bunu nasıl öğrendiğini göreceğiz. Formüller de olacak ama her birini sembol sembol açacağım; matematiği atlasan bile yazıyı takip edebilmen lazım.
+
+## 1. Dışarıdan bakış: tek bir iş
+
+Telefonundaki klavyenin kelime önerisini düşün. “Yarın görüşürüz” yazınca sana birkaç devam seçeneği sunuyor. Bir LLM de temelde aynı işi yapıyor, sadece çok daha iyi: önündeki binlerce kelimeyi aynı anda hesaba katabiliyor ve internetin büyük bir kısmını okumuş bir şeyin bilgisiyle tahmin ediyor.
+
+İki küçük düzeltme yapalım. Birincisi, model kelimelerle değil *token*’larla çalışıyor. Token bazen bir kelime, bazen kelimenin bir parçası, bazen tek bir noktalama işareti. Detayı LL-02’de; şimdilik “token ≈ kelime parçası” demen yeterli. İkincisi, model tek bir tahmin vermiyor. Sözlüğündeki **her** token için bir olasılık veriyor. Sonra bu olasılıklardan biri seçiliyor, metne ekleniyor ve aynı soru tekrar soruluyor.
+
+Aşağıda bunu kendin yap. Her tıkladığında model sıradaki token için olasılıkları gösteriyor, en yükseği seçilip metne ekleniyor.
+
+<NextTokenDemo
+  n={1}
+  label="Üretim döngüsü"
+  prompt="Türkiye’nin başkenti"
+  steps={[
+    { cands: [{ tok: ' Ankara', p: 0.91 }, { tok: ' İstanbul', p: 0.04 }, { tok: ' neresi', p: 0.02 }, { tok: ' olan', p: 0.01 }, { tok: ' hangi', p: 0.01 }] },
+    { cands: [{ tok: '’dır', p: 0.62 }, { tok: '.', p: 0.21 }, { tok: ',', p: 0.08 }, { tok: ' olarak', p: 0.05 }, { tok: ' ve', p: 0.02 }] },
+    { cands: [{ tok: '.', p: 0.88 }, { tok: ',', p: 0.06 }, { tok: ' ve', p: 0.03 }, { tok: ' ama', p: 0.01 }] },
+    { cands: [{ tok: '⟨son⟩', p: 0.71, stop: true }, { tok: ' Ankara', p: 0.09 }, { tok: ' Başkent', p: 0.06 }, { tok: ' İstanbul', p: 0.04 }] },
+  ]}
+  note="Olasılıklar temsili. Her adımda en olası token seçiliyor (greedy). Gerçek asistanlar biraz rastgelelik katıyor; bu LL-11’in konusu."
+/>
+
+Son adımdaki `⟨son⟩` özel bir token. Model “burada metin biter” demek istediğinde onu seçiyor ve döngü duruyor. Yani modelin ne zaman susacağı da aynı mekanizmayla, bir token tahminiyle belirleniyor.
+
+Burada asıl oturtmak istediğim fikir şu: model hiçbir zaman bir “cevap” üretmiyor. Her adımda bir olasılık listesi üretiyor. Cevap, o listelerden art arda yapılan seçimlerin toplamı. Halüsinasyon da, temperature da, “neden her seferinde farklı cevap veriyor” sorusu da buradan çıkıyor.
+
+<PullQuote>Model cevap üretmiyor; her adımda bir olasılık listesi üretiyor.</PullQuote>
+
+## 2. Aynı fikir, formülle
+
+Şimdi aynı şeyi matematik diliyle yazalım, çünkü makalelerde ve dokümantasyonda hep bu gösterimle karşılaşacaksın.
+
+Bir cümleyi token dizisi olarak yazalım: `x₁, x₂, …, x_T`. Burada `x₁` ilk token, `x_T` son token, `T` de toplam token sayısı. Bir dil modelinin işi, böyle bir dizinin ne kadar “olası” olduğunu söylemek. LLM’ler bunu parça parça yapıyor:
+
+```text
+P(x₁, x₂, …, x_T) = P(x₁) · P(x₂ | x₁) · P(x₃ | x₁, x₂) · … · P(x_T | x₁, …, x_T₋₁)
+```
+
+Sembolleri okuyalım:
+
+- `P(...)`: bir olasılık, 0 ile 1 arasında bir sayı.
+- `P(x₃ | x₁, x₂)`: dikey çizgi “verildiğinde” diye okunur. “İlk iki token x₁ ve x₂ iken, üçüncünün x₃ olma olasılığı.”
+- Noktalar (`·`): çarpma.
+
+Yani bir cümlenin olasılığı, her token’ın “kendinden önce gelenler verildiğinde” olasılıklarının çarpımı. Bunu kısaca şöyle yazıyorlar:
+
+```text
+P(x₁, …, x_T) = ∏ₜ P(xₜ | x<ₜ)
+```
+
+`∏` büyük pi, “hepsini çarp” demek; `x<ₜ` de “t’den önceki bütün token’lar” demek. Formül korkutucu görünüyor ama Şekil 1’de yaptığın şeyin aynısı: her adımda bir olasılık, sonra bir sonraki adım.
+
+Somut bir örnek: “Türkiye’nin başkenti” verildiğinde “ Ankara”nın olasılığı 0,91, sonra “’dır” 0,62, sonra “.” 0,88 ise, “ Ankara’dır.” devamının toplam olasılığı `0,91 × 0,62 × 0,88 ≈ 0,50`. Her adımda emin olan bir model bile, uzun bir cümlenin bütününe oldukça düşük bir olasılık verebilir. Çarpım böyle çalışıyor.
+
+Modelin öğrendiği şey, bu koşullu olasılığı hesaplayan fonksiyon. Makalelerde `P_θ(xₜ | x<ₜ)` diye görürsün; `θ` (teta) modelin parametrelerini, yani içindeki ayarlanabilir sayıların hepsini temsil ediyor. Her adımda sadece geçmişe bakıp sıradakini tahmin ettiği için bu tip modellere *autoregressive* (kendi çıktısını tekrar girdi olarak kullanan) model deniyor.
+
+## 3. Bir cümleyi modelin içinden geçirelim
+
+Dışarıdan ne yaptığını gördük. Şimdi içeride ne olduğuna bakalım. Bir metnin modelden geçip olasılık listesine dönüşmesine *forward pass* deniyor. Bugünkü LLM’lerin neredeyse hepsi bunu *decoder-only transformer* denen mimariyle yapıyor; GPT, Claude, Llama, Gemma, Qwen hepsi bu ailede.
+
+Aşağıdaki şekil, gerçek bir modelin oyuncak boyutlu bir kopyası. Gerçek modellerde her token yüzlerce ya da binlerce sayıyla temsil ediliyor, sözlükte on binlerce token var. Burada her token 4 sayı, sözlük 6 token. Sayılar uydurma ama her aşamada verinin şekli ve neye dönüştüğü gerçek modeldekiyle aynı. Aşamalar arasında gez, sonra aşağıdaki açıklamalara geç.
+
+<ForwardPassDemo
+  n={2}
+  label="Bir forward pass, oyuncak boyutlarda"
+  tokens={['Türkiye', '’nin', ' başkent', 'i']}
+  ids={[48213, 1293, 30577, 72]}
+  emb={[[0.8, -0.3, 0.5, 0.1], [-0.2, 0.6, -0.1, 0.4], [0.3, 0.2, 0.9, -0.5], [-0.4, 0.1, 0.2, 0.7]]}
+  hidden={[[0.7, -0.2, 0.6, 0.2], [0.4, 0.5, 0.3, 0.1], [0.6, 0.3, 0.8, -0.3], [0.9, 0.6, 0.7, -0.4]]}
+  vocab={[' Ankara', ' İstanbul', ' neresi', ' olan', ' çok', '.']}
+  logits={[4.1, 1.2, 0.4, 0.1, -0.5, -1.0]}
+  maskLabel="KİM KİME BAKABİLİR"
+  stages={[
+    { title: 'Token → id', note: 'Tokenizer metni parçalara bölüyor ve her parçayı sözlükteki sıra numarasına çeviriyor. Model metni hiç görmüyor; sadece bu sayıları görüyor.' },
+    { title: 'Embedding', note: 'Her id, dev bir tablonun bir satırına karşılık geliyor. O satırdaki sayılar token’ın vektörü. Turuncu hücreler pozitif, mor hücreler negatif değerler. Bu aşamada her token’ın vektörü sadece kendisine bağlı; “i” her cümlede aynı vektörle başlıyor.' },
+    { title: 'Transformer blokları', note: 'Burada token’lar birbirine bakıyor ve vektörleri değişiyor. Soldaki tablo kimin kime bakabildiğini gösteriyor: her token sadece kendisine ve öncesine bakabiliyor. Sağdaki vektörlerin değiştiğine dikkat et; özellikle son token “i”, artık “Türkiye’nin başkent-i” bağlamını taşıyor.' },
+    { title: 'LM head → logit', note: 'Sadece son token’ın vektörünü alıyoruz ve sözlükteki her token’la karşılaştırıp her birine bir skor veriyoruz. Bu skorlara <em>logit</em> deniyor. Logit olasılık değil: negatif olabilir, toplamı 1 değil.' },
+    { title: 'Softmax → olasılık', note: 'Softmax logit’leri 0 ile 1 arasında, toplamı 1 olan olasılıklara çeviriyor. Büyük logit’ler daha da öne çıkıyor. Şekil 1’de gördüğün olasılık listesi tam olarak bu.' },
+  ]}
+  note="Sayılar temsili. Gerçek bir modelde vektörler 768 ile 16.000 arası sayıdan, sözlük 30.000 ile 250.000 arası token’dan oluşuyor."
+/>
+
+Şimdi her aşamayı biraz daha açalım.
+
+### Token → id
+
+Tokenizer’ın elinde sabit bir sözlük var. GPT-2’de bu sözlük 50.257 token’dan oluşuyor. Her token’ın bir sıra numarası var; metin bu numaralara çevriliyor. Model açısından “Türkiye” diye bir şey yok, `48213` diye bir sayı var. Bu sözlüğün nasıl oluşturulduğu ve neden Türkçe metnin daha çok parçaya bölündüğü LL-02’nin konusu.
+
+### Embedding: sayıdan vektöre
+
+`48213` sayısının kendisi bir anlam taşımıyor; `48214` ona “yakın” bir kelime değil. O yüzden her id’yi bir *vektöre*, yani bir sayı listesine çeviriyoruz. Bunun için modelin içinde bir tablo var: sözlükteki her token için bir satır, her satırda `d` tane sayı. GPT-2 small’da `d = 768`, yani tablo 50.257 satır × 768 sütun.
+
+Bu sayılar başta rastgele. Eğitim boyunca, benzer bağlamlarda geçen token’ların vektörleri birbirine yaklaşacak şekilde ayarlanıyor. Sonunda “kedi” ile “köpek”in vektörleri, “kedi” ile “vergi”nin vektörlerinden daha yakın oluyor. Vektörü, token’ın anlam uzayındaki koordinatları gibi düşünebilirsin. Ayrıntısı ve pozisyon bilgisinin nasıl eklendiği LL-03’te.
+
+### Transformer blokları: token’lar birbirine bakıyor
+
+Embedding aşamasında her token yalnız. “Banka” kelimesi, “nehir kenarındaki banka oturdum” cümlesinde de “bankaya para yatırdım” cümlesinde de aynı vektörle başlıyor. Transformer blokları bu sorunu çözüyor: her token diğer token’lara bakıp kendi vektörünü bağlama göre güncelliyor. Bu bakma işlemine *attention* deniyor (LL-05).
+
+Bir blok iki parçadan oluşuyor:
+
+1. **Attention:** her token, önceki token’lardan hangilerinin kendisi için önemli olduğuna karar verip onlardan bilgi topluyor.
+2. **MLP (feed-forward):** her token’ın vektörü tek başına, küçük bir sinir ağından geçiyor. Modelin öğrendiği bilgilerin önemli bir kısmının burada durduğu düşünülüyor.
+
+GPT-2 small’da bu bloktan 12 tane üst üste var; büyük modellerde 80, 100, daha da fazla. Her blok vektörün şeklini değiştirmiyor (giren `[T, 768]`, çıkan `[T, 768]`) ama içeriğini zenginleştiriyor. Son bloktan çıkan vektör, o pozisyona kadarki bütün metnin bir özetini taşıyor.
+
+Şekil 2’deki “kim kime bakabilir” tablosuna dikkat et. Her token sadece kendisine ve öncesine bakabiliyor, sonrasına bakamıyor. Buna *causal mask* deniyor. Neden önemli olduğunu eğitim bölümünde göreceğiz.
+
+### LM head: vektörden skora
+
+Son bloktan çıkan vektörlerden sadece **son pozisyondakini** alıyoruz, çünkü bizi ilgilendiren “metnin sonundan sonra ne gelir” sorusu. Bu vektör, sözlükteki her token’ın vektörüyle karşılaştırılıyor ve her token için bir skor çıkıyor. Bu skorlara *logit* deniyor. GPT-2’de bu, 50.257 tane sayı demek.
+
+“Karşılaştırma” derken teknik olarak bir çarpım işlemini kastediyorum: iki vektör aynı yöne bakıyorsa skor büyük, zıt yönlere bakıyorsa negatif oluyor. Yani model, son vektörüne “en çok benzeyen” token’lara yüksek skor veriyor.
+
+### Softmax: skordan olasılığa
+
+Logit’ler olasılık değil: negatif olabiliyorlar, toplamları 1 değil. Onları olasılığa çeviren fonksiyonun adı *softmax*:
+
+```text
+softmax(zᵢ) = e^(zᵢ) / Σⱼ e^(zⱼ)
+```
+
+Okuyalım: `zᵢ` i. token’ın logit’i. `e^(zᵢ)` bu sayının üstel hali (e ≈ 2,718); bu işlem negatif sayıları bile pozitife çeviriyor ve büyük sayıları çok daha büyük yapıyor. `Σⱼ` “bütün token’lar için topla” demek. Yani her token’ın üstel skorunu, bütün üstel skorların toplamına bölüyoruz. Sonuç 0 ile 1 arasında ve hepsinin toplamı 1.
+
+Elle bir örnek yapalım. Üç token’ın logit’leri 2, 1 ve 0 olsun:
+
+| Token | Logit `z` | `e^z` | Olasılık |
+|---|---|---|---|
+| A | 2 | 7,39 | 7,39 / 11,11 ≈ **%66,5** |
+| B | 1 | 2,72 | 2,72 / 11,11 ≈ **%24,5** |
+| C | 0 | 1,00 | 1,00 / 11,11 ≈ **%9,0** |
+
+Logit’ler arasındaki fark 1’er puan ama olasılıklar arasında çok daha büyük bir fark var. Softmax önde olanı öne çıkarıyor. Temperature ayarı da tam bu noktaya giriyor: logit’leri softmax’tan önce bir sayıya bölüyor. 1’den büyük bir sayıya bölmek farkları küçültüp seçimleri rastgeleleştiriyor, 1’den küçük bir sayıya bölmek farkları büyütüp modeli daha kararlı yapıyor (LL-11).
+
+## 4. Model bunu nasıl öğreniyor?
+
+Buraya kadar eğitilmiş bir modelin nasıl çalıştığını anlattım. Peki embedding tablosundaki, bloklardaki o sayılar nereden geliyor? Başta hepsi rastgele. Model, aşağıdaki döngüyle milyarlarca kez düzeltiliyor.
+
+<Steps
+  n={3}
+  caption="Eğitim döngüsünün bir turu"
+  steps={[
+    { label: '1 · Tahmin et', code: 'P(sıradaki token)', note: 'Bir metin parçasını modelden geçir, her pozisyon için olasılık listesi al.' },
+    { label: '2 · Kontrol et', code: 'P(doğru token) = ?', note: 'Metinde gerçekte gelen token’a model kaç olasılık vermiş, ona bak.' },
+    { label: '3 · Ölç', code: 'loss = −ln P', note: 'Bu olasılığı tek bir “hata” sayısına çevir. Ne kadar düşükse o kadar büyük ceza.' },
+    { label: '4 · Düzelt', code: 'θ ← θ − η·∇L', note: 'Her parametreyi, hatayı biraz azaltacak yönde çok az değiştir.' },
+  ]}
+/>
+
+### Etiket nereden geliyor?
+
+Makine öğrenmesinde genelde birinin veriyi etiketlemesi gerekir: “bu fotoğraf kedi, bu köpek”. Dil modelinde buna gerek yok, çünkü doğru cevap metnin kendisinde. Bir cümleyi bir token kaydırınca etiketler kendiliğinden çıkıyor:
+
+| Modelin gördüğü | Tahmin etmesi gereken |
+|---|---|
+| Türkiye | ’nin |
+| Türkiye’nin | başkent |
+| Türkiye’nin başkent | i |
+| Türkiye’nin başkenti | Ankara |
+| Türkiye’nin başkenti Ankara | ’dır |
+
+Bu yüzden buna *self-supervised* (kendi kendini denetleyen) öğrenme deniyor ve internetteki ham metin, hiç kimse etiketlemeden eğitim verisine dönüşebiliyor.
+
+Şimdi causal mask’in neden önemli olduğu da belli oluyor. Model “Türkiye’nin” pozisyonundayken “başkent”i görebilseydi tahmin etmesi gereken şeyi kopya çekerdi. Mask bunu engelliyor. Bonus olarak, tablodaki 5 satırın hepsi **tek bir** forward pass’te hesaplanabiliyor: her pozisyon sadece geçmişine baktığı için hepsi aynı anda, birbirini bozmadan tahmin yapabiliyor. 1.000 token’lık bir metin, tek geçişte 1.000 eğitim örneği demek. LLM’lerin bu kadar büyük veriyle verimli eğitilebilmesinin bir sebebi bu.
+
+### Loss: hatayı tek bir sayıya çevirmek
+
+Model doğru token’a yüksek olasılık verdiyse iyi, düşük verdiyse kötü. Bunu ölçmek için kullanılan sayıya *loss* deniyor ve dil modellerinde *cross-entropy* kullanılıyor. Tek bir pozisyon için formülü çok basit:
+
+```text
+loss = −ln P(doğru token)
+```
+
+`ln` doğal logaritma. Neden logaritma ve neden eksi? Kaydırıcıyla dene:
+
+<LossDemo
+  n={4}
+  label="Cross-entropy loss"
+  sliderLabel="MODELİN DOĞRU TOKEN’A VERDİĞİ OLASILIK"
+  lossLabel="LOSS"
+  readouts={[
+    [0.9, 'Model doğru token’dan neredeyse emin. Loss sıfıra çok yakın; bu örnekten öğrenecek pek bir şey yok.'],
+    [0.4, 'Model doğru token’ı öne koymuş ama emin değil. Loss orta seviyede.'],
+    [0.1, 'Model doğru token’a az şans vermiş. Loss hızla büyümeye başlıyor.'],
+    [0, 'Model doğru token’ı neredeyse hiç beklemiyordu. Loss çok büyük; bu örnek parametreleri en çok değiştirecek olanlardan.'],
+  ]}
+  note="Olasılık 1’e giderken loss 0’a, olasılık 0’a giderken loss sonsuza gidiyor."
+/>
+
+Grafiğin şekli önemli. Olasılık %100 iken loss 0; model kusursuz. Olasılık %50’ye inince loss 0,69. Olasılık %1’e inince loss 4,6. Yani logaritma, “biraz yanılmak” ile “fena yanılmak” arasında çok sert bir fark koyuyor. Eksi işareti de sadece sonucu pozitif yapmak için; olasılığın logaritması hep negatif çünkü.
+
+Bütün metin için loss, her pozisyonun loss’unun ortalaması:
+
+```text
+L(θ) = −(1/T) · Σₜ ln P_θ(xₜ | x<ₜ)
+```
+
+`L(θ)` “θ parametreleriyle elde edilen loss”, `(1/T) · Σₜ` “T pozisyonun hepsini topla, T’ye böl”, yani ortalama. Eğitimin bütün amacı bu tek sayıyı küçültmek.
+
+Kullanışlı bir referans noktası: hiçbir şey bilmeyen, her token’a eşit olasılık veren bir model düşün. GPT-2’nin sözlüğünde 50.257 token var, yani her birine `1/50.257` olasılık verir. Loss’u `−ln(1/50.257) = ln 50.257 ≈ 10,8` olur. Eğitime başlayan bir modelin loss’u bu civardadır; eğitim ilerledikçe 3’ün altına iner.
+
+Loss’un bir de daha sezgisel bir kardeşi var: *perplexity*, yani `e^loss`. “Model her adımda ortalama kaç seçenek arasında kararsız kalıyor” gibi okunabilir. Rastgele model için 50.257, iyi bir model için 10-20 civarı.
+
+### Düzeltme: gradient descent
+
+Dördüncü adımdaki `θ ← θ − η·∇L` formülünü de açalım. `∇L` (gradient), her parametre için “bu sayıyı biraz artırırsam loss artar mı azalır mı, ne kadar” sorusunun cevabı. `η` (eta, *learning rate*) ne kadar büyük adım atılacağı, genelde çok küçük bir sayı. Formül şunu söylüyor: her parametreyi, loss’u azaltan yönde minicik bir adım kaydır.
+
+Sisli bir dağdan inmeye çalıştığını düşün. Aşağıyı göremiyorsun ama ayağının altındaki eğimi hissedebiliyorsun. Her adımda en dik iniş yönüne küçük bir adım atıyorsun. Gradient o eğim, learning rate adımının boyu. Milyarlarca parametrenin her biri için bu eğimi hızlıca hesaplayan algoritmaya *backpropagation* deniyor; detayına girmek için Hazırlık bölümündeki kaynaklara bakabilirsin.
+
+Bu döngü trilyonlarca token üzerinde dönünce ortaya şaşırtıcı bir şey çıkıyor. İyi tahmin için model, hedefte hiç yazmayan şeyleri öğrenmek zorunda kalıyor. Bir Python dosyasında sıradaki token’ı düşük loss’la tahmin etmek için sözdizimini, bir fizik kitabında tahmin etmek için biraz fiziği, bir polisiye romanın son sayfasında tahmin etmek için hikâyeyi modellemek gerekiyor. Dil bilgisi, dünya bilgisi ve akıl yürütme kalıpları bu tek hedefin yan ürünü.
+
+## 5. Parametreler: modelin bilgisi nerede duruyor?
+
+“7B’lik model”, “70B’lik model” lafını duymuşsundur. B milyar demek; bu sayı modelin parametre sayısı. Parametre, eğitim sırasında ayarlanan sayıların her biri. Modelin “bildiği” her şey, dil bilgisi de, Ankara’nın başkent olduğu da, bu sayıların içine dağılmış durumda. Ayrı bir bilgi tablosu, veritabanı yok.
+
+Bu sayılar matrisler (sayı tabloları) halinde duruyor ve model çoğunlukla tek bir işlem yapıyor: bir vektörü bir matrisle çarpmak. Bu da aslında ağırlıklı toplam demek. Küçük bir örnek: girdi vektörün `[1, 2]`, ağırlıkların `[0,5, −1]` ise çıktı `0,5·1 + (−1)·2 = −1,5`. Ağırlıklar parametre. Gerçek bir modelde bu çarpımlar 768’lik, 4.096’lık vektörlerle ve milyonlarca ağırlıkla yapılıyor ama mantık aynı.
+
+Bir transformer’da parametreler kabaca üç yerde:
+
+<KeyList
+  items={[
+    { k: 'EMB', t: 'Embedding tablosu.', d: 'Sözlük boyutu × d. GPT-2’de 50.257 × 768 ≈ 38,6 milyon. Birçok modelde LM head bu tabloyu tekrar kullanıyor, ayrı parametre tutmuyor.' },
+    { k: 'ATT', t: 'Attention.', d: 'Her blokta dört tane d × d matris: ≈ 4·d². GPT-2’de blok başına ≈ 2,4 milyon.' },
+    { k: 'MLP', t: 'Feed-forward.', d: 'Her blokta vektörü 4 katına genişletip geri daraltan iki matris: ≈ 8·d². GPT-2’de blok başına ≈ 4,7 milyon. Parametrelerin çoğu burada.' },
+  ]}
+/>
+
+Toplarsak blok başına ≈ `12·d²`. GPT-2 small için hesap:
+
+```text
+bloklar:   12 blok × 12 × 768²  ≈  85 milyon
+embedding: 50.257 × 768         ≈  39 milyon
+toplam                          ≈ 124 milyon
+```
+
+GPT-2 small’un resmi parametre sayısı da 124 milyon. Bu kaba hesap, herhangi bir model kartındaki sayıyı tutturmana yeter.
+
+### Parametre sayısının pratik karşılığı: bellek
+
+Her parametre bellekte yer kaplıyor. Bugün modeller genelde 16 bitlik sayılarla (fp16 ya da bf16) tutuluyor, yani parametre başına 2 byte.
+
+| Model | Parametre | Sadece ağırlıklar (16 bit) |
+|---|---|---|
+| GPT-2 small | 124M | ≈ 0,25 GB |
+| 7B’lik bir model | 7 milyar | ≈ 14 GB |
+| 70B’lik bir model | 70 milyar | ≈ 140 GB |
+
+Bir modeli kendi bilgisayarında çalıştırıp çalıştıramayacağının ilk hesabı bu. 7B’lik bir model 16 bitte çoğu dizüstünün belleğine sığmıyor. Sayıları 8 ya da 4 bite sıkıştırıp sığdırmaya *quantization* deniyor (LL-14). Çalışırken ağırlıkların üstüne ayrıca bellek gerekiyor; onu da KV cache istasyonunda (LL-15) göreceğiz.
+
+## 6. “Büyük” ne kadar büyük?
+
+“Large” kelimesi üç şeyi birden anlatıyor: parametre sayısı, eğitim verisi ve harcanan hesaplama.
+
+Hesaplama için kullanışlı bir kestirme var. `N` parametreli bir modeli `D` token’la eğitmek kabaca şu kadar işlem (FLOP, kayan noktalı işlem) tutuyor:
+
+```text
+eğitim maliyeti ≈ 6 · N · D  FLOP
+```
+
+Neden 6? Her token için forward pass’te parametre başına yaklaşık 2 işlem (bir çarpma, bir toplama), geri yayılımda (backward) yaklaşık 4 işlem yapılıyor. Örnek: 7 milyar parametreli bir modeli 2 trilyon token’la eğitmek `6 × 7×10⁹ × 2×10¹² ≈ 8,4×10²²` işlem demek. Bu, binlerce GPU’nun haftalarca çalışması anlamına geliyor. Sıfırdan büyük model eğitmenin birkaç şirketin işi olmasının sebebi bu.
+
+### Ölçekleme yasaları
+
+2020’de Kaplan ve arkadaşları önemli bir şey gösterdi: modeli büyüttükçe, veriyi artırdıkça, hesaplamayı artırdıkça loss öngörülebilir şekilde düşüyor. Yani daha büyük bir model eğitmeden, sonucunun ne olacağını kabaca tahmin edebiliyorsun. Büyük laboratuvarların milyarlarca dolarlık eğitimlere girmeye cesaret edebilmesinin arkasında bu öngörülebilirlik var.
+
+2022’de DeepMind’ın Chinchilla makalesi bir düzeltme yaptı: elindeki hesaplama bütçesi sabitse, parametre ile veri arasında dengeli nokta parametre başına yaklaşık 20 token. O güne kadar pek çok büyük model, boyutuna göre az veriyle eğitilmişti. Bugün küçük modeller bu oranın çok üstünde, parametre başına binlerce token’la eğitiliyor. Sebebi pratik: eğitim bir kez yapılıyor, ama model milyonlarca kez çalıştırılıyor. Küçük ve fazla eğitilmiş bir modeli çalıştırmak ucuz.
+
+### Ölçeğin getirdiği sürpriz: in-context learning
+
+Ölçek büyüdükçe modeller sadece biraz daha iyi olmuyor, küçükken beceremedikleri şeyleri yapmaya başlıyorlar. GPT-3 makalesinin en çok konuşulan bulgusu bu. Yeterince büyük bir model, ağırlıkları hiç değişmeden, sadece prompt’ta gördüğü birkaç örnekten yeni bir görevi yapabiliyor:
+
+```text
+İngilizce → Türkçe
+cat → kedi
+house → ev
+book → ?
+```
+
+Model bu görev için özel olarak eğitilmedi; sadece “bu kalıbın devamında ne gelir” sorusunu cevaplıyor. Buna *in-context learning* deniyor ve Prompt & Context hattının (PR) tamamı bu özelliğin üstüne kurulu.
+
+## 7. Kendin dene
+
+Şimdi bu yazıdaki her şeyi gerçek bir modelde gör. Aşağıdaki kod, GPT-2 small’u (yaklaşık 500 MB) indirip dört şey yapıyor. Her bölümü çalıştırmadan önce sonucu tahmin et.
+
+```python title="llm_ici.py"
+# pip install transformers torch
+import math
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2").eval()
+
+# 1) Parametre sayısı. 5. bölümdeki hesapla karşılaştır.
+print(f"{sum(p.numel() for p in model.parameters()):,}")
+
+metin = "The capital of France is"
+ids = tok(metin, return_tensors="pt").input_ids
+print(ids)                                   # 1. aşama: token id'leri
+
+with torch.no_grad():
+    out = model(ids, labels=ids)
+
+# 2) Logit tensörünün şekli: [batch, T, sözlük boyutu]
+print(out.logits.shape)
+
+# Son pozisyonun logit'lerini softmax'tan geçir, en olası 5 token
+probs = out.logits[0, -1].softmax(-1)
+for p, i in zip(*probs.topk(5)):
+    print(f"{tok.decode(i)!r:12} {p:.1%}")
+
+# 3) Bu cümlenin loss'u ve perplexity'si
+print(f"loss={out.loss.item():.2f}  perplexity={math.exp(out.loss.item()):.1f}")
+
+# 4) generate() kullanmadan, döngüyü elle yazarak üretim (greedy)
+for _ in range(10):
+    with torch.no_grad():
+        next_id = model(ids).logits[0, -1].argmax()
+    ids = torch.cat([ids, next_id.view(1, 1)], dim=1)
+print(tok.decode(ids[0]))
+```
+
+Neye bakmalısın:
+
+- **1. bölüm:** 124 milyona yakın bir sayı görmelisin. Elle yaptığın hesap tuttu mu?
+- **2. bölüm:** Şekil `[1, T, 50257]`. Ortadaki `T`, cümlenin token sayısı. Her pozisyon için ayrı bir logit listesi var; biz sadece sonuncusunu kullandık. Listenin başında büyük ihtimalle “ Paris” var ama tek seçenek değil.
+- **3. bölüm:** Loss’u 10,8 ile karşılaştır. Model bu cümleyi rastgele bir modele göre ne kadar “tanıdık” buluyor? Sonra metni anlamsız bir kelime dizisiyle değiştirip tekrar çalıştır; loss’un nasıl yükseldiğine bak.
+- **4. bölüm:** Bu döngü Şekil 1’de tıklayarak yaptığın şeyin aynısı. Bir sorun var ama: her yeni token için bütün diziyi baştan hesaplıyor. Uzun bir metinde bunun ne kadar israf olduğunu düşün. KV cache (LL-15) tam olarak bu tekrarı ortadan kaldırıyor.
+
+## 8. Base model ve asistan
+
+Buraya kadar anlattığım eğitimin (*pre-training*) sonunda elde edilen modele *base model* deniyor. Base model sadece metin devam ettiriyor. Ona “Türkiye’nin başkenti neresidir?” yazarsan cevap vermek yerine bir sınav kâğıdındaki sonraki soruyu üretebilir, çünkü eğitim verisinde sorular çoğu zaman başka soruların yanında duruyor.
+
+ChatGPT ya da Claude gibi sohbet eden asistanlar, aynı mimari ve aynı “sıradaki token” hedefiyle, ama üstüne iki aşama daha eğitiliyor: önce binlerce talimat-cevap örneğiyle (*instruction tuning*, LL-08), sonra insanların hangi cevabı daha iyi bulduğunu gösteren tercih verisiyle (*RLHF* ya da *DPO*, LL-09).
+
+Sohbetin kendisi de aslında tek bir metin. Senin mesajın ve modelin cevapları, özel token’larla işaretlenip art arda dizilmiş bir token dizisi. Model hâlâ sıradaki token’ı tahmin ediyor; sadece olasılıkları “iyi bir asistan burada ne yazardı”ya doğru kaydırılmış.
+
+<Callout type="hata">
+Modelin bilgiyi bir veritabanından ya da internetten çektiğini düşünmek. Bir LLM sadece `P_θ(xₜ | x<ₜ)` hesaplıyor, dışarıya bakmıyor. Doğru bir cevap da, emin bir dille söylenen yanlış bir cevap da aynı mekanizmadan, yüksek olasılıklı bir devamdan çıkıyor (LL-12). İnternette arama yapan asistanlar bunu ayrı bir araçla yapıyor ve bulduğu metni context’e koyuyor; o da RAG ve Agent hatlarının konusu.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Bir LLM tek bir forward pass sonunda tam olarak ne üretir?', a: 'Sözlükteki her token için bir logit (skor). Son pozisyonun logit’leri softmax’tan geçince sıradaki token için bir olasılık listesi oluyor. Model “cevap” üretmiyor; cevap bu listelerden art arda yapılan seçimlerden oluşuyor.' },
+    { q: 'Logit ile olasılık arasındaki fark ne?', a: 'Logit sınırsız bir skor; negatif olabilir ve toplamları 1 değil. Softmax bunları 0 ile 1 arasında, toplamı 1 olan olasılıklara çeviriyor ve büyük skorları daha da öne çıkarıyor.' },
+    { q: 'Dil modelini eğitmek için neden kimsenin veriyi etiketlemesi gerekmiyor?', a: 'Çünkü etiket metnin kendisinde. Her pozisyon için doğru cevap, metinde bir sonraki token. Metni bir token kaydırmak yeterli; buna self-supervised öğrenme deniyor.' },
+    { q: 'Causal mask ne işe yarıyor?', a: 'Her token’ın sadece kendisine ve öncesine bakmasını sağlıyor. Böylece eğitimde model tahmin edeceği token’ı göremiyor ve bir metnin bütün pozisyonları tek forward pass’te, aynı anda eğitim örneği olarak kullanılabiliyor.' },
+    { q: 'Model doğru token’a %50 olasılık verdiğinde loss kaç olur? %1 verdiğinde?', a: '−ln(0,5) ≈ 0,69 ve −ln(0,01) ≈ 4,6. Logaritma yüzünden büyük yanılgılar çok daha sert cezalandırılıyor.' },
+    { q: 'd = 4096 ve 32 bloklu bir modelin, embedding hariç, kabaca kaç parametresi var? 16 bitte ağırlıklar ne kadar yer tutar?', a: '12 × 4096² × 32 ≈ 6,4 milyar. Embedding’le birlikte yaklaşık 7 milyarlık bir model. Parametre başına 2 byte’tan ağırlıklar ≈ 13-14 GB.' },
+  ]}
+/>
