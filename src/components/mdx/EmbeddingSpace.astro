@@ -1,0 +1,144 @@
+---
+// 2 boyutlu temsili embedding uzayı. Kelimeye tıklayınca en yakın komşuları (öklid mesafesi) gösterir.
+// analogy: a − b + c ≈ d (ör. kral − adam + kadın ≈ kraliçe); düğmeyle iki paralel ok çizilir.
+import Figure from './Figure.astro';
+
+interface Pt { w: string; x: number; y: number; g: number }
+interface Props {
+  n?: number;
+  label?: string;
+  points: Pt[];
+  groups: string[];
+  analogy?: { a: string; b: string; c: string; d: string };
+  text: { hint: string; neighbors: string; analogyBtn: string; clear: string; analogyNote: string };
+  note?: string;
+}
+const { n, label, points, groups, analogy, text, note } = Astro.props;
+const COLORS = ['#D9731F', '#2C7A51', '#2A5BA8', '#6A3FA3', '#B8323F', '#C9A227'];
+const W = 560, H = 380, P = 30;
+const X = (x: number) => P + (x / 10) * (W - 2 * P);
+const Y = (y: number) => H - P - (y / 10) * (H - 2 * P);
+const data = JSON.stringify({ points, analogy, text });
+---
+
+<air-emb-space data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="ctl">
+      {analogy && <button type="button" class="pxs go" data-analogy>{text.analogyBtn}</button>}
+      <button type="button" class="pxs" data-clear>{text.clear}</button>
+    </div>
+    <div class="legend">
+      {groups.map((g, i) => (<span><i style={`background:${COLORS[i]}`}></i>{g}</span>))}
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <defs>
+        <marker id="emb-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#1B1522" />
+        </marker>
+      </defs>
+      {[2, 4, 6, 8].map((v) => (<>
+        <line class="gl" x1={X(v)} y1={P} x2={X(v)} y2={H - P} />
+        <line class="gl" x1={P} y1={Y(v)} x2={W - P} y2={Y(v)} />
+      </>))}
+      <g data-links></g>
+      <g data-arrows></g>
+      {points.map((p, i) => (
+        <g class="pt" data-i={i} tabindex="0" role="button" aria-label={p.w}>
+          <circle cx={X(p.x)} cy={Y(p.y)} r="8" fill={COLORS[p.g]} />
+          <text x={X(p.x) + 12} y={Y(p.y) + 5}>{p.w}</text>
+        </g>
+      ))}
+    </svg>
+    <p class="read" data-read aria-live="polite">{text.hint}</p>
+    {note && <p class="note">{note}</p>}
+  </Figure>
+</air-emb-space>
+
+<script>
+  type Pt = { w: string; x: number; y: number; g: number };
+  const W = 560, H = 380, P = 30;
+  const X = (x: number) => P + (x / 10) * (W - 2 * P);
+  const Y = (y: number) => H - P - (y / 10) * (H - 2 * P);
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag: string, attrs: Record<string, string | number>) => {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, String(attrs[k]));
+    return e;
+  };
+
+  class AirEmbSpace extends HTMLElement {
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!);
+      const pts: Pt[] = d.points;
+      const links = this.querySelector('[data-links]')!;
+      const arrows = this.querySelector('[data-arrows]')!;
+      const read = this.querySelector('[data-read]')!;
+      const groups = [...this.querySelectorAll<SVGGElement>('.pt')];
+      const clear = () => {
+        links.innerHTML = '';
+        arrows.innerHTML = '';
+        groups.forEach((g) => g.classList.remove('sel', 'dim'));
+        read.textContent = d.text.hint;
+      };
+      const pick = (i: number) => {
+        clear();
+        const p = pts[i];
+        const near = pts
+          .map((q, j) => ({ j, dist: Math.hypot(q.x - p.x, q.y - p.y) }))
+          .filter((o) => o.j !== i)
+          .sort((a, b) => a.dist - b.dist)
+          .slice(0, 3);
+        groups.forEach((g, j) => g.classList.toggle('dim', j !== i && !near.some((o) => o.j === j)));
+        groups[i].classList.add('sel');
+        near.forEach((o) => {
+          const q = pts[o.j];
+          links.appendChild(el('line', { x1: X(p.x), y1: Y(p.y), x2: X(q.x), y2: Y(q.y), class: 'lk' }));
+        });
+        read.textContent = `${p.w} · ${d.text.neighbors}: ` + near.map((o) => `${pts[o.j].w} (${o.dist.toFixed(1)})`).join(', ');
+      };
+      groups.forEach((g, i) => {
+        g.addEventListener('click', () => pick(i));
+        g.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') pick(i); });
+      });
+      this.querySelector('[data-clear]')!.addEventListener('click', clear);
+      const ab = this.querySelector('[data-analogy]');
+      if (ab && d.analogy) ab.addEventListener('click', () => {
+        clear();
+        const f = (w: string) => pts.find((q) => q.w === w)!;
+        const a = f(d.analogy.a), b = f(d.analogy.b), c = f(d.analogy.c), dd = f(d.analogy.d);
+        const tx = a.x - b.x + c.x, ty = a.y - b.y + c.y;
+        const arrow = (p: { x: number; y: number }, q: { x: number; y: number }, cls: string) =>
+          arrows.appendChild(el('line', { x1: X(p.x), y1: Y(p.y), x2: X(q.x), y2: Y(q.y), class: cls, 'marker-end': 'url(#emb-arr)' }));
+        arrow(b, c, 'ar');
+        arrow(a, { x: tx, y: ty }, 'ar');
+        arrows.appendChild(el('circle', { cx: X(tx), cy: Y(ty), r: 13, class: 'target' }));
+        const names = [a, b, c, dd].map((q) => q.w);
+        groups.forEach((g, j) => g.classList.toggle('dim', !names.includes(pts[j].w)));
+        read.textContent = d.text.analogyNote;
+      });
+    }
+  }
+  customElements.define('air-emb-space', AirEmbSpace);
+</script>
+
+<style>
+  .ctl { display: flex; gap: 6px; }
+  .ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .ctl .go { background: var(--ink); color: var(--cream); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .gl { stroke: var(--ink); stroke-opacity: 0.08; }
+  .pt { cursor: pointer; }
+  .pt circle { stroke: var(--ink); stroke-width: 2; transition: r 0.2s; }
+  .pt text { font-family: var(--font-mono); font-size: 13px; fill: var(--ink); }
+  .pt:focus { outline: none; }
+  .pt:focus circle, :global(.pt.sel) circle { r: 11; stroke-width: 3; }
+  :global(.pt.dim) { opacity: 0.25; }
+  :global(.lk) { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 4 4; }
+  :global(.ar) { stroke: var(--ink); stroke-width: 3; }
+  :global(.target) { fill: none; stroke: var(--ll); stroke-width: 3; stroke-dasharray: 5 4; }
+  .read { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.6; min-height: 2.6em; }
+  .note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

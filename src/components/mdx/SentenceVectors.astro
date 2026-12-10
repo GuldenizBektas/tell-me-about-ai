@@ -1,0 +1,136 @@
+---
+// Bir cümlenin modele girişi, adım adım: cümle → token’lar → id’ler → her id için bir vektör (embedding).
+// Token ve id’ler gerçek bir tokenizer’dan gelir; vektör değerleri temsilidir (id’den türetilen sabit sayılar).
+//   stages: her adımın anlatımı (4 adım: cümle, token, id, vektör)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  sentence: string;
+  tokens: { t: string; id: number }[];
+  cells?: number;
+  text: { sentence: string; tokens: string; ids: string; vectors: string; more: string };
+  stages: string[];
+  note?: string;
+}
+const { n, label, sentence, tokens, cells = 12, text, stages, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+// id’den türetilen, her seferinde aynı çıkan temsili sayılar (−1…1)
+const vec = (id: number) => Array.from({ length: cells }, (_, j) => Math.sin(id * 12.9898 + j * 78.233) * 0.9);
+const bg = (v: number) => (v >= 0 ? `background:rgba(217,115,31,${Math.abs(v).toFixed(2)})` : `background:rgba(106,63,163,${Math.abs(v).toFixed(2)})`);
+const show = (s: string) => s.replace(/ /g, '␣');
+const data = JSON.stringify({ stages });
+---
+
+<air-sentence-vec data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="sv-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+
+    <div class="sv-row" data-r="0">
+      <span class="sv-k">{text.sentence}</span>
+      <p class="sv-sentence">“{sentence}”</p>
+    </div>
+
+    <div class="sv-grid" style={`--n:${tokens.length}`}>
+      <span class="sv-k sv-lab" data-r="1">{text.tokens}</span>
+      {tokens.map((tk, i) => (<span class="sv-tok" data-r="1" style={`--d:${i * 0.12}s`}>{show(tk.t)}</span>))}
+      <span class="sv-k sv-lab" data-r="2">{text.ids}</span>
+      {tokens.map((tk, i) => (<span class="sv-id" data-r="2" style={`--d:${i * 0.12}s`}>{tk.id}</span>))}
+    </div>
+
+    <div class="sv-vecs" data-r="3">
+      <span class="sv-k">{text.vectors}</span>
+      {tokens.map((tk, i) => (
+        <div class="sv-vrow" style={`--d:${i * 0.18}s`}>
+          <code class="sv-vt">{show(tk.t)}</code>
+          <code class="sv-vid">#{tk.id}</code>
+          <span class="sv-cells">{vec(tk.id).map((v) => <i style={bg(v)}></i>)}<em>…</em></span>
+        </div>
+      ))}
+      <p class="sv-more">{text.more}</p>
+    </div>
+
+    <div class="sv-foot">
+      <span class="sv-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="sv-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="sv-note">{note}</p>}
+  </Figure>
+</air-sentence-vec>
+
+<script>
+  class AirSentenceVec extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stages: string[] = JSON.parse(this.dataset.demo!).stages;
+      const parts = [...this.querySelectorAll<HTMLElement>('[data-r]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        parts.forEach((p) => {
+          const r = Number(p.dataset.r);
+          p.classList.toggle('in', r <= i);
+          p.classList.toggle('now', r === i);
+        });
+        cap.textContent = stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 3800);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-sentence-vec', AirSentenceVec);
+</script>
+
+<style>
+  .sv-ctl { display: flex; gap: 6px; }
+  .sv-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .sv-ctl .go { background: var(--ink); color: var(--cream); }
+  .sv-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .sv-row { display: flex; flex-direction: column; gap: 6px; }
+  .sv-sentence { margin: 0; font-size: 22px; font-weight: 600; }
+  .sv-grid { display: grid; grid-template-columns: 70px repeat(var(--n), minmax(0, 1fr)); gap: 8px 6px; align-items: center; }
+  .sv-lab { align-self: center; }
+  .sv-tok, .sv-id { font-family: var(--font-mono); text-align: center; padding: 8px 4px; border: 2px solid var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sv-tok { background: var(--lavender); font-size: 15px; font-weight: 700; }
+  .sv-id { background: var(--paper); font-size: 13px; }
+  [data-r] { transition: opacity 0.5s, transform 0.5s; transition-delay: var(--d, 0s); }
+  :global(air-sentence-vec [data-r]:not(.in)) { opacity: 0; transform: translateY(10px); }
+  :global(air-sentence-vec .sv-tok.now), :global(air-sentence-vec .sv-id.now) { box-shadow: 0 0 0 3px var(--ll); }
+  .sv-vecs { display: flex; flex-direction: column; gap: 6px; }
+  .sv-vrow { display: grid; grid-template-columns: 70px 80px minmax(0, 1fr); gap: 8px; align-items: center; transition: opacity 0.5s, transform 0.5s; transition-delay: var(--d, 0s); }
+  :global(air-sentence-vec .sv-vecs:not(.in) .sv-vrow) { opacity: 0; transform: translateX(-16px); }
+  .sv-vt, .sv-vid { font-size: 13px; background: none; padding: 0; }
+  .sv-vid { color: var(--ink-2); }
+  .sv-cells { display: flex; align-items: center; gap: 2px; }
+  .sv-cells i { flex: 1; height: 20px; border: 1px solid var(--ink); display: block; }
+  .sv-cells em { font-style: normal; font-family: var(--font-mono); padding-left: 6px; }
+  .sv-more { margin: 4px 0 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+  .sv-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .sv-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .sv-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .sv-dots :global(i.on) { background: var(--ll); }
+  .sv-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .sv-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .sv-grid { grid-template-columns: 56px repeat(var(--n), minmax(0, 1fr)); } .sv-tok { font-size: 12px; } .sv-id { font-size: 10px; } }
+</style>

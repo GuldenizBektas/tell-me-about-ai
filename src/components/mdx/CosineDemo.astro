@@ -1,0 +1,132 @@
+---
+// Vektörleri başlangıç noktasından çıkan oklar olarak çizer; bir çift seçince aradaki açıyı,
+// kosinüs benzerliğini ve nokta çarpımının hesabını gösterir. Eksenler eşit ölçekli (açılar doğru).
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  x: string;
+  y: string;
+  vecs: { w: string; x: number; y: number; g: number }[];
+  pairs: [string, string][];
+  text: { angle: string; cos: string; dot: string; say?: string; verdicts?: [number, string][] };
+  note?: string;
+}
+const { n, label, x, y, vecs, pairs, text, note } = Astro.props;
+const COLORS = ['#D9731F', '#2C7A51', '#2A5BA8', '#6A3FA3', '#B8323F', '#C9A227'];
+const P = 40, U = 30, H = 380, W = P + 10 * U + 150;
+const OX = P, OY = H - P;
+const data = JSON.stringify({ vecs, pairs, say: text.say ?? '', verdicts: text.verdicts ?? [] });
+---
+
+<air-cosine data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="cs-pairs">
+      {pairs.map(([a, b], i) => (<button type="button" class="pxs" data-p={i}>{a} · {b}</button>))}
+    </div>
+    <div class="cs-grid">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+        <defs>
+          {COLORS.map((c, i) => (
+            <marker id={`cs-m${i}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M0,0 L10,5 L0,10 z" fill={c} stroke="#1B1522" stroke-width="1" />
+            </marker>
+          ))}
+        </defs>
+        {[2, 4, 6, 8, 10].map((v) => (<>
+          <line class="cs-gl" x1={OX + v * U} y1={OY} x2={OX + v * U} y2={OY - 10 * U} />
+          <line class="cs-gl" x1={OX} y1={OY - v * U} x2={OX + 10 * U} y2={OY - v * U} />
+        </>))}
+        <line class="cs-ax" x1={OX} y1={OY} x2={OX + 10 * U + 10} y2={OY} />
+        <line class="cs-ax" x1={OX} y1={OY} x2={OX} y2={OY - 10 * U - 10} />
+        <text class="cs-axl" x={OX + 10 * U} y={OY + 26} text-anchor="end">{x}</text>
+        <text class="cs-axl" x={OX + 6} y={OY - 10 * U - 14}>{y}</text>
+        <path class="cs-arc" data-arc d="" />
+        {vecs.map((v) => (
+          <g class="cs-v" data-w={v.w}>
+            <line x1={OX} y1={OY} x2={OX + v.x * U} y2={OY - v.y * U} stroke={COLORS[v.g]} marker-end={`url(#cs-m${v.g})`} />
+            <text x={OX + v.x * U + 8} y={OY - v.y * U - 6}>{v.w} ({v.x}, {v.y})</text>
+          </g>
+        ))}
+      </svg>
+      <div class="cs-side">
+        <div class="cs-num"><span class="cs-k">{text.angle}</span><b data-angle>·</b></div>
+        <div class="cs-num"><span class="cs-k">{text.cos}</span><b data-cos>·</b></div>
+        <div class="cs-meter"><i data-bar></i></div>
+        <div class="cs-num"><span class="cs-k">{text.dot}</span><code data-dot>·</code></div>
+      </div>
+    </div>
+    <p class="cs-say" data-say aria-live="polite"></p>
+    {note && <p class="cs-note">{note}</p>}
+  </Figure>
+</air-cosine>
+
+<script>
+  const P = 40, U = 30, H = 380;
+  const OX = P, OY = H - P;
+  class AirCosine extends HTMLElement {
+    connectedCallback() {
+      const { vecs, pairs, say, verdicts } = JSON.parse(this.dataset.demo!) as { vecs: { w: string; x: number; y: number }[]; pairs: [string, string][]; say: string; verdicts: [number, string][] };
+      const lang = document.documentElement.lang || 'tr';
+      const f = (v: number, d: number) => v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+      const gs = [...this.querySelectorAll<SVGGElement>('.cs-v')];
+      const arc = this.querySelector<SVGPathElement>('[data-arc]')!;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-p]')];
+      const q = (s: string) => this.querySelector<HTMLElement>(s)!;
+      const pick = (i: number) => {
+        const [an, bn] = pairs[i];
+        const a = vecs.find((v) => v.w === an)!, b = vecs.find((v) => v.w === bn)!;
+        btns.forEach((bt, j) => bt.classList.toggle('on', j === i));
+        gs.forEach((g) => g.classList.toggle('dim', g.dataset.w !== an && g.dataset.w !== bn));
+        const ta = Math.atan2(a.y, a.x), tb = Math.atan2(b.y, b.x);
+        const lo = Math.min(ta, tb), hi = Math.max(ta, tb), r = 70;
+        const pt = (t: number) => `${OX + r * Math.cos(t)} ${OY - r * Math.sin(t)}`;
+        arc.setAttribute('d', `M ${pt(lo)} A ${r} ${r} 0 0 0 ${pt(hi)}`);
+        arc.classList.remove('draw');
+        void arc.getBoundingClientRect();
+        arc.classList.add('draw');
+        const dot = a.x * b.x + a.y * b.y;
+        const cos = dot / (Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y));
+        q('[data-angle]').textContent = f(((hi - lo) * 180) / Math.PI, 0) + '°';
+        q('[data-cos]').textContent = f(cos, 2);
+        q('[data-bar]').style.width = `${Math.max(0, cos) * 100}%`;
+        const v = verdicts.find(([th]) => cos >= th)?.[1] ?? '';
+        const line = say.replace('{a}', an).replace('{b}', bn).replace('{deg}', f(((hi - lo) * 180) / Math.PI, 0) + '°').replace('{cos}', f(cos, 2)).replace('{v}', v);
+        q('[data-say]').textContent = line.charAt(0).toLocaleUpperCase(lang) + line.slice(1);
+        q('[data-dot]').textContent = `${a.x}·${b.x} + ${a.y}·${b.y} = ${dot}`;
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => pick(i)));
+      pick(0);
+    }
+  }
+  customElements.define('air-cosine', AirCosine);
+</script>
+
+<style>
+  .cs-pairs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cs-pairs button { border: 2px solid var(--ink); min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .cs-pairs :global(button.on) { background: var(--ll); }
+  .cs-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 24px; align-items: center; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .cs-gl { stroke: var(--ink); stroke-opacity: 0.08; }
+  .cs-ax { stroke: var(--ink); stroke-width: 2; }
+  .cs-axl { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: var(--ink); }
+  .cs-v line { stroke-width: 4; }
+  .cs-v text { font-family: var(--font-mono); font-size: 12px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  .cs-v { transition: opacity 0.4s; }
+  :global(.cs-v.dim) { opacity: 0.15; }
+  .cs-arc { fill: none; stroke: var(--ink); stroke-width: 3; stroke-dasharray: 400; stroke-dashoffset: 400; }
+  :global(.cs-arc.draw) { animation: cs-draw 0.9s 0.2s forwards; }
+  @keyframes cs-draw { to { stroke-dashoffset: 0; } }
+  .cs-side { display: flex; flex-direction: column; gap: 14px; }
+  .cs-num { display: flex; flex-direction: column; gap: 4px; }
+  .cs-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .cs-num b { font-family: var(--font-mono); font-size: 30px; }
+  .cs-num code { font-size: 13px; }
+  .cs-meter { height: 14px; border: 2px solid var(--ink); background: var(--paper); }
+  .cs-meter i { display: block; height: 100%; width: 0; background: var(--ll); transition: width 0.8s; }
+  .cs-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .cs-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .cs-grid { grid-template-columns: 1fr; } }
+</style>

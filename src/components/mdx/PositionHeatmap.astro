@@ -1,0 +1,95 @@
+---
+// Sinüzoidal pozisyon kodlaması: satır = pozisyon, sütun = boyut. Kaydırıcı bir pozisyon seçer;
+// alttaki şerit o pozisyonun diğer pozisyonlarla benzerliğini (nokta çarpımı, normalize) gösterir.
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  positions?: number;
+  dims?: number;
+  text: { slider: string; dims: string; positions: string; sim: string };
+  note?: string;
+}
+const { n, label, positions = 40, dims = 32, text, note } = Astro.props;
+const pe = (pos: number, i: number) => {
+  const k = Math.floor(i / 2);
+  const ang = pos / Math.pow(10000, (2 * k) / dims);
+  return i % 2 === 0 ? Math.sin(ang) : Math.cos(ang);
+};
+const rows = Array.from({ length: positions }, (_, p) => Array.from({ length: dims }, (_, i) => pe(p, i)));
+const col = (v: number) => (v >= 0 ? `rgba(217,115,31,${v.toFixed(2)})` : `rgba(106,63,163,${(-v).toFixed(2)})`);
+const data = JSON.stringify({ rows });
+---
+
+<air-pos-heat data-demo={data}>
+  <Figure n={n} label={label}>
+    <label class="lab">
+      <span class="k">{text.slider}: <b data-pv>10</b></span>
+      <input type="range" min="0" max={positions - 1} value="10" data-p />
+    </label>
+    <div class="ph-wrap">
+      <span class="axis-y k">{text.positions} ↓</span>
+      <div class="ph-col">
+        <div class="heat" style={`--d:${dims}`}>
+          {rows.map((r, p) => (
+            <div class="ph-row" data-row={p}>{r.map((v) => (<i style={`background:${col(v)}`}></i>))}</div>
+          ))}
+        </div>
+        <span class="k">{text.dims} →</span>
+      </div>
+    </div>
+    <div>
+      <span class="k">{text.sim}</span>
+      <div class="sim" data-sim style={`--n:${positions}`}>
+        {rows.map(() => (<span><i></i></span>))}
+      </div>
+    </div>
+    {note && <p class="note">{note}</p>}
+  </Figure>
+</air-pos-heat>
+
+<script>
+  class AirPosHeat extends HTMLElement {
+    connectedCallback() {
+      const { rows } = JSON.parse(this.dataset.demo!) as { rows: number[][] };
+      const input = this.querySelector<HTMLInputElement>('[data-p]')!;
+      const rowEls = [...this.querySelectorAll<HTMLElement>('[data-row]')];
+      const bars = [...this.querySelectorAll<HTMLElement>('[data-sim] i')];
+      const dot = (a: number[], b: number[]) => a.reduce((s, v, i) => s + v * b[i], 0);
+      const norm = dot(rows[0], rows[0]);
+      const upd = () => {
+        const p = Number(input.value);
+        this.querySelector('[data-pv]')!.textContent = String(p);
+        rowEls.forEach((r, k) => r.classList.toggle('on', k === p));
+        rows.forEach((r, k) => {
+          const s = dot(rows[p], r) / norm; // −1..1
+          bars[k].style.height = `${Math.max(0, s) * 100}%`;
+          bars[k].classList.toggle('me', k === p);
+        });
+      };
+      input.addEventListener('input', upd);
+      upd();
+    }
+  }
+  customElements.define('air-pos-heat', AirPosHeat);
+</script>
+
+<style>
+  .lab { display: flex; flex-direction: column; gap: 8px; }
+  .k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .k b { font-size: 14px; color: var(--ink); }
+  input[type='range'] { width: 100%; accent-color: var(--ll); min-height: 32px; }
+  .ph-wrap { display: flex; gap: 6px; align-items: stretch; }
+  .axis-y { writing-mode: vertical-rl; transform: rotate(180deg); text-align: right; flex: none; }
+  .ph-col { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .heat { width: 100%; border: 2px solid var(--ink); background: var(--paper); display: flex; flex-direction: column; }
+  .ph-row { display: grid; grid-template-columns: repeat(var(--d), 1fr); height: 7px; width: 100%; }
+  .ph-row i { display: block; margin: 0; }
+  .ph-row.on { outline: 2px solid var(--ink); outline-offset: -1px; height: 12px; position: relative; z-index: 1; }
+  .sim { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 2px; height: 60px; border: 2px solid var(--ink); background: var(--paper); padding: 4px; margin-top: 8px; align-items: end; }
+  .sim span { height: 100%; display: flex; align-items: flex-end; }
+  .sim i { display: block; width: 100%; background: var(--lavender); transition: height 0.2s; }
+  .sim i.me { background: var(--ll); }
+  .note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

@@ -4,10 +4,510 @@ code: "LL-03"
 line: "ll"
 order: 3
 shortName: "Embedding"
+subtitle: Bir sayının anlamı yok. Model token’lara anlamı ve sırayı nasıl veriyor?
+description: "Embedding nedir, benzerlik nasıl ölçülür (nokta çarpımı, kosinüs), anlam uzayı nasıl öğreniliyor, transformer neden sırayı bilmiyor ve pozisyon kodlama (öğrenilen, sinüzoidal, RoPE) bunu nasıl çözüyor. Etkileşimli örneklerle."
 why: "Anlamı koordinata, sırayı sinyale çeviriyoruz. Benzer cümleler uzayda yakın durur; RAG’deki “ilgili parçayı bul” adımı tamamen buna dayanıyor."
 quip: "Benzerlik bir sezgi değil, bir mesafe."
 transfer: ["RG-02"]
-resources: [{"kind":"BLOG","title":"The Illustrated Word2vec","source":"Jay Alammar · blog","url":"https://jalammar.github.io/illustrated-word2vec/","free":true},{"kind":"DOCS","title":"Sentence-Transformers dokümantasyonu","source":"SBERT · docs + örnek kod","url":"https://www.sbert.net","free":true}]
-papers: [{"title":"Efficient Estimation of Word Representations in Vector Space","authors":"Mikolov ve ark.","year":2013,"note":"Tarihsel; bugünkü embedding modellerinin atası.","url":"https://arxiv.org/abs/1301.3781"}]
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-10
+resources:
+  - kind: BLOG
+    title: "LLM Embeddings Explained: A Visual and Intuitive Guide"
+    source: Hesam Sheikh Hassani · Hugging Face
+    note: Embedding’leri görsellerle ve gerçek bir modelin (DeepSeek-R1-Distill-Qwen-1.5B) tablosu üzerinden anlatıyor. Bu istasyonun 1–6. bölümleriyle birlikte oku.
+    url: https://huggingface.co/spaces/hesamation/primer-llm-embedding
+  - kind: BLOG
+    title: The Illustrated Word2vec
+    source: Jay Alammar · blog
+    note: Embedding fikrinin en iyi görsel anlatımı. Bu istasyonun 2. ve 5. bölümleriyle birlikte oku.
+    url: https://jalammar.github.io/illustrated-word2vec/
+  - kind: BLOG
+    title: "Rotary Embeddings: A Relative Revolution"
+    source: EleutherAI · blog
+    note: RoPE’un matematiğini adım adım açıyor. 7. bölümden sonra oku.
+    url: https://blog.eleuther.ai/rotary-embeddings/
+  - kind: DOCS
+    title: Sentence-Transformers dokümantasyonu
+    source: SBERT · docs + örnek kod
+    note: Cümle embedding’i ve anlamsal arama için başlangıç noktası.
+    url: https://www.sbert.net
+papers:
+  - title: Efficient Estimation of Word Representations in Vector Space
+    authors: Mikolov ve ark.
+    year: 2013
+    note: word2vec. Tarihsel; bugünkü embedding modellerinin atası.
+    url: https://arxiv.org/abs/1301.3781
+  - title: Attention Is All You Need
+    authors: Vaswani ve ark.
+    year: 2017
+    note: Transformer makalesi. Sinüzoidal pozisyon kodlaması 3.5. bölümde, yarım sayfa.
+    url: https://arxiv.org/abs/1706.03762
+  - title: "RoFormer: Enhanced Transformer with Rotary Position Embedding"
+    authors: Su ve ark.
+    year: 2021
+    note: RoPE’u tanıtan makale. Bugün açık modellerin çoğu bunu kullanıyor.
+    url: https://arxiv.org/abs/2104.09864
 reel: {"title":"Embedding’i 50 saniyede: anlam = koordinat","duration":"0:49"}
+sideNote: Bu istasyonda “embedding” iki anlamda geçiyor. Biri LLM’in içindeki token embedding tablosu, diğeri RAG’de kullandığımız cümle embedding’i. Fikir aynı, kullanım yeri farklı; 8. bölümde ayırıyoruz.
+seeAlso: [LL-01, LL-05, RG-02]
 ---
+
+import { SentenceVectors, SpaceStory, LookupDemo, CosineDemo, EmbeddingSpace, PositionHeatmap, RopeDemo, Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+
+LL-01’de bir cümlenin modelin içinden geçişini izlerken ikinci aşamaya “embedding” demiş ve hızlıca geçmiştik. Bu istasyonda o aşamayı yavaşça açacağız, çünkü bir dil modelinin kelimelerin anlamıyla ilk kez temas ettiği yer tam olarak burası. Konuyu daha önce hiç duymadıysan endişelenme. Her fikri önce gerçek bir örnek ve bir animasyonla göstereceğim, ardından aynı fikri düz bir dille anlatacağım. Formüller ancak fikir oturduktan sonra gelecek.
+
+Bu istasyonun sonunda iki soruya cevap verebiliyor olacaksın. Birincisi, bir model “kedi” ile “köpek” kelimelerinin birbirine benzediğini, “kedi” ile “kamyon”un ise benzemediğini nereden biliyor? İkincisi, aynı kelimelerden oluşan “5 eksi 3” ile “3 eksi 5” ifadelerinin farklı şeyler olduğunu nasıl anlıyor? Birinci sorunun cevabı embedding, ikinci sorunun cevabı ise pozisyon kodlama.
+
+## 1. Metin modele nasıl giriyor?
+
+Bir dil modeli yalnızca sayılarla çalışabilen bir hesap makinesi, yani harfleri ya da kelimeleri doğrudan işleyemiyor. Bu yüzden yazdığın her cümle, modele girmeden önce birkaç adımda sayılara çevriliyor. İlk adımı LL-02’de gördük. Tokenizer cümleyi *token* adı verilen parçalara bölüyor ve her parçaya, modelin sözlüğündeki sıra numarasını veriyor. Bu numaraya *token id’si* diyoruz. İkinci adım ise bu istasyonun konusu olan embedding. Model her token id’sini, o token’ı temsil eden uzun bir sayı listesine çeviriyor ve bundan sonraki bütün hesaplarını bu listelerle yapıyor.
+
+Aşağıdaki şekilde bu yolculuğu gerçek bir cümleyle adım adım izleyebilirsin. Cümleyi GPT-4o’nun kullandığı tokenizer ile böldüm, yani gördüğün token’lar ve id’ler gerçek. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp animasyonu baştan sona izleyebilirsin. Her adımda ne olduğunu şeklin altındaki açıklama anlatıyor.
+
+<SentenceVectors
+  n={1}
+  label="Bir cümlenin modele girişi"
+  sentence="Kedi süt içti."
+  tokens={[{ t: 'K', id: 42 }, { t: 'edi', id: 7859 }, { t: ' süt', id: 189721 }, { t: ' iç', id: 10992 }, { t: 'ti', id: 2832 }, { t: '.', id: 13 }]}
+  text={{ sentence: 'CÜMLE', tokens: 'TOKEN', ids: 'ID', vectors: 'EMBEDDING · HER ID İÇİN BİR VEKTÖR', more: 'Burada her vektörün sadece ilk 12 sayısı görünüyor. GPT-2’de her vektör 768, Llama 3 8B’de 4.096 sayıdan oluşuyor.' }}
+  stages={[
+    'Her şey senin yazdığın bu cümleyle başlıyor. Model cümleyi bu haliyle okuyamıyor, çünkü harflerle değil sayılarla çalışıyor.',
+    'Tokenizer cümleyi parçalara bölüyor. Türkçe kelimelerin nasıl bölündüğüne dikkat et: “Kedi” tek parça olarak kalmadı, “K” ve “edi” diye ikiye ayrıldı. Kelimelerin önündeki boşluk da token’ın bir parçası olduğu için onu ␣ işaretiyle gösterdim.',
+    'Her token, modelin sözlüğündeki sıra numarasına çevriliyor. Örneğin “␣süt” bu sözlükte 189721 numaralı token. Bu numara sütün sözlükteki yerini gösteriyor ama sütün ne olduğu hakkında hiçbir şey söylemiyor.',
+    'Son adımda embedding katmanı her numarayı uzun bir sayı listesine, yani bir vektöre çeviriyor. Her kutucuk bir sayı; turuncular pozitif, morlar negatif değerleri gösteriyor. Model bu andan itibaren cümleyi bu sayı listeleri üzerinden görüyor.',
+  ]}
+  note="Token’lar ve id’ler GPT-4o’nun tokenizer’ından (o200k_base). Vektörlerdeki renkler temsili; gerçek değerleri 9. bölümdeki kodla kendin görebilirsin."
+/>
+
+Şekildeki son adımda yapılan işin adı embedding. En kısa haliyle söylemek gerekirse, embedding bir token’ı temsil eden sayı listesi, yani bir vektör. Hugging Face’te yayımlanan görsel bir rehberde embedding’ler modelin kendi dilinin sözlüğüne benzetiliyor ve bence bu çok yerinde bir benzetme. Model bir token’la karşılaştığında onun hakkında bildiği her şeye bu sayı listesinden başlayarak ulaşıyor.
+
+Peki neden bu kadar zahmete giriliyor? Model token id’sini doğrudan kullanamaz mıydı? Bir sonraki bölümde bunun neden işe yaramadığını ve sayı listesinin bu sorunu nasıl çözdüğünü göreceğiz.
+
+## 2. Neden bir numara yetmiyor?
+
+Token id’sini bir kargo takip numarasına benzetebilirsin. Takip numarası doğru paketi bulmana yarıyor, ama paketin içinde ne olduğu hakkında sana bir şey söylemiyor. Sorun şu ki model bu numarayı alırsa onu sıradan bir sayı gibi kullanır ve sayılar arasındaki yakınlığı anlam yakınlığı sanabilir. Diyelim ki sözlükte “kedi” 3139 numarada, “kamyon” da tesadüfen hemen yanında, 3140 numarada duruyor. Model bu iki sayının birbirine çok yakın olduğunu görür ve kedi ile kamyonun benzer şeyler olduğu sonucuna varabilir. Aynı mantıkla 812 numaradaki “köpek” de kediden çok uzakta kalır. Oysa bu numaralar tokenizer hazırlanırken neredeyse rastgele dağıtıldı ve aralarındaki farkın hiçbir anlamı yok.
+
+Hugging Face’in LLM kursundaki tokenizer bölümü de aynı soruna dikkat çekiyor. Sadece numaralara bakan bir model, “dog” ile “dogs” kelimelerinin aynı hayvandan bahsettiğini başlangıçta bilemez, çünkü bu iki kelimenin numaraları arasında hiçbir bağ yok. Bize lazım olan, bir kelimenin sözlükteki yerini gösteren bir numara değil, kelimenin ne olduğunu anlatan sayılar.
+
+Bunu oyuncak bir örnekle kuralım. Aşağıdaki animasyonda beş kelimeye sırayla birkaç soru soruyoruz ve cevapları puan olarak yazıyoruz. Her yeni soru, kelimeleri birbirinden ayırmamıza biraz daha yardım ediyor. Animasyonu izledikten sonra aynı fikri bir de yazıyla anlatacağım.
+
+<SpaceStory
+  n={2}
+  label="Numaradan adrese"
+  points={[{ w: 'kedi', g: 0 }, { w: 'köpek', g: 0 }, { w: 'fil', g: 0 }, { w: 'araba', g: 2 }, { w: 'kamyon', g: 2 }]}
+  frames={[
+    { caption: 'Bu dizilim, tokenizer’ın verdiği numaralara göre yapıldı. Kedi (3139) ile kamyon (3140) yan yana duruyor, köpek ise çok uzakta kaldı. Bu komşuluk tamamen tesadüf ve kelimelerin anlamıyla hiçbir ilgisi yok.', x: 'TOKEN NUMARASI', yAxis: false,
+      pts: { köpek: [0.8, 1.2], kedi: [3.1, 1.2], kamyon: [3.1, 2.6], fil: [5.6, 1.2], araba: [8.2, 1.2] },
+      labels: { kedi: 'kedi #3139', köpek: 'köpek #812', kamyon: 'kamyon #3140', fil: 'fil #7020', araba: 'araba #9411' }, lines: [['kedi', 'kamyon']],
+      notes: [{ x: 2.2, y: 4.0, t: 'numaraları yakın, anlamları alakasız' }] },
+    { caption: 'Şimdi numarayı bir kenara bırakıp her kelimeye tek bir soru soralım: ne kadar canlı? Her kelimeye 0 ile 10 arasında bir puan verip kelimeleri bu puana göre diziyoruz. Hayvanlar sağa, taşıtlar sola toplandı ve bu iyi bir başlangıç. Ancak kedi, köpek ve fil aynı puanı aldığı için üst üste geldi, yani tek bir soru onları birbirinden ayırmaya yetmiyor.', x: 'CANLILIK →', yAxis: false,
+      pts: { araba: [1, 1.2], kamyon: [1, 2.6], kedi: [9, 1.2], köpek: [9, 2.6], fil: [9, 4.0] },
+      notes: [{ x: 5.4, y: 5.4, t: 'üçü de 9 puan aldı' }, { x: 0.4, y: 4.0, t: 'ikisi de 1 puan aldı' }] },
+    { caption: 'İkinci bir soru ekleyelim: ne kadar büyük? Her kelime büyüklük puanı kadar yukarı çıkıyor. Fil en yukarıya çıktı, kedi ise aşağıda kaldı ve böylece üç hayvan birbirinden ayrıldı. Artık her kelimenin iki puanı var ve bu iki puan, haritadaki enlem ile boylam gibi kelimeye düzlemde bir adres veriyor.', x: 'CANLILIK →', y: '↑ BÜYÜKLÜK',
+      pts: { kedi: [9, 2], köpek: [9, 3], fil: [9, 9], araba: [1, 6], kamyon: [1, 9] },
+      labels: { kedi: 'kedi (9, 2)', köpek: 'köpek (9, 3)', fil: 'fil (9, 9)', araba: 'araba (1, 6)', kamyon: 'kamyon (1, 9)' } },
+    { caption: 'Kelimelerin artık bir adresi olduğu için aralarındaki benzerliği bir cetvelle ölçebiliriz. Kedi ile köpek arasında yalnızca 1 birim mesafe var, kedi ile kamyon arasında ise 10,6 birim. Benzer kelimeler birbirine yakın, alakasız kelimeler birbirinden uzak düştü.', x: 'CANLILIK →', y: '↑ BÜYÜKLÜK',
+      pts: { kedi: [9, 2], köpek: [9, 3], fil: [9, 9], araba: [1, 6], kamyon: [1, 9] }, lines: [['kedi', 'köpek'], ['kedi', 'kamyon']], dist: true, hl: ['kedi', 'köpek', 'kamyon'],
+      notes: [{ x: 6.2, y: 2.3, t: '1,0 birim →' }] },
+    { caption: 'Embedding dediğimiz şey tam olarak bu adres, yani bir kelimeyi tarif eden sayı listesi. Bizim örneğimizde kedinin embedding’i [9, 2]. Gerçek bir modelde ise soru sayısı 2 değil, 768 ya da 4.096. Üstelik bu soruları kimse yazmıyor, model eğitim sırasında onları kendisi buluyor. Bu yüzden gerçek eksenlerin bir adı yok.', x: 'EKSEN 1 (adı yok)', y: 'EKSEN 2 (adı yok)',
+      pts: { kedi: [9, 2], köpek: [9, 3], fil: [9, 9], araba: [1, 6], kamyon: [1, 9] }, labels: { kedi: 'kedi [9, 2]', köpek: 'köpek [9, 3]', fil: 'fil [9, 9]', araba: 'araba [1, 6]', kamyon: 'kamyon [1, 9]' } },
+  ]}
+  note="Puanları ben verdim, yani temsili. Numaralar da uydurma. 1. ve 2. karede aynı noktaya düşen kelimeleri okunabilsinler diye dikey olarak dizdim; o karelerde sadece yatay konum önemli."
+/>
+
+Animasyonda olanı bir de yazıyla adım adım anlatalım, çünkü istasyonun geri kalanı bu fikrin üzerine kurulu.
+
+Bir kelimeyi sayılarla tarif etmek istediğimizde ona sorular soruyor ve cevapları puan olarak yazıyoruz. İlk soru “ne kadar canlı?” olunca kedi 9, kamyon 1 puan alıyor ve bu tek puanla bile hayvanları taşıtlardan ayırabiliyoruz. Ancak kedi, köpek ve fil aynı puanı aldığı için model bu üçünü birbirinden ayıramıyor. İkinci soru olan “ne kadar büyük?” sorusunu da eklediğimizde her kelimenin iki puanı oluyor ve tablo şöyle görünüyor:
+
+| Kelime | Canlılık | Büyüklük | Adresi |
+|---|---|---|---|
+| kedi | 9 | 2 | [9, 2] |
+| köpek | 9 | 3 | [9, 3] |
+| fil | 9 | 9 | [9, 9] |
+| araba | 1 | 6 | [1, 6] |
+| kamyon | 1 | 9 | [1, 9] |
+
+Bu iki puanı bir haritadaki enlem ve boylam gibi düşünebilirsin. Nasıl ki iki koordinat bir şehrin haritadaki yerini belirliyorsa, bu iki puan da bir kelimenin düzlemdeki yerini belirliyor. Tablonun son sütununa “adres” dememin sebebi bu. Adresler belli olunca “iki kelime ne kadar benzer?” sorusu “iki nokta birbirine ne kadar yakın?” sorusuna dönüşüyor ve bunu bir cetvelle ölçebiliyoruz.
+
+Embedding’in tanımı da buradan çıkıyor. Embedding, bir token’ı tarif eden ve benzer token’lar için birbirine benzeyen bir sayı listesi. Oyuncak örneğimizde kedinin embedding’i `[9, 2]`, köpeğinki ise `[9, 3]`. Bu iki liste birbirine çok benzediği için iki kelimenin adresleri de yan yana düşüyor.
+
+Gerçek modeller bu oyuncaktan iki noktada ayrılıyor. Birincisi, her token için iki değil yüzlerce ya da binlerce sayı tutuluyor. GPT-2’de bu sayı 768, Llama 3 8B’de ise 4.096. Bu listenin uzunluğuna *embedding boyutu* deniyor ve genellikle `d` harfiyle gösteriliyor. 768 boyutlu bir uzayı çizemiyoruz, ama fikir iki boyutlu haritamızla birebir aynı. Her token o uzayda bir noktada duruyor ve benzer token’lar birbirine yakın duruyor.
+
+İkinci fark daha önemli. Bizim örneğimizde soruları ben seçtim, ama gerçek bir modelde kimse “birinci sayı canlılığı, ikinci sayı büyüklüğü göstersin” demiyor. Model eğitim sırasında kendi işine yarayan eksenleri kendisi buluyor ve bu eksenler genellikle insanların kullandığı tek bir kavrama karşılık gelmiyor. Bu yüzden gerçek bir embedding’in 17. sayısına bakıp “bu canlılık ekseni” diyemezsin, çünkü anlam bütün sayılara dağılmış durumda. Bu adreslerin eğitim sırasında nasıl ortaya çıktığını 5. bölümde izleyeceğiz.
+
+## 3. Embedding tablosu: modelin adres defteri
+
+Modelin bu adresleri nerede tuttuğunu merak ediyor olabilirsin. Cevap şaşırtıcı derecede basit, çünkü hepsi büyük bir tabloda duruyor. Sözlükteki her token için tabloda bir satır var ve her satırda o token’ın adresi, yani embedding’i yazıyor. Tokenizer’dan bir id geldiğinde model tablonun o numaralı satırını okuyor ve oradaki sayı listesini bir sonraki aşamaya aktarıyor. Yani embedding aşamasında karmaşık bir hesap yapılmıyor, sadece doğru satır okunuyor. PyTorch’ta bu işi yapan katmanın adı `nn.Embedding` ve Hugging Face rehberinde de anlatıldığı gibi bu katman aslında bir arama tablosundan (lookup table) ibaret.
+
+Aşağıdaki şekilde oyuncak örneğimizdeki beş kelimeden birini seç ve modelin o kelimenin adresini nasıl bulduğunu izle. Her adımda ne olduğunu turuncu çizgili açıklama satırı anlatıyor.
+
+<LookupDemo
+  n={3}
+  label="Embedding tablosundan satır okuma"
+  cols={['CANLILIK', 'BÜYÜKLÜK']}
+  rows={[
+    { w: 'kedi', id: 3139, v: [9, 2] },
+    { w: 'köpek', id: 812, v: [9, 3] },
+    { w: 'fil', id: 7020, v: [9, 9] },
+    { w: 'araba', id: 9411, v: [1, 6] },
+    { w: 'kamyon', id: 3140, v: [1, 9] },
+  ]}
+  text={{
+    pick: 'TOKEN SEÇ', token: 'TOKEN', id: 'NUMARA', row: 'TABLODAKİ SATIR', out: 'EMBEDDING',
+    more: 'Tablonun sadece birkaç satırı gösteriliyor. GPT-2’nin tablosunda 50.257 satır ve 768 sütun var.',
+    say: [
+      'Yukarıdan bir token seç, modelin onun adresini nasıl bulduğunu birlikte izleyelim.',
+      'Tokenizer metinde “{w}” token’ını buldu. Model bu kelimeyi henüz tanımıyor, elinde sadece bir metin parçası var.',
+      '“{w}” token’ının sözlükteki numarası {id}. Bu sadece bir sıra numarası ve kelimenin anlamı hakkında bir şey söylemiyor.',
+      'Model tablonun {id} numaralı satırına gidiyor. Satırlar numara sırasına göre dizildiği için arama yapmasına gerek yok, doğrudan o satıra atlıyor.',
+      'Satırdaki sayılar okundu ve “{w}” artık {vec} vektörüyle temsil ediliyor. Modelin geri kalanı bu kelimeyi bundan sonra hep bu sayılar üzerinden görecek.',
+    ],
+  }}
+  note="Temsili: gerçek bir tabloda 2 değil, yüzlerce ya da binlerce sütun var. Numaralar da uydurma."
+/>
+
+Gerçek tablolar bundan çok daha büyük. GPT-2’nin tablosunda sözlükteki her token için bir tane olmak üzere 50.257 satır ve embedding boyutu kadar, yani 768 sütun var. Bu da 50.257 × 768 ≈ 38,6 milyon sayı ediyor. LL-01’deki parametre hesabında “embedding tablosu” diye geçen 38,6 milyon sayı tam olarak bu tablo.
+
+Bu tablodaki sayılar modelin parametreleri arasında yer alıyor ve bu çok önemli bir ayrıntı. Parametreler, LL-01’de anlattığımız eğitim sırasında gradient descent ile adım adım güncelleniyor. Yani tablodaki adresleri kimse elle yazmıyor, model eğitilirken onları kendisi öğreniyor. Bunun nasıl olduğunu 5. bölümde göreceğiz.
+
+<Callout type="not">
+Başka kaynaklarda bu satır okuma işleminin “one-hot vektör ile embedding matrisinin çarpımı” olarak yazıldığını görebilirsin. One-hot vektör, sözlük boyutu kadar uzun olan ve sadece token’ın sırasındaki değeri 1, geri kalan bütün değerleri 0 olan bir liste. Bu listeyi tabloyla çarptığında 0 ile çarpılan bütün satırlar sonuçtan düşüyor ve geriye sadece 1’in denk geldiği satır kalıyor. Yani sonuç, o satırı doğrudan okumakla aynı. Bu gösterim, tablo okumanın da sıradan bir matris işlemi olduğunu ve bu yüzden diğer parametreler gibi eğitilebildiğini göstermek için kullanılıyor.
+</Callout>
+
+## 4. Benzerliği ölçmek: okların arasındaki açı
+
+2. bölümde iki kelimenin benzerliğini aralarındaki mesafeyle ölçtük. Bu yöntem işe yarıyor, ama LLM’lerde ve RAG sistemlerinde benzerlik çoğunlukla başka bir yolla ölçülüyor. Bu bölümde o yolu, yani okların arasındaki açıya bakmayı göreceğiz.
+
+Her adresi, başlangıç noktasından (0, 0) çıkıp o adrese uzanan bir ok olarak düşünebilirsin. Örneğin kedinin adresi `[9, 2]` olduğu için onun oku sağa ve biraz yukarıya doğru uzanıyor. Kamyonun adresi `[1, 9]` olduğu için onun oku neredeyse dümdüz yukarı bakıyor. İki kelimenin ne kadar benzediğini anlamak için bu iki okun ne kadar aynı yöne baktığına bakabiliriz. Aralarındaki açı küçükse kelimeler birbirine benziyor, açı büyüdükçe benzerlik azalıyor.
+
+Aşağıdaki şekilde bir kelime çifti seç. Şekil iki ok arasındaki açıyı çiziyor, bu açıya karşılık gelen benzerlik puanını gösteriyor ve altta sonucu bir cümleyle açıklıyor.
+
+<CosineDemo
+  n={4}
+  label="İki ok arasındaki açı"
+  x="CANLILIK →"
+  y="↑ BÜYÜKLÜK"
+  vecs={[
+    { w: 'kedi', x: 9, y: 2, g: 0 }, { w: 'köpek', x: 9, y: 3, g: 0 }, { w: 'fil', x: 9, y: 9, g: 0 },
+    { w: 'araba', x: 1, y: 6, g: 2 }, { w: 'kamyon', x: 1, y: 9, g: 2 },
+  ]}
+  pairs={[['kedi', 'köpek'], ['kedi', 'fil'], ['kedi', 'kamyon'], ['araba', 'kamyon']]}
+  text={{
+    angle: 'ARADAKİ AÇI', cos: 'KOSİNÜS BENZERLİĞİ', dot: 'NOKTA ÇARPIMI',
+    say: '{a} ile {b} arasındaki açı {deg}. Bu yüzden kosinüs benzerliği {cos} çıkıyor, yani bu iki ok {v}.',
+    verdicts: [[0.97, 'neredeyse tamamen aynı yöne bakıyor'], [0.8, 'birbirine yakın yönlere bakıyor'], [0.5, 'kısmen benzer yönlere bakıyor'], [-2, 'oldukça farklı yönlere bakıyor']],
+  }}
+  note="Kosinüs 1’e ne kadar yakınsa oklar o kadar aynı yöne bakıyor. Turuncu çubuk bu puanı gösteriyor."
+/>
+
+Şekildeki kosinüs benzerliği değeri, iki ok arasındaki açıyı −1 ile 1 arasında bir puana çeviriyor. Oklar tamamen aynı yöne bakıyorsa açı 0° oluyor ve puan 1 çıkıyor. Oklar birbirine dik duruyorsa açı 90° oluyor ve puan 0 çıkıyor, bu da iki kelimenin birbiriyle ilgisiz olduğu anlamına geliyor. Oklar tam zıt yönlere bakıyorsa açı 180° oluyor ve puan −1 çıkıyor. Bizim oyuncak örneğimizde bütün sayılar pozitif olduğu için bütün oklar aynı çeyrekte kalıyor ve negatif bir puan göremiyorsun. Gerçek embedding’lerde ise negatif sayılar da bulunduğu için zıt yönler de mümkün.
+
+Bu ölçünün adı *kosinüs benzerliği* (cosine similarity). RAG sistemlerinde “bu soruya en çok benzeyen doküman parçası hangisi?” sorusu tam olarak bu ölçüyle cevaplanıyor.
+
+### Nokta çarpımı ve kosinüs nasıl hesaplanıyor?
+
+Bilgisayar bu açıyı bir iletkiyle ölçmüyor, onun yerine *nokta çarpımı* (dot product) denen basit bir hesap yapıyor. Nokta çarpımında iki listenin aynı sıradaki sayılarını birbiriyle çarpıyor ve sonuçları topluyorsun. Şekildeki NOKTA ÇARPIMI kutusunda bu hesabı her çift için görebilirsin:
+
+```text
+kedi · köpek  = 9·9 + 2·3 = 81 + 6  = 87
+kedi · kamyon = 9·1 + 2·9 = 9 + 18 = 27
+```
+
+Oklar aynı yöne baktığında nokta çarpımı büyük, farklı yönlere baktığında küçük çıkıyor. Yalnız bu hesabın bir zayıf noktası var, çünkü sonuç okların uzunluğundan da etkileniyor. Örneğin filin adresi `[9, 9]` olduğu için onun oku diğerlerinden çok daha uzun. Fil ile kedinin nokta çarpımı 9·9 + 2·9 = 99 çıkıyor ve bu sayı kedi ile köpeğin nokta çarpımından (87) büyük. Sadece bu sayıya bakarsak kedinin file köpekten daha çok benzediğini düşünürüz, ki bu doğru değil. Kosinüs benzerliği bu sorunu çözmek için nokta çarpımını iki okun uzunluklarının çarpımına bölüyor ve böylece sadece okların yönüne bakıyor:
+
+```text
+cos(a, b) = (a · b) / (‖a‖ × ‖b‖)
+```
+
+Formüldeki `‖a‖`, a okunun uzunluğunu gösteriyor. Bu uzunluk Pisagor teoremindeki gibi hesaplanıyor, yani sayıların karelerini toplayıp sonucun karekökünü alıyorsun. Kedi, köpek ve kamyon için hesabı elle yapalım:
+
+```text
+‖kedi‖   = √(9² + 2²) = √85 ≈ 9,22
+‖köpek‖  = √(9² + 3²) = √90 ≈ 9,49
+‖kamyon‖ = √(1² + 9²) = √82 ≈ 9,06
+
+cos(kedi, köpek)  = 87 / (9,22 × 9,49) ≈ 0,99
+cos(kedi, kamyon) = 27 / (9,22 × 9,06) ≈ 0,32
+```
+
+Bulduğumuz sayılar şekildekilerle aynı. Gerçek modellerde listeler yüzlerce ya da binlerce sayı uzunluğunda, ama hesap hiç değişmiyor. Aynı sıradaki sayıları çarpıp topluyor, sonra okların uzunluklarına bölüyorsun.
+
+Bu iki hesabı aklında tutmanı öneririm, çünkü bu hattın birçok yerinde karşına çıkacaklar. LL-01’de LM head’in son vektörü sözlükteki her token’la karşılaştırdığını söylemiştik ve o karşılaştırma aslında bir nokta çarpımı. LL-05’te göreceğin attention mekanizması da özünde token’lar arasındaki nokta çarpımlarına dayanıyor.
+
+<PullQuote>Benzerlik bir sezgi değil, bir mesafe.</PullQuote>
+
+## 5. Adresleri kim belirliyor?
+
+Şimdiye kadar adresleri hep hazır kabul ettik, ama bu istasyonun en ilginç sorusu şu: tablodaki sayıları kim yazıyor? Kimse modele kedi ile köpeğin benzer olduğunu söylemiyor, kimse hayvanları bir köşeye, meyveleri başka bir köşeye yerleştirmiyor. Buna rağmen eğitimden sonra kedi ile köpeğin adresleri yan yana çıkıyor. Bunun nasıl olduğunu anlamak için şu cümlelere bak:
+
+- “___ mama kabını devirdi.”
+- “Veterinere ___ aşısı için gittik.”
+- “___ bütün gün kanepede uyudu.”
+
+Bu üç cümledeki boşluğa hem “kedi” hem “köpek” rahatça uyuyor. Dilbilimciler bunu uzun zaman önce fark etti ve bir kelimenin anlamının, içinde geçtiği cümlelerden çıkarılabileceğini öne sürdü. Bu fikre *distributional hypothesis* deniyor ve embedding’lerin çalışmasının temelinde bu basit gözlem yatıyor. İki kelime benzer cümlelerde geçiyorsa, anlamları da büyük ihtimalle birbirine yakın.
+
+Model bu bilgiyi eğitim sırasında kendiliğinden yakalıyor. LL-01’de gördüğümüz gibi model eğitimde sürekli sıradaki token’ı tahmin etmeye çalışıyor. Kedi ile köpek benzer cümlelerde geçtiği için, ikisinden sonra gelen kelimeler de benzer oluyor, örneğin “mama”, “veteriner” ya da “uyudu”. Model iki kelime için de benzer tahminler yapmak zorunda kalıyor ve bunu başarmanın en kolay yolu, ikisine benzer adresler vermek. Gradient descent her adımda tablodaki satırları bu yönde biraz kaydırıyor ve milyarlarca cümle sonra benzer rol oynayan kelimeler uzayda kendiliğinden yan yana geliyor.
+
+Aşağıdaki animasyon bu süreci çok basitleştirilmiş bir şekilde gösteriyor. Eğitimin başında tablodaki sayılar rastgele olduğu için adresler de rastgele dağılmış durumda.
+
+<SpaceStory
+  n={5}
+  label="Eğitim sırasında adresler nasıl kayıyor"
+  groups={['Hayvanlar', 'Meyveler', 'Taşıtlar']}
+  points={[
+    { w: 'kedi', g: 0 }, { w: 'köpek', g: 0 }, { w: 'aslan', g: 0 },
+    { w: 'elma', g: 1 }, { w: 'armut', g: 1 }, { w: 'muz', g: 1 },
+    { w: 'araba', g: 2 }, { w: 'otobüs', g: 2 }, { w: 'kamyon', g: 2 },
+  ]}
+  frames={[
+    { caption: 'Eğitim başlamadan önce tablodaki sayılar rastgele seçiliyor, bu yüzden adresler de rastgele dağılmış durumda. Kedi ile kamyon yan yana, elma ile otobüs komşu. Model henüz hiçbir şey bilmiyor.',
+      pts: { kedi: [7.0, 2.5], köpek: [1.5, 3.0], aslan: [5.0, 8.8], elma: [2.0, 6.0], armut: [6.0, 5.0], muz: [3.5, 1.2], araba: [8.4, 8.5], otobüs: [1.0, 8.0], kamyon: [8.6, 4.0] } },
+    { caption: 'Model eğitim verisinde “kedi mama kabını devirdi” ve “köpek mama kabını devirdi” gibi cümleler görüyor. İki kelimeden sonra da benzer kelimeler geldiği için, gradient descent ikisinin adresini birbirine doğru kaydırıyor. Aslan da benzer cümlelerde geçtiği için onlara katılıyor.',
+      lerp: { from: 0, to: 4, t: 0.65, words: ['kedi', 'köpek', 'aslan'] }, hl: ['kedi', 'köpek', 'aslan'] },
+    { caption: 'Ardından “elma çok sulu”, “armut çok sulu” ve “kabuğunu soyup muzu yedim” gibi cümleler geliyor. Meyveler de aynı türden cümlelerde geçtiği için onların adresleri de birbirine yaklaşıyor.',
+      lerp: { from: 0, to: 4, t: 0.65, words: ['elma', 'armut', 'muz'] }, hl: ['elma', 'armut', 'muz'] },
+    { caption: '“Araba trafikte kaldı”, “otobüs trafikte kaldı” ve “kamyonu park etti” gibi cümleler de taşıtları kendi köşelerine topluyor.',
+      lerp: { from: 0, to: 4, t: 0.65, words: ['araba', 'otobüs', 'kamyon'] }, hl: ['araba', 'otobüs', 'kamyon'] },
+    { caption: 'Milyarlarca cümleden sonra ortada üç düzgün küme var. Kimse modele “bunlar meyve” demedi. Kümeler, kelimelerin hangi cümlelerde geçtiğine bakılarak kendiliğinden oluştu.',
+      pts: { kedi: [2.0, 8.0], köpek: [2.8, 8.7], aslan: [1.3, 7.1], elma: [7.6, 8.4], armut: [8.5, 7.7], muz: [7.7, 6.9], araba: [4.5, 2.1], otobüs: [5.6, 2.7], kamyon: [5.2, 1.2] },
+      notes: [{ x: 0.6, y: 9.6, t: 'hayvanlar' }, { x: 7.3, y: 9.6, t: 'meyveler' }, { x: 6.4, y: 1.6, t: 'taşıtlar' }] },
+  ]}
+  note="Temsili. Gerçekte milyonlarca adım ve yüzlerce boyut var ve her adımda bütün kelimeler aynı anda biraz kayıyor. Burada okunabilsin diye grupları sırayla hareket ettirdim."
+/>
+
+Bu fikir 2013’te Google’dan Tomas Mikolov ve arkadaşlarının yayımladığı *word2vec* çalışmasıyla geniş kitlelere ulaştı. word2vec’te küçük bir ağa, bir kelimenin çevresindeki kelimelere bakarak o kelimeyi tahmin etme görevi veriliyordu. Ama asıl amaç bu tahmini yapmak değildi. Tahmin görevi, ağın içindeki embedding tablosunu eğitmek için bir bahaneydi ve eğitim bittiğinde tahmin yapan kısım atılıp geriye sadece öğrenilmiş embedding’ler bırakılıyordu.
+
+LLM’lerde ise embedding’leri ayrı bir modelle eğitmeye gerek yok. Embedding tablosu modelin ilk katmanı ve modelin geri kalanıyla birlikte, aynı “sıradaki token’ı tahmin et” hedefiyle eğitiliyor. Bunun bir avantajı var, çünkü embedding’ler tam olarak o modelin ihtiyaç duyduğu şekilde ve onun eğitim verisine göre öğreniliyor.
+
+### Bonus: yönler de anlam taşıyor
+
+word2vec’i asıl meşhur eden bulgu, sadece adreslerin değil, adresler arasındaki yönlerin de anlam taşımasıydı. “Adam” kelimesinin adresinden “kadın” kelimesinin adresine giden ok, “kral”dan “kraliçe”ye giden okla kabaca aynı yönde ve aynı uzunlukta çıkıyordu. Bu sayede şöyle bir hesap yapılabiliyordu:
+
+```text
+kral − adam + kadın ≈ kraliçe
+```
+
+Bu hesabı şöyle okuyabilirsin. Kralın adresinden başlıyorsun, adamdan kadına giden oku bu adrese ekliyorsun ve nereye vardığına bakıyorsun. Vardığın nokta kraliçenin adresine çok yakın çıkıyor. Aşağıdaki şekilde önce herhangi bir kelimeye tıklayıp en yakın üç komşusunu görebilir, sonra “KRAL − ADAM + KADIN” düğmesine basarak bu hesabın şekil üzerinde nasıl göründüğünü izleyebilirsin.
+
+<EmbeddingSpace
+  n={6}
+  label="Komşular ve yönler"
+  groups={['Hayvanlar', 'Meyveler', 'Taşıtlar', 'İnsanlar']}
+  points={[
+    { w: 'kedi', x: 1.5, y: 7.8, g: 0 }, { w: 'köpek', x: 2.3, y: 8.5, g: 0 }, { w: 'aslan', x: 1.0, y: 6.5, g: 0 }, { w: 'kaplan', x: 1.9, y: 6.2, g: 0 },
+    { w: 'elma', x: 7.5, y: 8.6, g: 1 }, { w: 'armut', x: 8.4, y: 8.1, g: 1 }, { w: 'muz', x: 7.8, y: 7.2, g: 1 }, { w: 'çilek', x: 8.8, y: 9.0, g: 1 },
+    { w: 'araba', x: 7.4, y: 2.0, g: 2 }, { w: 'otobüs', x: 8.3, y: 2.7, g: 2 }, { w: 'kamyon', x: 8.7, y: 1.5, g: 2 }, { w: 'bisiklet', x: 6.6, y: 3.0, g: 2 },
+    { w: 'adam', x: 3.0, y: 1.4, g: 3 }, { w: 'kadın', x: 3.1, y: 3.7, g: 3 }, { w: 'kral', x: 5.0, y: 1.6, g: 3 }, { w: 'kraliçe', x: 5.2, y: 3.8, g: 3 },
+  ]}
+  analogy={{ a: 'kral', b: 'adam', c: 'kadın', d: 'kraliçe' }}
+  text={{ hint: 'Bir kelimeye tıkla, en yakın üç komşusu kesikli çizgiyle gösterilecek.', neighbors: 'en yakın 3 komşu', analogyBtn: 'KRAL − ADAM + KADIN', clear: 'TEMİZLE', analogyNote: 'Adamdan kadına giden ok ile kraldan başlayan ok birbirine paralel. Kraldan başlayıp aynı oku eklediğimizde vardığımız nokta (turuncu halka) kraliçenin hemen yanına düşüyor.' }}
+  note="Koordinatlar temsili. Gerçek embedding’ler yüzlerce boyutlu ve onları iki boyuta indirdiğimizde (t-SNE ya da UMAP gibi yöntemlerle) bazı mesafeler bozuluyor."
+/>
+
+Burada dürüst olmak gerekiyor, çünkü bu örnek gerçek modellerde demolardaki kadar temiz çalışmıyor. Hesaplanan noktaya en yakın kelime çoğu zaman “kral”ın kendisi çıkıyor ve makalelerde bu yüzden hesaba giren kelimeler sonuç listesinden çıkarılıyor. Yine de genel fikir geçerli, yani embedding uzayında yönler de anlam taşıyor.
+
+## 6. Aynı kelime, farklı anlam
+
+Embedding tablosunun önemli bir sınırı var. Tabloda her token için yalnızca bir satır olduğu için, her token’ın da yalnızca bir adresi var. Oysa Türkçede “yüz” kelimesi “denizde yüz” cümlesinde yüzmek, “yüz yıl önce” cümlesinde bir sayı, “yüzünü yıka” cümlesinde ise surat anlamına geliyor. Tablo cümleye bakmadığı için bu üç durumda da aynı satırı veriyor. Tablodan okunan bu ilk vektöre bu yüzden *bağlamsız* (static) embedding deniyor.
+
+Bu sorunu LL-01’de gördüğümüz transformer blokları çözüyor. Her blok, bir token’ın vektörünü cümledeki diğer token’lara bakarak biraz değiştiriyor. Vektör bloklardan geçtikçe cümlenin anlamını daha çok yansıtıyor ve son bloktan çıktığında “yüz” token’ının adresi, içinde bulunduğu cümleye göre bambaşka bir yere taşınmış oluyor. Blokların ürettiği bu yeni vektörlere *bağlamlı* (contextual) embedding ya da *hidden state* deniyor. Aşağıdaki animasyonda aynı “yüz” token’ının üç farklı cümlede nereye gittiğini izleyebilirsin.
+
+<SpaceStory
+  n={7}
+  label="Bağlam adresi kaydırıyor"
+  points={[
+    { w: 'deniz', g: 2 }, { w: 'havuz', g: 2 }, { w: 'kulaç', g: 2 },
+    { w: 'elli', g: 5 }, { w: 'bin', g: 5 }, { w: 'doksan', g: 5 },
+    { w: 'göz', g: 3 }, { w: 'burun', g: 3 }, { w: 'yanak', g: 3 },
+    { w: 'yüz', g: 0 },
+  ]}
+  frames={[
+    { caption: 'Bu, embedding tablosundan okunan “yüz” vektörü. Üç anlamın da biraz karışımı gibi olduğu için hiçbir kümeye ait değil ve ortada duruyor. Hangi cümlede geçerse geçsin, “yüz” token’ı modele her zaman bu aynı adresle giriyor.',
+      pts: { deniz: [1.6, 8.2], havuz: [2.7, 8.9], kulaç: [1.2, 6.9], elli: [7.6, 8.7], bin: [8.7, 8.0], doksan: [7.3, 7.3], göz: [4.0, 1.8], burun: [5.4, 1.1], yanak: [6.2, 2.4], yüz: [5.0, 5.0] },
+      labels: { yüz: 'yüz (tablodan)' }, hl: ['yüz'],
+      notes: [{ x: 0.4, y: 9.7, t: 'yüzmek' }, { x: 7.0, y: 9.7, t: 'sayılar' }, { x: 6.6, y: 1.0, t: 'surat' }] },
+    { caption: 'Model “Denizde yüz.” cümlesini okuyor. Bloklar “denizde” kelimesine bakıyor ve “yüz” token’ının adresini yüzmeyle ilgili kelimelerin yanına taşıyor.',
+      pts: { deniz: [1.6, 8.2], havuz: [2.7, 8.9], kulaç: [1.2, 6.9], elli: [7.6, 8.7], bin: [8.7, 8.0], doksan: [7.3, 7.3], göz: [4.0, 1.8], burun: [5.4, 1.1], yanak: [6.2, 2.4], yüz: [2.6, 7.4] },
+      labels: { yüz: 'yüz · “Denizde yüz.”' }, hl: ['yüz', 'deniz', 'havuz', 'kulaç'] },
+    { caption: 'Bu kez cümle “Yüz yıl önce.” Aynı token aynı adresle yola çıkıyor, ama bloklar “yıl” kelimesinin etkisiyle onu sayıların yanına götürüyor.',
+      pts: { deniz: [1.6, 8.2], havuz: [2.7, 8.9], kulaç: [1.2, 6.9], elli: [7.6, 8.7], bin: [8.7, 8.0], doksan: [7.3, 7.3], göz: [4.0, 1.8], burun: [5.4, 1.1], yanak: [6.2, 2.4], yüz: [6.6, 6.2] },
+      labels: { yüz: 'yüz · “Yüz yıl önce.”' }, hl: ['yüz', 'elli', 'bin', 'doksan'] },
+    { caption: 'Son cümle “Yüzünü yıka.” Bu kez bloklar “yıka” kelimesine bakarak token’ı surat anlamına, göz ve burnun yanına taşıyor. Aynı satırdan yola çıkan token, üç farklı cümlede üç farklı adreste bitirdi.',
+      pts: { deniz: [1.6, 8.2], havuz: [2.7, 8.9], kulaç: [1.2, 6.9], elli: [7.6, 8.7], bin: [8.7, 8.0], doksan: [7.3, 7.3], göz: [4.0, 1.8], burun: [5.4, 1.1], yanak: [6.2, 2.4], yüz: [3.2, 3.3] },
+      labels: { yüz: 'yüz · “Yüzünü yıka.”' }, hl: ['yüz', 'göz', 'burun', 'yanak'] },
+  ]}
+  note="Temsili. Gerçekte bu kayma her blokta biraz daha gerçekleşiyor; burada sadece başlangıç ve son hali gösteriliyor."
+/>
+
+Kafa karışıklığını önlemek için bu ayrımı netleştirelim, çünkü kaynaklarda iki kavram da sık sık “embedding” diye anılıyor. Tablodan okunan embedding, token’ın her cümlede aynı olan genel adresi ve modelin başlangıç noktası. Bloklardan çıkan hidden state ise token’ın o cümledeki adresi ve modelin asıl “anladığı” şey de bu. Blokların bu kaydırmayı nasıl yaptığı LL-05’in, yani attention’ın konusu. 8. bölümde göreceğimiz cümle embedding’leri de bu bağlamlı vektörlerden üretiliyor.
+
+## 7. Sıra problemi ve pozisyon kodlama
+
+Embedding ile kelimelerin anlamını sayılara çevirmeyi öğrendik. Şimdi istasyonun başındaki ikinci soruya, yani sıra problemine geçebiliriz. LL-05’te ayrıntısıyla göreceğimiz attention mekanizmasının şaşırtıcı bir özelliği var: token’ların hangi sırayla geldiğini bilmiyor. Attention’da her token cümledeki diğer token’lara bakıyor ve onlarla arasındaki ilişkiyi nokta çarpımlarıyla hesaplıyor. Ancak bu hesabın hiçbir yerinde “hangi token önce geldi” bilgisi yer almıyor. Token’ların yerlerini değiştirsen bile her token aynı komşulara bakmaya ve aynı sonuçları hesaplamaya devam ediyor.
+
+Bunun sonucunda, modele pozisyon bilgisi verilmezse “5 eksi 3” ile “3 eksi 5” ifadeleri model için aynı üç token’dan oluşan bir torbaya dönüşüyor. Oysa sıra, anlamın çok önemli bir parçası ve bu iki ifadenin sonucu birbirinden farklı. Bu yüzden modele her token’ın cümlenin neresinde durduğunu bir şekilde söylememiz gerekiyor. Bu işe *pozisyon kodlama* (positional encoding) deniyor ve bunun için üç ana yaklaşım geliştirildi.
+
+### 7.1. Öğrenilen pozisyon tablosu
+
+En basit çözüm, token embedding tablosunun yanına bir de pozisyon tablosu koymak. Bu tabloda her pozisyon için bir satır var, yani 0. pozisyonun bir vektörü, 1. pozisyonun başka bir vektörü bulunuyor ve tablo bu şekilde devam ediyor. Model her token’ın embedding’ine, o token’ın bulunduğu pozisyonun vektörünü ekliyor. Böylece aynı kelime cümlenin başında ve sonunda biraz farklı bir vektörle modele giriyor.
+
+```text
+giriş vektörü = token_embedding[token_id] + pozisyon_embedding[pozisyon]
+```
+
+GPT-2 tam olarak bu yöntemi kullanıyor. Modelin 1.024 satırlık ve 768 sütunluk bir pozisyon tablosu var ve bu tablo da token embedding tablosu gibi eğitim sırasında öğreniliyor. Yöntem basit ve iyi çalışıyor, ama ciddi bir sınırı var. Tablo 1.024 satırdan oluştuğu için 1.025. pozisyona ait bir vektör yok ve model bu yüzden 1.024 token’dan uzun bir metni işleyemiyor. GPT-2’nin context window’unun 1.024 token olmasının sebebi de bu.
+
+### 7.2. Sinüzoidal kodlama: farklı hızda dönen saat kolları
+
+Transformer’ı tanıtan 2017 tarihli makale, pozisyon vektörlerini öğrenmek yerine sabit bir formülle hesaplamayı önerdi. Formül şöyle:
+
+```text
+PE(pos, 2i)   = sin( pos / 10000^(2i/d) )
+PE(pos, 2i+1) = cos( pos / 10000^(2i/d) )
+```
+
+Formül ilk bakışta korkutucu görünebilir, ama arkasındaki fikri bir saat üzerinden anlatabilirim. Formülde `pos` token’ın pozisyonunu, `d` vektörün uzunluğunu, `i` ise boyut çiftinin sırasını gösteriyor. Vektörün sayılarını ikişer ikişer eşlediğini düşün. Her çiftteki iki sayı (biri sinüs, diğeri kosinüs) bir saat kolunun ucunun koordinatları gibi davranıyor ve pozisyon ilerledikçe bu kol dönüyor. Kolların hepsi aynı hızda dönmüyor. İlk boyutlardaki kollar saniye kolu gibi hızlı dönerken, son boyutlardaki kollar akrep gibi çok yavaş dönüyor. Formüldeki `10000^(2i/d)` ifadesi bu hızı ayarlıyor, yani `i` büyüdükçe bölen büyüyor ve kol yavaşlıyor.
+
+Bir saate baktığında saati, dakikayı ve saniyeyi birlikte okuyabiliyorsun. Aynı şekilde bütün kolların konumuna birlikte bakıldığında her pozisyon tek bir şekilde okunabiliyor, çünkü iki farklı pozisyonda bütün kolların aynı yerde olması neredeyse imkânsız. Aşağıdaki ısı haritasında her satır bir pozisyonu, her sütun ise vektörün bir sayısını gösteriyor. Soldaki sütunlarda renklerin hızlı değiştiğini (hızlı kollar), sağdaki sütunlarda ise yavaş değiştiğini görebilirsin.
+
+<PositionHeatmap
+  n={8}
+  label="Sinüzoidal pozisyon kodlaması"
+  positions={40}
+  dims={32}
+  text={{ slider: 'POZİSYON', dims: 'BOYUTLAR', positions: 'POZİSYONLAR', sim: 'SEÇİLİ POZİSYONUN DİĞERLERİNE BENZERLİĞİ' }}
+  note="40 pozisyon, 32 boyut. Turuncu pozitif, mor negatif değerler. Alttaki şeritte yakın pozisyonların daha benzer olduğuna dikkat et."
+/>
+
+Kaydırıcıyla bir pozisyon seçip alttaki şeride bakarsan, seçtiğin pozisyonun vektörünün kendisine yakın pozisyonların vektörlerine daha çok benzediğini, uzaklaştıkça benzerliğin azaldığını görürsün. Bu, kodlamanın sadece “bu token kaçıncı sırada?” bilgisini değil, “iki token birbirinden ne kadar uzak?” bilgisini de taşıdığı anlamına geliyor. Yöntemin bir avantajı daha var. Pozisyonlar bir tablodan okunmadığı, formülle hesaplandığı için teoride istediğin kadar uzun bir metin için hesaplanabiliyor. Pratikte ise model, eğitimde gördüğünden çok daha uzun metinlerde zorlanıyor.
+
+### 7.3. RoPE: vektörü pozisyonu kadar döndürmek
+
+Bugün Llama, Qwen, Gemma ve Mistral gibi açık modellerin büyük çoğunluğu 2021’de önerilen üçüncü bir yöntemi, *RoPE*’u (Rotary Position Embedding) kullanıyor. RoPE, sinüzoidal kodlamadaki dönen saat kolu fikrini alıp modelin başka bir yerinde kullanıyor.
+
+RoPE’u diğer iki yöntemden ayıran iki özellik var. Birincisi, pozisyon bilgisini giriş vektörüne eklemiyor. Bunun yerine attention’ın içinde, token’lar birbirine bakarken kullandıkları vektörleri döndürüyor. Bu vektörlere query ve key deniyor ve LL-05’te ayrıntılı olarak göreceğiz. İkincisi, her vektör bulunduğu pozisyonla orantılı bir açıyla döndürülüyor. `m`. pozisyondaki bir token’ın vektörü `m·θ` kadar, `n`. pozisyondaki bir token’ınki ise `n·θ` kadar dönüyor.
+
+Bunun çok güzel bir sonucu var. 4. bölümde gördüğümüz gibi nokta çarpımı iki ok arasındaki açıya bağlı ve attention da iki token arasındaki ilişkiyi nokta çarpımıyla ölçüyor. İki vektör de kendi pozisyonu kadar döndürüldüğünde aralarındaki açı farkı `(m − n)·θ` kadar değişiyor. Yani hesaplanan ilişki token’ların mutlak pozisyonlarına değil, sadece aralarındaki mesafeye bağlı oluyor. Bu sayede 3. ve 1. pozisyondaki iki token arasındaki ilişki ile 103. ve 101. pozisyondaki iki token arasındaki ilişki aynı şekilde hesaplanıyor, çünkü iki durumda da token’lar arasında 2 adım var.
+
+Aşağıdaki şekilde bunu kendin deneyebilirsin. Turuncu ok `m`. pozisyondaki query’yi, mor ok ise `n`. pozisyondaki key’i gösteriyor. Kaydırıcılarla iki pozisyonu değiştir ve okların nasıl döndüğüne bak. Sonra “İKİSİNİ DE 5 KAYDIR” düğmesine bas ve neyin değişip neyin değişmediğini izle.
+
+<RopeDemo
+  n={9}
+  label="RoPE: pozisyon kadar döndürme"
+  text={{ q: 'query', k: 'key', m: 'QUERY POZİSYONU (m)', nn: 'KEY POZİSYONU (n)', diff: 'MESAFE (m − n)', dot: 'NOKTA ÇARPIMI', shift: 'İKİSİNİ DE 5 KAYDIR' }}
+  note="Temsili: tek bir boyut çifti, pozisyon başına 0,3 radyan dönme. Gerçek modelde d/2 çift var ve her çift farklı hızda dönüyor, tıpkı sinüzoidal kodlamadaki saat kolları gibi."
+/>
+
+Düğmeye bastığında iki ok birlikte 5 adım dönüyor, ama aralarındaki açı ve dolayısıyla nokta çarpımı hiç değişmiyor. Model için önemli olan bilgi “bu iki token birbirinden kaç adım uzakta?” sorusunun cevabı ve RoPE bu bilgiyi doğrudan veriyor.
+
+Gerçek bir modelde vektörün `d` sayısı `d/2` çifte ayrılıyor ve her çift, sinüzoidal kodlamadaki saat kolları gibi farklı bir hızda (`θᵢ = 10000^(−2i/d)`) dönüyor. Hızlı dönen çiftler birbirine yakın token’ları, yavaş dönen çiftler ise birbirinden uzak token’ları ayırt etmeye yarıyor.
+
+RoPE’un LL-10’da tekrar karşına çıkacak bir avantajı daha var. Dönme hızlarını ayarlayarak, kısa metinlerle eğitilmiş bir modelin context window’unu sonradan uzatmak mümkün. “Bu model 8K ile eğitildi ama 128K’ya genişletildi” gibi cümlelerin arkasında genellikle bu tür RoPE ayarları bulunuyor. Aşağıdaki liste üç yöntemi yan yana özetliyor.
+
+<KeyList
+  items={[
+    { k: 'ÖĞR', t: 'Öğrenilen tablo.', d: 'Her pozisyon için öğrenilen bir vektör, girişe ekleniyor. Basit ama tablo boyutu kadar uzunluk sınırı var. GPT-2, BERT.' },
+    { k: 'SİN', t: 'Sinüzoidal.', d: 'Farklı hızlarda dönen sin/cos dalgaları, girişe ekleniyor. Öğrenme yok, formülle hesaplanıyor. Orijinal transformer.' },
+    { k: 'ROPE', t: 'Rotary (RoPE).', d: 'Query ve key vektörleri pozisyon kadar döndürülüyor; attention sadece göreli mesafeyi görüyor. Llama, Qwen, Gemma, Mistral ve bugünkü çoğu model.' },
+  ]}
+/>
+
+## 8. Cümle embedding’leri ve RAG
+
+Buraya kadar konuştuğumuz embedding’lerin hepsi tek tek token’lara aitti ve LLM’in içinde kalıyordu. Ancak günlük işlerde “embedding” kelimesini çoğunlukla başka bir anlamda duyacaksın. Bu ikinci anlamda bir cümlenin, bir paragrafın ya da bütün bir dokümanın tamamı tek bir vektöre çevriliyor.
+
+Bu iş için özel olarak eğitilmiş *embedding modelleri* kullanılıyor. Bu modellerin çoğu transformer tabanlı. Metni 6. bölümde gördüğümüz bloklardan geçiriyor ve çıkan bağlamlı token vektörlerini tek bir vektörde birleştiriyorlar. Bunu yapmanın en yaygın yolu, bütün token vektörlerinin ortalamasını almak ve bu yönteme *mean pooling* deniyor. Embedding modelleri, anlamca birbirine benzeyen metinlerin vektörleri yakın, alakasız metinlerinki ise uzak çıkacak şekilde eğitiliyor. Bu eğitim yöntemine *contrastive learning* deniyor.
+
+Sonuçta her metnin bir vektörü oluyor ve metinlerin birbirine ne kadar benzediği, 4. bölümde öğrendiğimiz kosinüs benzerliğiyle ölçülüyor. Aşağıdaki dört adım, RAG sistemlerinin ilk aşaması olan anlamsal aramanın iskeletini gösteriyor.
+
+<Steps
+  n={10}
+  caption="Anlamsal aramanın iskeleti (RAG’in ilk adımı)"
+  steps={[
+    { label: '1 · Böl', code: 'doküman → parçalar', note: 'Dokümanları paragraf ya da birkaç yüz token’lık parçalara ayır.' },
+    { label: '2 · Göm', code: 'parça → vektör', note: 'Her parçayı embedding modelinden geçir, vektörleri sakla (vektör veritabanı).' },
+    { label: '3 · Sor', code: 'soru → vektör', note: 'Kullanıcının sorusunu aynı modelle vektöre çevir.' },
+    { label: '4 · Bul', code: 'en yüksek cos', note: 'Soru vektörüne kosinüs benzerliği en yüksek parçaları getir, LLM’e context olarak ver.' },
+  ]}
+/>
+
+Bu yaklaşımın en güçlü yanı, kelimelerin birebir eşleşmesine ihtiyaç duymaması. Örneğin “Arabam çalışmıyor” sorusu, içinde “araç”, “motor” ve “marş” kelimeleri geçen ama “araba” kelimesi hiç geçmeyen bir paragrafı bulabiliyor, çünkü iki metnin anlamı birbirine yakın. Çok dilli bir embedding modeli kullanırsan Türkçe bir soruyla İngilizce bir dokümanı bile eşleştirebiliyorsun. Dokümanların kaç parçaya bölüneceği, hangi modelin seçileceği ve benzerlik eşiğinin nasıl belirleneceği gibi ayrıntıları RAG hattında, RG-02’de konuşacağız.
+
+<Callout type="uyari">
+Farklı modellerin embedding’lerini birbiriyle karşılaştıramazsın. Her model eğitim sırasında kendi uzayını ve kendi eksenlerini öğreniyor, bu yüzden A modelinin vektöründeki 17. sayı ile B modelinin vektöründeki 17. sayı aynı şeyi ifade etmiyor. Dokümanları bir modelle, soruyu başka bir modelle vektöre çevirirsen benzerlik skorları anlamsız çıkar. Bu yüzden embedding modelini değiştirdiğinde bütün dokümanları yeni modelle yeniden vektöre çevirmen gerekiyor.
+</Callout>
+
+## 9. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki GPT-2’nin içindeki gerçek embedding tablolarını açıp kelimeler arasındaki kosinüs benzerliğini hesaplıyor. İkincisi ise bir cümle embedding modeliyle Türkçe ve İngilizce cümleler arasındaki anlamsal benzerliği ölçüyor.
+
+```python title="embedding_ici.py"
+# pip install transformers torch
+import torch.nn.functional as F
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+
+wte = model.transformer.wte.weight   # token embedding tablosu
+wpe = model.transformer.wpe.weight   # öğrenilen pozisyon tablosu (7.1)
+print(wte.shape, wpe.shape)          # tahmin: [50257, 768] ve [1024, 768]
+
+def vek(kelime):
+    ids = tok.encode(kelime)
+    assert len(ids) == 1, f"{kelime!r} tek token değil: {ids}"
+    return wte[ids[0]]
+
+for a, b in [(" cat", " dog"), (" cat", " car"), (" king", " queen"), (" king", " banana")]:
+    print(a, b, round(F.cosine_similarity(vek(a), vek(b), dim=0).item(), 3))
+```
+
+```python title="cumle_benzerligi.py"
+# pip install sentence-transformers
+from sentence_transformers import SentenceTransformer, util
+
+model = SentenceTransformer("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+
+cumleler = [
+    "Kedim süt içmeyi çok sever.",
+    "My cat really loves drinking milk.",
+    "Yarın sabah borsada işlem yapacağım.",
+    "Bu filmi çok sevdim.",
+    "Bu filmi hiç sevmedim.",
+]
+vektorler = model.encode(cumleler)
+print(vektorler.shape)               # (5, 384): her cümle 384 sayı
+
+skorlar = util.cos_sim(vektorler, vektorler)
+for i in range(len(cumleler)):
+    for j in range(i + 1, len(cumleler)):
+        print(f"{skorlar[i][j]:.2f}  {cumleler[i]}  ↔  {cumleler[j]}")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada kelimelerin başındaki boşluk önemli, çünkü LL-02’de gördüğümüz gibi GPT-2’de “ cat” ile “cat” iki farklı token. Kedi ile köpeğin ve kral ile kraliçenin benzerliğinin, kedi ile arabanın ve kral ile muzun benzerliğinden yüksek çıkmasını bekleyebilirsin. Yine de aradaki farkın sandığından küçük çıkması seni şaşırtmasın, çünkü tablodan okunan bağlamsız vektörler kelimenin anlamını sadece kabaca taşıyor.
+
+İkinci dosyada Türkçe ve İngilizce kedi cümlelerinin birbirine en çok benzeyen çiftlerden biri çıkmasını bekleyebilirsin, çünkü çok dilli bir model iki dili aynı uzaya yerleştiriyor. Ardından son iki cümleye bak. Anlamları birbirinin tam tersi olduğu halde benzerlik skorları büyük ihtimalle yüksek çıkacak. Aşağıdaki kutuda anlatılan yaygın hata tam olarak bu.
+
+<Callout type="hata">
+Sık yapılan hata, yüksek kosinüs benzerliğini iki metnin aynı şeyi söylediği şeklinde yorumlamak. Embedding modelleri metnin konusunu ve kullanılan kelimeleri çok iyi yakalıyor, ama “sevdim” ile “sevmedim” arasındaki gibi olumsuzlamaları, sayıları ya da kimin kime ne yaptığını çoğu zaman zayıf yakalıyor. Bu yüzden yüksek bir benzerlik skoru, iki metnin aynı konudan bahsettiğini gösteren iyi bir işaret, ama aynı şeyi söylediklerinin kanıtı sayılmaz. RAG sistemlerinde getirilen parçaların LLM’e tekrar okutulmasının ya da bir reranker kullanılmasının sebebi de bu. Bu konuyu RG hattında ayrıntılı göreceğiz.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Token numarasını (id) doğrudan modele vermek neden işe yaramaz?', a: 'Numara sadece bir sıra numarası; kelimenin ne olduğunu tarif etmiyor. Model sayıyı sayı gibi kullanacağı için 3139 ile 3140’ı benzer sanabilir, oysa bu komşuluk tesadüf.' },
+    { q: 'Embedding nedir, tek cümleyle?', a: 'Bir token’ı tarif eden sayı listesi, yani anlam uzayındaki adresi. Benzer token’ların adresleri birbirine yakın.' },
+    { q: 'Embedding aşamasında model ne hesaplıyor?', a: 'Hiçbir şey hesaplamıyor; token numarasına karşılık gelen satırı embedding tablosundan okuyor. Tablodaki sayılar modelin parametreleri ve eğitimle öğreniliyor.' },
+    { q: 'Kimse söylemediği halde kedi ile köpeğin adresleri neden yan yana geliyor?', a: 'İkisi aynı tür cümlelerde geçiyor ve onlardan sonra benzer kelimeler geliyor. Sıradaki token’ı iyi tahmin etmek için benzer adreslere sahip olmaları modelin işine yarıyor; gradient descent onları adım adım yaklaştırıyor.' },
+    { q: 'Kedi–fil nokta çarpımı (99) kedi–köpekten (87) büyük. Bu kedinin file daha çok benzediği anlamına mı geliyor?', a: 'Hayır. Nokta çarpımı okların uzunluğundan da etkileniyor ve fil uzun bir ok. Kosinüs benzerliği uzunluklara bölüp sadece yöne bakıyor: kedi–köpek 0,99, kedi–fil 0,84.' },
+    { q: '“Denizde yüz” ve “yüz yıl” cümlelerindeki “yüz” token’ı tablodan aynı vektörle mi çıkıyor? Bloklardan sonra?', a: 'Tablodan aynı vektörle çıkıyor, çünkü tablo cümleye bakmıyor. Transformer blokları çevredeki kelimelere bakarak adresi kaydırıyor; son bloktan çıkan hidden state’ler farklı.' },
+    { q: 'Pozisyon bilgisi olmayan bir transformer için “5 eksi 3” ile “3 eksi 5” neden aynı?', a: 'Attention token’ların birbirine bakarken nokta çarpımı kullanıyor ve bu hesapta sıra bilgisi yok. Aynı token’lar farklı sırayla gelse de her token aynı komşulara aynı şekilde bakıyor.' },
+    { q: 'GPT-2 neden 1.024 token’dan uzun metin göremiyor?', a: 'Öğrenilen pozisyon tablosu 1.024 satır. 1.025. pozisyon için bir vektör yok, o yüzden model daha uzun metinleri hiç işleyemiyor.' },
+    { q: 'RoPE’ta iki token arasındaki attention skoru neden sadece aradaki mesafeye bağlı?', a: 'Her vektör pozisyonuyla orantılı bir açıyla döndürülüyor. Nokta çarpımı iki vektör arasındaki açı farkına bağlı ve bu fark (m − n)·θ kadar değişiyor. İkisini aynı miktarda kaydırınca fark değişmiyor.' },
+  ]}
+/>

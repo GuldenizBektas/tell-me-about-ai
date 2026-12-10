@@ -4,10 +4,510 @@ code: "LL-03"
 line: "ll"
 order: 3
 shortName: "Embedding"
+subtitle: A number has no meaning. So how does the model give tokens meaning and order?
+description: "What an embedding is, how similarity is measured (dot product, cosine), how the space of meaning is learned, why a transformer doesn’t know word order, and how positional encoding (learned, sinusoidal, RoPE) fixes it. With interactive examples."
 why: "We turn meaning into coordinates and order into a signal. Similar sentences sit close together in space; the “find the relevant chunk” step in RAG relies entirely on this."
 quip: "Similarity isn’t a hunch, it’s a distance."
 transfer: ["RG-02"]
-resources: [{"kind":"BLOG","title":"The Illustrated Word2vec","source":"Jay Alammar · blog","url":"https://jalammar.github.io/illustrated-word2vec/","free":true},{"kind":"DOCS","title":"Sentence-Transformers documentation","source":"SBERT · docs + sample code","url":"https://www.sbert.net","free":true}]
-papers: [{"title":"Efficient Estimation of Word Representations in Vector Space","authors":"Mikolov et al.","year":2013,"note":"Historical; the ancestor of today’s embedding models.","url":"https://arxiv.org/abs/1301.3781"}]
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-10
+resources:
+  - kind: BLOG
+    title: "LLM Embeddings Explained: A Visual and Intuitive Guide"
+    source: Hesam Sheikh Hassani · Hugging Face
+    note: Explains embeddings with visuals and with the table of a real model (DeepSeek-R1-Distill-Qwen-1.5B). Read it alongside sections 1–6 of this station.
+    url: https://huggingface.co/spaces/hesamation/primer-llm-embedding
+  - kind: BLOG
+    title: The Illustrated Word2vec
+    source: Jay Alammar · blog
+    note: The best visual explanation of the embedding idea. Read it alongside sections 2 and 5 of this station.
+    url: https://jalammar.github.io/illustrated-word2vec/
+  - kind: BLOG
+    title: "Rotary Embeddings: A Relative Revolution"
+    source: EleutherAI · blog
+    note: Walks through the math of RoPE step by step. Read it after section 7.
+    url: https://blog.eleuther.ai/rotary-embeddings/
+  - kind: DOCS
+    title: Sentence-Transformers documentation
+    source: SBERT · docs + sample code
+    note: The starting point for sentence embeddings and semantic search.
+    url: https://www.sbert.net
+papers:
+  - title: Efficient Estimation of Word Representations in Vector Space
+    authors: Mikolov et al.
+    year: 2013
+    note: word2vec. Historical; the ancestor of today’s embedding models.
+    url: https://arxiv.org/abs/1301.3781
+  - title: Attention Is All You Need
+    authors: Vaswani et al.
+    year: 2017
+    note: The transformer paper. Sinusoidal positional encoding is in section 3.5, half a page.
+    url: https://arxiv.org/abs/1706.03762
+  - title: "RoFormer: Enhanced Transformer with Rotary Position Embedding"
+    authors: Su et al.
+    year: 2021
+    note: The paper that introduced RoPE. Most open models use it today.
+    url: https://arxiv.org/abs/2104.09864
 reel: {"title":"Embeddings in 50 seconds: meaning = coordinates","duration":"0:49"}
+sideNote: “Embedding” shows up with two meanings in this station. One is the token embedding table inside an LLM, the other is the sentence embedding we use in RAG. Same idea, different place; we separate them in section 8.
+seeAlso: [LL-01, LL-05, RG-02]
 ---
+
+import { SentenceVectors, SpaceStory, LookupDemo, CosineDemo, EmbeddingSpace, PositionHeatmap, RopeDemo, Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+
+In LL-01, while we followed a sentence through the model, we called the second stage “embedding” and moved on quickly. In this station we’ll open that stage up slowly, because it’s the place where a language model first touches the meaning of words. If you’ve never heard of embeddings before, don’t worry. I’ll show every idea first with a real example and an animation, and then explain the same idea in plain words. The formulas only come once the idea has settled.
+
+By the end of this station you’ll be able to answer two questions. First, how does a model know that “cat” and “dog” are similar while “cat” and “truck” are not? Second, how does it understand that “5 minus 3” and “3 minus 5”, which are made of the same words, mean different things? The answer to the first question is embeddings, and the answer to the second is positional encoding.
+
+## 1. How does text get into the model?
+
+A language model is a calculator that can only work with numbers, so it can’t process letters or words directly. That’s why every sentence you type is turned into numbers in a few steps before it enters the model. We saw the first step in LL-02. The tokenizer splits the sentence into pieces called *tokens* and gives each piece its position number in the model’s vocabulary. We call that number the *token id*. The second step is the subject of this station: embedding. The model turns every token id into a long list of numbers that represents that token, and from then on it does all of its calculations with these lists.
+
+In the figure below you can follow this journey step by step with a real sentence. I split it with the tokenizer GPT-4o uses, so the tokens and ids you see are real. Use NEXT to go one step at a time, or press PLAY to watch the whole animation. The text under the figure explains what happens at each step.
+
+<SentenceVectors
+  n={1}
+  label="How a sentence enters the model"
+  sentence="My cat drank milk."
+  tokens={[{ t: 'My', id: 5444 }, { t: ' cat', id: 9059 }, { t: ' drank', id: 63713 }, { t: ' milk', id: 20018 }, { t: '.', id: 13 }]}
+  text={{ sentence: 'SENTENCE', tokens: 'TOKEN', ids: 'ID', vectors: 'EMBEDDING · ONE VECTOR PER ID', more: 'Only the first 12 numbers of each vector are shown here. In GPT-2 each vector has 768 numbers, in Llama 3 8B it has 4,096.' }}
+  stages={[
+    'Everything starts with the sentence you typed. The model can’t read it in this form, because it works with numbers, not letters.',
+    'The tokenizer splits the sentence into pieces. Common English words usually stay whole, so here every word became one token. The space in front of a word is part of the token, so I marked it with ␣.',
+    'Each token is turned into its position number in the model’s vocabulary. For example, “␣milk” is token number 20018 in this vocabulary. The number tells you where milk sits in the vocabulary, but it says nothing about what milk is.',
+    'In the last step the embedding layer turns every number into a long list of numbers, in other words a vector. Each little box is one number; orange boxes are positive values and purple boxes are negative. From this point on, the model sees the sentence through these lists of numbers.',
+  ]}
+  note="Tokens and ids come from GPT-4o’s tokenizer (o200k_base). The colors in the vectors are illustrative; you can see real values with the code in section 9."
+/>
+
+The work done in the last step of the figure is called embedding. To put it as briefly as possible, an embedding is a list of numbers that represents a token, in other words a vector. A visual guide published on Hugging Face compares embeddings to the dictionary of the model’s own language, and I think that’s a very fitting comparison. Whenever the model meets a token, everything it knows about it starts from this list of numbers.
+
+So why go to all this trouble? Couldn’t the model just use the token id directly? In the next section we’ll see why that doesn’t work and how a list of numbers solves the problem.
+
+## 2. Why isn’t a number enough?
+
+You can think of a token id as a parcel tracking number. The tracking number helps you find the right package, but it tells you nothing about what’s inside. The problem is that if the model gets this number, it will treat it like an ordinary number and may mistake closeness between numbers for closeness in meaning. Let’s say “cat” is number 3139 in the vocabulary, and “truck” happens to sit right next to it at 3140. The model would see that these two numbers are very close and could conclude that cats and trucks are similar things. By the same logic, “dog” at number 812 would end up far away from cat. In reality these numbers were handed out almost at random when the tokenizer was built, and the gaps between them mean nothing.
+
+The tokenizer chapter of Hugging Face’s LLM course points at the same problem. A model that only looks at the numbers has no way of knowing at first that “dog” and “dogs” are about the same animal, because there’s no connection between the two numbers. What we need are numbers that describe what a word is, rather than a number that only says where it sits in the vocabulary.
+
+Let’s build this up with a toy example. In the animation below we ask five words a few questions in turn and write the answers down as scores. Each new question helps us tell the words apart a little better. After you watch it, I’ll explain the same idea in writing.
+
+<SpaceStory
+  n={2}
+  label="From number to address"
+  points={[{ w: 'cat', g: 0 }, { w: 'dog', g: 0 }, { w: 'elephant', g: 0 }, { w: 'car', g: 2 }, { w: 'truck', g: 2 }]}
+  frames={[
+    { caption: 'This layout follows the numbers the tokenizer handed out. Cat (3139) and truck (3140) sit side by side, while dog ended up far away. That neighborhood is pure chance and has nothing to do with what the words mean.', x: 'TOKEN NUMBER', yAxis: false,
+      pts: { dog: [0.8, 1.2], cat: [3.1, 1.2], truck: [3.1, 2.6], elephant: [5.4, 1.2], car: [8.2, 1.2] },
+      labels: { cat: 'cat #3139', dog: 'dog #812', truck: 'truck #3140', elephant: 'elephant #7020', car: 'car #9411' }, lines: [['cat', 'truck']],
+      notes: [{ x: 2.2, y: 4.0, t: 'close numbers, unrelated meanings' }] },
+    { caption: 'Now let’s set the number aside and ask each word a single question: how alive is it? We give every word a score from 0 to 10 and line the words up by that score. Animals gathered on the right and vehicles on the left, which is a good start. But cat, dog and elephant got the same score and landed on top of each other, so one question isn’t enough to tell them apart.', x: 'ALIVE →', yAxis: false,
+      pts: { car: [1, 1.2], truck: [1, 2.6], cat: [9, 1.2], dog: [9, 2.6], elephant: [9, 4.0] },
+      notes: [{ x: 5.4, y: 5.4, t: 'all three scored 9' }, { x: 0.4, y: 4.0, t: 'both scored 1' }] },
+    { caption: 'Let’s add a second question: how big is it? Each word moves up by its size score. Elephant rose to the top while cat stayed low, and so the three animals separated. Every word now has two scores, and like latitude and longitude on a map, those two scores give the word an address on the plane.', x: 'ALIVE →', y: '↑ SIZE',
+      pts: { cat: [9, 2], dog: [9, 3], elephant: [9, 9], car: [1, 6], truck: [1, 9] },
+      labels: { cat: 'cat (9, 2)', dog: 'dog (9, 3)', elephant: 'elephant (9, 9)', car: 'car (1, 6)', truck: 'truck (1, 9)' } },
+    { caption: 'Since the words now have addresses, we can measure how similar they are with a ruler. There’s only 1 unit between cat and dog, but 10.6 units between cat and truck. Similar words ended up close to each other and unrelated words far apart.', x: 'ALIVE →', y: '↑ SIZE',
+      pts: { cat: [9, 2], dog: [9, 3], elephant: [9, 9], car: [1, 6], truck: [1, 9] }, lines: [['cat', 'dog'], ['cat', 'truck']], dist: true, hl: ['cat', 'dog', 'truck'],
+      notes: [{ x: 6.2, y: 2.3, t: '1.0 unit →' }] },
+    { caption: 'What we call an embedding is exactly this address, a list of numbers that describes a word. In our example the embedding of cat is [9, 2]. In a real model there are not 2 questions but 768 or 4,096. On top of that, nobody writes these questions; the model finds them on its own during training, which is why the real axes have no names.', x: 'AXIS 1 (no name)', y: 'AXIS 2 (no name)',
+      pts: { cat: [9, 2], dog: [9, 3], elephant: [9, 9], car: [1, 6], truck: [1, 9] }, labels: { cat: 'cat [9, 2]', dog: 'dog [9, 3]', elephant: 'elephant [9, 9]', car: 'car [1, 6]', truck: 'truck [1, 9]' } },
+  ]}
+  note="I picked the scores, so they’re illustrative, and the numbers are made up too. In frames 1 and 2 I stacked words that land on the same spot so you can read them; only the horizontal position matters there."
+/>
+
+Let’s go through what happened in the animation once more in writing, because the rest of the station is built on this idea.
+
+When we want to describe a word with numbers, we ask it questions and write the answers down as scores. When the first question is “how alive is it?”, a cat gets 9 and a truck gets 1, and even this single score is enough to separate animals from vehicles. But since cat, dog and elephant got the same score, the model can’t tell those three apart. Once we add the second question, “how big is it?”, every word has two scores and the table looks like this:
+
+| Word | Alive | Size | Address |
+|---|---|---|---|
+| cat | 9 | 2 | [9, 2] |
+| dog | 9 | 3 | [9, 3] |
+| elephant | 9 | 9 | [9, 9] |
+| car | 1 | 6 | [1, 6] |
+| truck | 1 | 9 | [1, 9] |
+
+You can think of these two scores like latitude and longitude on a map. Just as two coordinates pin down where a city is on a map, these two scores pin down where a word sits on the plane. That’s why I called the last column of the table “address”. Once the addresses are known, the question “how similar are these two words?” turns into “how close are these two points?”, and we can measure that with a ruler.
+
+The definition of an embedding comes straight out of this. An embedding is a list of numbers that describes a token, and similar tokens get similar lists. In our toy example the embedding of cat is `[9, 2]` and the embedding of dog is `[9, 3]`. Because these two lists are so alike, the two words’ addresses land right next to each other.
+
+Real models differ from this toy in two ways. First, every token gets hundreds or thousands of numbers instead of two. In GPT-2 that number is 768, and in Llama 3 8B it’s 4,096. The length of this list is called the *embedding dimension*, usually written `d`. We can’t draw a 768-dimensional space, but the idea is exactly the same as our two-dimensional map. Every token sits at a point in that space, and similar tokens sit close together.
+
+The second difference matters more. In our example I chose the questions, but in a real model nobody says “let the first number be aliveness and the second be size.” The model finds the axes that are useful to it during training, and those axes usually don’t match any single concept a person would use. That’s why you can’t look at the 17th number of a real embedding and say “this is the aliveness axis”; the meaning is spread across all the numbers. In section 5 we’ll watch how these addresses emerge during training.
+
+## 3. The embedding table: the model’s address book
+
+You might be wondering where the model keeps these addresses. The answer is surprisingly simple, because they all live in one big table. There’s a row in the table for every token in the vocabulary, and each row holds that token’s address, its embedding. When an id comes in from the tokenizer, the model reads the row with that number and passes the list of numbers on to the next stage. So there’s no complicated calculation in the embedding stage; the model just reads the right row. In PyTorch the layer that does this is called `nn.Embedding`, and as the Hugging Face guide explains, it’s really nothing more than a lookup table.
+
+In the figure below, pick one of the five words from our toy example and watch how the model finds its address. The line with the orange bar explains what happens at each step.
+
+<LookupDemo
+  n={3}
+  label="Reading a row from the embedding table"
+  cols={['ALIVE', 'SIZE']}
+  rows={[
+    { w: 'cat', id: 3139, v: [9, 2] },
+    { w: 'dog', id: 812, v: [9, 3] },
+    { w: 'elephant', id: 7020, v: [9, 9] },
+    { w: 'car', id: 9411, v: [1, 6] },
+    { w: 'truck', id: 3140, v: [1, 9] },
+  ]}
+  text={{
+    pick: 'PICK A TOKEN', token: 'TOKEN', id: 'NUMBER', row: 'ROW IN THE TABLE', out: 'EMBEDDING',
+    more: 'Only a few rows of the table are shown. GPT-2’s table has 50,257 rows and 768 columns.',
+    say: [
+      'Pick a token above and let’s watch together how the model finds its address.',
+      'The tokenizer found the token “{w}” in the text. The model doesn’t know this word yet; all it has is a piece of text.',
+      'The vocabulary number of “{w}” is {id}. This is only a serial number and says nothing about what the word means.',
+      'The model goes to row {id} of the table. Since the rows are stored in number order, it doesn’t need to search; it jumps straight to that row.',
+      'The numbers in the row have been read, and “{w}” is now represented by the vector {vec}. From here on, the rest of the model will always see this word through these numbers.',
+    ],
+  }}
+  note="Illustrative: a real table has hundreds or thousands of columns, not 2. The numbers are made up too."
+/>
+
+Real tables are much bigger than this. GPT-2’s table has 50,257 rows, one for every token in the vocabulary, and as many columns as the embedding dimension, which is 768. That makes 50,257 × 768 ≈ 38.6 million numbers. The 38.6 million listed as “embedding table” in the parameter count in LL-01 is exactly this table.
+
+The numbers in this table are among the model’s parameters, and that’s a very important detail. Parameters are updated step by step with gradient descent during the training we described in LL-01. In other words, nobody writes the addresses in the table by hand; the model learns them itself while it trains. We’ll see how that happens in section 5.
+
+<Callout type="not">
+In other sources you may see this row lookup written as “a one-hot vector multiplied by the embedding matrix.” A one-hot vector is a list as long as the vocabulary, with a 1 at the token’s position and 0 everywhere else. When you multiply this list by the table, every row multiplied by 0 drops out of the result, and only the row under the 1 is left. So the result is the same as reading that row directly. This notation is used to show that reading from a table is also an ordinary matrix operation and can therefore be trained like any other parameter.
+</Callout>
+
+## 4. Measuring similarity: the angle between arrows
+
+In section 2 we measured how similar two words are by the distance between them. That method works, but LLMs and RAG systems mostly measure similarity another way. In this section we’ll look at that way, which is to look at the angle between arrows.
+
+You can think of each address as an arrow that starts at the origin (0, 0) and reaches out to that address. For example, cat’s address is `[9, 2]`, so its arrow points to the right and a little upward. Truck’s address is `[1, 9]`, so its arrow points almost straight up. To find out how similar two words are, we can check how much their two arrows point the same way. If the angle between them is small the words are similar, and as the angle grows the similarity drops.
+
+Pick a pair of words in the figure below. The figure draws the angle between the two arrows, shows the similarity score for that angle, and explains the result in a sentence underneath.
+
+<CosineDemo
+  n={4}
+  label="The angle between two arrows"
+  x="ALIVE →"
+  y="↑ SIZE"
+  vecs={[
+    { w: 'cat', x: 9, y: 2, g: 0 }, { w: 'dog', x: 9, y: 3, g: 0 }, { w: 'elephant', x: 9, y: 9, g: 0 },
+    { w: 'car', x: 1, y: 6, g: 2 }, { w: 'truck', x: 1, y: 9, g: 2 },
+  ]}
+  pairs={[['cat', 'dog'], ['cat', 'elephant'], ['cat', 'truck'], ['car', 'truck']]}
+  text={{
+    angle: 'ANGLE BETWEEN', cos: 'COSINE SIMILARITY', dot: 'DOT PRODUCT',
+    say: 'The angle between {a} and {b} is {deg}. That’s why the cosine similarity comes out at {cos}, which means these two arrows {v}.',
+    verdicts: [[0.97, 'point in almost exactly the same direction'], [0.8, 'point in close directions'], [0.5, 'point in somewhat similar directions'], [-2, 'point in quite different directions']],
+  }}
+  note="The closer the cosine is to 1, the more the arrows point the same way. The orange bar shows that score."
+/>
+
+The cosine similarity value in the figure turns the angle between two arrows into a score between −1 and 1. If the arrows point exactly the same way, the angle is 0° and the score is 1. If the arrows are perpendicular, the angle is 90° and the score is 0, which means the two words are unrelated. If the arrows point in exactly opposite directions, the angle is 180° and the score is −1. In our toy example all the numbers are positive, so all the arrows stay in the same quarter and you can’t see a negative score. Real embeddings contain negative numbers too, so opposite directions are possible there.
+
+This measure is called *cosine similarity*. In RAG systems, the question “which chunk of the documents is most similar to this question?” is answered with exactly this measure.
+
+### How are the dot product and cosine calculated?
+
+The computer doesn’t measure this angle with a protractor. Instead it does a simple calculation called the *dot product*. In a dot product you multiply the numbers in the same position of two lists and add up the results. You can see this calculation for each pair in the DOT PRODUCT box of the figure:
+
+```text
+cat · dog   = 9·9 + 2·3 = 81 + 6  = 87
+cat · truck = 9·1 + 2·9 = 9 + 18 = 27
+```
+
+When the arrows point the same way the dot product comes out large, and when they point different ways it comes out small. This calculation has one weak spot, though, because the result is also affected by how long the arrows are. Elephant’s address is `[9, 9]`, for example, so its arrow is much longer than the others. The dot product of elephant and cat is 9·9 + 2·9 = 99, which is bigger than the dot product of cat and dog (87). If we only looked at this number, we’d think a cat is more like an elephant than a dog, which isn’t true. Cosine similarity solves this by dividing the dot product by the product of the two arrows’ lengths, so that it only looks at the direction of the arrows:
+
+```text
+cos(a, b) = (a · b) / (‖a‖ × ‖b‖)
+```
+
+In the formula, `‖a‖` stands for the length of arrow a. It’s calculated the same way as in the Pythagorean theorem: you add up the squares of the numbers and take the square root of the result. Let’s work it out by hand for cat, dog and truck:
+
+```text
+‖cat‖   = √(9² + 2²) = √85 ≈ 9.22
+‖dog‖   = √(9² + 3²) = √90 ≈ 9.49
+‖truck‖ = √(1² + 9²) = √82 ≈ 9.06
+
+cos(cat, dog)   = 87 / (9.22 × 9.49) ≈ 0.99
+cos(cat, truck) = 27 / (9.22 × 9.06) ≈ 0.32
+```
+
+The numbers we found match the ones in the figure. In real models the lists are hundreds or thousands of numbers long, but the calculation doesn’t change at all. You multiply and add the numbers in the same positions, and then you divide by the lengths of the arrows.
+
+I’d suggest keeping these two calculations in mind, because they come up in many places on this line. In LL-01 we said that the LM head compares the final vector with every token in the vocabulary, and that comparison is actually a dot product. The attention mechanism you’ll see in LL-05 is also built on dot products between tokens at its core.
+
+<PullQuote>Similarity isn’t a hunch, it’s a distance.</PullQuote>
+
+## 5. Who decides the addresses?
+
+So far we’ve always taken the addresses as given, but the most interesting question of this station is this one: who writes the numbers in the table? Nobody tells the model that cats and dogs are similar, and nobody puts the animals in one corner and the fruit in another. Even so, after training the addresses of cat and dog come out side by side. To see how that happens, look at these sentences:
+
+- “The ___ knocked over its food bowl.”
+- “We took the ___ to the vet for its shots.”
+- “The ___ slept on the couch all day.”
+
+Both “cat” and “dog” fit comfortably in the blank of all three sentences. Linguists noticed this a long time ago and proposed that the meaning of a word can be worked out from the sentences it appears in. This idea is called the *distributional hypothesis*, and this simple observation is what makes embeddings work. If two words appear in similar sentences, their meanings are most likely close as well.
+
+The model picks this up on its own during training. As we saw in LL-01, during training the model is constantly trying to predict the next token. Because cat and dog appear in similar sentences, the words that come after them are similar too, words like “food”, “vet” or “slept”. The model has to make similar predictions for both words, and the easiest way to manage that is to give them similar addresses. Gradient descent nudges the rows of the table a little in that direction at every step, and after billions of sentences, words that play similar roles end up next to each other in the space on their own.
+
+The animation below shows this process in a very simplified way. At the start of training the numbers in the table are random, so the addresses are scattered randomly too.
+
+<SpaceStory
+  n={5}
+  label="How addresses move during training"
+  groups={['Animals', 'Fruit', 'Vehicles']}
+  points={[
+    { w: 'cat', g: 0 }, { w: 'dog', g: 0 }, { w: 'lion', g: 0 },
+    { w: 'apple', g: 1 }, { w: 'pear', g: 1 }, { w: 'banana', g: 1 },
+    { w: 'car', g: 2 }, { w: 'bus', g: 2 }, { w: 'truck', g: 2 },
+  ]}
+  frames={[
+    { caption: 'Before training starts, the numbers in the table are chosen at random, so the addresses are scattered randomly as well. Cat sits next to truck and apple is a neighbor of bus. The model doesn’t know anything yet.',
+      pts: { cat: [7.0, 2.5], dog: [1.5, 3.0], lion: [5.0, 8.8], apple: [2.0, 6.0], pear: [6.0, 5.0], banana: [3.5, 1.2], car: [8.4, 8.5], bus: [1.0, 8.0], truck: [8.6, 4.0] } },
+    { caption: 'The model sees sentences in its training data like “the cat knocked over its food bowl” and “the dog knocked over its food bowl”. Since similar words follow both of them, gradient descent moves their addresses toward each other. Lion appears in similar sentences too, so it joins them.',
+      lerp: { from: 0, to: 4, t: 0.65, words: ['cat', 'dog', 'lion'] }, hl: ['cat', 'dog', 'lion'] },
+    { caption: 'Next come sentences like “the apple is very juicy”, “the pear is very juicy” and “I peeled the banana and ate it”. The fruit appear in the same kinds of sentences, so their addresses move closer together as well.',
+      lerp: { from: 0, to: 4, t: 0.65, words: ['apple', 'pear', 'banana'] }, hl: ['apple', 'pear', 'banana'] },
+    { caption: 'Sentences like “the car got stuck in traffic”, “the bus got stuck in traffic” and “he parked the truck” gather the vehicles into their own corner too.',
+      lerp: { from: 0, to: 4, t: 0.65, words: ['car', 'bus', 'truck'] }, hl: ['car', 'bus', 'truck'] },
+    { caption: 'After billions of sentences there are three tidy clusters. Nobody told the model “these are fruit”. The clusters formed on their own, just from which sentences the words appear in.',
+      pts: { cat: [2.0, 8.0], dog: [2.8, 8.7], lion: [1.3, 7.1], apple: [7.6, 8.4], pear: [8.5, 7.7], banana: [7.7, 6.9], car: [4.5, 2.1], bus: [5.6, 2.7], truck: [5.2, 1.2] },
+      notes: [{ x: 0.6, y: 9.6, t: 'animals' }, { x: 7.3, y: 9.6, t: 'fruit' }, { x: 6.4, y: 1.6, t: 'vehicles' }] },
+  ]}
+  note="Illustrative. In reality there are millions of steps and hundreds of dimensions, and every word moves a little at every step. I moved the groups one at a time here so it’s readable."
+/>
+
+This idea reached a wide audience in 2013 with *word2vec*, published by Tomas Mikolov and colleagues at Google. In word2vec, a small network was given the task of predicting a word from the words around it. But making that prediction wasn’t the real goal. The prediction task was an excuse to train the embedding table inside the network, and once training was over, the part that made predictions was thrown away and only the learned embeddings were kept.
+
+LLMs don’t need a separate model to train their embeddings. The embedding table is the first layer of the model, and it’s trained together with the rest of the model on the same “predict the next token” objective. That has an advantage, because the embeddings are learned exactly the way that particular model needs them, on its own training data.
+
+### Bonus: directions carry meaning too
+
+What really made word2vec famous was the finding that not only the addresses but also the directions between them carry meaning. The arrow from the address of “man” to the address of “woman” came out roughly the same direction and length as the arrow from “king” to “queen”. That made a calculation like this possible:
+
+```text
+king − man + woman ≈ queen
+```
+
+You can read this calculation as follows. You start at king’s address, add the arrow that goes from man to woman, and look at where you end up. The point you reach turns out to be very close to queen’s address. In the figure below you can first click any word to see its three nearest neighbors, and then press the “KING − MAN + WOMAN” button to see what this calculation looks like on the map.
+
+<EmbeddingSpace
+  n={6}
+  label="Neighbors and directions"
+  groups={['Animals', 'Fruit', 'Vehicles', 'People']}
+  points={[
+    { w: 'cat', x: 1.5, y: 7.8, g: 0 }, { w: 'dog', x: 2.3, y: 8.5, g: 0 }, { w: 'lion', x: 1.0, y: 6.5, g: 0 }, { w: 'tiger', x: 1.9, y: 6.2, g: 0 },
+    { w: 'apple', x: 7.5, y: 8.6, g: 1 }, { w: 'pear', x: 8.4, y: 8.1, g: 1 }, { w: 'banana', x: 7.8, y: 7.2, g: 1 }, { w: 'strawberry', x: 8.6, y: 9.0, g: 1 },
+    { w: 'car', x: 7.4, y: 2.0, g: 2 }, { w: 'bus', x: 8.3, y: 2.7, g: 2 }, { w: 'truck', x: 8.7, y: 1.5, g: 2 }, { w: 'bicycle', x: 6.6, y: 3.0, g: 2 },
+    { w: 'man', x: 3.0, y: 1.4, g: 3 }, { w: 'woman', x: 3.1, y: 3.7, g: 3 }, { w: 'king', x: 5.0, y: 1.6, g: 3 }, { w: 'queen', x: 5.2, y: 3.8, g: 3 },
+  ]}
+  analogy={{ a: 'king', b: 'man', c: 'woman', d: 'queen' }}
+  text={{ hint: 'Click a word and its three nearest neighbors will be connected with dashed lines.', neighbors: '3 nearest neighbors', analogyBtn: 'KING − MAN + WOMAN', clear: 'CLEAR', analogyNote: 'The arrow from man to woman and the arrow starting at king are parallel. When we start at king and add the same arrow, the point we reach (orange ring) lands right next to queen.' }}
+  note="Illustrative coordinates. Real embeddings have hundreds of dimensions, and when we squash them down to two (with methods like t-SNE or UMAP) some distances get distorted."
+/>
+
+I should be honest here, because this example doesn’t work as cleanly in real models as it does in demos. The word closest to the computed point is often “king” itself, which is why papers remove the words that went into the calculation from the list of results. Still, the general idea holds: directions in the embedding space carry meaning too.
+
+## 6. Same word, different meaning
+
+The embedding table has an important limit. Since there’s only one row per token in the table, every token has only one address. Yet the English word “spring” means a source of water in “drink spring water”, a season in “see you in spring”, and a coiled piece of metal in “the mattress spring broke”. The table doesn’t look at the sentence, so it gives the same row in all three cases. That’s why this first vector read from the table is called a *static* embedding.
+
+The transformer blocks we saw in LL-01 solve this problem. Each block changes a token’s vector a little by looking at the other tokens in the sentence. As the vector passes through the blocks it reflects more and more of the sentence’s meaning, and by the time it leaves the last block, the address of “spring” has been moved somewhere completely different depending on the sentence it’s in. The new vectors the blocks produce are called *contextual* embeddings, or *hidden states*. In the animation below you can watch where the same “spring” token goes in three different sentences.
+
+<SpaceStory
+  n={7}
+  label="Context moves the address"
+  points={[
+    { w: 'stream', g: 2 }, { w: 'fountain', g: 2 }, { w: 'well', g: 2 },
+    { w: 'summer', g: 5 }, { w: 'April', g: 5 }, { w: 'bloom', g: 5 },
+    { w: 'coil', g: 3 }, { w: 'screw', g: 3 }, { w: 'metal', g: 3 },
+    { w: 'spring', g: 0 },
+  ]}
+  frames={[
+    { caption: 'This is the “spring” vector read from the embedding table. It’s a bit of a mix of all three meanings, so it belongs to no cluster and sits in the middle. Whatever sentence it appears in, the token “spring” always enters the model with this same address.',
+      pts: { stream: [1.6, 8.2], fountain: [2.7, 8.9], well: [1.2, 6.9], summer: [7.4, 8.7], April: [8.6, 8.0], bloom: [7.2, 7.3], coil: [4.0, 1.8], screw: [5.4, 1.1], metal: [6.2, 2.4], spring: [5.0, 5.0] },
+      labels: { spring: 'spring (from the table)' }, hl: ['spring'],
+      notes: [{ x: 0.4, y: 9.7, t: 'water sources' }, { x: 7.0, y: 9.7, t: 'seasons' }, { x: 6.6, y: 1.0, t: 'metal parts' }] },
+    { caption: 'The model reads “Drink spring water.” The blocks look at the word “water” and move the address of “spring” next to the words about water sources.',
+      pts: { stream: [1.6, 8.2], fountain: [2.7, 8.9], well: [1.2, 6.9], summer: [7.4, 8.7], April: [8.6, 8.0], bloom: [7.2, 7.3], coil: [4.0, 1.8], screw: [5.4, 1.1], metal: [6.2, 2.4], spring: [2.6, 7.4] },
+      labels: { spring: 'spring · “spring water”' }, hl: ['spring', 'stream', 'fountain', 'well'] },
+    { caption: 'This time the sentence is “See you in spring.” The same token sets off from the same address, but the blocks take it toward the seasons because of the words around it.',
+      pts: { stream: [1.6, 8.2], fountain: [2.7, 8.9], well: [1.2, 6.9], summer: [7.4, 8.7], April: [8.6, 8.0], bloom: [7.2, 7.3], coil: [4.0, 1.8], screw: [5.4, 1.1], metal: [6.2, 2.4], spring: [6.6, 6.2] },
+      labels: { spring: 'spring · “in spring”' }, hl: ['spring', 'summer', 'April', 'bloom'] },
+    { caption: 'The last sentence is “The mattress spring broke.” This time the blocks look at “mattress” and “broke” and move the token to the metal-part meaning, next to coil and screw. The token that started from one row ended up at three different addresses in three different sentences.',
+      pts: { stream: [1.6, 8.2], fountain: [2.7, 8.9], well: [1.2, 6.9], summer: [7.4, 8.7], April: [8.6, 8.0], bloom: [7.2, 7.3], coil: [4.0, 1.8], screw: [5.4, 1.1], metal: [6.2, 2.4], spring: [3.2, 3.3] },
+      labels: { spring: 'spring · “mattress spring”' }, hl: ['spring', 'coil', 'screw', 'metal'] },
+  ]}
+  note="Illustrative. In reality this shift happens a little more in every block; here only the starting point and the end are shown."
+/>
+
+Let’s make this distinction clear to avoid confusion, because sources often call both of these things “embeddings”. The embedding read from the table is the token’s general address, the same in every sentence, and it’s the model’s starting point. The hidden state that comes out of the blocks is the token’s address in that particular sentence, and it’s what the model actually “understands”. How the blocks do this nudging is the subject of LL-05, attention. The sentence embeddings we’ll see in section 8 are also built from these contextual vectors.
+
+## 7. The order problem and positional encoding
+
+With embeddings we learned how to turn the meaning of words into numbers. Now we can move on to the second question from the start of the station, the problem of order. The attention mechanism we’ll cover in detail in LL-05 has a surprising property: it doesn’t know what order the tokens came in. In attention, every token looks at the other tokens in the sentence and computes its relationship with them using dot products. But nowhere in that calculation is there any information about which token came first. Even if you shuffle the tokens, each one keeps looking at the same neighbors and computing the same results.
+
+As a result, if the model isn’t given position information, “5 minus 3” and “3 minus 5” become the same bag of three tokens to it. Yet order is a very important part of meaning, and these two expressions have different results. So we need some way to tell the model where each token sits in the sentence. This is called *positional encoding*, and three main approaches have been developed for it.
+
+### 7.1. A learned position table
+
+The simplest solution is to put a position table next to the token embedding table. This table has a row for every position, so position 0 has one vector, position 1 has another, and so on. The model adds the vector of a token’s position to that token’s embedding. That way the same word enters the model with a slightly different vector at the start of a sentence than at the end.
+
+```text
+input vector = token_embedding[token_id] + position_embedding[position]
+```
+
+GPT-2 uses exactly this method. The model has a position table with 1,024 rows and 768 columns, and like the token embedding table, it’s learned during training. The method is simple and works well, but it has a serious limit. Because the table has 1,024 rows, there’s no vector for position 1,025, and so the model can’t process text longer than 1,024 tokens. That’s also why GPT-2’s context window is 1,024 tokens.
+
+### 7.2. Sinusoidal encoding: clock hands spinning at different speeds
+
+The 2017 paper that introduced the transformer proposed computing position vectors with a fixed formula instead of learning them. The formula looks like this:
+
+```text
+PE(pos, 2i)   = sin( pos / 10000^(2i/d) )
+PE(pos, 2i+1) = cos( pos / 10000^(2i/d) )
+```
+
+The formula may look scary at first, but I can explain the idea behind it with a clock. In the formula, `pos` is the token’s position, `d` is the length of the vector, and `i` is the index of a pair of dimensions. Imagine pairing up the numbers of the vector two by two. The two numbers in each pair (one sine, one cosine) behave like the coordinates of the tip of a clock hand, and as the position moves forward, that hand turns. The hands don’t all turn at the same speed. The hands in the first dimensions turn fast like a second hand, while the hands in the last dimensions turn very slowly like an hour hand. The `10000^(2i/d)` term in the formula sets this speed: as `i` grows, the divisor grows and the hand slows down.
+
+When you look at a clock, you can read the hour, the minute and the second together. In the same way, when you look at the positions of all the hands together, every position can be read in exactly one way, because it’s almost impossible for all the hands to be in the same place at two different positions. In the heatmap below, each row is a position and each column is one number of the vector. You can see the colors change quickly in the left columns (fast hands) and slowly in the right columns.
+
+<PositionHeatmap
+  n={8}
+  label="Sinusoidal positional encoding"
+  positions={40}
+  dims={32}
+  text={{ slider: 'POSITION', dims: 'DIMENSIONS', positions: 'POSITIONS', sim: 'SIMILARITY OF THE SELECTED POSITION TO THE OTHERS' }}
+  note="40 positions, 32 dimensions. Orange is positive, purple negative. In the strip at the bottom, notice that nearby positions are more similar."
+/>
+
+If you pick a position with the slider and look at the strip at the bottom, you’ll see that the vector of the chosen position is more similar to the vectors of nearby positions, and the similarity drops as you move further away. This means the encoding carries not only “which position is this token in?” but also “how far apart are two tokens?”. The method has one more advantage. Since positions are computed with a formula instead of read from a table, in theory they can be computed for text of any length. In practice, though, the model struggles with text much longer than what it saw in training.
+
+### 7.3. RoPE: rotating the vector by its position
+
+Today the vast majority of open models, such as Llama, Qwen, Gemma and Mistral, use a third method proposed in 2021, *RoPE* (Rotary Position Embedding). RoPE takes the spinning clock hand idea from sinusoidal encoding and uses it in a different part of the model.
+
+Two features set RoPE apart from the other two methods. First, it doesn’t add position information to the input vector. Instead, inside attention, it rotates the vectors that tokens use when they look at each other. These vectors are called query and key, and we’ll look at them in detail in LL-05. Second, each vector is rotated by an angle proportional to its position. The vector of a token at position `m` turns by `m·θ`, and the vector of a token at position `n` turns by `n·θ`.
+
+This has a very nice consequence. As we saw in section 4, the dot product depends on the angle between two arrows, and attention measures the relationship between two tokens with a dot product. When both vectors are rotated by their own positions, the angle between them changes by `(m − n)·θ`. So the computed relationship doesn’t depend on the tokens’ absolute positions, only on the distance between them. Thanks to this, the relationship between two tokens at positions 3 and 1 is computed the same way as the relationship between two tokens at positions 103 and 101, because in both cases the tokens are 2 steps apart.
+
+You can try this yourself in the figure below. The orange arrow is the query at position `m`, and the purple arrow is the key at position `n`. Change the two positions with the sliders and watch how the arrows turn. Then press “SHIFT BOTH BY 5” and watch what changes and what stays the same.
+
+<RopeDemo
+  n={9}
+  label="RoPE: rotating by position"
+  text={{ q: 'query', k: 'key', m: 'QUERY POSITION (m)', nn: 'KEY POSITION (n)', diff: 'DISTANCE (m − n)', dot: 'DOT PRODUCT', shift: 'SHIFT BOTH BY 5' }}
+  note="Illustrative: a single dimension pair, 0.3 radians of rotation per position. A real model has d/2 pairs, each rotating at a different speed, just like the clock hands in sinusoidal encoding."
+/>
+
+When you press the button, both arrows turn 5 steps together, but the angle between them, and therefore the dot product, doesn’t change at all. The information that matters to the model is the answer to “how many steps apart are these two tokens?”, and RoPE gives exactly that.
+
+In a real model, the `d` numbers of the vector are split into `d/2` pairs, and each pair turns at a different speed (`θᵢ = 10000^(−2i/d)`), like the clock hands in sinusoidal encoding. Fast-turning pairs help tell apart tokens that are close together, while slow-turning pairs help tell apart tokens that are far apart.
+
+RoPE has one more advantage that will come up again in LL-10. By adjusting the rotation speeds, it’s possible to extend the context window of a model trained on short texts after the fact. Behind sentences like “this model was trained at 8K but extended to 128K” there’s usually this kind of RoPE adjustment. The list below summarizes the three methods side by side.
+
+<KeyList
+  items={[
+    { k: 'LRN', t: 'Learned table.', d: 'A learned vector for each position, added to the input. Simple, but the length is capped at the table size. GPT-2, BERT.' },
+    { k: 'SIN', t: 'Sinusoidal.', d: 'Sin/cos waves spinning at different speeds, added to the input. Nothing learned, computed from a formula. The original transformer.' },
+    { k: 'ROPE', t: 'Rotary (RoPE).', d: 'Query and key vectors are rotated by their position; attention only sees relative distance. Llama, Qwen, Gemma, Mistral and most models today.' },
+  ]}
+/>
+
+## 8. Sentence embeddings and RAG
+
+All the embeddings we’ve talked about so far belonged to individual tokens and stayed inside the LLM. In everyday work, though, you’ll mostly hear the word “embedding” in a different sense. In this second sense, an entire sentence, paragraph or document is turned into a single vector.
+
+This is done with *embedding models* trained specially for the job. Most of these models are transformer-based. They run the text through the blocks we saw in section 6 and combine the resulting contextual token vectors into a single vector. The most common way to do this is to take the average of all the token vectors, which is called *mean pooling*. Embedding models are trained so that texts with similar meanings get vectors that are close together and unrelated texts get vectors that are far apart. This training method is called *contrastive learning*.
+
+In the end, every text gets a vector, and how similar two texts are is measured with the cosine similarity we learned in section 4. The four steps below show the skeleton of semantic search, the first stage of a RAG system.
+
+<Steps
+  n={10}
+  caption="The skeleton of semantic search (the first step of RAG)"
+  steps={[
+    { label: '1 · Split', code: 'document → chunks', note: 'Split documents into paragraphs or chunks of a few hundred tokens.' },
+    { label: '2 · Embed', code: 'chunk → vector', note: 'Run each chunk through the embedding model and store the vectors (a vector database).' },
+    { label: '3 · Ask', code: 'question → vector', note: 'Turn the user’s question into a vector with the same model.' },
+    { label: '4 · Find', code: 'highest cos', note: 'Fetch the chunks with the highest cosine similarity to the question vector and give them to the LLM as context.' },
+  ]}
+/>
+
+The biggest strength of this approach is that it doesn’t need the words to match exactly. The question “my car won’t start”, for example, can find a paragraph that mentions the “vehicle”, the “engine” and the “ignition” but never uses the word “car”, because the meanings of the two texts are close. With a multilingual embedding model you can even match a Turkish question to an English document. We’ll talk about details like how many pieces to split documents into, which model to choose and how to set a similarity threshold on the RAG line, in RG-02.
+
+<Callout type="uyari">
+You can’t compare embeddings from different models with each other. Each model learns its own space and its own axes during training, so the 17th number in model A’s vector doesn’t mean the same thing as the 17th number in model B’s vector. If you turn your documents into vectors with one model and the question with another, the similarity scores will be meaningless. That’s why, when you switch embedding models, you need to turn all your documents into vectors again with the new model.
+</Callout>
+
+## 9. Try it yourself
+
+This section has two small experiments. The first opens up the real embedding tables inside GPT-2 and computes the cosine similarity between words. The second measures the semantic similarity between English and Turkish sentences with a sentence embedding model.
+
+```python title="inside_embeddings.py"
+# pip install transformers torch
+import torch.nn.functional as F
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+
+wte = model.transformer.wte.weight   # token embedding table
+wpe = model.transformer.wpe.weight   # learned position table (7.1)
+print(wte.shape, wpe.shape)          # guess: [50257, 768] and [1024, 768]
+
+def vec(word):
+    ids = tok.encode(word)
+    assert len(ids) == 1, f"{word!r} is not a single token: {ids}"
+    return wte[ids[0]]
+
+for a, b in [(" cat", " dog"), (" cat", " car"), (" king", " queen"), (" king", " banana")]:
+    print(a, b, round(F.cosine_similarity(vec(a), vec(b), dim=0).item(), 3))
+```
+
+```python title="sentence_similarity.py"
+# pip install sentence-transformers
+from sentence_transformers import SentenceTransformer, util
+
+model = SentenceTransformer("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+
+sentences = [
+    "My cat really loves drinking milk.",
+    "Kedim süt içmeyi çok sever.",          # the same sentence in Turkish
+    "I'll be trading on the stock market tomorrow morning.",
+    "I loved this movie.",
+    "I didn't like this movie at all.",
+]
+vectors = model.encode(sentences)
+print(vectors.shape)                 # (5, 384): 384 numbers per sentence
+
+scores = util.cos_sim(vectors, vectors)
+for i in range(len(sentences)):
+    for j in range(i + 1, len(sentences)):
+        print(f"{scores[i][j]:.2f}  {sentences[i]}  ↔  {sentences[j]}")
+```
+
+There are a few things to watch for when you run the code.
+
+In the first file the leading space matters, because as we saw in LL-02, “ cat” and “cat” are two different tokens in GPT-2. You can expect cat and dog, and king and queen, to score higher than cat and car, and king and banana. Don’t be surprised if the gap is smaller than you expected, though, because the static vectors read from the table only carry a rough sense of a word’s meaning.
+
+In the second file you can expect the English and Turkish cat sentences to be one of the most similar pairs, because a multilingual model places both languages in the same space. Then look at the last two sentences. Even though they mean the opposite of each other, their similarity score will most likely be high. The common mistake described in the box below is exactly this.
+
+<Callout type="hata">
+A common mistake is to read a high cosine similarity as a sign that two texts say the same thing. Embedding models capture the topic of a text and the words it uses very well, but they often capture negation (like “loved” versus “didn’t like”), numbers, or who did what to whom only weakly. So a high similarity score is a good sign that two texts are about the same topic, but it isn’t proof that they say the same thing. That’s also why RAG systems have the LLM reread the retrieved chunks or use a reranker. We’ll cover this in detail on the RG line.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why doesn’t it work to give the token number (id) straight to the model?', a: 'The number is only a position in the vocabulary and doesn’t describe what the word is. Since the model treats numbers as numbers, it might think 3139 and 3140 are similar, even though that neighborhood is pure chance.' },
+    { q: 'What is an embedding, in one sentence?', a: 'An embedding is a list of numbers that describes a token, in other words its address in the space of meaning, and similar tokens have nearby addresses.' },
+    { q: 'What does the model compute in the embedding stage?', a: 'It doesn’t compute anything. It reads the row that matches the token number from the embedding table. The numbers in the table are the model’s parameters and are learned during training.' },
+    { q: 'Nobody tells the model, so why do the addresses of cat and dog end up side by side?', a: 'Both words appear in similar sentences and are followed by similar words. Having similar addresses helps the model predict the next token, so gradient descent pulls them together step by step.' },
+    { q: 'The cat–elephant dot product (99) is bigger than cat–dog (87). Does that mean a cat is more like an elephant?', a: 'No. The dot product is also affected by how long the arrows are, and elephant is a long arrow. Cosine similarity divides by the lengths and only looks at direction, so cat–dog comes out at 0.99 and cat–elephant at 0.84.' },
+    { q: 'Does the token “spring” come out of the table with the same vector in “spring water” and “in spring”? What about after the blocks?', a: 'It comes out of the table with the same vector, because the table doesn’t look at the sentence. The transformer blocks then move the address by looking at the surrounding words, so the hidden states that come out of the last block are different.' },
+    { q: 'Why are “5 minus 3” and “3 minus 5” the same to a transformer with no position information?', a: 'Attention uses dot products when tokens look at each other, and that calculation contains no information about order. Even if the same tokens come in a different order, each token looks at the same neighbors in the same way.' },
+    { q: 'Why can’t GPT-2 see text longer than 1,024 tokens?', a: 'Its learned position table has 1,024 rows. There’s no vector for position 1,025, so the model can’t process longer text at all.' },
+    { q: 'In RoPE, why does the attention score between two tokens depend only on the distance between them?', a: 'Each vector is rotated by an angle proportional to its position. The dot product depends on the angle between the two vectors, and that angle changes by (m − n)·θ. If you shift both by the same amount, the difference stays the same.' },
+  ]}
+/>

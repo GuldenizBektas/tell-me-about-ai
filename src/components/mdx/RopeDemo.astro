@@ -1,0 +1,111 @@
+---
+// RoPE sezgisi: query (m. pozisyon) ve key (n. pozisyon) vektörleri pozisyonla orantılı açıyla döndürülür.
+// Nokta çarpımı sadece m − n'ye bağlıdır; "ikisini de kaydır" düğmesi bunu gösterir.
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  text: { q: string; k: string; m: string; nn: string; diff: string; dot: string; shift: string };
+  note?: string;
+}
+const { n, label, text, note } = Astro.props;
+const data = JSON.stringify({ text });
+---
+
+<air-rope data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="ctl">
+      <button type="button" class="pxs go" data-shift>{text.shift}</button>
+    </div>
+    <div class="grid">
+      <svg viewBox="-130 -130 260 260" role="img" aria-label={label}>
+        <circle r="100" class="ring" />
+        <line x1="-120" y1="0" x2="120" y2="0" class="ax" />
+        <line x1="0" y1="-120" x2="0" y2="120" class="ax" />
+        <path data-arc class="arc" />
+        <line data-q x1="0" y1="0" class="vq" />
+        <line data-k x1="0" y1="0" class="vk" />
+        <circle data-qd r="6" class="dq" />
+        <circle data-kd r="6" class="dk" />
+      </svg>
+      <div class="side">
+        <label><span class="k"><i class="sw q"></i>{text.m}: <b data-mv></b></span><input type="range" min="0" max="20" value="3" data-m /></label>
+        <label><span class="k"><i class="sw kk"></i>{text.nn}: <b data-nv></b></span><input type="range" min="0" max="20" value="1" data-n /></label>
+        <div class="nums">
+          <span><span class="k">{text.diff}</span><b data-diff></b></span>
+          <span><span class="k">{text.dot}</span><b data-dot></b></span>
+        </div>
+      </div>
+    </div>
+    {note && <p class="note">{note}</p>}
+  </Figure>
+</air-rope>
+
+<script>
+  class AirRope extends HTMLElement {
+    connectedCallback() {
+      const TH = 0.3; // pozisyon başına dönme açısı (radyan)
+      const Q = Math.atan2(0.35, 1), K = Math.atan2(0.95, -0.3); // döndürülmeden önceki yönler
+      const m = this.querySelector<HTMLInputElement>('[data-m]')!;
+      const n = this.querySelector<HTMLInputElement>('[data-n]')!;
+      const $ = (s: string) => this.querySelector(s)!;
+      const set = (e: Element, a: Record<string, number | string>) => { for (const k in a) e.setAttribute(k, String(a[k])); };
+      const upd = () => {
+        const mv = Number(m.value), nv = Number(n.value);
+        const aq = Q + mv * TH, ak = K + nv * TH;
+        const qx = 100 * Math.cos(aq), qy = -100 * Math.sin(aq);
+        const kx = 100 * Math.cos(ak), ky = -100 * Math.sin(ak);
+        set($('[data-q]'), { x2: qx, y2: qy }); set($('[data-qd]'), { cx: qx, cy: qy });
+        set($('[data-k]'), { x2: kx, y2: ky }); set($('[data-kd]'), { cx: kx, cy: ky });
+        const r = 34;
+        let delta = (aq - ak) % (2 * Math.PI);
+        if (delta > Math.PI) delta -= 2 * Math.PI;
+        if (delta < -Math.PI) delta += 2 * Math.PI;
+        const large = 0;
+        const sweep = delta > 0 ? 0 : 1;
+        set($('[data-arc]'), { d: `M ${r * Math.cos(ak)} ${-r * Math.sin(ak)} A ${r} ${r} 0 ${large} ${sweep} ${r * Math.cos(aq)} ${-r * Math.sin(aq)}` });
+        $('[data-mv]').textContent = String(mv);
+        $('[data-nv]').textContent = String(nv);
+        $('[data-diff]').textContent = String(mv - nv);
+        $('[data-dot]').textContent = Math.cos(aq - ak).toFixed(2);
+      };
+      m.addEventListener('input', upd);
+      n.addEventListener('input', upd);
+      $('[data-shift]').addEventListener('click', () => {
+        const step = Number(m.value) >= 15 || Number(n.value) >= 15 ? -5 : 5;
+        m.value = String(Number(m.value) + step);
+        n.value = String(Number(n.value) + step);
+        upd();
+      });
+      upd();
+    }
+  }
+  customElements.define('air-rope', AirRope);
+</script>
+
+<style>
+  .ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--ink); color: var(--cream); cursor: pointer; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: center; }
+  svg { width: 100%; max-width: 300px; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .ring { fill: none; stroke: var(--ink); stroke-opacity: 0.2; stroke-width: 2; }
+  .ax { stroke: var(--ink); stroke-opacity: 0.15; }
+  .arc { fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-dasharray: 3 3; }
+  .vq { stroke: var(--ll); stroke-width: 5; }
+  .vk { stroke: #6A3FA3; stroke-width: 5; }
+  .dq { fill: var(--ll); stroke: var(--ink); stroke-width: 2; }
+  .dk { fill: #6A3FA3; stroke: var(--ink); stroke-width: 2; }
+  .side { display: flex; flex-direction: column; gap: 16px; }
+  label { display: flex; flex-direction: column; gap: 6px; }
+  .k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
+  .k b { font-size: 14px; color: var(--ink); }
+  .sw { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .sw.q { background: var(--ll); }
+  .sw.kk { background: #6A3FA3; }
+  input[type='range'] { width: 100%; accent-color: var(--ll); min-height: 32px; }
+  .nums { display: flex; gap: 28px; font-family: var(--font-mono); }
+  .nums > span { display: flex; flex-direction: column; gap: 4px; }
+  .nums b { font-size: 26px; }
+  .note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+</style>

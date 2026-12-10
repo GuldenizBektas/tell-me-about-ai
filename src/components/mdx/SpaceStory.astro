@@ -1,0 +1,226 @@
+---
+// Kare kare ilerleyen, animasyonlu 2 boyutlu sahne. Noktalar kareler arasında kayarak yer değiştirir.
+// Kelime → adres fikrini, eğitimle kümelenmeyi, bağlamla kaymayı göstermek için.
+//   points: sahnedeki kelimeler (w) ve renk grubu (g)
+//   frames: her kare için açıklama, eksen etiketleri ve konumlar (0–10 ölçeği)
+//     pts: { kelime: [x, y] }  (yazılmayan kelime gizlenir; lerp ile birlikte yazılırsa üstüne yazar)
+//     lerp: { from, to, t, words? }  iki karenin konumları arasında ara konum; words verilirse sadece onlar kayar,
+//           diğerleri bir önceki karedeki yerinde kalır
+//     lines: [a, b] çiftleri; dist: true ise üstüne mesafe yazılır
+//     yAxis: false ise sadece yatay eksen (tek boyut)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+type XY = [number, number];
+interface Frame {
+  caption: string;
+  x?: string;
+  y?: string;
+  yAxis?: boolean;
+  pts?: Record<string, XY>;
+  lerp?: { from: number; to: number; t: number; words?: string[] };
+  lines?: [string, string][];
+  dist?: boolean;
+  hl?: string[];
+  labels?: Record<string, string>;
+  notes?: { x: number; y: number; t: string }[];
+}
+interface Props {
+  n?: number;
+  label?: string;
+  points: { w: string; g: number }[];
+  groups?: string[];
+  frames: Frame[];
+  note?: string;
+}
+const { n, label, points, groups, frames, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+
+// Kareleri tam konum listesine çevir (derleme anında).
+const resolved: Record<string, XY>[] = [];
+frames.forEach((f, i) => {
+  const prev = resolved[i - 1] ?? {};
+  let pos: Record<string, XY> = {};
+  if (f.lerp) {
+    const A = resolved[f.lerp.from] ?? {}, B = resolved[f.lerp.to] ?? frames[f.lerp.to]?.pts ?? {};
+    for (const w of Object.keys(A)) {
+      const moves = !f.lerp.words || f.lerp.words.includes(w);
+      if (!moves) { pos[w] = prev[w] ?? A[w]; continue; }
+      const b = B[w] ?? A[w];
+      pos[w] = [A[w][0] + (b[0] - A[w][0]) * f.lerp.t, A[w][1] + (b[1] - A[w][1]) * f.lerp.t];
+    }
+  }
+  if (f.pts) pos = { ...pos, ...f.pts };
+  resolved.push(pos);
+});
+
+const COLORS = ['#D9731F', '#2C7A51', '#2A5BA8', '#6A3FA3', '#B8323F', '#C9A227'];
+const W = 560, H = 360, P = 40;
+const X0 = (x: number) => P + (x / 10) * (W - 2 * P);
+const Y0 = (y: number) => H - P - (y / 10) * (H - 1.5 * P);
+const start = (w: string) => { const p = resolved[0]?.[w]; return p ? `transform:translate(${X0(p[0])}px,${Y0(p[1])}px)` : 'opacity:0'; };
+const data = JSON.stringify({
+  frames: frames.map((f, i) => ({
+    caption: f.caption, x: f.x ?? '', y: f.y ?? '', yAxis: f.yAxis !== false,
+    pts: resolved[i], lines: f.lines ?? [], dist: !!f.dist, hl: f.hl ?? [], labels: f.labels ?? {}, notes: f.notes ?? [],
+  })),
+});
+---
+
+<air-space-story data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="ss-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+    {groups && (
+      <div class="ss-legend">
+        {groups.map((g, i) => (<span><i style={`background:${COLORS[i]}`}></i>{g}</span>))}
+      </div>
+    )}
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <g class="ss-grid" data-grid>
+        {[2, 4, 6, 8].map((v) => (<>
+          <line class="gv" x1={P + (v / 10) * (W - 2 * P)} y1={P / 2} x2={P + (v / 10) * (W - 2 * P)} y2={H - P} />
+          <line class="gh" x1={P} y1={H - P - (v / 10) * (H - 1.5 * P)} x2={W - P / 2} y2={H - P - (v / 10) * (H - 1.5 * P)} />
+        </>))}
+      </g>
+      <line class="ss-ax" x1={P} y1={H - P} x2={W - P / 2} y2={H - P} />
+      <line class="ss-ax ss-yax" data-yax x1={P} y1={P / 2} x2={P} y2={H - P} />
+      <text class="ss-axl" data-xl x={W - P / 2} y={H - P + 26} text-anchor="end"></text>
+      <text class="ss-axl ss-yl" data-yl x={P - 10} y={P / 2 - 2}></text>
+      <g data-lines></g>
+      {points.map((p) => (
+        <g class="ss-pt" data-w={p.w} style={`--c:${COLORS[p.g]};${start(p.w)}`}>
+          <circle r="8" />
+          <text x="12" y="5">{p.w}</text>
+        </g>
+      ))}
+    </svg>
+    <div class="ss-foot">
+      <span class="ss-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="ss-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="ss-note">{note}</p>}
+  </Figure>
+</air-space-story>
+
+<script>
+  type F = { caption: string; x: string; y: string; yAxis: boolean; pts: Record<string, [number, number]>; lines: [string, string][]; dist: boolean; hl: string[]; labels: Record<string, string>; notes: { x: number; y: number; t: string }[] };
+  const W = 560, H = 360, P = 40;
+  const X = (x: number) => P + (x / 10) * (W - 2 * P);
+  const Y = (y: number) => H - P - (y / 10) * (H - 1.5 * P);
+  const NS = 'http://www.w3.org/2000/svg';
+
+  class AirSpaceStory extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const frames: F[] = JSON.parse(this.dataset.demo!).frames;
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+      const pts = [...this.querySelectorAll<SVGGElement>('.ss-pt')];
+      const lines = this.querySelector('[data-lines]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const svg = this.querySelector('svg')!;
+      const xl = this.querySelector('[data-xl]')!, yl = this.querySelector('[data-yl]')!;
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        svg.classList.toggle('one-d', !f.yAxis);
+        xl.textContent = f.x;
+        yl.textContent = f.yAxis ? f.y : '';
+        pts.forEach((g) => {
+          const w = g.dataset.w!;
+          const p = f.pts[w];
+          g.classList.toggle('off', !p);
+          g.style.opacity = '';
+          g.classList.toggle('hl', f.hl.includes(w));
+          g.classList.toggle('dim', f.hl.length > 0 && !f.hl.includes(w));
+          if (p) g.style.transform = `translate(${X(p[0])}px, ${Y(p[1])}px)`;
+          g.querySelector('text')!.textContent = f.labels[w] ?? w;
+        });
+        lines.innerHTML = '';
+        f.lines.forEach(([a, b]) => {
+          const p = f.pts[a], q = f.pts[b];
+          if (!p || !q) return;
+          const ln = document.createElementNS(NS, 'line');
+          Object.entries({ x1: X(p[0]), y1: Y(p[1]), x2: X(q[0]), y2: Y(q[1]), class: 'ss-ln' }).forEach(([k, v]) => ln.setAttribute(k, String(v)));
+          lines.appendChild(ln);
+          if (f.dist) {
+            const t = document.createElementNS(NS, 'text');
+            t.setAttribute('x', String((X(p[0]) + X(q[0])) / 2 + 8));
+            t.setAttribute('y', String((Y(p[1]) + Y(q[1])) / 2 - 8));
+            t.setAttribute('class', 'ss-dist');
+            t.textContent = fmt(Math.hypot(p[0] - q[0], p[1] - q[1]));
+            lines.appendChild(t);
+          }
+        });
+        f.notes.forEach((nt) => {
+          const t = document.createElementNS(NS, 'text');
+          t.setAttribute('x', String(X(nt.x)));
+          t.setAttribute('y', String(Y(nt.y)));
+          t.setAttribute('class', 'ss-note-t');
+          t.textContent = nt.t;
+          lines.appendChild(t);
+        });
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 5200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-space-story', AirSpaceStory);
+</script>
+
+<style>
+  .ss-ctl { display: flex; gap: 6px; }
+  .ss-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .ss-ctl .go { background: var(--ink); color: var(--cream); }
+  .ss-legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; }
+  .ss-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .ss-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .gv, .gh { stroke: var(--ink); stroke-opacity: 0.08; transition: opacity 0.6s; }
+  :global(svg.one-d) .gh, :global(svg.one-d) .ss-yax { opacity: 0; }
+  .ss-ax { stroke: var(--ink); stroke-width: 2; transition: opacity 0.6s; }
+  .ss-axl { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: var(--ink); letter-spacing: 0.06em; }
+  .ss-yl { text-anchor: start; }
+  .ss-pt { transition: transform 1.1s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.5s; }
+  .ss-pt circle { fill: var(--c); stroke: var(--ink); stroke-width: 2; transition: r 0.3s; }
+  .ss-pt text { font-family: var(--font-mono); font-size: 13px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  :global(.ss-pt.off) { opacity: 0; }
+  :global(.ss-pt.dim) { opacity: 0.3; }
+  :global(.ss-pt.hl) circle { r: 11; stroke-width: 3; }
+  :global(.ss-pt.hl) text { font-weight: 700; }
+  :global(.ss-ln) { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 5 4; animation: ss-in 0.5s 0.9s both; }
+  :global(.ss-dist) { font-family: var(--font-mono); font-size: 13px; font-weight: 700; fill: var(--ll); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; animation: ss-in 0.5s 1s both; }
+  :global(.ss-note-t) { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: #6A3FA3; paint-order: stroke; stroke: var(--paper); stroke-width: 5px; animation: ss-in 0.5s 1.1s both; }
+  @keyframes ss-in { from { opacity: 0; } to { opacity: 1; } }
+  .ss-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .ss-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .ss-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .ss-dots :global(i.on) { background: var(--ll); }
+  .ss-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  .ss-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .ss-pt { transition: none; } }
+</style>
