@@ -1,0 +1,164 @@
+---
+// LL-13 · LoRA matrisi: W (d×k, donmuş) + B (d×r) · A (r×k). Kaydırıcı r'yi değiştirir,
+// eğitilen parametre sayısı tam fine-tuning'le karşılaştırılır. 1.000 karelik ızgarada her kare
+// tam matrisin binde biri. Bütün metinler props'tan gelir (TR/EN MDX'te).
+import Figure from './Figure.astro';
+
+interface Shape { name: string; d: number; k: number }
+interface Props {
+  n?: number;
+  label?: string;
+  shapes: Shape[];
+  ranks: number[];
+  start?: number;
+  text: {
+    rank: string; shape: string; full: string; lora: string; ratio: string;
+    frozen: string; trainable: string; grid: string;
+    /** {r} {d} {k} {lora} {full} {pct} {times} yer tutucuları */
+    say: string;
+  };
+  note?: string;
+}
+const { n, label, shapes, ranks, start = 3, text, note } = Astro.props;
+const data = JSON.stringify({ shapes, ranks, start, text });
+---
+
+<air-ll13-lora data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l13m-ctl">
+      <label class="l13m-lab">
+        <span class="l13m-k">{text.shape}</span>
+        <select data-shape>
+          {shapes.map((s, i) => <option value={i}>{s.name}</option>)}
+        </select>
+      </label>
+      <label class="l13m-lab l13m-grow">
+        <span class="l13m-k">{text.rank} · r = <b data-rv></b></span>
+        <input type="range" min="0" max={ranks.length - 1} value={start} step="1" data-r />
+      </label>
+    </div>
+
+    <svg viewBox="0 0 560 250" role="img" aria-label={label} class="l13m-svg">
+      <g data-wg>
+        <rect x="20" y="20" width="200" height="200" class="l13m-w" data-w />
+        <text x="120" y="112" class="l13m-big" text-anchor="middle">W</text>
+        <text x="120" y="136" class="l13m-sm" text-anchor="middle" data-wdim></text>
+        <text x="120" y="158" class="l13m-sm l13m-frz" text-anchor="middle">{text.frozen}</text>
+      </g>
+      <text x="245" y="128" class="l13m-op" text-anchor="middle">+</text>
+      <rect x="275" y="20" width="8" height="200" class="l13m-t" data-b />
+      <text x="279" y="240" class="l13m-sm" text-anchor="middle" data-blab>B</text>
+      <text x="300" y="128" class="l13m-op" text-anchor="middle" data-dot>·</text>
+      <rect x="320" y="20" width="200" height="8" class="l13m-t" data-a />
+      <text x="420" y="52" class="l13m-sm" text-anchor="middle" data-alab>A</text>
+      <text x="420" y="150" class="l13m-sm l13m-trn" text-anchor="middle">{text.trainable}</text>
+    </svg>
+
+    <div class="l13m-nums">
+      <div><span class="l13m-k">{text.full}</span><b data-full></b></div>
+      <div><span class="l13m-k">{text.lora}</span><b class="l13m-or" data-lora></b></div>
+      <div><span class="l13m-k">{text.ratio}</span><b data-pct></b></div>
+    </div>
+    <code class="l13m-calc" data-calc></code>
+
+    <div>
+      <span class="l13m-k">{text.grid}</span>
+      <div class="l13m-grid" data-grid></div>
+    </div>
+    <p class="l13m-say" data-say aria-live="polite"></p>
+    {note && <p class="l13m-note">{note}</p>}
+  </Figure>
+</air-ll13-lora>
+
+<script>
+  type Shape = { name: string; d: number; k: number };
+  class AirLl13Lora extends HTMLElement {
+    connectedCallback() {
+      const { shapes, ranks, start, text } = JSON.parse(this.dataset.demo!) as { shapes: Shape[]; ranks: number[]; start: number; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const nf = (v: number) => v.toLocaleString(lang);
+      const pf = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: v < 1 ? 2 : 1 });
+      const $ = <T extends Element>(s: string) => this.querySelector<T>(s)!;
+      const shapeSel = $<HTMLSelectElement>('[data-shape]');
+      const range = $<HTMLInputElement>('[data-r]');
+      const grid = $<HTMLDivElement>('[data-grid]');
+      grid.innerHTML = Array.from({ length: 1000 }, () => '<i></i>').join('');
+      const cells = [...grid.querySelectorAll('i')];
+      range.value = String(start);
+
+      const draw = () => {
+        const s = shapes[+shapeSel.value];
+        const r = ranks[+range.value];
+        const full = s.d * s.k, lora = r * (s.d + s.k);
+        const pct = (lora / full) * 100;
+        // W: d satır × k sütun, en uzun kenar 200 px
+        const sc = 200 / Math.max(s.d, s.k);
+        const wW = s.k * sc, wH = s.d * sc;
+        const w = $<SVGRectElement>('[data-w]');
+        w.setAttribute('width', String(wW)); w.setAttribute('height', String(wH));
+        w.setAttribute('y', String(20 + (200 - wH) / 2));
+        $('[data-wdim]').textContent = `${nf(s.d)} × ${nf(s.k)}`;
+        // B: d × r, A: r × k. Gerçek oranla çiziliyor, ama en az 3 px kalınlık.
+        const thick = Math.max(3, r * sc);
+        const b = $<SVGRectElement>('[data-b]');
+        b.setAttribute('height', String(wH)); b.setAttribute('y', String(20 + (200 - wH) / 2)); b.setAttribute('width', String(thick));
+        $('[data-blab]').textContent = `B ${nf(s.d)}×${r}`;
+        const a = $<SVGRectElement>('[data-a]');
+        const aW = Math.min(wW, 200);
+        a.setAttribute('width', String(aW)); a.setAttribute('height', String(thick));
+        a.setAttribute('x', String(320 + (200 - aW) / 2));
+        $('[data-dot]').setAttribute('x', String(283 + thick + 10));
+        $('[data-alab]').textContent = `A ${r}×${nf(s.k)}`;
+        $('[data-alab]').setAttribute('y', String(20 + thick + 22));
+
+        $('[data-rv]').textContent = String(r);
+        $('[data-full]').textContent = nf(full);
+        $('[data-lora]').textContent = nf(lora);
+        const pctS = lang.startsWith('tr') ? `%${pf(pct)}` : `${pf(pct)}%`;
+        $('[data-pct]').textContent = pctS;
+        $('[data-calc]').textContent = `${r} × (${nf(s.d)} + ${nf(s.k)}) = ${nf(lora)}`;
+        const on = Math.min(1000, Math.max(1, Math.round((lora / full) * 1000)));
+        cells.forEach((c, i) => c.classList.toggle('on', i < on));
+        const times = Math.round(full / lora);
+        $('[data-say]').textContent = text.say
+          .replaceAll('{r}', String(r)).replaceAll('{d}', nf(s.d)).replaceAll('{k}', nf(s.k))
+          .replaceAll('{lora}', nf(lora)).replaceAll('{full}', nf(full))
+          .replaceAll('{pct}', pctS)
+          .replaceAll('{times}', nf(times)).replaceAll('{cells}', nf(on));
+      };
+      shapeSel.addEventListener('change', draw);
+      range.addEventListener('input', draw);
+      draw();
+    }
+  }
+  customElements.define('air-ll13-lora', AirLl13Lora);
+</script>
+
+<style>
+  .l13m-ctl { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: flex-end; }
+  .l13m-lab { display: flex; flex-direction: column; gap: 6px; }
+  .l13m-grow { flex: 1 1 220px; }
+  .l13m-grow input { width: 100%; accent-color: var(--ll); }
+  .l13m-lab select { font-family: var(--font-mono); font-size: 12px; padding: 6px 8px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); }
+  .l13m-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); }
+  .l13m-k b { color: var(--ll); font-size: 13px; }
+  .l13m-svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l13m-w { fill: var(--lavender); stroke: var(--ink); stroke-width: 2; transition: all 0.4s; }
+  .l13m-t { fill: var(--ll); stroke: var(--ink); stroke-width: 1.5; transition: all 0.4s; }
+  .l13m-big { font-family: var(--font-mono); font-size: 34px; font-weight: 700; fill: var(--ink); }
+  .l13m-sm { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  .l13m-frz { fill: #6A3FA3; }
+  .l13m-trn { fill: var(--ll); }
+  .l13m-op { font-family: var(--font-mono); font-size: 26px; font-weight: 700; fill: var(--ink); transition: x 0.4s; }
+  .l13m-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .l13m-nums div { display: flex; flex-direction: column; gap: 4px; border-left: 3px solid var(--ink); padding-left: 10px; min-width: 0; }
+  .l13m-nums b { font-family: var(--font-mono); font-size: 17px; overflow-wrap: anywhere; }
+  .l13m-or { color: var(--ll); }
+  .l13m-calc { display: block; font-family: var(--font-mono); font-size: 13px; background: var(--lavender); padding: 8px 10px; overflow-wrap: anywhere; }
+  .l13m-grid { margin-top: 8px; display: grid; grid-template-columns: repeat(50, 1fr); gap: 1px; }
+  .l13m-grid :global(i) { aspect-ratio: 1; background: var(--rule); display: block; }
+  .l13m-grid :global(i.on) { background: var(--ll); }
+  .l13m-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  .l13m-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) { .l13m-nums { grid-template-columns: 1fr; } }
+</style>

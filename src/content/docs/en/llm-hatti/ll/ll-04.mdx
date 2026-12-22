@@ -4,5 +4,451 @@ code: "LL-04"
 line: "ll"
 order: 4
 shortName: "Transformer"
+subtitle: Which boxes sit on the road from embedding to probability, what does each one do, and where do the parameters live?
+description: "We open up a decoder-only transformer from start to finish, box by box. The embedding and position input, the stacked blocks, the attention and MLP sublayers inside each block, the residual stream, layer norm, the LM head and softmax. Encoder vs decoder vs encoder-decoder, and a by-hand parameter count with the real numbers of GPT-2 and Llama 3 8B. With interactive figures."
 why: "The skeleton of every model today. Once you know the boxes one by one, the rest of the papers become readable."
+quip: "Each block only adds a small note to the vector in the stream."
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: The Illustrated Transformer
+    source: Jay Alammar · blog
+    note: The best-loved visual explanation of the original encoder-decoder transformer. Read it alongside section 2 of this station.
+    url: https://jalammar.github.io/illustrated-transformer/
+  - kind: BLOG
+    title: The Illustrated GPT-2
+    source: Jay Alammar · blog
+    note: Walks through a decoder-only block, masked self-attention and the MLP using GPT-2. Read it after sections 1, 5 and 6.
+    url: https://jalammar.github.io/illustrated-gpt2/
+  - kind: COURSE
+    title: How do Transformers work?
+    source: Hugging Face · LLM Course, chapter 1
+    note: A short history of the transformer and the encoder/decoder split. The “Transformer Architectures” page that follows compares the three families with example models.
+    url: https://huggingface.co/learn/llm-course/chapter1/4
+  - kind: DOCS
+    title: Transformer Explainer
+    source: Georgia Tech Polo Club · interactive tool
+    note: Runs a real GPT-2 small in your browser and lets you look inside every box. Take a tour once you finish this station.
+    url: https://poloclub.github.io/transformer-explainer/
+  - kind: VIDEO
+    title: How might LLMs store facts
+    source: 3Blue1Brown · Deep Learning, chapter 7
+    note: A visual take on how the MLP might be storing knowledge. Watch it alongside section 6.
+    url: https://www.3blue1brown.com/lessons/mlp
+  - kind: VIDEO
+    title: "Let’s build GPT: from scratch, in code, spelled out"
+    source: Andrej Karpathy · YouTube
+    note: Writes every box in this station from scratch in PyTorch. Long, but very instructive.
+    url: https://www.youtube.com/watch?v=kCc8FmEb1nY
+papers:
+  - title: Attention Is All You Need
+    authors: Vaswani et al.
+    year: 2017
+    note: The paper that introduced the transformer. Its Figure 1 and section 3 cover every box in this station.
+    url: https://arxiv.org/abs/1706.03762
+  - title: Deep Residual Learning for Image Recognition
+    authors: He et al.
+    year: 2015
+    note: The paper that introduced residual connections (ResNet). The transformer’s “x + f(x)” idea comes from here.
+    url: https://arxiv.org/abs/1512.03385
+  - title: "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+    authors: Devlin et al.
+    year: 2018
+    note: The best-known member of the encoder-only family.
+    url: https://arxiv.org/abs/1810.04805
+  - title: Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer
+    authors: Raffel et al.
+    year: 2019
+    note: T5. An encoder-decoder model that casts every task as “text in, text out”.
+    url: https://arxiv.org/abs/1910.10683
+  - title: Transformer Feed-Forward Layers Are Key-Value Memories
+    authors: Geva et al.
+    year: 2021
+    note: Reads MLP layers as key-value memories. The basis for the figure in section 6.
+    url: https://arxiv.org/abs/2012.14913
+  - title: A Mathematical Framework for Transformer Circuits
+    authors: Elhage et al. (Anthropic)
+    year: 2021
+    note: The write-up that established the “residual stream” view. Advanced, but its first sections are readable after this station.
+    url: https://transformer-circuits.pub/2021/framework/index.html
+sideNote: The numbers in this station always come from two models. GPT-2 small (2019) is small and studied everywhere, which makes it ideal for learning the boxes. Llama 3 8B (2024) is a typical example of today’s open models. Put them side by side and you see how little the skeleton changed in five years.
+seeAlso: [LL-03, LL-05, LL-06]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Ll04Stack from '../../../../../components/mdx/Ll04Stack.astro';
+import Ll04Families from '../../../../../components/mdx/Ll04Families.astro';
+import Ll04Residual from '../../../../../components/mdx/Ll04Residual.astro';
+import Ll04Memory from '../../../../../components/mdx/Ll04Memory.astro';
+import Ll04Params from '../../../../../components/mdx/Ll04Params.astro';
+
+In LL-01, while we pushed a sentence through the model, we called the big box in the middle “transformer blocks” and moved on without opening it. In LL-02 we saw how text is split into tokens, and in LL-03 how those tokens become vectors with embeddings and position information. In this station we follow those vectors to see where they go next. In other words, we’ll open up the model’s skeleton from start to finish, one box at a time.
+
+At first glance a transformer looks complicated, because the diagrams in papers are full of arrows, boxes and abbreviations. The good news is that there are actually very few kinds of boxes, and the same handful repeats dozens of times. I’ll show each box first with an animation and real numbers, and then explain what it’s for in plain words. The formulas come last.
+
+By the end of this station you’ll be able to answer these questions. What do numbers like `n_layer`, `n_embd` and `n_head` in a model’s `config.json` describe? Which two jobs happen inside a block, and why do we need both? What is the “residual stream”, and why does a model’s depth depend on it? Where do the 8 billion parameters of an 8B model actually sit? And finally, if BERT, GPT and T5 all come from the same architecture, why do they do such different things?
+
+## 1. The big picture: one token vector’s journey
+
+Let’s start by seeing the whole picture at once. The figure below is a diagram of the *decoder-only* transformer that almost every chat model today uses. The numbers come from GPT-2 small, so there are 12 blocks and 768-dimensional vectors. The little colored strip on the right stands for the vector of the token we’re following. Use NEXT to go one step at a time, or press PLAY to watch the vector travel through the boxes from start to finish. At each step the current shape of the data and an explanation of what’s happening appear at the bottom.
+
+<Ll04Stack
+  n={1}
+  label="A decoder-only transformer, end to end"
+  tokens={['The', ' cat', ' knocked', ' over', ' its', ' food']}
+  blocks={12}
+  text={{
+    tokens: 'TOKENS', emb: 'TOKEN EMBEDDING', pos: 'POSITION', block: 'BLOCK', attn: 'ATTENTION', mlp: 'MLP',
+    norm: 'NORM', more: '9 more blocks, all with the same structure', finalNorm: 'FINAL NORM', head: 'LM HEAD',
+    soft: 'SOFTMAX → PROBABILITIES', stream: 'RESIDUAL STREAM', shape: 'SHAPE',
+  }}
+  probs={[{ t: ' bowl', p: 0.52 }, { t: ' dish', p: 0.14 }, { t: ' and', p: 0.09 }, { t: ' tray', p: 0.04 }]}
+  frames={[
+    { on: ['tok'], shape: '[6]', caption: 'The journey starts with the tokens the tokenizer produced. The model will try to predict which token comes after “The cat knocked over its food”. At this point each token is just an id, so all we have is 6 numbers.' },
+    { on: ['emb'], shape: '[6, 768]', caption: 'As we saw in LL-03, each token id reads one row from the embedding table, and a vector describing the token’s position is added to it. Now every token is a vector of 768 numbers. The strip on the right is the vector of “food”, the token we’re following, and it’s about to enter the residual stream drawn as the orange line.' },
+    { on: ['b1a'], shape: '[6, 768] → [6, 768]', caption: 'The first sublayer of block 1 is attention. The vector first goes through a normalization, then each token looks at the tokens before it and gathers information from them. Here “food” looks at “its” and “cat”. As the ⊕ sign shows, what it gathers is added on top of the vector in the stream, so it doesn’t replace the vector.' },
+    { on: ['b1m'], shape: '[6, 768] → [6, 768]', caption: 'The second sublayer is the MLP. Here each token’s vector goes through a small neural network on its own, without looking at any other token. The network first expands the vector to 3,072 numbers and then shrinks it back to 768. The result is again added to the vector in the stream.' },
+    { on: ['b2a', 'b2m'], shape: '[6, 768] → [6, 768]', caption: 'Block 2 is an exact copy of block 1 in structure, with the same two sublayers in the same order. The only difference is that its weights are different, so it reads different information from the vector and adds different edits. Notice the shape, too. The vector that goes into a block and the one that comes out have the same size.' },
+    { on: ['bNa', 'bNm'], shape: '[6, 768] → [6, 768]', caption: 'The same structure repeats 12 times in total, and when it leaves block 12 the vector of “food” carries information gathered from the whole sentence. Llama 3 8B has 32 such blocks, and the largest models can have more than 100.' },
+    { on: ['ln'], shape: '[6, 768]', caption: 'The vectors leaving the blocks go through one last normalization. This step brings numbers that grew with the edits of many blocks back to a tidy scale, so the final layer can produce well-behaved scores.' },
+    { on: ['head'], shape: '[768] → [50,257]', caption: 'To predict the next token we only use the vector at the last position. The LM head compares this vector with each of the 50,257 tokens in the vocabulary and produces a score for every one of them. These scores are called logits.' },
+    { on: ['soft'], shape: '[50,257] → [50,257]', caption: 'Softmax turns these 50,257 scores into probabilities that add up to 1. The model gave “bowl” the highest probability. Picking a token from these probabilities, appending it to the text and walking the whole road again is the subject of LL-06.' },
+  ]}
+  note="The probabilities are illustrative. The shapes and sizes are the real values of GPT-2 small. Only blocks 1, 2 and 12 are drawn."
+/>
+
+Let’s go over that journey once more in words, because the rest of the station zooms into the pieces of this picture one by one. The text is first split into tokens and each token becomes a vector. These vectors then pass, one after another, through a stack of blocks that all share the same structure. Two jobs happen in every block. In the first, tokens look at each other and exchange information, and this is called *attention*. In the second, each token runs a computation on its own vector, alone, and this is called the *MLP* or *feed-forward* layer. The final vector that leaves the blocks is turned into a score for each token in the vocabulary, and from there into probabilities.
+
+There are two details in this picture I want you to notice. First, the size of the vector never changes along the way. In GPT-2 small a token’s vector has 768 numbers when it leaves the embedding, and it still has 768 numbers when it leaves block 12. Only the contents of those numbers change. Second, the blocks don’t rewrite the vector from scratch, they only add something on top of it. The ⊕ signs and the orange line in the figure show this addition. The idea is called the *residual stream*, and we’ll look at it closely in section 3.
+
+### The numbers in the config file
+
+Every model you download from Hugging Face comes with a `config.json` file, and most of the numbers in it describe the dimensions of the diagram you just saw. In the table below I put these numbers side by side for two models. The field names vary a bit between models. GPT-2 says `n_layer` where Llama says `num_hidden_layers`, but they describe the same thing.
+
+| What it describes | GPT-2 small | Llama 3 8B |
+|---|---|---|
+| Number of blocks (`n_layer`, `num_hidden_layers`) | 12 | 32 |
+| Vector size, `d_model` (`n_embd`, `hidden_size`) | 768 | 4,096 |
+| Attention heads (`n_head`, `num_attention_heads`) | 12 | 32 |
+| Size the MLP expands to (4 × d in GPT-2, `intermediate_size`) | 3,072 | 14,336 |
+| Vocabulary size (`vocab_size`) | 50,257 | 128,256 |
+| Longest context (`n_positions`, `max_position_embeddings`) | 1,024 | 8,192 |
+
+You can think of this table as describing a building. The number of blocks says how many floors the building has, and `d_model` says how wide the corridor on each floor is. Llama 3 8B is a building almost 3 times taller than GPT-2 small, with corridors more than 5 times wider. Yet the floor plan of the two buildings is nearly the same. We’ll meet the small differences between them one by one in the coming sections.
+
+## 2. Three families: encoder, decoder, and both
+
+Today “transformer” brings chat models to mind, but the architecture was first designed in 2017 for translation. The model in *Attention Is All You Need*, published by a team at Google, had two parts. The first part, the *encoder*, read the English sentence and produced a rich vector for each word. The second part, the *decoder*, looked at those vectors and wrote the German translation token by token. The original model had 6 encoder and 6 decoder blocks, a vector size of 512, and the base version had about 65 million parameters.
+
+Over the next two years researchers realized that each half was very useful on its own, and the three families we still use today appeared. What separates the families is which tokens each token is allowed to look at. Click through the three tabs in the figure below and compare each family’s “who can see whom” table. The token in the row is the one looking, and the token in the column is the one being looked at.
+
+<Ll04Families
+  n={2}
+  label="Three transformer families"
+  text={{
+    grid: 'WHO CAN SEE WHOM (ROW → COLUMN)', enc: 'ENCODER', dec: 'DECODER',
+    cross: 'the decoder can look at the whole encoder output (cross-attention)',
+    models: 'EXAMPLE MODELS', task: 'TYPICAL TASK',
+    legend: 'A ✓ means the row token can look at the column token. Empty cells are masked, so that look is not allowed.',
+  }}
+  tabs={[
+    { name: 'ENCODER-ONLY', models: 'BERT, RoBERTa, many embedding models', mask: 'full', tokens: ['The', '[MASK]', 'knocked', 'over'],
+      task: 'Understanding text: classification, filling in blanks, sentence embeddings.',
+      say: 'In an encoder each token can look at the whole sentence, both before and after it, so every cell of the table is filled. This is how BERT learns to predict a hidden [MASK] token by looking at the words on both sides. It understands text very well, but it wasn’t designed to write new text from left to right. Most of the sentence embedding models we saw in LL-03 come from this family.' },
+    { name: 'DECODER-ONLY', models: 'GPT-2, GPT-3, Llama, Qwen, Mistral', mask: 'causal', tokens: ['The', 'cat', 'knocked', 'over'],
+      task: 'Generating text: predicting the next token and extending the text.',
+      say: 'In a decoder each token can only look at itself and the tokens before it, so the upper right half of the table is empty. This is called a causal mask. While the model learns to predict the next token it must not see the answer, and the mask guarantees exactly that. Almost every chat model today belongs to this family, and for the rest of this station we’ll always be talking about this architecture.' },
+    { name: 'ENCODER-DECODER', models: 'Original transformer, T5, BART', mask: 'encdec', tokens: ['That', 'is', 'good', '.'], outTokens: ['Das', 'ist', 'gut', '.'],
+      task: 'Turning one text into another: translation, summarization.',
+      say: 'The encoder reads the input in both directions, and the decoder writes the output token by token with a causal mask. Each decoder block has one extra attention layer that looks at all the vectors the encoder produced. This extra layer is called cross-attention. In the example from the T5 paper, the model takes “translate English to German: That is good.” as input and produces “Das ist gut.”' },
+  ]}
+  note="In real models tokens are subword pieces, and the tables have hundreds or thousands of rows."
+/>
+
+All three families use the same building blocks. Every one of them has embeddings, attention, MLPs, residual connections and layer norm. What differs is how these pieces are put together and which looks are allowed in attention. Almost all of today’s large language models are decoder-only, because this architecture can learn from internet text with a very simple training goal, predicting the next token, without needing any labels. On top of that, it turned out to work surprisingly well as the scale grew. So for the rest of this station, when I say “transformer” I mean the decoder-only model.
+
+## 3. The residual stream: a highway for information
+
+In the diagram in section 1 I said the blocks don’t rewrite the vector from scratch, they only add something on top of it. This small detail is one of the most important ideas in the transformer, so let’s take it slowly.
+
+You can think of each token’s vector as a car driving down a highway. The highway is called the *residual stream*. Along the road there are stations, and each station is a sublayer, that is, an attention or an MLP. When the car pulls into a station, the station looks at what’s inside, computes something, and leaves a small note in the car. Then the car keeps driving. The station doesn’t take the car away and replace it with a new one, it only adds something to what’s already there. In the animation below you can watch a toy vector of 6 numbers travel down this highway.
+
+<Ll04Residual
+  n={3}
+  label="Residual stream: each sublayer adds an edit"
+  x0={[0.8, -0.4, 0.2, 1.0, -0.6, 0.3]}
+  text={{ before: 'VECTOR IN THE STREAM (x)', edit: 'WHAT THE SUBLAYER ADDS (Δ)', after: 'NEW STREAM (x + Δ)', ledger: 'BREAKDOWN OF THE FINAL VECTOR', total: 'final vector', input: 'embedding + position' }}
+  steps={[
+    { station: 'INPUT', caption: 'The first vector to enter the highway is the sum of the embedding of “food” and its position vector. It knows nothing yet about the rest of the sentence, so it only carries the general meaning of the word “food” and where it sits in the sentence.' },
+    { station: 'ATTN 1', delta: [0.1, 0.6, 0.0, -0.2, 0.3, 0.0], caption: 'The attention layer of block 1 reads the vector in the stream and computes what it gathered from earlier tokens as a small edit (Δ), for example “this is the cat’s food”. The edit is added to the vector and the result becomes the new stream. You can check the addition yourself, for example the second number is −0.4 + 0.6 = +0.2.' },
+    { station: 'MLP 1', delta: [0.0, 0.2, 0.9, 0.1, 0.0, -0.4], caption: 'The next station is the MLP of block 1. It reads the updated stream and adds an edit drawn from the knowledge stored in its weights, for example an association like “pet food usually sits in a bowl”. This edit is added to the stream too.' },
+    { station: 'ATTN 2', delta: [-0.3, 0.0, 0.1, 0.0, 0.7, 0.2], caption: 'The attention of block 2 reads a stream that already includes everything block 1 added. This time it looks back at “knocked over” and adds something like “food is the object of a knocking-over action”. Notice that each station can see everything every earlier station added.' },
+    { station: 'MLP 2', delta: [0.2, -0.1, 0.3, -0.5, 0.1, 0.9], caption: 'The second MLP adds an edit that will be useful for the next token, for example “a container noun could come next”. In a real model this journey lasts 24 stations in GPT-2 small and 64 in Llama 3 8B, because every block has two stations.' },
+    { station: 'OUTPUT', ledger: true, caption: 'At the end of the road, if we break the vector into its parts, this is what we find. The final vector is the input vector plus every edit added along the way. No station erased what an earlier one wrote, each just added its own note. That’s why you can think of the residual stream as a shared notebook that all the layers write in.' },
+  ]}
+  note="The numbers and the comments in quotes are illustrative. Real vectors have 768 or 4,096 numbers, and individual numbers don’t carry readable meanings like these."
+/>
+
+What you saw in the animation is very easy to write as a formula. Everything that happens inside a block fits in two lines:
+
+```text
+x = x + Attention(Norm(x))
+x = x + MLP(Norm(x))
+```
+
+Here `x` is the vector in the stream. On each line the sublayer reads a normalized copy of the vector, computes a result, and that result is added on top of `x`. The `x = x + …` part at the start of each line is called a *residual connection* or *skip connection*. The idea is older than the transformer and first appeared in 2015, in the ResNet models built for image recognition.
+
+So why is such a simple addition so important? There are two reasons. The first has to do with training. In LL-01 we said that the model updates its weights by passing its error backwards. Without residual connections, that error signal has to squeeze through dozens of layers one at a time, gets a little distorted in each, and is almost gone by the time it reaches the first layers. The addition gives the signal a direct path that runs alongside the layers. That’s what makes it possible to train models with 32, 80 or even more blocks. The second reason is that it makes each sublayer’s job easier. If a sublayer had to produce the vector from scratch, it would also have to rewrite everything the earlier layers found. Thanks to the addition, each layer only computes the small change it wants to make, and if it has nothing to add, it can leave its Δ close to zero.
+
+A 2021 write-up from Anthropic’s interpretability team firmly established this point of view. According to it, the residual stream behaves like a shared communication channel where layers leave messages for each other. Information written by one layer can be read by a much later one. This view is the starting point for most research that tries to look inside models.
+
+<PullQuote>Each block only adds a small note to the vector in the stream.</PullQuote>
+
+## 4. Layer norm: keeping the numbers in line
+
+The residual stream has a side effect. Since every station adds something to the vector, the numbers can grow along the way, or a few dimensions can become much more dominant than the rest. The sublayers, on the other hand, are used to working with numbers at a certain scale. So before reading the vector, each sublayer takes a normalized copy of it. That’s the `Norm(x)` in the formula.
+
+The easiest way to see what *layer normalization* (layer norm) does is a calculation by hand. Take a vector of 4 numbers. Layer norm first takes the mean of the numbers and subtracts it from each one. Then it computes the standard deviation, which measures how far the numbers spread from the mean, and divides each number by it:
+
+```text
+x          = [2, 4, 6, 8]
+mean       = (2 + 4 + 6 + 8) / 4 = 5
+x − mean   = [−3, −1, 1, 3]
+variance   = (9 + 1 + 1 + 9) / 4 = 5
+std dev    = √5 ≈ 2.24
+norm(x)    = [−3, −1, 1, 3] / 2.24 ≈ [−1.34, −0.45, 0.45, 1.34]
+```
+
+The result is a vector with mean 0 and standard deviation 1. Now if you do the same calculation for `[20, 40, 60, 80]`, where every number is 10 times bigger, the mean comes out as 50 and the standard deviation as about 22.4, and the result is again `[−1.34, −0.45, 0.45, 1.34]`. So layer norm keeps how the numbers relate to each other, but fixes their scale. However much the vector in the stream has grown, the sublayer always sees it at the same scale.
+
+At the end of this step two learned parameters come in. The normalized vector is multiplied by a separate `γ` (gamma) for each dimension and a separate `β` (beta) is added. This way the model can scale some dimensions back up if it needs to. In GPT-2 small every layer norm has 768 `γ` and 768 `β` values, 1,536 parameters in total. Next to the model’s 124 million parameters, that’s tiny.
+
+<Callout type="not">
+Where layer norm sits has changed over time. In the original 2017 paper, normalization happened at the output of the sublayer, after the addition. With GPT-2 it moved to the input of each sublayer, and an extra layer norm was added after the last block. This is called *pre-LN*, and because it makes training deep models more stable, it’s used almost everywhere today. Newer models like Llama use a simpler version called *RMSNorm* instead. RMSNorm doesn’t subtract the mean, it just divides the vector by the square root of the mean of the squared numbers. In our example that value is √((4 + 16 + 36 + 64) / 4) = √30 ≈ 5.48, and the result is ≈ [0.37, 0.73, 1.10, 1.46]. It needs less computation and does the same job in practice.
+</Callout>
+
+## 5. The attention sublayer: tokens exchanging information
+
+The first of the two sublayers in a block is attention. All of LL-05 is devoted to it, so here I’ll only explain what it’s for and where it sits in the block, at the level of intuition.
+
+We left LL-03 with a problem. Because the embedding table doesn’t look at the sentence, the token “bank” started with the same vector in “river bank” and in “bank account”. For a token to take on meaning from the sentence it’s in, it needs to receive information from other tokens, and that’s exactly what attention does. Look at this sentence:
+
+> The cat knocked over its food bowl because it was hungry.
+
+When the model reaches the token “it”, it has to look back at the earlier tokens to work out what “it” refers to. Attention compares the vector of “it” with the vector of every earlier token and computes a relevance score for each. That comparison is the dot product we saw in LL-03. In a trained model, “cat” gets a large share of those scores. Attention then weights the information coming from earlier tokens by these scores, adds it up, and adds the result to the stream of “it”. After this step the vector of “it” also carries the information “the hungry one is the cat”.
+
+Inside a block this is done by several heads at the same time. GPT-2 small has 12 *attention heads* per block, and each works with a 64-dimensional slice of the vector. That’s why 12 × 64 = 768, the heads together match the size of the vector. Each head can learn to look for a different relationship. For example, one head might link pronouns to who they refer to, another might look at the previous token, and another at the verb of the sentence. The heads’ results are placed side by side, passed through a matrix, and added to the stream as a single Δ.
+
+In a decoder-only model attention has one rule. Because of the causal mask from section 2, each token can only look at itself and the tokens before it. There’s one more detail worth keeping in mind here. Attention is the only place in the model where information moves between tokens, because every other operation in a block is done for each token separately. Why long context is expensive, what query, key and value vectors are, and how attention scores are computed are all topics for LL-05.
+
+## 6. The MLP sublayer: each token thinks on its own
+
+The second sublayer in a block is the MLP (multi-layer perceptron). You’ll also see it called a *feed-forward network*, or *FFN* for short. While attention moves information between tokens, the MLP processes each token’s vector alone, without looking at any other token at all. So if the sentence has 6 tokens, the same MLP runs 6 times, once for each token.
+
+The MLP in GPT-2 small does three steps:
+
+```text
+h   = x · W_in + b_in        768 numbers  → 3,072 numbers   (expand)
+h   = GELU(h)                push negatives to near zero
+out = h · W_out + b_out      3,072 numbers → 768 numbers    (shrink)
+```
+
+The vector is first expanded 4 times, then goes through an activation function, then is shrunk back to its original size. GELU in the middle is a smoothed version of ReLU, which is widely used in neural networks. It leaves positive numbers roughly as they are and pushes negative numbers to values near zero. Without this nonlinear step, two matrix multiplications in a row would be equal to a single matrix multiplication, and the MLP couldn’t do anything beyond a simple linear transformation.
+
+### Reading the MLP as a key-value memory
+
+These three lines have an intuitive interpretation, and I think it’s the nicest way to understand the MLP. A 2021 paper by Mor Geva and colleagues showed that MLP layers behave like a kind of key-value memory. In this reading, each column of the `W_in` matrix is a *key* and each row of the `W_out` matrix is a *value*. In GPT-2 small every MLP has 3,072 key-value pairs.
+
+The keys look for a certain pattern in the vector in the stream. If the vector matches a key, meaning their dot product is large, that key “fires” and its paired value vector is added to the output. If it doesn’t match, the activation function pushes that key’s contribution to near zero. Geva and colleagues found that in real models some keys fire on specific text patterns, and the values raise the probability of specific words as the next token. In the toy example below you can follow this step by step with a 4-number vector.
+
+<Ll04Memory
+  n={4}
+  label="The MLP as a key-value memory"
+  feats={['asks for a capital', 'about France', 'about food', 'about Germany']}
+  x={[0.9, 0.8, 0.0, 0.1]}
+  keys={[
+    { name: 'capital pattern', k: [1, 0, 0, 0] },
+    { name: 'France pattern', k: [0, 1, 0, -0.5] },
+    { name: 'food pattern', k: [0, 0, 1, 0] },
+    { name: 'Germany pattern', k: [0, -1, 0, 1] },
+  ]}
+  vocab={['Paris', 'Lyon', 'Berlin', 'croissant']}
+  values={[[1, 0, 1, 0], [1, 1, 0, 0.5], [0, 0, 0, 1], [0, 0, 1, 0]]}
+  text={{ input: 'INPUT: VECTOR OF THE LAST TOKEN IN “THE CAPITAL OF FRANCE IS”', keys: 'KEYS', score: 'SCORE', act: 'ReLU', values: 'VALUE × ACTIVATION', out: 'WHAT THE MLP ADDS TO THE STREAM (PUSH ON THE NEXT TOKEN)' }}
+  stages={[
+    'The model reads “The capital of France is” and the vector of the last token arrives at the MLP. To keep it readable I show the vector with 4 numbers and give each number a name. The vector carries “a capital is being asked for” and “the topic is France” strongly, and the others weakly.',
+    'Each key of the MLP takes a dot product with the vector, which gives a score. The capital pattern scores 0.9, and the France pattern scores 1·0.8 + (−0.5)·0.1 = 0.75. The food pattern gets 0, and the Germany pattern comes out negative at −0.8 + 0.1 = −0.7, because the vector carries the France context.',
+    'The activation function zeroes out the negative scores. I use ReLU here because it’s easy to read, and the GELU in GPT-2 also pushes negatives to near zero. In the end only the capital and France keys fired, and the other two stayed silent.',
+    'Each key has a value vector, and that vector is multiplied by the activation and added to the output. The capital value pushes Paris and Berlin, and the France value pushes Paris, Lyon and, a little, croissant. The values of the silent keys add nothing.',
+    'Once the values are added up, Paris pulls clearly ahead at 1.65, because two separate keys backed it together. Berlin only got support from the capital key, while Lyon and croissant only got it from the France key. The MLP adds this push to the residual stream, where later layers and the LM head use it.',
+  ]}
+  note="A toy example: a real MLP has 3,072 or 14,336 keys instead of 4, the vector’s numbers have no names, and the values correspond to 768- or 4,096-dimensional directions rather than directly to words."
+/>
+
+The nice thing about this reading is that it makes the claim from LL-01, that a large part of what the model knows is thought to live in the MLPs, concrete. The fact that Paris is the capital of France isn’t written in a separate database. It’s spread across the weights, as certain keys firing on certain patterns and their values pushing toward the “Paris” direction. Still, this is an interpretation, and real models are not this clean. A single key usually responds to several unrelated patterns at once, and knowledge is spread across many layers. The 3Blue1Brown video in the resources visualizes this very well.
+
+### Llama’s MLP: SwiGLU
+
+The MLP in Llama 3 8B is a slightly different version of the same idea. The vector is expanded from 4,096 to 14,336 numbers, but two separate matrices are used for it. The output of one goes through an activation called SiLU and is multiplied element by element with the output of the other. This way one branch works like a gate that decides how much of the other branch gets through. The structure is called *SwiGLU*, and in the end there are three matrices:
+
+```text
+h   = SiLU(x · W_gate) ⊙ (x · W_up)     4,096 → 14,336
+out = h · W_down                         14,336 → 4,096
+```
+
+Most open models today use this structure. The core idea stays the same, though. The vector is expanded separately for each token, passes through a nonlinear step, and is shrunk back and added to the stream.
+
+## 7. The last stop: final norm, LM head and softmax
+
+The vectors leaving the last block go through a final normalization, and then the *LM head* (language modeling head) comes in. Only the vector at the last position is used to predict the next token, because thanks to the causal mask it’s the only token that can see the whole text. The LM head takes a dot product between this vector and the vector of every token in the vocabulary, producing a score, a *logit*, for each token. In GPT-2 that means getting 50,257 numbers out of 768. Mathematically it’s a single matrix multiplication:
+
+```text
+logit = h · W_Uᵀ        [768] · [768 × 50,257] → [50,257]
+```
+
+In GPT-2 there’s no separate table for this `W_U` matrix. The model reuses the input embedding table here. This is called *weight tying*, and there’s a nice intuition behind it. If a token’s input vector is its “address”, then at the output the question “which token’s address is the final vector closest to?” can be asked with those same addresses. Llama 3 8B, on the other hand, uses a separate LM head matrix. It’s 4,096 × 128,256, about 525 million parameters, and we’ll see it on its own in the count in section 8.
+
+Logits aren’t probabilities, because they can be negative and don’t add up to 1. *Softmax* turns them into probabilities. It takes the exponential of each logit and divides each by the sum of all the exponentials. Let’s do it by hand with a small 3-token example:
+
+```text
+logits         = [2.0, 1.0, 0.1]
+e^logit        = [7.39, 2.72, 1.11]      sum = 11.21
+probabilities  = [0.66, 0.24, 0.10]
+```
+
+The largest logit gets the largest probability, and the probabilities add up to 1. The output of a single forward pass of the model is exactly this probability list. How a token is picked from it, how the picked token is appended to the text and the whole road is walked again, and how settings like temperature change that pick are the subject of LL-06.
+
+## 8. Counting parameters by hand
+
+In LL-01 we estimated a transformer’s parameter count with a rough formula, `12·d²`. Now that we know every box, we can do the exact count. Let’s start with a single block of GPT-2 small. For each matrix we multiply its rows by its columns, and because GPT-2’s layers have biases, we add one more number for each output dimension:
+
+```text
+layer norm 1            768 γ + 768 β                 =     1,536
+attention: Q, K, V      768 × 2,304 + 2,304           = 1,771,776
+attention: output       768 × 768 + 768               =   590,592
+layer norm 2            768 γ + 768 β                 =     1,536
+MLP: expand             768 × 3,072 + 3,072           = 2,362,368
+MLP: shrink             3,072 × 768 + 768             = 2,360,064
+                                                block = 7,087,872
+```
+
+The 2,304 in attention comes from Q, K and V placed side by side, that is, 3 × 768. Now let’s add up the whole model:
+
+```text
+token embedding         50,257 × 768                  =  38,597,376
+position embedding      1,024 × 768                   =     786,432
+12 blocks               12 × 7,087,872                =  85,054,464
+final layer norm        768 + 768                     =       1,536
+LM head                 shares the embedding table    =           0
+                                                total = 124,439,808
+```
+
+This is exactly the well-known “124 million” of GPT-2 small, and you can verify it yourself with the code in section 9. In the counter below you can see the same calculation for other models. Pick a model and see which boxes the parameters gather in.
+
+<Ll04Params
+  n={5}
+  label="Parameter counter"
+  models={[
+    { name: 'GPT-2 small', arch: 'gpt2', L: 12, d: 768, heads: 12, ff: 3072, vocab: 50257, ctx: 1024 },
+    { name: 'GPT-2 XL', arch: 'gpt2', L: 48, d: 1600, heads: 25, ff: 6400, vocab: 50257, ctx: 1024 },
+    { name: 'Llama 3 8B', arch: 'llama', L: 32, d: 4096, heads: 32, kv: 8, ff: 14336, vocab: 128256, ctx: 8192 },
+    { name: 'Llama 3 70B', arch: 'llama', L: 80, d: 8192, heads: 64, kv: 8, ff: 28672, vocab: 128256, ctx: 8192 },
+  ]}
+  text={{
+    pick: 'PICK A MODEL',
+    cfg: { L: 'BLOCKS', d: 'd_model', heads: 'HEADS', kv: 'KV HEADS', ff: 'MLP WIDTH', vocab: 'VOCAB', ctx: 'CONTEXT' },
+    parts: { emb: 'Token embedding', pos: 'Position embedding', attn: 'Attention (all blocks)', mlp: 'MLP (all blocks)', norm: 'Norm layers', head: 'LM head' },
+    total: 'Total', tied: 'shared with embedding',
+    million: 'million', billion: 'billion',
+    say: '{m} has {total} parameters in total. {mlp} of them are in the MLPs, {attn} in the attention layers, and {emb} in the embedding tables and the LM head.',
+  }}
+  note="Computed from the numbers in the config. GPT-2’s layers have biases and its LM head shares the embedding table. Llama has no biases, gets position from RoPE (no parameters) and has a separate LM head matrix."
+/>
+
+As you switch between models in the counter, two things will stand out. First, as models grow, the weight of the parameters shifts to the MLPs. In GPT-2 small the embedding tables are almost a third of the total, while in Llama 3 70B about 80% of the parameters sit in the MLPs. The reason is that block parameters grow with `d²`, while the embedding table only grows with `d`.
+
+Second, Llama 3 8B’s attention layers are smaller than you might expect. That’s because of a saving called *grouped-query attention* (GQA). Llama 3 8B has 32 query heads but only 8 heads for keys and values, and every 4 query heads share the same keys and values. So the K and V matrices are 4,096 × 1,024 instead of 4,096 × 4,096. Let’s count one Llama 3 8B block by hand:
+
+```text
+attention: Q            4,096 × 4,096          =  16,777,216
+attention: K, V         2 × 4,096 × 1,024      =   8,388,608
+attention: output       4,096 × 4,096          =  16,777,216
+MLP: gate, up, down     3 × 4,096 × 14,336     = 176,160,768
+2 RMSNorms              2 × 4,096              =       8,192
+                                         block = 218,112,000
+```
+
+Multiply that by 32 blocks, add the embedding table (128,256 × 4,096 ≈ 525 million), the separate LM head (another ≈ 525 million) and the final norm, and you get 8,030,261,248 parameters. That’s where the name “8B” comes from. Notice that inside a block the MLP is more than 4 times bigger than attention.
+
+<KeyList
+  items={[
+    { k: 'EMB', t: 'Embedding and LM head.', d: 'Their size is vocabulary × d_model. They make up a big share of small models and a much smaller share of big ones. Llama 3’s vocabulary of 128,256 tokens raises this share a bit.' },
+    { k: 'ATT', t: 'Attention.', d: 'Every block has Q, K, V and output matrices. In models that use GQA, the K and V matrices shrink.' },
+    { k: 'MLP', t: 'Feed-forward.', d: 'Every block has 2 or 3 large matrices, and in large models this is where most of the parameters live.' },
+    { k: 'NORM', t: 'Normalization.', d: 'Each norm layer holds d_model or 2·d_model numbers, so in the total they are small enough to ignore.' },
+  ]}
+/>
+
+## 9. Try it yourself
+
+The code in this section downloads GPT-2 small and shows everything we talked about in this station on the real model. It prints the config numbers, shows the inside of a single block, counts the parameters, and runs a sentence through the model to look at the shape of the vectors coming out of each block.
+
+```python title="inside_transformer.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+cfg = model.config
+print(cfg.n_layer, cfg.n_embd, cfg.n_head, cfg.vocab_size, cfg.n_positions)
+
+print(model.transformer.h[0])       # a single block: ln_1, attn, ln_2, mlp
+
+block = sum(p.numel() for p in model.transformer.h[0].parameters())
+total = sum(p.numel() for p in model.parameters())
+print(f"one block: {block:,}   total: {total:,}")
+print("Is the LM head the embedding table?", model.lm_head.weight is model.transformer.wte.weight)
+
+ids = tok("The capital of France is", return_tensors="pt")
+with torch.no_grad():
+    out = model(**ids, output_hidden_states=True)
+
+print(len(out.hidden_states))       # 13: embedding output + 12 blocks
+for i, h in enumerate(out.hidden_states):
+    print(i, tuple(h.shape), round(h[0, -1].norm().item(), 1))
+
+probs = out.logits[0, -1].softmax(-1)
+for p, i in zip(*probs.topk(5)):
+    print(repr(tok.decode(i)), round(p.item(), 3))
+```
+
+There are a few things to look out for when you run it.
+
+You should see 7,087,872 for one block and 124,439,808 for the total. These are the same numbers we got by hand in section 8. The LM head isn’t counted separately in the total because of the weight tying you see as `True` on the next line. In the printed block you’ll see four parts called `ln_1`, `attn`, `ln_2` and `mlp`, and they are exactly the two-line formula from section 3. Inside `attn` there’s a layer called `c_attn` that goes from 768 to 2,304, which is Q, K and V side by side.
+
+You can think of the `hidden_states` list as snapshots of the residual stream taken along the road. The first element is the embedding plus position, and the rest are the outputs of each block. They all have the shape `(1, 5, 768)`, 768 numbers for each of the 5 tokens in the sentence. The number in the last column is the length of the last token’s vector. You’ll see it grow as you move through the blocks. In our run it started around 5 and reached almost 290 at the output of block 11, because every block adds something to the stream. In the last element, though, the growth stops and the number drops a little. That’s because in Hugging Face’s GPT-2 implementation the last element is the output of block 12 after it has gone through the final layer norm, which rescales the vector.
+
+The last lines print the 5 tokens the model finds most likely after “The capital of France is”. You might expect to see “ Paris” in the list, but since GPT-2 is a small and old model, generic tokens like “ the” or “ a” can also show up near the top. Try changing the sentence and see how the predictions change.
+
+<Callout type="hata">
+A common mistake is to treat the number of blocks as the size of the model. A model’s size comes from both its number of blocks and its `d_model`, and because block parameters grow with the square of `d_model`, width has a much bigger effect than depth. For example, GPT-2 XL has 48 blocks while Llama 3 8B has only 32. Yet Llama 3 8B has about 5 times as many parameters, because its vectors have 4,096 numbers instead of 1,600 and its MLP is much wider.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'In GPT-2 small, how many numbers make up a token’s vector when it leaves the embedding? And when it leaves block 12?', a: '768 both times. The blocks don’t change the size of the vector, only its contents. The size only grows to 50,257 at the LM head.' },
+    { q: 'What are the two sublayers in a block, and what’s the key difference between them?', a: 'Attention and the MLP. Attention moves information between tokens, so a token looks at other tokens. The MLP processes each token’s vector on its own, without looking at any other token.' },
+    { q: 'Why does the “x +” part of “x = x + Attention(Norm(x))” matter?', a: 'That’s the residual connection. Instead of rewriting the vector, the sublayer adds a small edit on top of it. It gives the error signal a direct path alongside the layers during training, which makes deep models trainable, and it keeps what earlier layers found.' },
+    { q: 'What happens to [1, 2, 3] and [10, 20, 30] after layer norm (γ = 1, β = 0)?', a: 'Both become the same vector, roughly [−1.22, 0, 1.22]. Layer norm subtracts the mean and divides by the standard deviation, so it keeps how the numbers relate to each other but fixes the scale.' },
+    { q: 'Tell BERT, GPT and T5 apart by who can look at whom in attention.', a: 'BERT is encoder-only, so each token can look both before and after itself. GPT is decoder-only, so because of the causal mask each token can only look at itself and what came before. T5 is encoder-decoder. Its encoder reads the input in both directions, while its decoder writes the output causally and looks at the encoder’s output through cross-attention.' },
+    { q: 'If we read the MLP as a key-value memory, what are the keys and the values?', a: 'The keys come from W_in and stand for patterns searched for in the vector in the stream. The values are the rows of W_out, the vectors added to the stream when a key fires. Keys that don’t fire contribute nothing because of the activation function.' },
+    { q: 'Why does the LM head count as 0 in GPT-2 small’s total parameter count?', a: 'Because GPT-2 uses weight tying. The LM head doesn’t keep its own matrix, it reuses the 50,257 × 768 input embedding table.' },
+    { q: 'Where are most of the parameters in a Llama 3 8B block, and why are the K and V matrices smaller than Q?', a: 'Most of them are in the MLP, whose three 4,096 × 14,336 matrices hold about 176 million parameters, while attention holds about 42 million. K and V are smaller because grouped-query attention uses only 8 key/value heads for 32 query heads, so K and V are 4,096 × 1,024.' },
+    { q: 'Why does a decoder-only model use only the vector at the last position to predict the next token?', a: 'Because of the causal mask, the last token is the only one that can see the whole text. Its vector carries what it gathered from every earlier token across the blocks.' },
+  ]}
+/>

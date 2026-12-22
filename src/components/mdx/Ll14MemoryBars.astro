@@ -1,0 +1,134 @@
+---
+// LL-14 · Bir modelin ağırlıklarının farklı hassasiyetlerde kapladığı bellek (parametre × byte).
+// Model seçilir, bir çubuğa tıklanır; dikey kesikli çizgiler tipik GPU bellekleri.
+//   models: { name, params (milyar), real?: { [precisionKey]: [GB, dosya adı] } }  (real: gerçek dosya boyutu, ince siyah işaret)
+//   precisions: { key, label, bits }
+//   devices: { label, gb, say? }  (say: açıklama cümlesinde kullanılan ad; yoksa label)
+//   text.say: '{model}', '{prec}', '{gb}', '{calc}', '{fit}' ; text.fits: '{list}' ; text.none ; text.real: '{gb}' '{name}'
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  models: { name: string; params: number; real?: Record<string, [number, string]> }[];
+  precisions: { key: string; label: string; bits: number }[];
+  devices: { label: string; gb: number; say?: string }[];
+  text: { model: string; say: string; fits: string; none: string; and: string; real: string; hint: string };
+  note?: string;
+}
+const { n, label, models, precisions, devices, text, note } = Astro.props;
+const data = JSON.stringify({ models, precisions, devices, text });
+---
+
+<ll14-memory-bars data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="mb-pick">
+      <span class="mb-k">{text.model}</span>
+      <div class="mb-btns">
+        {models.map((m, i) => (<button type="button" class="pxs" data-m={i}>{m.name}</button>))}
+      </div>
+    </div>
+    <div class="mb-chart">
+      <div class="mb-devs" data-devs aria-hidden="true"></div>
+      <div class="mb-rows">
+        {precisions.map((p, i) => (
+          <button type="button" class="mb-row" data-p={i}>
+            <span class="mb-lab">{p.label}</span>
+            <span class="mb-track"><span class="mb-bar" data-bar></span><span class="mb-real" data-real></span></span>
+            <span class="mb-val" data-val></span>
+          </button>
+        ))}
+      </div>
+      <div class="mb-lines" data-lines aria-hidden="true"></div>
+    </div>
+    <p class="mb-hint">{text.hint}</p>
+    <p class="mb-cap" data-cap aria-live="polite"></p>
+    {note && <p class="mb-note">{note}</p>}
+  </Figure>
+</ll14-memory-bars>
+
+<script>
+  type D = {
+    models: { name: string; params: number; real?: Record<string, [number, string]> }[];
+    precisions: { key: string; label: string; bits: number }[];
+    devices: { label: string; gb: number; say?: string }[];
+    text: Record<string, string>;
+  };
+  const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
+
+  class Ll14MemoryBars extends HTMLElement {
+    m = 0;
+    p = 1;
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const gbf = (x: number) => x.toLocaleString(lang, { maximumFractionDigits: x < 10 ? 2 : x < 100 ? 1 : 0 });
+      const mbtn = [...this.querySelectorAll<HTMLButtonElement>('[data-m]')];
+      const rows = [...this.querySelectorAll<HTMLButtonElement>('[data-p]')];
+      const devs = this.querySelector<HTMLElement>('[data-devs]')!;
+      const lines = this.querySelector<HTMLElement>('[data-lines]')!;
+      const cap = this.querySelector('[data-cap]')!;
+
+      const render = () => {
+        const M = d.models[this.m];
+        const gbs = d.precisions.map((p) => (M.params * p.bits) / 8);
+        const max = Math.max(...gbs) * 1.04;
+        rows.forEach((r, i) => {
+          const g = gbs[i];
+          r.querySelector<HTMLElement>('[data-bar]')!.style.width = `${(g / max) * 100}%`;
+          const realGb = M.real?.[d.precisions[i].key]?.[0];
+          const re = r.querySelector<HTMLElement>('[data-real]')!;
+          re.style.display = realGb ? 'block' : 'none';
+          if (realGb) re.style.left = `${(realGb / max) * 100}%`;
+          r.querySelector('[data-val]')!.textContent = `${gbf(g)} GB`;
+          r.classList.toggle('on', i === this.p);
+        });
+        const vis = d.devices.filter((x) => x.gb < max);
+        devs.innerHTML = vis.map((x, j) => `<span style="left:${(x.gb / max) * 100}%;top:${j * 16}px">${x.label}</span>`).join('');
+        devs.style.height = `${vis.length * 16 + 4}px`;
+        lines.style.top = `${vis.length * 16 + 4}px`;
+        lines.innerHTML = vis.map((x) => `<i style="left:${(x.gb / max) * 100}%"></i>`).join('');
+        const P = d.precisions[this.p];
+        const g = gbs[this.p];
+        const fitList = d.devices.filter((x) => x.gb >= g * 1.0).map((x) => x.say ?? x.label);
+        const fit = fitList.length ? fill(d.text.fits, { list: fitList.join(d.text.and) }) : d.text.none;
+        const calc = `${M.params.toLocaleString(lang)} × 10⁹ × ${(P.bits / 8).toLocaleString(lang)} byte`;
+        let say = fill(d.text.say, { model: M.name, prec: P.label, gb: gbf(g), calc, fit });
+        const real = M.real?.[P.key];
+        if (real) say += ' ' + fill(d.text.real, { gb: gbf(real[0]), name: real[1] });
+        cap.textContent = say;
+        mbtn.forEach((b, i) => b.classList.toggle('on', i === this.m));
+      };
+      mbtn.forEach((b) => b.addEventListener('click', () => { this.m = Number(b.dataset.m); render(); }));
+      rows.forEach((r) => r.addEventListener('click', () => { this.p = Number(r.dataset.p); render(); }));
+      render();
+    }
+  }
+  customElements.define('ll14-memory-bars', Ll14MemoryBars);
+</script>
+
+<style>
+  .mb-pick { display: flex; flex-direction: column; gap: 8px; }
+  .mb-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .mb-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mb-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .mb-btns :global(button.on) { background: var(--ink); color: var(--cream); }
+  .mb-chart { position: relative; --lab: 96px; --val: 84px; }
+  .mb-devs { position: relative; margin-left: var(--lab); margin-right: var(--val); }
+  .mb-devs :global(span) { position: absolute; transform: translateX(-50%); font-family: var(--font-mono); font-size: 10px; font-weight: 700; white-space: nowrap; color: #6A3FA3; background: var(--paper); padding: 0 3px; }
+  .mb-rows { display: flex; flex-direction: column; gap: 8px; }
+  .mb-row { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr) var(--val); align-items: center; gap: 0; border: 0; background: none; padding: 4px 0; cursor: pointer; color: var(--ink); text-align: left; font: inherit; }
+  .mb-lab { font-family: var(--font-mono); font-size: 12px; font-weight: 700; padding-right: 8px; }
+  .mb-track { position: relative; height: 26px; border: 2px solid var(--ink); background: var(--paper); }
+  .mb-bar { position: absolute; inset: 0 auto 0 0; background: var(--lavender); transition: width 0.7s cubic-bezier(0.45, 0, 0.2, 1); }
+  :global(.mb-row.on) .mb-bar { background: var(--ll); }
+  :global(.mb-row.on) .mb-lab { text-decoration: underline; text-underline-offset: 4px; }
+  .mb-real { position: absolute; top: -6px; bottom: -6px; width: 0; border-left: 3px solid var(--ink); transition: left 0.7s; }
+  .mb-val { font-family: var(--font-mono); font-size: 12px; font-weight: 700; text-align: right; }
+  .mb-lines { position: absolute; left: var(--lab); right: var(--val); top: 0; bottom: 0; pointer-events: none; }
+  .mb-lines :global(i) { position: absolute; top: 0; bottom: 0; border-left: 2px dashed #6A3FA3; opacity: 0.7; }
+  .mb-hint { margin: 0; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .mb-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .mb-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .mb-chart { --lab: 72px; --val: 70px; } .mb-lab, .mb-val { font-size: 11px; } }
+</style>

@@ -1,0 +1,110 @@
+---
+// LL-12 · Kalibrasyon (reliability) diyagramı. Cevaplar güven aralıklarına (0–10%, 10–20% …) ayrılır;
+// her çubuk o aralıktaki cevapların gerçekte ne kadarının doğru çıktığını gösterir. Kesikli köşegen = mükemmel kalibrasyon.
+//   modes: { label, acc: 10 değer (0–1), caption }  ·  text: eksen ve gösterge etiketleri
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  modes: { label: string; acc: number[]; caption: string }[];
+  text: { x: string; y: string; gap: string; diag: string; over: string };
+  note?: string;
+}
+const { n, label, modes, text, note } = Astro.props;
+const W = 520, H = 330, L = 56, R = 16, T = 18, B = 52;
+const pw = W - L - R, ph = H - T - B;
+const bw = pw / 10;
+const data = JSON.stringify({ modes, geo: { L, T, pw, ph, bw } });
+const lang = Astro.url.pathname.startsWith('/en/') ? 'en' : 'tr';
+const tick = (v: number) => v.toLocaleString(lang, { style: 'percent' });
+---
+
+<air-l12-calib data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l12c-modes" role="group">
+      {modes.map((m, i) => (<button type="button" class={`pxs ${i === 0 ? 'on' : ''}`} data-mode={i}>{m.label}</button>))}
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} class="l12c-svg">
+      {[0, 0.25, 0.5, 0.75, 1].map((v) => (<>
+        <line class="l12c-grid" x1={L} x2={L + pw} y1={T + ph - v * ph} y2={T + ph - v * ph} />
+        <text class="l12c-tick" x={L - 8} y={T + ph - v * ph + 4} text-anchor="end">{tick(v)}</text>
+        <text class="l12c-tick" x={L + v * pw} y={T + ph + 18} text-anchor="middle">{tick(v)}</text>
+      </>))}
+      {Array.from({ length: 10 }, (_, i) => (<>
+        <rect class="l12c-gap" data-gap={i} x={L + i * bw + 3} width={bw - 6} y={T + ph} height="0" />
+        <rect class="l12c-bar" data-bar={i} x={L + i * bw + 3} width={bw - 6} y={T + ph} height="0" />
+      </>))}
+      <line class="l12c-diag" x1={L} y1={T + ph} x2={L + pw} y2={T} />
+      <line class="l12c-ax" x1={L} y1={T + ph} x2={L + pw} y2={T + ph} />
+      <line class="l12c-ax" x1={L} y1={T} x2={L} y2={T + ph} />
+      <text class="l12c-axl" x={L + pw} y={H - 6} text-anchor="end">{text.x}</text>
+      <text class="l12c-axl" x={L + 6} y={T + 12}>{text.y}</text>
+    </svg>
+    <div class="l12c-legend">
+      <span><i class="sw bar"></i>{text.y}</span>
+      <span><i class="sw gap"></i>{text.over}</span>
+      <span><i class="sw diag"></i>{text.diag}</span>
+      <span class="l12c-gapv">{text.gap} <b data-ece></b></span>
+    </div>
+    <p class="l12c-cap" data-cap aria-live="polite"></p>
+    {note && <p class="l12c-note">{note}</p>}
+  </Figure>
+</air-l12-calib>
+
+<script>
+  type D = { modes: { label: string; acc: number[]; caption: string }[]; geo: { L: number; T: number; pw: number; ph: number; bw: number } };
+  class AirL12Calib extends HTMLElement {
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const { T, ph } = d.geo;
+      const lang = document.documentElement.lang || 'tr';
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+      const bars = [...this.querySelectorAll<SVGRectElement>('[data-bar]')];
+      const gaps = [...this.querySelectorAll<SVGRectElement>('[data-gap]')];
+      const show = (m: number) => {
+        const mode = d.modes[m];
+        let sum = 0;
+        mode.acc.forEach((a, i) => {
+          const conf = (i + 0.5) / 10;
+          sum += Math.abs(a - conf);
+          bars[i].setAttribute('y', String(T + ph - a * ph));
+          bars[i].setAttribute('height', String(a * ph));
+          const over = Math.max(0, conf - a);
+          gaps[i].setAttribute('y', String(T + ph - conf * ph));
+          gaps[i].setAttribute('height', String(over * ph));
+        });
+        this.querySelector('[data-ece]')!.textContent = (sum / 10).toLocaleString(lang, { style: 'percent', maximumFractionDigits: 1 });
+        this.querySelector('[data-cap]')!.textContent = mode.caption;
+        btns.forEach((b, j) => b.classList.toggle('on', j === m));
+      };
+      btns.forEach((b) => b.addEventListener('click', () => show(Number(b.dataset.mode))));
+      show(0);
+    }
+  }
+  customElements.define('air-l12-calib', AirL12Calib);
+</script>
+
+<style>
+  .l12c-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l12c-modes button { border: 2px solid var(--ink); min-height: 36px; padding: 0 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .l12c-modes button.on { background: var(--ink); color: var(--cream); }
+  .l12c-svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l12c-grid { stroke: var(--ink); stroke-opacity: 0.1; }
+  .l12c-tick { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-2); }
+  .l12c-axl { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--ink); letter-spacing: 0.06em; }
+  .l12c-ax { stroke: var(--ink); stroke-width: 2; }
+  .l12c-diag { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 6 5; }
+  .l12c-bar { fill: var(--ll); stroke: var(--ink); stroke-width: 1.5; transition: y 0.8s cubic-bezier(0.45, 0, 0.2, 1), height 0.8s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l12c-gap { fill: rgba(106, 63, 163, 0.28); stroke: #6A3FA3; stroke-width: 1.5; stroke-dasharray: 3 3; transition: y 0.8s cubic-bezier(0.45, 0, 0.2, 1), height 0.8s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l12c-legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; align-items: center; }
+  .l12c-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 14px; height: 12px; display: inline-block; border: 2px solid var(--ink); }
+  .sw.bar { background: var(--ll); }
+  .sw.gap { background: rgba(106, 63, 163, 0.28); border-color: #6A3FA3; border-style: dashed; }
+  .sw.diag { height: 0; border-width: 2px 0 0; border-style: dashed; width: 18px; }
+  .l12c-gapv b { color: var(--ll); font-size: 13px; }
+  .l12c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l12c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .l12c-bar, .l12c-gap { transition: none; } }
+</style>

@@ -5,4 +5,458 @@ line: "ll"
 order: 1
 shortName: "Generative models"
 branch: "LL-G"
+subtitle: One model answers “what is this?”, the other can say “here’s a new one just like it”. The difference hides in a single probability.
+description: "Discriminative models learn p(y|x); generative models learn p(x) or p(x|y). A spam example, a 12-point 2D example worked by hand, the Bayes bridge, Ng and Jordan’s comparison, the families of generative models (autoregressive, VAE, GAN, diffusion, flow), conditional generation and evaluation. With interactive examples."
+why: "The entrance to the Generative AI branch. Here we pin down what separates ChatGPT from a spam filter and an image generator from an image classifier; the rest of the branch is built on this distinction."
+quip: "A classifier learns the border; a generator learns the world."
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-22
+resources:
+  - kind: COURSE
+    title: Deep Generative Models course notes
+    source: Stanford CS236 · course notes
+    note: Explains why generative modeling is a hard problem and which questions (representation, objective, optimization) separate the model families. Read it alongside sections 2 and 5 of this station.
+    url: https://deepgenerativemodels.github.io/notes/introduction/
+  - kind: DOCS
+    title: "Background: What is a Generative Model?"
+    source: Google · Machine Learning course
+    note: A short, clear explanation of the generative vs. discriminative split in terms of p(X, Y) and p(Y | X). It’s the first page of the GAN course, so it also prepares you for LL-G3.
+    url: https://developers.google.com/machine-learning/gan/generative
+  - kind: COURSE
+    title: Hugging Face Diffusion Models Course
+    source: Hugging Face · course
+    note: A free, hands-on course on diffusion models with the Diffusers library. Read the intro page after this station, before moving on to LL-G2.
+    url: https://huggingface.co/learn/diffusion-course/unit0/1
+papers:
+  - title: "On Discriminative vs. Generative Classifiers: A comparison of logistic regression and naive Bayes"
+    authors: Ng and Jordan
+    year: 2001
+    note: The source of the “generative wins with little data, discriminative wins with lots” result in section 3. Short and readable.
+    url: https://papers.nips.cc/paper/2001/hash/7b7a53e239400a13bd6be6c91c4f6c4e-Abstract.html
+  - title: Auto-Encoding Variational Bayes
+    authors: Kingma and Welling
+    year: 2013
+    note: The paper that introduced the VAE. Details in LL-G3.
+    url: https://arxiv.org/abs/1312.6114
+  - title: Generative Adversarial Networks
+    authors: Goodfellow et al.
+    year: 2014
+    note: The paper that introduced the GAN. Details in LL-G3.
+    url: https://arxiv.org/abs/1406.2661
+  - title: Denoising Diffusion Probabilistic Models
+    authors: Ho, Jain and Abbeel
+    year: 2020
+    note: The paper that made diffusion models mainstream in image generation. Details in LL-G2.
+    url: https://arxiv.org/abs/2006.11239
+  - title: Density estimation using Real NVP
+    authors: Dinh, Sohl-Dickstein and Bengio
+    year: 2016
+    note: One of the best-known members of the normalizing flow family.
+    url: https://arxiv.org/abs/1605.08803
+sideNote: This is the first stop of the Generative AI branch (LL-G), which splits off the main line at LL-07. You don’t need it to finish the main line, but if you’ve read LL-01 and LL-03 you’ll be able to follow it comfortably.
+seeAlso: [LL-06, LL-11, LL-20, LL-G2, LL-G3, LL-G4]
 ---
+
+import { Steps, SpaceStory, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Lg1TwoMachines from '../../../../../components/mdx/Lg1TwoMachines.astro';
+import Lg1DensityLab from '../../../../../components/mdx/Lg1DensityLab.astro';
+import Lg1FamilyMap from '../../../../../components/mdx/Lg1FamilyMap.astro';
+
+Up to LL-07 on the main line, we saw step by step how a language model works and how it’s trained. In LL-01 we saw that the model produces a probability list for the next token at every step, in LL-03 we saw words turn into addresses in a space of meaning, and in LL-07 we talked about how these models are pre-trained on internet-scale text. This station is the first stop of the Generative AI branch, LL-G, which splits off the main line at LL-07. On this branch we’ll step outside text and look at models that generate images, audio and video, but first we need to pin down the shared idea that ties all of these models together.
+
+By the end of this station you’ll be able to answer three questions. First, what’s the basic difference between a spam filter and ChatGPT, in other words why can one only say “spam” or “not spam” while the other can write a brand-new email? Second, what exactly does a “generative model” learn in mathematical terms, and which extra abilities does that knowledge give it? Third, where do LLMs, VAEs, GANs, diffusion and flow models sit on this map, and when you type a sentence, how does an image generator draw a picture that matches it? As usual, I’ll show every idea first with an example and an animation, and the formulas will only come once the intuition has settled.
+
+## 1. Two different questions: telling apart and generating
+
+Think about the spam filter in your inbox. It looks at every incoming email and answers a single question: is this email spam or not? What the filter needs to learn for that job are the signals that separate spam from normal email. Emails that contain the word “free”, carry lots of links and try to rush you are more likely to be spam. The filter weighs those signals, makes a decision, and that’s the end of its job. Models like this are called *discriminative* models, because their only task is to discriminate between different kinds of examples.
+
+Now imagine a second model trained by reading the same emails. This model has learned what emails look like. Spam emails usually open with “Congratulations!”, mention a prize, give a short link and set a deadline. Normal emails address someone by name and talk about a meeting or a file. A model with that knowledge can, when you ask it, write a brand-new email it has never seen that looks very much like spam. Models like this are called *generative* models. ChatGPT, Claude, Stable Diffusion and Midjourney all belong to this second group.
+
+In the animation below you can watch these two models, trained on the same emails, side by side. Use NEXT to go one step at a time, or press PLAY to watch it from start to finish. The text underneath explains what happens at each step.
+
+<Lg1TwoMachines
+  n={1}
+  label="Same data, two different machines"
+  inbox={[
+    { y: 'spam', t: 'Congratulations! You won a free phone, click now.' },
+    { y: 'normal', t: 'Tomorrow’s meeting moved to 2 pm, slides attached.' },
+    { y: 'spam', t: 'Last 24 hours! Verify your account or it will be closed.' },
+    { y: 'normal', t: 'I forwarded your invoice, could you take a look?' },
+  ]}
+  text={{
+    inbox: 'SHARED TRAINING DATA · LABELED EMAILS',
+    leftTitle: 'DISCRIMINATIVE MODEL',
+    leftFormula: 'p(label | email)',
+    rightTitle: 'GENERATIVE MODEL',
+    rightFormula: 'p(email | label)',
+    input: 'INPUT',
+    email: '“You won a free holiday! Enter your details at this link.”',
+    output: 'OUTPUT',
+    probs: [{ k: 'spam', v: 0.97 }, { k: 'normal', v: 0.03 }],
+    ask: '“Could you write me a spam email?”',
+    cant: 'It can’t. All it has is a function from email to label; it knows nothing about what emails look like.',
+    cond: 'CONDITION',
+    condValue: 'label = spam',
+    gen: ['Congratulations!', ' You are', ' one of', ' our 100', ' lucky', ' winners', ' this week.', ' Click', ' within', ' 2 hours', ' to claim', ' your gift', ' card.'],
+    bayes: [
+      'p(email | spam)   = 2 × 10⁻⁹',
+      'p(email | normal) = 4 × 10⁻¹²',
+      '→ the spam explanation is 500× more likely',
+      '→ p(spam | email) ≈ 99.8%',
+    ],
+    prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →',
+  }}
+  stages={[
+    'Both models see the same training data: thousands of emails, each with a “spam” or “normal” label next to it. Since the data is identical, the whole difference comes from what each model tries to learn from it.',
+    'The discriminative model reads a new email and gives a probability for each of the two labels. This email contains “free”, “won” and a link, so the spam probability comes out at 97%. This is exactly what the model was trained for: take an email and compute the probability of the label, p(label | email).',
+    'When we ask the same model to write a spam email, though, it has nothing to work with. During training it only looked at the signals that separate spam from normal email. It never learned what the rest of an email looks like, because it didn’t need that for classification.',
+    'The generative model, on the other hand, learned what the emails themselves look like. When we give it the condition “write spam”, it writes a brand-new email by picking the next token at every step, just as we saw in LL-01. This text isn’t in the training data, but it looks a lot like spam.',
+    'If we want, the generative model can also classify. It computes how likely the incoming email is among spam emails and how likely it is among normal emails, and compares the two. The spam explanation comes out 500 times more likely, so if both classes are equally common the result is 99.8% spam. This calculation is called Bayes’ rule, and we’ll do it by hand in section 3.',
+  ]}
+  note="The emails, probabilities and numbers in the last frame are illustrative. The generated text is shown appearing token by token; real token boundaries would differ."
+/>
+
+The two models in the animation were trained on the same data, but one extracted a decision rule from it while the other built a picture of the data itself. When the discriminative model gets an email, it answers “what’s the label of this?” very well, but it can’t answer any other question. The generative model learned the answer to “what do emails look like?”, so it can write new emails and, with a little arithmetic, classify them too.
+
+Writing these two models in the language of probability will be very useful, because that’s the notation you’ll meet in every source. Let’s call the input `x` and the label `y`. In our example, `x` is an email and `y` is “spam” or “normal”.
+
+```text
+Discriminative model:  p(y | x)   "Given this x, how likely is the label y?"
+Generative model:      p(x | y)   "If the label is y, how likely is x to look like this?"
+                       p(x)       "With no label at all, how likely is x to look like this?"
+```
+
+You can read the vertical bar as “given”. That’s exactly the definition in Google’s machine learning course. Discriminative models capture the conditional probability `p(y | x)`, while generative models capture the joint probability `p(x, y)`, or just `p(x)` when there are no labels. Knowing the joint probability is the same as knowing `p(x | y)` together with how often each class appears, `p(y)`, because `p(x, y) = p(x | y) · p(y)`.
+
+## 2. A small example: 12 emails, two views
+
+To make the distinction concrete, let’s build a toy example. Imagine describing each email with just two numbers. The first is the number of links in the email, and the second is how many times suspicious words like “free” or “winner” appear. Each email then becomes a single point on a plane, just like in LL-03 where we gave words two scores and placed them on a map. We have 12 emails, 6 normal and 6 spam:
+
+| Class | Emails (links, suspicious words) | Mean |
+|---|---|---|
+| normal | (1, 1) (3, 1) (2, 0) (2, 2) (1, 0) (3, 2) | (2, 1) |
+| spam | (5, 4) (7, 4) (6, 3) (6, 5) (5, 3) (7, 5) | (6, 4) |
+
+The figure below shows these 12 points and walks you through how the two models look at the same data. Follow the tour with NEXT. When the tour is over, you can switch between the two views with the tabs at the top, click anywhere on the chart to drop a new email there, and in generative mode press “GENERATE AN EMAIL” to watch the model produce new points.
+
+<Lg1DensityLab
+  n={2}
+  label="Boundary or density?"
+  data={[
+    { c: 0, p: [1, 1] }, { c: 0, p: [3, 1] }, { c: 0, p: [2, 0] }, { c: 0, p: [2, 2] }, { c: 0, p: [1, 0] }, { c: 0, p: [3, 2] },
+    { c: 1, p: [5, 4] }, { c: 1, p: [7, 4] }, { c: 1, p: [6, 3] }, { c: 1, p: [6, 5] }, { c: 1, p: [5, 3] }, { c: 1, p: [7, 5] },
+  ]}
+  means={[[2, 1], [6, 4]]}
+  variance={0.6667}
+  text={{
+    classes: ['normal', 'spam'],
+    x: 'NUMBER OF LINKS →',
+    y: '↑ SUSPICIOUS WORDS',
+    disc: 'DISCRIMINATIVE',
+    gen: 'GENERATIVE',
+    sample: 'GENERATE AN EMAIL',
+    clear: 'CLEAR',
+    prev: '← BACK',
+    next: 'NEXT →',
+    hint: 'Click on the chart to drop a new email. Use the tabs to switch between the two models.',
+    pyx: 'p({c} | x)',
+    pxy: 'p(x | {c})',
+    px: 'p(x)',
+    bayes: 'via Bayes, p({c} | x)',
+    usual: 'p(x) is a reasonable size, so this point looks like the emails the model has seen.',
+    unusual: 'p(x) is almost zero. The generative model can say “I’ve never seen an email like this.”',
+    discSays: 'The discriminative model only looks at which side of the boundary the point is on and how far from it.',
+    sampled: 'The model first picked a class ({c}), then drew a point from that class’s distribution: ({x}, {y}).',
+    boundary: 'decision boundary',
+    point: 'generated email',
+  }}
+  stages={[
+    { mode: 'data', caption: 'Each point is an email. Purple points are normal and orange points are spam. Normal emails cluster at the bottom left, with few links and few suspicious words, while spam sits at the top right.' },
+    { mode: 'disc', caption: 'The discriminative model looks for a line that separates the two groups. The dashed line is the decision boundary. The top right is shaded orange, the bottom left purple, and the darker the colour, the more confident the model is. The model doesn’t care at all how the points are spread out within their class; all it cares about is where the line goes.' },
+    { mode: 'disc', test: [4, 3], caption: 'A new email arrives: 4 links, 3 suspicious words. The point is on the spam side of the line but close to it, so the model gives a spam probability of about 90%. We’ll compute this number by hand in section 3.' },
+    { mode: 'gen', caption: 'Now let’s look at the same data through the generative model’s eyes. For each class, this model answers the question “how are the emails of this class spread across the plane?”. The rings show where the probability of finding an email is high around each class’s mean. The closer you get to the centre, the darker the colour and the higher the probability.' },
+    { mode: 'gen', samples: 8, caption: 'A model that knows the density can produce new examples. First it picks a class, like flipping a coin, and then it draws a random point from inside that class’s rings. The 8 points with dashed outlines were generated this way. None of them is in the training data, yet all of them landed where real emails live.' },
+    { mode: 'gen', test: [2, 8], caption: 'This time a strange email arrives: only 2 links but 8 suspicious words. The generative model computes how likely this point is under both classes and finds that both are almost zero. In other words, this email doesn’t look like anything the model has seen so far, and the model can tell.' },
+    { mode: 'disc', test: [2, 8], caption: 'When we ask the discriminative model about the same point, it answers “spam” with more than 99.99% confidence. The point is on the spam side and very far from the line, so the model is very sure. What it doesn’t know is that it has never seen an email like this, because all it has is a boundary.' },
+  ]}
+  note="The generative model here is the simplest possible one: a round Gaussian per class (centred on the class mean, variance 2/3) and equal class probabilities. The boundary in the discriminative panel is drawn to match the one Bayes’ rule gives for this Gaussian model; section 3 explains why the two coincide in this example."
+/>
+
+Let’s put the two views from the figure into words as well, because the rest of the branch is built on this difference.
+
+The discriminative model learns a line that splits the plane in two. The probability that an email is spam depends only on which side of the line it’s on and how far from the line it is. The nice thing about this approach is that it doesn’t try to learn anything it doesn’t need. Whether normal emails form a round cloud or a long strip at the bottom left is something the model ignores completely, as long as it doesn’t matter for separating the classes.
+
+The generative model, on the other hand, learns a *probability density* for each class. A density is a function that answers, for every point on the plane, “would an email of this class sit right here?”. Where the density is high, emails of that class are common, and where it’s low, they almost never appear. This knowledge gives the model two abilities the discriminative model lacks. First, it can generate new examples by drawing points from the high-density regions. Second, when it meets an input unlike anything it has seen, it can notice because `p(x)` comes out tiny. This second ability is called *outlier* or *out-of-distribution detection*.
+
+<PullQuote>A classifier learns the border; a generator learns the world.</PullQuote>
+
+## 3. Behind the formulas: the Bayes bridge
+
+Now let’s compute the numbers in the figure by hand. First, what does the generative model learn? For each class it learns a mean and a measure of spread, the variance. The mean of the normal emails is `(2, 1)` and the mean of the spam emails is `(6, 4)`. To compute the variance we look at how far each point is from its own class mean. In the normal class, the deviations in the number of links are −1, 1, 0, 0, −1, 1, so the mean of their squares is 4/6, about 0.67. The other axis and the spam class give the same number, so we use σ² = 2/3 for every class.
+
+With that, we can write down the Gaussian density that measures how well a point fits a class. For a round two-dimensional Gaussian the formula is:
+
+```text
+p(x | class) = 1 / (2π σ²) · exp( −d² / (2σ²) )
+
+d² = squared distance between x and the class mean
+```
+
+The logic of the formula is simple. As the point gets closer to the mean, `d²` shrinks, the exponential approaches 1 and the density grows. As the point moves away, the exponential drops towards zero very quickly. The `1 / (2π σ²)` in front is just a constant that makes the total probability come out as 1, and for σ² = 2/3 it equals 0.239.
+
+Let’s do the calculation for the first test email in the figure, `(4, 3)`:
+
+```text
+d² (to spam)   = (4 − 6)² + (3 − 4)² = 4 + 1 = 5
+d² (to normal) = (4 − 2)² + (3 − 1)² = 4 + 4 = 8
+2σ² = 4/3
+
+p(x | spam)   = 0.239 · exp(−5 / 1.333) = 0.239 · exp(−3.75) ≈ 0.0056
+p(x | normal) = 0.239 · exp(−8 / 1.333) = 0.239 · exp(−6.00) ≈ 0.00059
+```
+
+The point is closer to the spam mean, so the spam density comes out about 9.5 times larger. But our real question is “is this email spam?”, and the answer to that is `p(spam | x)`. We get from the generative model to that number with *Bayes’ rule*:
+
+```text
+                    p(x | spam) · p(spam)
+p(spam | x) = ─────────────────────────────────────────────
+              p(x | spam) · p(spam) + p(x | normal) · p(normal)
+
+            = (0.0056 · 0.5) / (0.0056 · 0.5 + 0.00059 · 0.5)
+            ≈ 0.905
+```
+
+The 90% you saw in the figure is exactly this. The sum in the denominator is meaningful on its own too, because it’s `p(x)` itself. In this example it comes out at about 0.0031. At the point `(2, 8)`, the same calculation gives an absurdly small number, about 4.5 × 10⁻¹², and that’s where the model’s “this email doesn’t look like anything” comes from.
+
+Bayes’ rule is a bridge from the generative model to the discriminative one. If you know `p(x | y)` and `p(y)`, you can always compute `p(y | x)`. The other direction is impossible. If all you have is `p(y | x)`, you can’t recover `p(x)`, because that information isn’t anywhere in the model. That’s the mathematical reason the discriminative model in figure 1 couldn’t write a spam email.
+
+### Why did both models find the same boundary here?
+
+It’s no coincidence that the two panels in figure 2 show the same boundary. When you assume the classes are Gaussians with the same variance, the `p(spam | x)` that comes out of Bayes’ rule takes exactly the shape of a *logistic function*:
+
+```text
+p(spam | x) = 1 / (1 + exp(−(w · x + b)))
+
+w = (μ_spam − μ_normal) / σ²           = (4, 3) / (2/3) = (6, 4.5)
+b = −(‖μ_spam‖² − ‖μ_normal‖²) / (2σ²) = −(52 − 5) / (4/3) = −35.25
+
+for (4, 3):  w · x + b = 24 + 13.5 − 35.25 = 2.25
+             1 / (1 + exp(−2.25)) ≈ 0.905
+```
+
+This is exactly the formula of the discriminative model called *logistic regression*. The difference lies in how you arrive at the numbers `w` and `b`. The generative model first learns the means and the variance and derives `w` and `b` from them. Logistic regression never bothers with means and learns `w` and `b` directly, by minimizing the classification error. As a result, the generative model makes an assumption about the data (“each class is a round Gaussian cloud”), and if that assumption is right it learns very quickly from little data. If the assumption is wrong, it can put the boundary in the wrong place. The discriminative model makes no such assumption, so it doesn’t carry that risk, but it needs more data to do the same job.
+
+In 2001, Andrew Ng and Michael Jordan published a short paper that studies exactly this trade-off. It compares naive Bayes, a generative classifier, with its discriminative counterpart, logistic regression. The result corrects the common belief that “discriminative is always better” a little. With lots of data, logistic regression does reach a lower error. But naive Bayes approaches its own best possible error with far fewer examples. According to the paper, the number of examples needed for that grows linearly with the number of features for logistic regression, but only logarithmically for naive Bayes. So the generative model pulls ahead when data is scarce, the discriminative model pulls ahead when data is plentiful, and somewhere in between they swap places.
+
+<Callout type="not">
+The words “discriminative” and “generative” describe what a model learns and how it’s used, and say nothing direct about its architecture. An LLM, for example, is a generative model, but when you tell it “Is this email spam? Answer only yes or no.” you’re using it for a discriminative job. Conversely, if you put a classification layer on top of an encoder like BERT and train a spam filter, you get a purely discriminative model. And in the GAN you’ll meet in LL-G3, a discriminative model runs inside a generative one to help it train.
+</Callout>
+
+## 4. An LLM is a generative model too
+
+Once you know this distinction, go back to LL-01 and you’ll see something familiar. A language model produces a probability list for the next token at every step, in other words it computes `p(next token | previous tokens)`. At first glance this looks like a classification problem, because at every step the model picks one of the 50 thousand or 200 thousand “classes” in its vocabulary. But if you multiply these conditional probabilities together one after another, you get the probability of an entire text, `p(x)`. That’s exactly what the *chain rule* of probability says:
+
+```text
+p(x₁, x₂, …, x_T) = p(x₁) · p(x₂ | x₁) · p(x₃ | x₁, x₂) · … · p(x_T | x₁, …, x_{T−1})
+```
+
+The four boxes below show this product on a short sentence. The probabilities in the boxes are illustrative, but the calculation is the same one a real model does.
+
+<Steps
+  n={3}
+  caption="The probability of a sentence is the product of its token probabilities (illustrative numbers)"
+  steps={[
+    { label: '1 · The', code: 'p(The) = 0.02', note: 'The probability of the first token. Lots of sentences start with “The”.' },
+    { label: '2 · cat', code: 'p(cat | The) = 0.005', note: '“cat” after “The” is one option among thousands.' },
+    { label: '3 · drank', code: 'p(drank | The cat) = 0.01', note: 'The context narrows things down, but “drank” is still one of many verbs.' },
+    { label: '4 · milk', code: 'p(milk | The cat drank) = 0.3', note: 'Total: 0.02 · 0.005 · 0.01 · 0.3 = 0.0000003' },
+  ]}
+/>
+
+So an LLM is a generative model that learns the probability distribution of text, `p(x)`, one piece at a time. This approach is called an *autoregressive* model, because at every step the model looks at the pieces it has already produced to produce the next one. That’s why its training objective is a generative objective too. The loss you saw in LL-01 tries to increase the probability the model assigns to real text, and this method is called *maximum likelihood*. Once the model is trained, drawing samples from this distribution, in other words generating text, is done with the temperature and top-p settings we’ll see in LL-11.
+
+This view also raises an important question for the rest of the branch. Text is made of discrete pieces called tokens and naturally runs left to right, so generating it piece by piece feels very natural. But what about a 1024 × 1024 pixel image? Generating more than a million pixels one by one, each one looking at all the ones before it, is both very slow and not very natural for a picture. The other families of generative models emerged to give different answers to this question.
+
+## 5. Families of generative models: a map
+
+The notes for Stanford’s CS236 course explain why generative modeling is a hard problem with a nice example. The number of possible images is vastly larger than a dataset like ImageNet, with its roughly 15 million images. From that tiny sample, the model has to guess where real images sit in the space of all images. Different families solve this problem with different assumptions and different tricks. They all share the same goal, but they make different trade-offs on whether they can compute the probability exactly, how fast they generate and how good the samples are.
+
+In the map below you can see the five main families side by side. Click a family and press PLAY to watch how the small 8 × 8 picture on the left gets generated in that family. The picture is the same heart every time; the only thing that changes is the road that leads to it.
+
+<Lg1FamilyMap
+  n={4}
+  label="Families of generative models"
+  center="They all share the same goal: produce new examples that look like the real data. Where they differ is how they represent p(x) and how they draw samples from it."
+  families={[
+    { key: 'ar', name: 'Autoregressive', tag: 'LL-01 · MAIN LINE', href: '/en/llm-hatti/ll/ll-01/',
+      idea: 'Generates the data piece by piece, predicting each piece from the ones before it. LLMs belong to this family.',
+      facts: ['Can compute the probability exactly, because p(x) is a product of conditional probabilities.', 'Generation is sequential, so long outputs are slow.', 'Examples: GPT, Llama, Claude; PixelCNN for images.'],
+      frames: [
+        { reveal: 0, caption: 'We start with an empty canvas. The autoregressive model will write the picture pixel by pixel, left to right and top to bottom, just like reading a text.' },
+        { reveal: 0.33, caption: 'Each new pixel is chosen by looking at all the pixels written so far. This is exactly the “predict the next token” job from LL-01, with pixels in place of tokens.' },
+        { reveal: 0.66, caption: 'The top part of the picture is done. While writing the bottom part, the model knows what was drawn above, so it can continue the heart’s shape consistently.' },
+        { reveal: 1, caption: 'The picture is complete. It took 64 steps for 64 pixels. For a one-million-pixel image that means a million steps, which is why other families are usually preferred for images.' },
+      ] },
+    { key: 'vae', name: 'VAE', tag: 'LL-G3', href: '/en/llm-hatti/ll/ll-g3/',
+      idea: 'Learns to compress the data into a small hidden code (z) and to decode it back. To generate, it draws a random z from a simple distribution and passes it through the decoder.',
+      facts: ['Generates in a single step, so it’s fast.', 'Outputs are often a little blurry.', 'Inside Stable Diffusion, the part that shrinks the image to a small code and expands it back is a VAE.'],
+      frames: [
+        { mix: 1, badge: 'z ~ N(0, 1)', caption: 'Generation starts by drawing a random code from a very simple distribution, such as the standard normal. This code isn’t an image yet, just a short list of numbers.' },
+        { mix: 0.5, soft: true, badge: 'decoder', caption: 'A network called the decoder takes this code and expands it to the size of an image. Because it learned during training to compress real images into codes and expand them back, it can also turn a random code into a plausible image.' },
+        { mix: 0, soft: true, badge: 'decoder', caption: 'The result came out in a single pass. Notice that the edges are a little soft. VAEs tend to produce slightly blurry images that sit close to the average.' },
+      ] },
+    { key: 'gan', name: 'GAN', tag: 'LL-G3', href: '/en/llm-hatti/ll/ll-g3/',
+      idea: 'Two networks compete. The generator produces fake examples from noise, and the discriminator tries to tell the real examples from the fakes.',
+      facts: ['Produces very sharp samples in a single step.', 'Training can be unstable; the model can get stuck repeating a few examples (mode collapse).', 'Doesn’t compute the probability explicitly.'],
+      frames: [
+        { mix: 1, badge: 'z', caption: 'A GAN also starts with a random noise vector. The generator’s job is to turn this noise into a realistic image.' },
+        { mix: 0, badge: 'generator', caption: 'The generator produces an image in a single pass. But during training nobody tells it “this is the correct image”, because there’s no correct answer paired with a random noise vector.' },
+        { mix: 0, badge: 'REAL OR FAKE?', caption: 'The feedback comes from the discriminator. This network is a discriminative model in exactly the sense of this station, and its only question is “is this image real or fake?”. As the generator tries to fool it, it learns to produce more realistic images.' },
+      ] },
+    { key: 'diff', name: 'Diffusion', tag: 'LL-G2', href: '/en/llm-hatti/ll/ll-g2/',
+      idea: 'During training, noise is added to images step by step and the model learns to undo it. To generate, it starts from pure noise and cleans it up step by step.',
+      facts: ['The foundation of most of today’s image and video generators.', 'Very high quality, but slow because it needs dozens of steps.', 'Examples: Stable Diffusion, Imagen.'],
+      frames: [
+        { mix: 1, caption: 'A diffusion model starts from completely random noise, an image that means nothing, like the static on an old TV.' },
+        { mix: 0.66, caption: 'At every step the model predicts part of the noise in the image and removes it. After the first steps, a rough shape starts to appear.' },
+        { mix: 0.33, caption: 'As the steps go on, the shape gets sharper. The model lays down the large structure in the early steps and the fine details in the last ones.' },
+        { mix: 0, caption: 'All the noise has been cleaned away and the heart is left. In the original DDPM paper this process took 1000 steps, while today’s faster samplers usually finish in 20 to 50. More in LL-G2.' },
+      ] },
+    { key: 'flow', name: 'Flow', tag: 'NO SEPARATE STOP ON THE BRANCH',
+      idea: 'Turns simple noise into data through a series of invertible transformations. Because every step can be undone, the probability of an image can be computed exactly.',
+      facts: ['Offers both an exact probability and single-pass generation.', 'Every layer must be invertible, which constrains the architecture.', 'Examples: RealNVP, Glow. The idea lives on today in flow matching methods.'],
+      frames: [
+        { mix: 1, badge: 'z', caption: 'A flow model also starts from simple noise, but it shapes it step by step with transformations that can each be undone.' },
+        { mix: 0.55, badge: 'f₁', caption: 'After the first transformation, the noise has taken on some shape. The inverse of this transformation is known too, so you can also go back from the image to the noise.' },
+        { mix: 0.2, badge: 'f₂', caption: 'After the second transformation, the heart is clearly visible. Because you can compute how each transformation changes volume, the model can also give the exact probability of the resulting image.' },
+        { mix: 0, badge: 'f₃', caption: 'The last transformation completes the image. Some recent image models, such as Stable Diffusion 3, are trained with rectified flow, a method that combines ideas from diffusion and flows.' },
+      ] },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', pick: 'Pick a family of generative models', open: 'Go to the station →' }}
+  note="Illustrative. Real models work with millions of pixels and hundreds of millions of parameters; here I used a single 8 × 8 picture to show the shape of each family’s path to a sample."
+/>
+
+You can tell the families in the map apart with two questions. The first is whether the model can compute the probability of an example, `p(x)`, exactly. Autoregressive models and flow models can, which is why they’re called *explicit likelihood* models. VAEs can compute a lower bound on this probability, and diffusion models are trained with a similar bound. GANs don’t deal with probabilities at all and only learn to produce samples. The second question is how many steps it takes to produce one example. VAEs, GANs and flows generate in a single pass. Autoregressive models need as many passes as there are pieces, and diffusion models need as many as there are denoising steps.
+
+We’ll go into the details of these families at the next stops on the branch. LL-G2 is devoted to diffusion models, LL-G3 to VAEs and GANs, and LL-G4 to how all of this brings text, images, audio and video together in a single system.
+
+<Callout type="uyari">
+Real systems often don’t fit into a single family. Stable Diffusion first compresses the image into a small code with a VAE, runs the diffusion process on that small code, and at the end expands the code back into an image with the same VAE. Some image and video models also use a transformer inside the diffusion process. So it’s more accurate to think of the families on the map as ideas that real systems often combine.
+</Callout>
+
+## 6. Conditional generation: from text to image
+
+The generation we’ve talked about so far was mostly unconditional. The model draws a sample from `p(x)` and we have no say in what comes out. When you type “an orange cat sitting in the snow” into an image model, though, you’re asking for a sample that satisfies a specific condition, in other words a sample from `p(image | text)`. This is called *conditional generation*. Generating an email under the condition “label = spam” in our spam example was actually the simplest version of it. In the animation below you can watch how adding a condition changes where the samples land.
+
+<SpaceStory
+  n={5}
+  label="A condition narrows generation down"
+  groups={['Cat pictures', 'Dog pictures', 'Car pictures', 'Generated']}
+  points={[
+    { w: 'k1', g: 0 }, { w: 'k2', g: 0 }, { w: 'k3', g: 0 }, { w: 'k4', g: 0 },
+    { w: 'd1', g: 1 }, { w: 'd2', g: 1 }, { w: 'd3', g: 1 },
+    { w: 'a1', g: 2 }, { w: 'a2', g: 2 }, { w: 'a3', g: 2 },
+    { w: 'u1', g: 3 }, { w: 'u2', g: 3 }, { w: 'u3', g: 3 },
+  ]}
+  frames={[
+    { caption: 'Each point stands for an image, and similar images sit close together, just like in the space of meaning from LL-03. The training data has pictures of cats, dogs and cars, and each group is gathered in its own region.',
+      pts: { k1: [1.5, 7.5], k2: [2.6, 8.4], k3: [1.2, 6.2], k4: [3.0, 6.8], d1: [7.0, 8.0], d2: [8.2, 7.2], d3: [7.6, 6.2], a1: [4.6, 1.8], a2: [5.8, 2.6], a3: [6.2, 1.2] },
+      labels: { k1: 'cat', k2: 'cat', k3: 'cat', k4: 'cat', d1: 'dog', d2: 'dog', d3: 'dog', a1: 'car', a2: 'car', a3: 'car' } },
+    { caption: 'In unconditional generation the model draws samples from p(x). The generated images land in regions where real images live, but we can’t choose which region. This time we got a dog, a car and a cat.',
+      pts: { k1: [1.5, 7.5], k2: [2.6, 8.4], k3: [1.2, 6.2], k4: [3.0, 6.8], d1: [7.0, 8.0], d2: [8.2, 7.2], d3: [7.6, 6.2], a1: [4.6, 1.8], a2: [5.8, 2.6], a3: [6.2, 1.2], u1: [7.8, 7.6], u2: [5.2, 1.6], u3: [2.0, 7.0] },
+      labels: { k1: 'cat', k2: 'cat', k3: 'cat', k4: 'cat', d1: 'dog', d2: 'dog', d3: 'dog', a1: 'car', a2: 'car', a3: 'car', u1: 'sample', u2: 'sample', u3: 'sample' }, hl: ['u1', 'u2', 'u3'] },
+    { caption: 'Now we give the model the condition “cat”, which means we draw samples from p(image | “cat”). All three samples land in the cat region. The condition narrowed the area the model samples from, from the whole space of images down to the region of cat pictures.',
+      pts: { k1: [1.5, 7.5], k2: [2.6, 8.4], k3: [1.2, 6.2], k4: [3.0, 6.8], d1: [7.0, 8.0], d2: [8.2, 7.2], d3: [7.6, 6.2], a1: [4.6, 1.8], a2: [5.8, 2.6], a3: [6.2, 1.2], u1: [2.2, 7.9], u2: [1.6, 6.8], u3: [3.2, 7.6] },
+      labels: { k1: 'cat', k2: 'cat', k3: 'cat', k4: 'cat', d1: 'dog', d2: 'dog', d3: 'dog', a1: 'car', a2: 'car', a3: 'car', u1: 'sample', u2: 'sample', u3: 'sample' }, hl: ['u1', 'u2', 'u3'], notes: [{ x: 0.4, y: 9.6, t: 'condition: “cat”' }] },
+    { caption: 'A more detailed condition narrows the area even further. When you write “an orange cat sitting in the snow”, the samples gather in a small corner of the cat region that fits that description. The more detailed the text, the fewer options the model is left with.',
+      pts: { k1: [1.5, 7.5], k2: [2.6, 8.4], k3: [1.2, 6.2], k4: [3.0, 6.8], d1: [7.0, 8.0], d2: [8.2, 7.2], d3: [7.6, 6.2], a1: [4.6, 1.8], a2: [5.8, 2.6], a3: [6.2, 1.2], u1: [2.6, 6.4], u2: [3.0, 6.0], u3: [2.4, 5.8] },
+      labels: { k1: 'cat', k2: 'cat', k3: 'cat', k4: 'cat', d1: 'dog', d2: 'dog', d3: 'dog', a1: 'car', a2: 'car', a3: 'car', u1: 'sample', u2: 'sample', u3: 'sample' }, hl: ['u1', 'u2', 'u3'], notes: [{ x: 0.4, y: 9.6, t: 'condition: “orange cat in the snow”' }] },
+  ]}
+  note="Illustrative. The real space of images has millions of dimensions; here I used a map squeezed down to two dimensions to show the effect of the condition."
+/>
+
+So how does the model understand “an orange cat sitting in the snow”? This is where the idea from LL-03 shows up again. The text first goes through a text encoder and is turned into vectors that carry its meaning. The first versions of Stable Diffusion use the text encoder of the CLIP model for this. CLIP is a model trained on image and caption pairs collected from the internet, so that images and texts that belong together end up with vectors close to each other. These vectors are fed to the model as an extra input at every step of generation, and while the diffusion model removes noise, it gets pushed towards a result that matches the description. In LL-G2 we’ll see how this push can be strengthened and what the setting called “guidance” does.
+
+With LLMs, conditional generation is something you already do every day. The prompt you write is a condition, and the model draws a sample from `p(answer | prompt)`. A chat model’s answer is the same autoregressive chain rule, just started from your prompt.
+
+## 7. How do we evaluate generative models?
+
+Evaluating a discriminative model is relatively easy. If you have a labeled test set, you count how many the model gets right. With a generative model there’s no single correct answer. When you say “draw a cat”, there are infinitely many good answers, and a good model should produce samples that are both realistic and varied. The CS236 notes also stress that evaluating generative models, especially when it comes to sample quality, is still an open research problem. In practice, several measures are used together.
+
+<KeyList
+  items={[
+    { k: 'LIK', t: 'Likelihood and perplexity.', d: 'How much probability does the model assign to real data it hasn’t seen? For language models this is reported as perplexity, and lower is better. It only works for families that can compute the probability.' },
+    { k: 'FID', t: 'Fréchet Inception Distance.', d: 'Features are extracted from real and generated images with an off-the-shelf network (Inception), and the difference between the two feature distributions is measured. It tries to capture both quality and diversity; lower is better.' },
+    { k: 'CLIP', t: 'CLIP score.', d: 'For conditional generation, it measures how well the image matches the text using the cosine similarity between their CLIP vectors. The cosine similarity from LL-03 is at work here too.' },
+    { k: 'HUMAN', t: 'Human evaluation.', d: 'You put the outputs of two models side by side and ask people which one they prefer. It’s expensive and slow, but still the most reliable method. We’ll talk about evals in detail in LL-20.' },
+  ]}
+/>
+
+None of these measures is enough on its own. A model that memorizes the training data and hands it back unchanged, for example, could get a good FID because its samples look very real, yet it isn’t producing anything new. That’s why looking up the nearest neighbours of generated samples in the training data is also one of the standard checks.
+
+## 8. Try it yourself
+
+The code in this section takes the 12 emails from section 2 and trains both a discriminative model (logistic regression) and a generative model (Gaussian naive Bayes) on the same data. It then compares the two models’ answers for two test points, computes `p(x)` from the generative model and samples new email features from it.
+
+```python title="spam_two_views.py"
+# pip install scikit-learn numpy
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.naive_bayes import GaussianNB
+
+# Each row is an email: [number of links, number of suspicious words]; 0 = normal, 1 = spam
+X = np.array([[1, 1], [3, 1], [2, 0], [2, 2], [1, 0], [3, 2],
+              [5, 4], [7, 4], [6, 3], [6, 5], [5, 3], [7, 5]], dtype=float)
+y = np.array([0] * 6 + [1] * 6)
+
+disc = LogisticRegression().fit(X, y)  # learns p(y | x) directly
+gen = GaussianNB().fit(X, y)           # learns p(x | y) and p(y)
+
+new = np.array([[4, 3], [2, 8]])
+print("logistic  p(spam|x):", disc.predict_proba(new)[:, 1].round(3))
+print("Gauss NB  p(spam|x):", gen.predict_proba(new)[:, 1].round(3))
+print("means:\n", gen.theta_)          # [[2, 1], [6, 4]]
+print("variances:\n", gen.var_.round(3))
+
+def p_x(x):
+    """The generative model's p(x): the weighted sum of the two class densities."""
+    pdf = np.exp(-((x - gen.theta_) ** 2) / (2 * gen.var_)) / np.sqrt(2 * np.pi * gen.var_)
+    return float((gen.class_prior_ * pdf.prod(axis=1)).sum())
+
+for x in new:
+    print(x, "p(x) =", f"{p_x(x):.2e}")
+
+# Draw 5 new "emails" from the generative model: first a class, then a point from that class's Gaussian
+rng = np.random.default_rng(0)
+for _ in range(5):
+    c = rng.choice(2, p=gen.class_prior_)
+    x = rng.normal(gen.theta_[c], np.sqrt(gen.var_[c]))
+    print(["normal", "spam"][c], x.round(1))
+```
+
+There are a few things to watch for when you run it.
+
+Gaussian naive Bayes gives 0.905 for `(4, 3)`, the same number we found by hand in section 3, because the calculation we did by hand is exactly what this model computes. The means come out as `(2, 1)` and `(6, 4)`, and the variances as 0.667. `p(x)` is about 3.1 × 10⁻³ for `(4, 3)` and about 4.5 × 10⁻¹² for `(2, 8)`, and that huge gap between the two numbers is what lets the generative model notice the strange email.
+
+Logistic regression will give a different answer. In our run it gave about 0.59 for `(4, 3)` and 0.87 for `(2, 8)`. The reason is that scikit-learn trains logistic regression with *regularization* by default. This setting forces the model to keep its `w` numbers small, so the probabilities come out more cautious. On this tiny dataset, where the two classes are perfectly separable, logistic regression without regularization would grow `w` without limit and say 100% to almost every point. You’re seeing, on a small scale, how fragile a discriminative model can be with little data. Try `LogisticRegression(C=100)` to weaken the regularization and see how the result changes. With that setting our two numbers rose to 0.73 and 0.99, so the more the model trusts the data, the more confidently it speaks. Finally, you’ll see that all 5 generated points land inside their own class’s cloud.
+
+<Callout type="hata">
+A common mistake is to read a high probability from a discriminative model as “the model recognizes this input”. At the point `(2, 8)` in figure 2, the discriminative model said “spam” with more than 99.99% confidence, even though it had never seen an email like that. `p(y | x)` is only a relative comparison between classes and says nothing about how ordinary the input is. In real systems too, classifiers giving very confident but wrong answers on inputs that look nothing like their training data is a well-known problem, and separate methods are used to catch it.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Which probabilities do a discriminative model and a generative model learn?', a: 'A discriminative model learns p(y | x), the probability of the label given the input. A generative model learns p(x | y) and p(y), in other words the joint probability p(x, y), or p(x) directly when there are no labels.' },
+    { q: 'Why can’t a spam filter write a new spam email?', a: 'The filter only learned p(y | x), the signals that separate spam from normal email. It doesn’t know how the emails themselves are distributed, p(x), and there’s no way to get from p(y | x) back to p(x).' },
+    { q: 'Can a generative model classify? How?', a: 'Yes, with Bayes’ rule: p(y | x) = p(x | y) · p(y) / p(x). You compute p(x | y) · p(y) for each class and divide by the sum of those values.' },
+    { q: 'At the point (4, 3) the spam density is 0.0056 and the normal density is 0.00059. If the classes are equally common, what is p(spam | x)?', a: '0.0056 / (0.0056 + 0.00059) ≈ 0.905. The equal priors (0.5) cancel out between numerator and denominator.' },
+    { q: 'Which model can notice an input unlike anything it has seen, and what does it look at?', a: 'The generative model, because it can compute p(x). If p(x) comes out tiny, the input doesn’t resemble the data the model has seen. The discriminative model only looks at which side of the boundary the point is on, so it can’t tell.' },
+    { q: 'According to Ng and Jordan’s 2001 paper, which kind of classifier pulls ahead with little data, and which with lots of data?', a: 'With little data, the generative model (naive Bayes) pulls ahead because it approaches its best possible error much faster. With lots of data, the discriminative model (logistic regression) reaches a lower final error.' },
+    { q: 'An LLM picks a “class” (a token) at every step, so why is it considered a generative model?', a: 'At every step it computes p(next token | previous tokens), and by the chain rule the product of these probabilities gives the probability of the whole text, p(x). So it learns the distribution of text one piece at a time and can sample from it.' },
+    { q: 'Among autoregressive, VAE, GAN, diffusion and flow models, which generate a sample in a single pass and which can compute p(x) exactly?', a: 'VAEs, GANs and flows generate in a single pass. Autoregressive models and flows can compute p(x) exactly; VAEs and diffusion work with a lower bound, and GANs don’t compute a probability at all.' },
+    { q: 'How does a text-to-image model use the text?', a: 'The text goes through an encoder (for example CLIP’s text encoder) and becomes vectors. These vectors are given to the model as a condition at every step of generation, so the model samples from p(image | text).' },
+  ]}
+/>

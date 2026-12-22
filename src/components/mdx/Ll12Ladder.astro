@@ -1,0 +1,119 @@
+---
+// LL-12 · Halüsinasyonu azaltma merdiveni. Basamaklar alttan üste, ucuzdan pahalıya.
+// Her basamak: k (kısa mono etiket), t (başlık), say (anlatım, tam cümleler), cost (maliyet etiketi).
+// GERİ / OYNAT / İLERİ ile basamaklar sırayla yanar; bir basamağa tıklayınca doğrudan oraya gider.
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Rung { k: string; t: string; say: string; cost: string }
+interface Props {
+  n?: number;
+  label?: string;
+  rungs: Rung[];
+  text: { top: string; bottom: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, rungs, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ rungs });
+const rev = rungs.map((r, i) => ({ ...r, i })).reverse();
+---
+
+<air-l12-ladder data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l12l-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+    <div class="l12l-body">
+      <div class="l12l-ladder">
+        <span class="l12l-end">{text.top}</span>
+        <ol class="l12l-rungs">
+          {rev.map((r) => (
+            <li>
+              <button type="button" class="l12l-rung" data-i={r.i}>
+                <span class="l12l-num">{r.i + 1}</span>
+                <span class="l12l-t">{r.t}</span>
+                <span class="l12l-cost">{r.cost}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        <span class="l12l-end">{text.bottom}</span>
+      </div>
+      <div class="l12l-panel">
+        <span class="l12l-k" data-k></span>
+        <p class="l12l-h" data-h></p>
+        <p class="l12l-say" data-say aria-live="polite"></p>
+      </div>
+    </div>
+    {note && <p class="l12l-note">{note}</p>}
+  </Figure>
+</air-l12-ladder>
+
+<script>
+  type R = { k: string; t: string; say: string; cost: string };
+  class AirL12Ladder extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const rungs: R[] = JSON.parse(this.dataset.demo!).rungs;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-i]')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        btns.forEach((b) => {
+          const j = Number(b.dataset.i);
+          b.classList.toggle('done', j < i);
+          b.classList.toggle('on', j === i);
+        });
+        this.querySelector('[data-k]')!.textContent = rungs[i].k;
+        this.querySelector('[data-h]')!.textContent = rungs[i].t;
+        this.querySelector('[data-say]')!.textContent = rungs[i].say;
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      btns.forEach((b) => b.addEventListener('click', () => { stop(); show(Number(b.dataset.i)); }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(rungs.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= rungs.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-l12-ladder', AirL12Ladder);
+</script>
+
+<style>
+  .l12l-ctl { display: flex; gap: 6px; }
+  .l12l-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l12l-ctl .go { background: var(--ink); color: var(--cream); }
+  .l12l-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  .l12l-ladder { border-left: 6px solid var(--ink); border-right: 6px solid var(--ink); padding: 0 10px; display: flex; flex-direction: column; gap: 6px; }
+  .l12l-end { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); text-align: center; padding: 4px 0; }
+  .l12l-rungs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .l12l-rungs li { margin: 0; }
+  .l12l-rung { width: 100%; display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; text-align: left; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); padding: 8px 10px; font-family: var(--font-mono); font-size: 12px; cursor: pointer; transition: background 0.4s, transform 0.4s; }
+  .l12l-num { font-weight: 700; }
+  .l12l-t { font-weight: 700; }
+  .l12l-cost { font-size: 10px; color: var(--ink-2); letter-spacing: 0.06em; }
+  .l12l-rung.done { background: var(--lavender); }
+  .l12l-rung.on { background: var(--ll); color: #1E1A22; transform: translateX(6px); }
+  .l12l-rung.on .l12l-cost { color: #1E1A22; }
+  .l12l-panel { border: 2px solid var(--ink); background: var(--paper); padding: 16px; min-height: 220px; }
+  .l12l-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ll); }
+  .l12l-h { margin: 6px 0 8px; font-size: 18px; font-weight: 700; }
+  .l12l-say { margin: 0; font-size: 15px; line-height: 1.6; }
+  .l12l-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 700px) { .l12l-body { grid-template-columns: 1fr; } .l12l-panel { min-height: 0; } }
+  @media (prefers-reduced-motion: reduce) { .l12l-rung { transition: none; } }
+</style>

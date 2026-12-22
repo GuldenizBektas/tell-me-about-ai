@@ -1,0 +1,143 @@
+---
+// LL-15 · PagedAttention fikri: KV cache belleğini en uzun ihtimale göre tek parça ayırmak yerine
+// küçük bloklar halinde, ihtiyaç oldukça vermek. GPU belleği bir hücre şeridi olarak çiziliyor.
+//   frames: { caption, slots, block? }  slots: her karakter bir token yeri
+//     '.' boş · küçük harf (a, b, c, s) dolu · büyük harf (A, B, C) ayrılmış ama boş (israf)
+//     block: hücreleri kaçarlı grupla (istek başına ayrılan parça ya da sayfa boyu), paged: true ise gruplar çerçeveli blok olarak çizilir
+//   names: { a: 'İstek A', ... }   text: { used, reserved, free }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Frame { caption: string; slots: string; block?: number; paged?: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  frames: Frame[];
+  names: Record<string, string>;
+  text: { used: string; reserved: string; free: string; waste: string };
+  note?: string;
+}
+const { n, label, frames, names, text, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+const data = JSON.stringify({ frames });
+const COLORS: Record<string, string> = { a: '#D9731F', b: '#2A5BA8', c: '#2C7A51', s: '#6A3FA3' };
+---
+
+<air-ll15-paged data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l15g-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+    <div class="l15g-legend">
+      {Object.entries(names).map(([k, v]) => (<span><i style={`background:${COLORS[k]}`}></i>{v}</span>))}
+    </div>
+    <div class="l15g-legend">
+      <span><i class="u"></i>{text.used}</span>
+      <span><i class="r"></i>{text.reserved}</span>
+      <span><i class="f"></i>{text.free}</span>
+    </div>
+    <div class="l15g-mem" data-mem></div>
+    <p class="l15g-waste"><span>{text.waste}</span> <b data-waste></b></p>
+    <div class="l15g-foot">
+      <span class="l15g-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l15g-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l15g-note">{note}</p>}
+  </Figure>
+</air-ll15-paged>
+
+<script>
+  type F = { caption: string; slots: string; block?: number; paged?: boolean };
+  const COLORS: Record<string, string> = { a: '#D9731F', b: '#2A5BA8', c: '#2C7A51', s: '#6A3FA3' };
+  class AirLl15Paged extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: F[] };
+      const lang = document.documentElement.lang || 'tr';
+      const mem = this.querySelector<HTMLElement>('[data-mem]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const waste = this.querySelector('[data-waste]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        mem.innerHTML = '';
+        const size = f.block && f.block > 0 ? f.block : f.slots.length;
+        mem.classList.toggle('paged', !!f.paged);
+        let wasted = 0;
+        for (let s = 0; s < f.slots.length; s += size) {
+          const grp = document.createElement('div');
+          grp.className = 'l15g-blk';
+          [...f.slots.slice(s, s + size)].forEach((ch, j) => {
+            const c = document.createElement('i');
+            const low = ch.toLowerCase();
+            if (ch === '.') c.className = 'f';
+            else if (ch === low) { c.className = 'u'; c.style.background = COLORS[low]; }
+            else { c.className = 'r'; c.style.borderColor = COLORS[low]; c.style.color = COLORS[low]; wasted++; }
+            c.style.animationDelay = `${(s + j) * 0.02}s`;
+            grp.appendChild(c);
+          });
+          mem.appendChild(grp);
+        }
+        waste.textContent = `${wasted} / ${f.slots.length}`;
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+        void lang;
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll15-paged', AirLl15Paged);
+</script>
+
+<style>
+  .l15g-ctl { display: flex; gap: 6px; }
+  .l15g-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l15g-ctl .go { background: var(--ink); color: var(--cream); }
+  .l15g-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
+  .l15g-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l15g-legend i { width: 14px; height: 14px; border: 2px solid var(--ink); display: inline-block; }
+  .l15g-legend i.u { background: var(--ink-2); }
+  .l15g-legend i.r { background: repeating-linear-gradient(45deg, transparent 0 3px, var(--ink-2) 3px 5px); }
+  .l15g-legend i.f { background: transparent; border-style: dashed; }
+  .l15g-mem { display: flex; flex-wrap: wrap; gap: 3px; padding: 12px; border: 2px solid var(--ink); background: var(--paper); }
+  :global(.l15g-mem.paged) { gap: 10px; }
+  :global(.l15g-blk) { display: flex; gap: 3px; }
+  :global(.l15g-mem.paged .l15g-blk) { padding: 3px; outline: 2px solid var(--ink); }
+  :global(.l15g-blk i) { width: 22px; height: 30px; display: block; border: 2px solid var(--ink); animation: l15g-in 0.35s both; }
+  :global(.l15g-blk i.f) { border-style: dashed; opacity: 0.4; }
+  :global(.l15g-blk i.r) { background: repeating-linear-gradient(45deg, transparent 0 4px, currentColor 4px 6px); }
+  @keyframes l15g-in { from { opacity: 0; transform: translateY(-4px); } to { transform: none; } }
+  .l15g-waste { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
+  .l15g-waste b { color: var(--ll); font-size: 15px; }
+  .l15g-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l15g-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l15g-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l15g-dots :global(i.on) { background: var(--ll); }
+  .l15g-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l15g-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) {
+    :global(.l15g-blk i) { width: 16px; height: 24px; }
+    .l15g-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(.l15g-blk i) { animation: none; } }
+</style>

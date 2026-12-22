@@ -68,7 +68,8 @@ Most models today use some variant of BPE (Byte Pair Encoding). The idea is simp
     { label: 'Step 1', code: 't o k e n · t o k e n · t o k y o', note: 'Everything is a single character.' },
     { label: 'Step 2', code: 'to k e n · to k e n · to k y o', note: 'The most frequent pair “t o” → “to”.' },
     { label: 'Step 3', code: 'tok e n · tok e n · tok y o', note: 'Then “to k” → “tok”.' },
-    { label: 'Step 4', code: 'token · token · tok y o', note: '“tok e n” merged; “tokyo” is still split.' },
+    { label: 'Step 4', code: 'toke n · toke n · tok y o', note: 'Next “tok e” → “toke”.' },
+    { label: 'Step 5', code: 'token · token · tok y o', note: 'Finally “toke n” → “token”, while “tokyo” is still split into “tok”, “y” and “o”.' },
   ]}
 />
 

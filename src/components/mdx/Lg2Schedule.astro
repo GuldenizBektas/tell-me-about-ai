@@ -1,0 +1,109 @@
+---
+// LL-G2 · Şekil: gürültü takvimi. Doğrusal (DDPM) ve kosinüs (Nichol & Dhariwal 2021) takvimlerinde
+// görüntüden kalan pay √ᾱ_t. Kaydırıcı t'yi seçer; iki küçük resim aynı t'de iki takvimi gösterir.
+//   ui.say: '{t}', '{lin}', '{cos}' yer tutuculu anlatım
+import Figure from './Figure.astro';
+import { alphaBarLinear, alphaBarCosine, T } from './Lg2Pixels';
+
+interface Props {
+  n?: number;
+  label?: string;
+  ui: { t: string; lin: string; cos: string; yAxis: string; say: string; sayEnd: string };
+  note?: string;
+}
+const { n, label, ui, note } = Astro.props;
+const W = 600, H = 250, L = 44, R = 570, TOP = 16, B = 214;
+const X = (t: number) => L + ((R - L) * t) / T;
+const Y = (v: number) => B - (B - TOP) * v;
+const lin = alphaBarLinear(), cos = alphaBarCosine();
+const path = (ab: Float64Array) => Array.from({ length: 101 }, (_, i) => i * 10).map((t, i) => `${i ? 'L' : 'M'}${X(t).toFixed(1)},${Y(Math.sqrt(ab[t])).toFixed(1)}`).join(' ');
+const data = JSON.stringify({ say: ui.say, sayEnd: ui.sayEnd });
+---
+
+<lg2-schedule data-demo={data}>
+  <Figure n={n} label={label}>
+    <svg viewBox={`0 0 ${W} ${H}`} class="lg2s-svg" role="img" aria-label={label}>
+      {[0, 0.25, 0.5, 0.75, 1].map((v) => (<g><line x1={L} x2={R} y1={Y(v)} y2={Y(v)} class="lg2s-grid" /><text x={L - 8} y={Y(v) + 4} class="lg2s-tick" text-anchor="end">{v}</text></g>))}
+      {[0, 250, 500, 750, 1000].map((t) => (<text x={X(t)} y={B + 18} class="lg2s-tick" text-anchor="middle">{t}</text>))}
+      <text x={L} y={H - 4} class="lg2s-ax">{ui.t} →</text>
+      <path d={path(lin)} class="lg2s-lin" />
+      <path d={path(cos)} class="lg2s-cos" />
+      <line data-vline x1={L} x2={L} y1={TOP} y2={B} class="lg2s-v" />
+      <circle data-dl r="6" cx={L} cy={TOP} class="lg2s-dl" />
+      <circle data-dc r="6" cx={L} cy={TOP} class="lg2s-dc" />
+    </svg>
+    <p class="lg2s-yl">{ui.yAxis}</p>
+
+    <label class="lg2s-slider">
+      <span class="lg2s-k">{ui.t}</span>
+      <input type="range" min="0" max="1000" step="10" value="250" data-slider />
+      <output data-tout>250</output>
+    </label>
+
+    <div class="lg2s-thumbs">
+      <div><canvas data-clin width="24" height="24"></canvas><span class="lg2s-k lin">■ {ui.lin} · <b data-vlin></b></span></div>
+      <div><canvas data-ccos width="24" height="24"></canvas><span class="lg2s-k cos">■ {ui.cos} · <b data-vcos></b></span></div>
+    </div>
+
+    <p class="lg2s-cap" data-cap aria-live="polite"></p>
+    {note && <p class="lg2s-note">{note}</p>}
+  </Figure>
+</lg2-schedule>
+
+<script>
+  import { baseImage, gaussian, alphaBarLinear, alphaBarCosine, noisy, paint, fmt } from './Lg2Pixels';
+
+  class Lg2Schedule extends HTMLElement {
+    connectedCallback() {
+      const { say, sayEnd } = JSON.parse(this.dataset.demo!) as { say: string; sayEnd: string };
+      const x0 = baseImage();
+      const eps = gaussian(x0.length, 11);
+      const lin = alphaBarLinear(), cos = alphaBarCosine();
+      const L = 44, R = 570, TOP = 16, B = 214;
+      const X = (t: number) => L + ((R - L) * t) / 1000;
+      const Y = (v: number) => B - (B - TOP) * v;
+      const q = <T extends Element>(s: string) => this.querySelector<T>(s)!;
+      const slider = q<HTMLInputElement>('[data-slider]');
+      const pct = (v: number) => `%${fmt(v * 100, 0)}`.replace(/^%(.*)$/, document.documentElement.lang === 'tr' ? '%$1' : '$1%');
+      const draw = (t: number) => {
+        const a = Math.sqrt(lin[t]), c = Math.sqrt(cos[t]);
+        q('[data-vline]').setAttribute('x1', String(X(t))); q('[data-vline]').setAttribute('x2', String(X(t)));
+        q('[data-dl]').setAttribute('cx', String(X(t))); q('[data-dl]').setAttribute('cy', String(Y(a)));
+        q('[data-dc]').setAttribute('cx', String(X(t))); q('[data-dc]').setAttribute('cy', String(Y(c)));
+        paint(q<HTMLCanvasElement>('[data-clin]'), noisy(x0, eps, lin[t]));
+        paint(q<HTMLCanvasElement>('[data-ccos]'), noisy(x0, eps, cos[t]));
+        q('[data-vlin]').textContent = fmt(a, 3); q('[data-vcos]').textContent = fmt(c, 3);
+        q('[data-tout]').textContent = String(t);
+        const tpl = t >= 1000 ? sayEnd : say;
+        q('[data-cap]').textContent = tpl.replace('{t}', String(t)).replace('{lin}', pct(a)).replace('{cos}', pct(c));
+      };
+      slider.addEventListener('input', () => draw(Number(slider.value)));
+      draw(Number(slider.value));
+    }
+  }
+  customElements.define('lg2-schedule', Lg2Schedule);
+</script>
+
+<style>
+  .lg2s-svg { width: 100%; height: auto; display: block; }
+  .lg2s-grid { stroke: var(--rule); stroke-width: 1; }
+  .lg2s-tick { font-family: var(--font-mono); font-size: 13px; fill: var(--ink-2); }
+  .lg2s-ax { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: var(--ink-2); }
+  .lg2s-lin { fill: none; stroke: var(--ll); stroke-width: 4; }
+  .lg2s-cos { fill: none; stroke: #6A3FA3; stroke-width: 4; }
+  .lg2s-v { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 5 4; }
+  .lg2s-dl { fill: var(--ll); stroke: var(--ink); stroke-width: 2; }
+  .lg2s-dc { fill: #6A3FA3; stroke: var(--ink); stroke-width: 2; }
+  .lg2s-yl { margin: -12px 0 0; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .lg2s-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); }
+  .lg2s-k.lin { color: var(--ll); } .lg2s-k.cos { color: #6A3FA3; }
+  .lg2s-k b { color: var(--ink); }
+  .lg2s-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) 48px; gap: 10px; align-items: center; }
+  .lg2s-slider input { width: 100%; accent-color: var(--ll); }
+  .lg2s-slider output { font-family: var(--font-mono); font-size: 14px; font-weight: 700; text-align: right; }
+  .lg2s-thumbs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .lg2s-thumbs > div { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .lg2s-thumbs canvas { width: 100%; max-width: 160px; aspect-ratio: 1; image-rendering: pixelated; border: 2px solid var(--ink); display: block; }
+  .lg2s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .lg2s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

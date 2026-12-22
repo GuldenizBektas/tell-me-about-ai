@@ -4,5 +4,463 @@ code: "LL-08"
 line: "ll"
 order: 8
 shortName: "Instruction tuning"
+subtitle: A base model has read almost everything but can’t hold a conversation. How do a few thousand examples turn it into an assistant?
+description: "How supervised fine-tuning (SFT) turns a base model into an assistant: instruction datasets (FLAN, Alpaca, Dolly, OpenAssistant, synthetic data), chat templates and special tokens, computing the loss only on assistant tokens, LIMA’s 1,000 examples, and what SFT does and doesn’t change. With interactive examples."
 why: "The step that turns a raw model into an assistant that follows instructions."
+quip: "Knowledge comes from pre-training; SFT teaches the model how to talk."
+readingMinutes: 35
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: COURSE
+    title: "LLM Course · Chapter 11: Supervised Fine-Tuning"
+    source: Hugging Face · course
+    note: Its sections on chat templates, SFT and evaluation line up closely with sections 4–6 of this station. You can run the code in Colab.
+    url: https://huggingface.co/learn/llm-course/chapter11/1
+  - kind: DOCS
+    title: Chat templates
+    source: Hugging Face Transformers · docs
+    note: apply_chat_template, add_generation_prompt, and how templates are written in Jinja. Read it after section 4.
+    url: https://huggingface.co/docs/transformers/chat_templating
+  - kind: DOCS
+    title: SFT Trainer
+    source: Hugging Face TRL · docs
+    note: Dataset formats and the assistant_only_loss and completion_only_loss settings. This is the library version of the masking in section 5.
+    url: https://huggingface.co/docs/trl/sft_trainer
+  - kind: BLOG
+    title: "Alpaca: A Strong, Replicable Instruction-Following Model"
+    source: Stanford CRFM · blog
+    note: A short, clear account of how LLaMA 7B was made to follow instructions with 52K synthetic examples.
+    url: https://crfm.stanford.edu/2023/03/13/alpaca.html
+  - kind: REPO
+    title: databricks-dolly-15k
+    source: Databricks · Hugging Face dataset
+    note: Around 15K instruction examples written by people. You can browse the records one by one on the dataset page.
+    url: https://huggingface.co/datasets/databricks/databricks-dolly-15k
+papers:
+  - title: Finetuned Language Models Are Zero-Shot Learners
+    authors: Wei et al.
+    year: 2021
+    note: FLAN. Showed that turning existing NLP datasets into instruction templates and training on them helps on unseen tasks too.
+    url: https://arxiv.org/abs/2109.01652
+  - title: Training language models to follow instructions with human feedback
+    authors: Ouyang et al.
+    year: 2022
+    note: InstructGPT. The paper that defined the SFT plus RLHF pipeline. The SFT part is in section 3; the RLHF part belongs to LL-09.
+    url: https://arxiv.org/abs/2203.02155
+  - title: Scaling Instruction-Finetuned Language Models
+    authors: Chung et al.
+    year: 2022
+    note: Flan-T5 and Flan-PaLM. Measures what happens when the number of tasks grows to 1,836.
+    url: https://arxiv.org/abs/2210.11416
+  - title: "Self-Instruct: Aligning Language Models with Self-Generated Instructions"
+    authors: Wang et al.
+    year: 2022
+    note: The idea of a model generating its own training data. Alpaca’s recipe comes from here.
+    url: https://arxiv.org/abs/2212.10560
+  - title: "LIMA: Less Is More for Alignment"
+    authors: Zhou et al.
+    year: 2023
+    note: SFT with only 1,000 carefully chosen examples. The most cited source for the claim that knowledge comes from pre-training.
+    url: https://arxiv.org/abs/2305.11206
+  - title: "OpenAssistant Conversations: Democratizing Large Language Model Alignment"
+    authors: Köpf et al.
+    year: 2023
+    note: An open conversation dataset of 161,443 messages in 35 languages, written by more than 13,500 volunteers.
+    url: https://arxiv.org/abs/2304.07327
+  - title: Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?
+    authors: Gekhman et al.
+    year: 2024
+    note: Shows why trying to teach new facts through fine-tuning can increase hallucinations. Read it with section 7.
+    url: https://arxiv.org/abs/2405.05904
+sideNote: In this station I use “instruction tuning” and “SFT” almost interchangeably. SFT is the name of the method (supervised training on labeled examples), and instruction tuning is its most common use, teaching a model to follow instructions. RLHF and DPO are in LL-09, and cheap fine-tuning with LoRA is in LL-13.
+seeAlso: [LL-07, LL-09, LL-13]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck, NextTokenDemo } from '../../../../../components/mdx';
+import Ll08BeforeAfter from '../../../../../components/mdx/Ll08BeforeAfter.astro';
+import Ll08DatasetFlow from '../../../../../components/mdx/Ll08DatasetFlow.astro';
+import Ll08TemplateMask from '../../../../../components/mdx/Ll08TemplateMask.astro';
+
+In LL-01 we saw that a language model really does a single job, which is to look at the text in front of it and predict the next token. In LL-07 we met the *base model* (also called a foundation model), which learns that prediction over trillions of tokens. A base model has read a huge share of the internet, books and code, so it is incredibly rich in knowledge. But when you ask it a question, it often doesn’t give you the answer you expect. In this station we’ll open up the step that closes that gap, *instruction tuning*, which turns a base model into an assistant that talks like ChatGPT or Claude.
+
+By the end of this station you’ll be able to answer three questions. First, why does a base model sometimes “answer” a question with more questions, and what does an assistant model do differently? Second, exactly which tokens does a conversation enter the model as, and which of those tokens does the model learn from during training? Third, how many examples does this transformation take, and does the model learn new knowledge along the way? I’ll show every idea first with an example and an animation, then explain it in plain words, and leave the formula for last.
+
+## 1. Same question, two models
+
+Here’s what usually happens the first time you try a base model. You type “What is the capital of France?” and instead of saying Paris, the model starts writing a quiz sheet. Ask the same question to a model that started from the same weights but went through instruction tuning, and you get a short, clean answer. You can watch the two models side by side in the animation below. Use NEXT to go one step at a time, or press PLAY to watch it from start to finish.
+
+<Ll08BeforeAfter
+  n={1}
+  label="Same prompt, base model and SFT model"
+  prompt="What is the capital of France?"
+  base={{ title: 'BASE MODEL', sub: 'pre-training only', out: '\nA) London\nB) Paris\nC) Berlin\nD) Madrid\n\n2. What is the longest river in Europe?\nA) The Danube\nB) The Volga\nC) The Rhine\nD) The Seine\n\n3. Which country has the largest' }}
+  sft={{ title: 'SFT MODEL', sub: 'pre-training + instruction tuning', pre: '<|start_header_id|>user<|end_header_id|>\n\n', post: '<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n', out: 'The capital of France is Paris. It is also the country’s largest city.', stop: '<|eot_id|>' }}
+  frames={[
+    { caption: 'We ask two models the same question. The BASE MODEL panel shows the base model we met in LL-07, the version that has only been through pre-training. The SFT MODEL panel shows the same model after instruction tuning, in other words the assistant version. What the two models know is almost identical.', base: 0, sft: 0 },
+    { caption: 'The base model reads the question as the first line of a document it should continue. On the internet, the sentence “What is the capital of France?” shows up most often in quizzes and test sheets, so the model writes the most likely continuation, which is a list of options.', base: 0.3, sft: 0, focus: 'base' },
+    { caption: 'The model keeps going, because on a test sheet the second question comes right after the first. Notice that Paris is among the options, so the model knows the answer. What it’s missing is knowing what to do when it meets a question.', base: 1, sft: 0, focus: 'base' },
+    { caption: 'The text sent to the SFT model is more than the bare question. The chat template wraps it in special tokens. The purple pieces mean “the user is speaking now”, “the user is done” and “it’s the assistant’s turn”. The model saw this pattern thousands of times during training.', base: 1, sft: 0, tpl: true, focus: 'sft' },
+    { caption: 'After the assistant header, the model writes an answer like the thousands of examples it saw in training, and when it’s done it ends with the <|eot_id|> token. That token means “my turn is over”, and the application stops generating right there.', base: 1, sft: 1, tpl: true, focus: 'sft' },
+    { caption: 'Look at both sides together. Paris appears in both texts, because the knowledge comes from pre-training. What instruction tuning changed is behavior: treating a question as a question, formatting the answer like an assistant, and stopping at the right moment.', base: 1, sft: 1, tpl: true },
+  ]}
+  note="The outputs are illustrative, but base models continuing questions like this as lists and quiz sheets is well-known behavior. With the second snippet in section 8 you can see it for yourself on a small model."
+/>
+
+Let me explain what happened in the animation in plain words, because the rest of the station builds on this difference. As we saw in LL-07, the base model was trained with a single goal, which is predicting how texts continue. So it reads whatever you give it as the beginning of a document and writes the most likely continuation of that document. What you call a “question” could, for the model, be the first line of a quiz, a forum thread title, or a sentence from the middle of a Wikipedia article. It decides which is most likely by looking at the statistics of the text it saw in training.
+
+I like to think of a base model as a book that knows everything but can’t hold a conversation. Paris is written somewhere inside it, and so is the capital of Japan, and so is how to sort a list in Python. But you can’t open the book and ask it something; you can only keep writing from one of its pages. Instruction tuning is the step that teaches this book to answer when it’s asked a question.
+
+The most famous result showing how big this difference is comes from the InstructGPT paper that OpenAI published in 2022. In that paper, people preferred the answers of a 1.3-billion-parameter model trained to follow instructions over the answers of the raw 175-billion-parameter GPT-3. A model roughly 100 times smaller was judged more helpful just because it had learned to behave the right way.
+
+<PullQuote>Knowledge comes from pre-training; SFT teaches the model how to talk.</PullQuote>
+
+## 2. What exactly is instruction tuning?
+
+The idea behind instruction tuning is surprisingly simple. You show the model a large number of examples of “an instruction and a good answer to it”, and you keep training the model so that it produces those answers. The method is called *supervised fine-tuning*, or SFT for short. “Supervised” refers to the fact that in every example the correct answer was written beforehand by a person or by a strong model. “Fine-tuning” means that instead of training from scratch, you nudge the weights of an already-trained model a little further.
+
+Here’s a point that surprises most people. In SFT, the model’s training objective doesn’t change. Just as we saw in LL-01, the model is still trying to predict the next token, and it is still penalized with the same cross-entropy loss. The only thing that changes is the text the model is shown. During pre-training the model saw every kind of text from the internet, while in SFT it only sees conversations shaped like “the user asked for something, and the assistant replied like this”. As the model learns to predict how texts of this shape continue, writing an assistant reply after a user message becomes the most likely continuation for it.
+
+The figure below shows where this step sits in a model’s life. Nearly every assistant model today is trained in this order.
+
+<Steps
+  n={2}
+  caption="The training pipeline of an assistant model. This station is the second box."
+  steps={[
+    { label: '1 · Pre-training (LL-07)', code: 'trillions of tokens', note: 'The model learns to predict the next token over the internet, books and code. Llama 3 saw more than 15 trillion tokens this way. What comes out is a base model.' },
+    { label: '2 · SFT (this station)', code: 'thousands to millions of examples', note: 'Training continues with the same objective, this time on instruction and answer pairs. What comes out is a model that follows instructions.' },
+    { label: '3 · Preference training (LL-09)', code: 'good / bad answer pairs', note: 'RLHF or DPO teaches the model which of two answers is better, which makes it more helpful and safer.' },
+    { label: '4 · Assistant', code: 'chat model', note: 'On Hugging Face, the model whose name ends in -Instruct or -Chat is usually this final version.' },
+  ]}
+/>
+
+This pipeline is why you so often see two versions of the same model side by side on Hugging Face. For example, the model called `Qwen2.5-0.5B` is the base model that comes out of the first box, and `Qwen2.5-0.5B-Instruct` is the same model after it has also been through the second and third boxes. In the code in section 8, we’ll ask these two models the same question.
+
+I also want you to keep the scale in mind, because one of the most important messages of this station comes from it. Pre-training runs over trillions of tokens and takes thousands of GPUs for weeks. SFT is usually done with somewhere between a few thousand and a few million examples, and its compute cost is tiny next to pre-training. We’ll talk about why such a small step can change the model’s behavior so much in sections 6 and 7.
+
+## 3. Where do the examples come from?
+
+All of SFT’s power comes from its data, so it’s worth looking at how these “instruction and good answer” examples are collected. Over the last few years, four main approaches have emerged. The first is to turn existing datasets into instructions with templates, the second is to have people write answers, the third is to collect real conversations from volunteers, and the fourth is to have a strong model generate examples. In the figure below you’ll see one example record from each approach. Each card shows the raw record from the dataset first, followed by the shared format the record is converted into before it goes into SFT (side by side on a wide screen, stacked on a phone).
+
+<Ll08DatasetFlow
+  n={3}
+  label="From dataset to a shared format"
+  text={{ raw: 'RAW RECORD', msgs: 'SHARED FORMAT · messages', arrow: 'CONVERT' }}
+  cards={[
+    {
+      name: 'FLAN', tag: 'Google · 2021 · converted with templates',
+      raw: [{ k: 'premise', v: 'A man is walking his dog in the park.' }, { k: 'hypothesis', v: 'There is an animal outside.' }, { k: 'label', v: 'entailment' }],
+      how: 'This record actually comes from a classification dataset and contains no instruction at all. FLAN uses 10 hand-written templates for each dataset.',
+      messages: [{ role: 'user', content: 'Premise: A man is walking his dog in the park.\nHypothesis: There is an animal outside.\nDoes the premise entail the hypothesis? OPTIONS: yes / it is not possible to tell / no' }, { role: 'assistant', content: 'yes' }],
+      caption: 'The idea behind FLAN was to turn the labeled NLP datasets researchers had built up over the years into instructions. The raw record has a premise, a hypothesis and a label. A template slots these fields into a question like “Does the premise entail the hypothesis?” and turns the label into the answer. This approach is cheap and produces a lot of tasks, but the answers tend to be very short, like “yes”.',
+    },
+    {
+      name: 'Dolly 15k', tag: 'Databricks · 2023 · written by people',
+      raw: [{ k: 'instruction', v: 'According to the paragraph, when did Paris become the capital again?' }, { k: 'context', v: 'After the French Revolution, the government returned from Versailles to Paris in 1789…' }, { k: 'response', v: 'According to the paragraph, the government returned to Paris in 1789.' }, { k: 'category', v: 'closed_qa' }],
+      how: 'Databricks employees wrote the instructions and answers themselves. Each record has a category (closed_qa, brainstorming, summarization…).',
+      messages: [{ role: 'user', content: 'According to the paragraph, when did Paris become the capital again?\n\nAfter the French Revolution, the government returned from Versailles to Paris in 1789…' }, { role: 'assistant', content: 'According to the paragraph, the government returned to Paris in 1789.' }],
+      caption: 'The second approach is to have people write the answers directly. InstructGPT’s SFT data was collected this way and consisted of about 13K prompts. Dolly 15k is an openly licensed example of the same idea. This record also has a context field. When converting, we append that context below the instruction and turn the two into a single user message.',
+    },
+    {
+      name: 'OpenAssistant', tag: 'LAION · 2023 · volunteer conversation trees',
+      raw: [{ k: 'role: prompter', v: 'How do I reverse a list in Python?' }, { k: 'role: assistant · rank 0', v: 'my_list.reverse() reverses the list in place, while my_list[::-1] returns a new list.' }, { k: 'role: prompter', v: 'Which one is faster?' }, { k: 'role: assistant · rank 0', v: 'Both run in linear time. If you don’t need a new list, reverse() doesn’t use extra memory.' }],
+      how: 'Every message has a parent message (parent_id), and several answers are written and ranked for the same question. A conversation is extracted by following the best-ranked path through the tree.',
+      messages: [{ role: 'user', content: 'How do I reverse a list in Python?' }, { role: 'assistant', content: 'my_list.reverse() reverses the list in place, while my_list[::-1] returns a new list.' }, { role: 'user', content: 'Which one is faster?' }, { role: 'assistant', content: 'Both run in linear time. If you don’t need a new list, reverse() doesn’t use extra memory.' }],
+      caption: 'The third approach is to collect multi-turn conversations from volunteers. In OpenAssistant, more than 13,500 volunteers wrote 161,443 messages in 35 languages. The messages branch like a tree, because several answers are written and rated for the same question. Picking a path through the tree gives us a real conversation with several turns, and that teaches the model something single-question examples can’t: remembering earlier turns.',
+    },
+    {
+      name: 'Alpaca', tag: 'Stanford · 2023 · synthetic (Self-Instruct)',
+      raw: [{ k: 'instruction', v: 'Give three tips for staying healthy.' }, { k: 'input', v: '(empty)' }, { k: 'output', v: '1. Eat a balanced diet and make sure to include plenty of fruits and vegetables. 2. Exercise regularly to keep your body active and strong. 3. Get enough sleep and maintain a consistent sleep schedule.' }],
+      how: 'It started from 175 hand-written seed tasks. text-davinci-003 generated new instructions and answers similar to those seeds. 52K records in total.',
+      messages: [{ role: 'user', content: 'Give three tips for staying healthy.' }, { role: 'assistant', content: '1. Eat a balanced diet and make sure to include plenty of fruits and vegetables. 2. Exercise regularly to keep your body active and strong. 3. Get enough sleep and maintain a consistent sleep schedule.' }],
+      caption: 'The fourth approach is to have a strong model generate the examples. Stanford’s Alpaca had OpenAI’s text-davinci-003 write all 52K examples and trained LLaMA 7B on them. The team reported spending less than 500 dollars on data generation. Today, most of the SFT data for open models is produced this way, synthetically. The record you see is the first record of the Alpaca dataset.',
+    },
+  ]}
+  note="I wrote the FLAN, Dolly and OpenAssistant records as illustrations, with real field names. The record on the Alpaca card is the first record of the dataset."
+/>
+
+Notice that all four cards end up in the same place. Whatever the source, every example is finally converted into a list of messages, where each element has a role (`system`, `user` or `assistant`) and some content. In the Hugging Face ecosystem this format is usually called `messages`, and libraries such as TRL’s SFTTrainer expect data in this shape. The reason is simple. The model will always see conversations with the same structure, so examples from different sources need to fit the same mold.
+
+The table below puts the datasets you’ll hear about most often side by side. Keep one thing in mind while you read the numbers. The number of examples alone says nothing about quality, and in section 6 we’ll see why a study with only 1,000 examples made so much noise.
+
+| Dataset | Year | How it was made | Size |
+|---|---|---|---|
+| FLAN | 2021 | 62 NLP datasets turned into instructions with templates | 62 datasets, 10 templates each |
+| Flan 2022 (Flan-T5) | 2022 | An expanded version of FLAN | 1,836 tasks |
+| InstructGPT SFT | 2022 | Labelers wrote the answers by hand | about 13K prompts |
+| Alpaca | 2023 | Self-Instruct with text-davinci-003 | 52K examples |
+| Dolly 15k | 2023 | Written by Databricks employees | about 15K examples |
+| OpenAssistant (OASST1) | 2023 | More than 13,500 volunteers, 35 languages | 161,443 messages |
+| LIMA | 2023 | Picked from forums, partly written by hand | 1,000 examples |
+
+<Callout type="uyari">
+There are two things to watch out for when you work with synthetic data. The first is licensing. The terms of use of some commercial models forbid using their outputs to train competing models, and that’s one reason Alpaca was released for research use only. The second is quality. If the teacher model gets something wrong, the student model learns that mistake too. Synthetic data is cheap and fast, but used without checks it multiplies the teacher’s errors as well.
+</Callout>
+
+## 4. Chat templates: how a conversation enters the model
+
+In section 3 we turned every example into a list of messages, but there’s a problem. As we saw in LL-02, the model can’t read a list. It needs a single piece of text, or more precisely a single sequence of tokens. The rule that turns the list of messages into that single sequence is called a *chat template*. A template has two jobs. The first is to mark where each message starts and ends, and the second is to say who each message belongs to.
+
+These markers use *special tokens* instead of ordinary words. A special token is a single-piece token that was added to the vocabulary separately and never comes out of running ordinary text through the tokenizer. In Meta’s Llama 3 models, a conversation looks like this after going through the template:
+
+```text
+<|begin_of_text|><|start_header_id|>system<|end_header_id|>
+
+Answer briefly.<|eot_id|><|start_header_id|>user<|end_header_id|>
+
+What is the capital of France?<|eot_id|><|start_header_id|>assistant<|end_header_id|>
+
+The capital of France is Paris.<|eot_id|>
+```
+
+Let’s read this text piece by piece. `<|begin_of_text|>` marks the start of the whole sequence and appears only once. Each message opens with `<|start_header_id|>`, then the role name is written as plain text, and `<|end_header_id|>` closes the header. After the header come two newlines and the content of the message. When the message ends, the `<|eot_id|>` token (end of turn) is placed. In Llama 3’s tokenizer each of these four special tokens is a single token, and their ids are 128000, 128006, 128007 and 128009 respectively.
+
+Every model family has its own template. Many models, including Qwen, use the *ChatML* format that OpenAI used for a while. The same conversation looks like this in ChatML:
+
+```text
+<|im_start|>system
+Answer briefly.<|im_end|>
+<|im_start|>user
+What is the capital of France?<|im_end|>
+<|im_start|>assistant
+The capital of France is Paris.<|im_end|>
+```
+
+Both templates do the same job; only the names and positions of the markers differ. Here, `<|im_start|>` and `<|im_end|>` take the place of Llama 3’s `<|start_header_id|>` and `<|eot_id|>`. This difference has an important consequence. Since every model was trained with its own template, it only works properly with that template. If you give a Llama model text in ChatML format, the model meets a pattern it has never seen, and its answers get noticeably worse.
+
+That’s why, instead of writing the template by hand, you should use the definition that ships with the model. On Hugging Face, every model’s tokenizer carries its template as a definition written in Jinja, and calling `tokenizer.apply_chat_template(messages)` turns the list of messages into the right text. The function also has an `add_generation_prompt=True` option. This option appends an empty assistant header to the end of the conversation, which in Llama 3 means `<|start_header_id|>assistant<|end_header_id|>` followed by two newlines. That way the model understands it’s its turn and starts writing the answer. In Figure 1, the purple pieces around the SFT model’s question were exactly these user-message markers and this header.
+
+<Callout type="hata">
+A common mistake is training with one template and running the model with another. For example, if you fine-tune a model with a format you made up, like “### Question: … ### Answer: …”, and then serve it on a server like Ollama or vLLM with the model’s default template, the model will give strange answers or keep writing without ever stopping. Make sure the same `apply_chat_template` definition is used for training and for inference.
+</Callout>
+
+## 5. Which tokens does the model learn from?
+
+Now we’ve reached the most technical part of the station. When we split the text from the template into tokens, the system message, the user’s question, the special tokens and the assistant’s answer all sit one after another. In the training loop we saw in LL-01, the model predicts the next token at every position and a loss is computed for every prediction. So in SFT, do we also want the model to learn to predict the user’s question?
+
+Usually we don’t. Our goal is for the model to learn to write good answers, and predicting what the user will ask doesn’t help with that. That’s why, in SFT, the loss is usually computed only on the tokens the assistant wrote, and the rest of the tokens are masked. In the figure below you can follow this process step by step using the output of a real Llama 3 tokenizer.
+
+<Ll08TemplateMask
+  n={4}
+  label="Chat template, token stream and loss mask"
+  messages={[
+    { role: 'system', content: 'Answer briefly.' },
+    { role: 'user', content: 'What is the capital of France?' },
+    { role: 'assistant', content: 'The capital of France is Paris.' },
+  ]}
+  tokens={[
+    { t: '<|begin_of_text|>', id: 128000, sp: true, who: '' },
+    { t: '<|start_header_id|>', id: 128006, sp: true, who: 'system' },
+    { t: 'system', id: 9125, who: 'system' },
+    { t: '<|end_header_id|>', id: 128007, sp: true, who: 'system' },
+    { t: '\n\n', id: 271, who: 'system' },
+    { t: 'Answer', id: 16533, who: 'system' },
+    { t: ' briefly', id: 27851, who: 'system' },
+    { t: '.', id: 13, who: 'system' },
+    { t: '<|eot_id|>', id: 128009, sp: true, who: 'system' },
+    { t: '<|start_header_id|>', id: 128006, sp: true, who: 'user' },
+    { t: 'user', id: 882, who: 'user' },
+    { t: '<|end_header_id|>', id: 128007, sp: true, who: 'user' },
+    { t: '\n\n', id: 271, who: 'user' },
+    { t: 'What', id: 3923, who: 'user' },
+    { t: ' is', id: 374, who: 'user' },
+    { t: ' the', id: 279, who: 'user' },
+    { t: ' capital', id: 6864, who: 'user' },
+    { t: ' of', id: 315, who: 'user' },
+    { t: ' France', id: 9822, who: 'user' },
+    { t: '?', id: 30, who: 'user' },
+    { t: '<|eot_id|>', id: 128009, sp: true, who: 'user' },
+    { t: '<|start_header_id|>', id: 128006, sp: true, who: 'assistant' },
+    { t: 'assistant', id: 78191, who: 'assistant' },
+    { t: '<|end_header_id|>', id: 128007, sp: true, who: 'assistant' },
+    { t: '\n\n', id: 271, who: 'assistant' },
+    { t: 'The', id: 791, who: 'assistant', train: true },
+    { t: ' capital', id: 6864, who: 'assistant', train: true },
+    { t: ' of', id: 315, who: 'assistant', train: true },
+    { t: ' France', id: 9822, who: 'assistant', train: true },
+    { t: ' is', id: 374, who: 'assistant', train: true },
+    { t: ' Paris', id: 12366, who: 'assistant', train: true },
+    { t: '.', id: 13, who: 'assistant', train: true },
+    { t: '<|eot_id|>', id: 128009, sp: true, who: 'assistant', train: true },
+  ]}
+  text={{
+    msgs: 'MESSAGES', tpl: 'TEXT FROM THE TEMPLATE', toks: 'TOKEN STREAM · LLAMA 3 TOKENIZER', label: 'LABEL', target: 'TARGET',
+    count: 'Tokens the loss is computed on: {a} / {b}',
+    roles: { system: 'system', user: 'user', assistant: 'assistant' },
+  }}
+  stages={[
+    'Everything starts with these three messages. Whether it’s an example from a dataset or a chat you send from an app, it reaches the model in this shape, as a list of roles and contents. But the model can’t read a list. It needs a single piece of text.',
+    'The chat template lays the messages out as one text. The purple pieces are special tokens. Each message opens with <|start_header_id|>, the role name is written, then come <|end_header_id|> and two newlines, then the content, and finally <|eot_id|>, which says the message is over.',
+    'The tokenizer splits this text into tokens, and under each box you see the real Llama 3 token id. Each special token is a single token, with an id above 128000. Common English words stay whole, so most words here became exactly one token.',
+    'The colored line at the bottom shows which message each token belongs to. Gray belongs to system, blue to user, orange to assistant. During training the model reads this whole sequence, because it needs to see the question and the system message while it produces the answer.',
+    'Now the mask kicks in. The labels of the system and user messages and of the assistant header are set to -100, and the loss skips those positions. The loss is computed only on the orange boxes, the answer the assistant wrote. Only 8 of the 33 tokens get graded.',
+    'Look at the last orange box. <|eot_id|> is a target too, so the model learns to predict this token at the end of every answer. That’s how it knows to finish its reply and stop talking in a chat.',
+  ]}
+  note="The tokens and ids come from the real Llama 3 tokenizer (a vocabulary of 128,256 tokens). The template in Llama 3.1 and later also adds a date line to the system message; I removed it to keep things readable."
+/>
+
+Let me describe the mask in the figure in plain words too. During training, every token sequence comes with a *label* sequence. The label sequence holds the token we expect the model to predict at each position, and normally it’s a copy of the token sequence. At the positions we want to mask, we replace the value in this copy with `-100`. That number has a special meaning, because PyTorch’s `CrossEntropyLoss` uses `ignore_index=-100` by default and leaves positions whose label is -100 out of the calculation entirely. So the model still makes a prediction at those positions, but those predictions never enter the loss, and therefore never enter the gradient.
+
+Let’s write this as a formula. In LL-01 we wrote the pre-training loss as the average over all tokens in the sequence. The only difference in SFT is that the average is taken over the assistant tokens only:
+
+```text
+L_SFT = − (1 / |A|) · Σ_{t ∈ A} log p(x_t | x_<t)
+
+A        : positions of the assistant tokens (labels that aren’t -100)
+|A|      : the number of those positions
+x_<t     : every token before t (including the question and system message)
+```
+
+Notice that `x_<t` includes all the tokens. While predicting each token of the answer, the model sees the question as well; it just doesn’t get graded on predicting the question itself. In other words, the mask means “don’t grade here”, and it doesn’t stop the model from reading that part.
+
+Let’s work it out by hand for the example in Figure 4. Say that at some point during training the model gives the 8 tokens of the answer the following probabilities. For each token we compute `−ln p` and take the average:
+
+```text
+token:   The   capital  of    France  is    Paris  .     <|eot_id|>
+p:       0.45  0.70     0.95  0.90    0.85  0.60   0.90  0.40
+−ln p:   0.80  0.36     0.05  0.11    0.16  0.51   0.11  0.92
+
+L_SFT ≈ 3.01 / 8 ≈ 0.38      (3.01 is the total before rounding)
+```
+
+There’s something interesting in this table. The two tokens contributing most to the loss are “The” (how to start the answer) and `<|eot_id|>` (where the answer ends), with “Paris” right behind them. The first two are decisions about format more than about knowledge. The model already knows Paris from pre-training; what SFT mainly teaches it is how to begin an answer and when to stop. As training goes on, those probabilities rise and the loss falls.
+
+### How does the model learn to stop?
+
+In the last step of Figure 4 we saw that the `<|eot_id|>` token is a target too, and in practice this detail matters a lot. In LL-01 we said that when the model stops is also decided by a token prediction. In SFT, every assistant answer ends with this token, so the model learns to recognize the moment the answer is done and to pick this token at that moment. On the application side, generation is stopped when this token arrives. In the figure below you can watch the SFT model write its answer token by token after the assistant header, and then stop.
+
+<NextTokenDemo
+  n={5}
+  label="The SFT model writes its answer and stops"
+  prompt="…<|start_header_id|>assistant<|end_header_id|>\n\n"
+  steps={[
+    { cands: [{ tok: 'The', p: 0.62 }, { tok: 'Paris', p: 0.33 }, { tok: 'France', p: 0.03 }, { tok: 'It', p: 0.02 }] },
+    { cands: [{ tok: ' capital', p: 0.96 }, { tok: ' French', p: 0.03 }, { tok: ' answer', p: 0.01 }] },
+    { cands: [{ tok: ' of', p: 0.99 }, { tok: ' city', p: 0.01 }] },
+    { cands: [{ tok: ' France', p: 0.99 }, { tok: ' the', p: 0.01 }] },
+    { cands: [{ tok: ' is', p: 0.98 }, { tok: ',', p: 0.02 }] },
+    { cands: [{ tok: ' Paris', p: 0.99 }, { tok: ' Lyon', p: 0.005 }, { tok: ' the', p: 0.005 }] },
+    { cands: [{ tok: '.', p: 0.93 }, { tok: ',', p: 0.05 }, { tok: '!', p: 0.02 }] },
+    { cands: [{ tok: '<|eot_id|>', p: 0.88, stop: true }, { tok: ' It', p: 0.07 }, { tok: '\\n\\n', p: 0.05 }] },
+  ]}
+  note="The probabilities are illustrative. At the same point, a base model gives <|eot_id|> a very low probability, which is why the model in Figure 1 never stopped."
+/>
+
+This also explains the most common reason a model you fine-tuned keeps writing without ever stopping. If the end token wasn’t added at the end of the answers in the training data, or if that token’s label was accidentally set to -100 as well, the model never learns to stop. That’s also why the TRL documentation specifically notes that SFTTrainer adds the template’s end-of-turn token (`<|im_end|>` for Qwen) to the model’s stop tokens.
+
+### How do libraries do this?
+
+You don’t have to build this mask by hand. In Hugging Face’s TRL library, `SFTTrainer` applies the template itself when you give it a dataset in `messages` format. The `SFTConfig(assistant_only_loss=True)` setting makes it compute the loss only on assistant messages. For this to work, the model’s template must contain the `{% generation %}` and `{% endgeneration %}` tags that mark the boundaries of the assistant answer, and TRL adds these tags to the template itself for some model families. If your dataset is made of `prompt` and `completion` columns instead, the loss is computed only on the completion part by default.
+
+<Callout type="not">
+You can also apply the loss to the whole sequence, and some studies report that this can help, especially on datasets with short answers. Still, the common default today is to restrict it to the assistant tokens. When you work with your own data, I suggest comparing both options on a small evaluation set, because which one is better depends on the shape of your data.
+</Callout>
+
+## 6. How many examples are enough?
+
+What I’ve described so far shows how simple SFT is technically. But the really surprising question is how much data this transformation needs. The paper *LIMA: Less Is More for Alignment*, published in 2023 by a team from Meta, gave a striking answer to that question.
+
+The team fine-tuned the 65-billion-parameter LLaMA base model with only 1,000 examples. 750 of these examples were carefully picked from community sites such as Stack Exchange, wikiHow and Reddit, and most of the rest were written by hand by the researchers. There was no RLHF or any other preference training, just plain SFT. In the end, people judged LIMA’s answer to be as good as or better than GPT-4’s in 43% of comparisons. Against Google’s Bard and DaVinci003, which was trained with RLHF, that rate was even higher.
+
+From this result the authors drew an idea they called the *Superficial Alignment Hypothesis*. According to it, almost all of a model’s knowledge and abilities are learned during pre-training. Alignment, meaning SFT here, only teaches the model which format and style to use when talking to a user. You can think of it like a librarian. Every book in the library was put on the shelves during pre-training, and SFT teaches the librarian to “find the right book when someone asks and give the answer briefly and clearly”. A thousand good examples can be enough to teach the librarian that job, but you can’t put a book on the shelf that isn’t there with a thousand examples.
+
+The practical lesson from LIMA is that the quality and diversity of the data matter more than its quantity. The paper reports that increasing the amount of data without controlling its quality didn’t improve results much, while increasing diversity and quality made a clear difference. Still, it’s worth reading this result with some care. LIMA used a very large and capable base model, and the evaluation was done with general chat questions. Today’s assistant models have to learn many skills at once, such as math, code, tool use and safety, so they’re usually trained on hundreds of thousands or millions of examples, followed by the preference training in LL-09.
+
+## 7. What SFT changes, and what it doesn’t
+
+Let’s bring together what we’ve seen, because the most common misconception about instruction tuning lives right here. Many people think fine-tuning is the way to teach a model new knowledge. But as we’ve seen, SFT is done with very little data in a short time, it changes the model’s behavior noticeably, and it barely touches what the model knows.
+
+A 2024 study by Gekhman and colleagues, *Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?*, produced a very instructive result on this. The researchers gave a model examples during SFT that contained facts it hadn’t seen in pre-training. The model learned these new facts much more slowly than examples consistent with what it already knew. More importantly, as the model learned these new facts, its tendency to hallucinate also increased. The authors concluded that models acquire knowledge mainly during pre-training, and that fine-tuning teaches them to use that knowledge more efficiently.
+
+Here’s an intuitive way to think about why. When you try to make a model state something it doesn’t know in a confident voice, you are also teaching it the behavior “sound sure even when you aren’t”. The model can generalize that behavior beyond those examples to other questions. The list below sums up what SFT changes and what it doesn’t.
+
+<KeyList
+  items={[
+    { k: 'CHANGES', t: 'Format and role.', d: 'The model learns to treat a question as a question, to write an assistant reply after a user message, and to use lists or code blocks when they help.' },
+    { k: 'CHANGES', t: 'Stopping and turn-taking.', d: 'The model learns to pick the end token when its answer is done and to take earlier turns into account in a multi-turn chat.' },
+    { k: 'CHANGES', t: 'Style and boundaries.', d: 'The tone and length of answers, and which requests the model says no to, are also shaped by SFT. The preference training in LL-09 refines this part further.' },
+    { k: 'STAYS', t: 'Knowledge.', d: 'Facts, languages and world knowledge come from pre-training. SFT doesn’t move the knowledge cutoff forward either.' },
+    { k: 'STAYS', t: 'Core ability.', d: 'Most of the capacity for reasoning and writing code comes from the base model. SFT brings out the ability that’s already there and makes it usable.' },
+  ]}
+/>
+
+A practical conclusion follows from this list. If you want your model to know your company’s documents or some recent information, the right tool is usually RAG, which adds the information to the prompt, and we’ll cover it in detail on the RG line. Fine-tuning helps when you want the model to follow a format, a style or a narrow task consistently. We’ll see LoRA, a way to fine-tune cheaply with small adapters instead of updating the whole model, in LL-13. RLHF and DPO, which come after SFT and teach the model which of two answers is better, are the subject of LL-09.
+
+<Callout type="uyari">
+Fine-tuning has another side effect. If a model is trained on narrow data for too long, it can lose some things it used to be able to do. This is called *catastrophic forgetting*. For example, if you overtrain an assistant model only on examples that write SQL queries, the quality of its answers to general questions can drop. That’s why a small learning rate, a small number of epochs and an evaluation set that compares before and after training are good habits. The default learning rate in TRL’s SFTConfig is 2e-5, which is quite small.
+</Callout>
+
+## 8. Try it yourself
+
+There are two small experiments in this section. The first only downloads a tokenizer, so it doesn’t need a GPU or even PyTorch. It runs a conversation through the chat template of a Qwen model and builds the mask from Figure 4 by hand. The second asks the same question to a small base model and to its instruct version, repeating Figure 1 with real models.
+
+```python title="template_and_mask.py"
+# pip install transformers
+from transformers import AutoTokenizer
+
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+
+messages = [
+    {"role": "system", "content": "Answer briefly."},
+    {"role": "user", "content": "What is the capital of France?"},
+    {"role": "assistant", "content": "The capital of France is Paris."},
+]
+
+# 1) The text that comes out of the template (ChatML format)
+text = tok.apply_chat_template(messages, tokenize=False)
+print(text)
+
+# 2) The part before the answer: all but the last message + an empty assistant header
+prompt = tok.apply_chat_template(messages[:-1], tokenize=False, add_generation_prompt=True)
+
+ids = tok(text, add_special_tokens=False)["input_ids"]
+n_prompt = len(tok(prompt, add_special_tokens=False)["input_ids"])
+
+# 3) The mask: -100 for the prompt part, the token itself for the answer
+labels = [-100] * n_prompt + ids[n_prompt:]
+for i, l in zip(ids, labels):
+    print(f"{tok.decode([i])!r:22} {'TARGET' if l != -100 else '-100'}")
+print(f"loss on {sum(l != -100 for l in labels)} / {len(ids)} tokens")
+```
+
+```python title="base_vs_instruct.py"
+# pip install transformers torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+question = "What is the capital of France?"
+
+for name in ["Qwen/Qwen2.5-0.5B", "Qwen/Qwen2.5-0.5B-Instruct"]:
+    tok = AutoTokenizer.from_pretrained(name)
+    model = AutoModelForCausalLM.from_pretrained(name)
+    if name.endswith("Instruct"):
+        text = tok.apply_chat_template([{"role": "user", "content": question}],
+                                       tokenize=False, add_generation_prompt=True)
+    else:
+        text = question  # base model: bare text
+    inputs = tok(text, return_tensors="pt")
+    out = model.generate(**inputs, max_new_tokens=60, do_sample=False)
+    new = out[0][inputs["input_ids"].shape[1]:]
+    print(f"\n=== {name} ===\n{tok.decode(new, skip_special_tokens=False)}")
+```
+
+Here are a few things to look out for when you run the code.
+
+In the first file you’ll see that the template is in ChatML format, with every message opening with `<|im_start|>` and closing with `<|im_end|>`. When I ran it, 9 of the 32 tokens were marked as targets. Besides the answer itself, those 9 tokens include `<|im_end|>` and the newline after it, so the model learns to stop here too. Also compare the token count with Figure 4: the same conversation is 33 tokens with Llama 3 and 32 with Qwen, because every model has its own template and its own tokenizer.
+
+In the second file you’ll most likely see the base model write a continuation instead of an answer, such as options, new questions or a repeat of the question. With small models the output won’t always be as tidy a quiz sheet as in Figure 1, so keep that in mind. The instruct model will give a short answer and stop with `<|im_end|>`. If you’re curious, also give the base model the same question wrapped in the ChatML template. Qwen’s base model recognizes this template to some degree, because these days pre-training data also contains text in chat format. That shows the line between a base model and an instruct model isn’t as sharp as people think. When you tried it, what did your base model write? Was it a quiz sheet, or something else?
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why can a base model continue “What is the capital of France?” with options and new questions?', a: 'Because it only learned to predict how texts continue. In its training data this sentence appears most often on quiz sheets, so the most likely continuation is a list of options and the next question. It knows the answer, but it doesn’t know it’s supposed to answer.' },
+    { q: 'How does the training objective change in SFT compared with pre-training?', a: 'It doesn’t. The model still predicts the next token and the loss is still cross-entropy. What changes is the data. The model only sees conversations shaped as instructions and answers, and the loss is usually computed only on the assistant tokens.' },
+    { q: 'What does a chat template do, and why do you need to use each model’s own template?', a: 'It turns a list of messages into a single text, marking message boundaries and roles with special tokens. A model only works properly with the template it saw in training; with a different template its answers degrade or it doesn’t stop.' },
+    { q: 'What does add_generation_prompt=True add?', a: 'An empty assistant header at the end of the conversation (in Llama 3, <|start_header_id|>assistant<|end_header_id|> plus two newlines; in ChatML, <|im_start|>assistant). That tells the model it’s its turn, and it starts writing the answer.' },
+    { q: 'Does the model read a token whose label is -100?', a: 'Yes. The mask only keeps that position out of the loss. While predicting each token of the answer, the model sees the question and system message, but it isn’t graded on predicting the user’s question. -100 is the default ignore_index of PyTorch’s CrossEntropyLoss.' },
+    { q: 'A model you fine-tuned keeps writing after it finishes its answer. What’s the most likely cause?', a: 'The model never learned to predict the end token (<|eot_id|> or <|im_end|>). Either the token wasn’t added at the end of the answers in the data, or its label was accidentally set to -100, or different templates were used for training and inference.' },
+    { q: 'In the Figure 4 example, how many tokens is the loss computed on, and which tokens contribute most?', a: '8 of the 33 tokens. In the hand-worked example, the biggest contributions come from <|eot_id|> (0.92) and the first token “The” (0.80), which are decisions about how to start the answer and when to end it.' },
+    { q: 'If LIMA got a good assistant from 1,000 examples, why do today’s models use millions?', a: 'LIMA used a very capable 65B base model and general chat questions. Today’s assistants have to handle many skills consistently at once, such as math, code, tool use, multilinguality and safety. LIMA’s lesson still holds: quality and diversity matter more than raw quantity.' },
+    { q: 'You want your model to know your company’s product catalog. Why shouldn’t SFT be your first choice?', a: 'Because knowledge comes mainly from pre-training, and SFT changes behavior. Teaching new facts through SFT is slow and can increase hallucinations (Gekhman et al., 2024). RAG is the better fit for knowledge; fine-tuning is for format and style.' },
+  ]}
+/>

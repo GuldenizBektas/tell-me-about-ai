@@ -1,0 +1,138 @@
+---
+// LL-04 · Parametre sayacı: bir modelin config’inden (katman, d, head, d_ff, sözlük) parametreleri parça parça hesaplar.
+// arch: 'gpt2' (öğrenilen pozisyon tablosu, bias’lı katmanlar, LayerNorm, LM head = embedding tablosu)
+//       'llama' (RoPE, bias yok, RMSNorm, GQA, SwiGLU’lu 3 matrisli MLP, ayrı LM head)
+// text.say: {m} {total} {attn} {mlp} {emb} yer tutucuları.
+import Figure from './Figure.astro';
+
+interface Model { name: string; arch: 'gpt2' | 'llama'; L: number; d: number; heads: number; kv?: number; ff: number; vocab: number; ctx: number }
+interface Props {
+  n?: number;
+  label?: string;
+  models: Model[];
+  text: {
+    pick: string; cfg: { L: string; d: string; heads: string; kv: string; ff: string; vocab: string; ctx: string };
+    parts: { emb: string; pos: string; attn: string; mlp: string; norm: string; head: string };
+    total: string; tied: string; say: string; million: string; billion: string;
+  };
+  note?: string;
+}
+const { n, label, models, text, note } = Astro.props;
+
+const count = (m: Model) => {
+  const { L, d, ff, vocab, ctx, heads } = m;
+  if (m.arch === 'gpt2') {
+    return {
+      emb: vocab * d, pos: ctx * d,
+      attn: L * (4 * d * d + 4 * d), mlp: L * (2 * d * ff + ff + d),
+      norm: L * 4 * d + 2 * d, head: 0,
+    };
+  }
+  const hd = d / heads, kv = m.kv ?? heads;
+  return {
+    emb: vocab * d, pos: 0,
+    attn: L * (2 * d * d + 2 * d * kv * hd), mlp: L * 3 * d * ff,
+    norm: L * 2 * d + d, head: vocab * d,
+  };
+};
+const data = JSON.stringify({
+  models: models.map((m) => { const c = count(m); return { ...m, c, total: Object.values(c).reduce((a, b) => a + b, 0) }; }),
+  text,
+});
+const COLORS: Record<string, string> = { emb: '#6A3FA3', pos: '#9B7BC9', attn: '#2A5BA8', mlp: '#D9731F', norm: '#C9A227', head: '#2C7A51' };
+const keys = ['emb', 'pos', 'attn', 'mlp', 'norm', 'head'] as const;
+---
+
+<air-ll04-params data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l4p-pick" role="group" aria-label={text.pick}>
+      <span class="l4p-k">{text.pick}</span>
+      {models.map((m, i) => (<button type="button" class="pxs" data-m={i} aria-pressed={i === 0 ? 'true' : 'false'}>{m.name}</button>))}
+    </div>
+
+    <dl class="l4p-cfg" data-cfg></dl>
+
+    <div class="l4p-stack" data-stack>
+      {keys.map((k) => <i data-k={k} style={`background:${COLORS[k]}`}></i>)}
+    </div>
+
+    <table class="l4p-tab">
+      <tbody>
+        {keys.map((k) => (
+          <tr data-row={k}>
+            <th><i style={`background:${COLORS[k]}`}></i>{text.parts[k]}</th>
+            <td data-c></td>
+            <td data-pc></td>
+          </tr>
+        ))}
+        <tr class="l4p-tot"><th>{text.total}</th><td data-total></td><td></td></tr>
+      </tbody>
+    </table>
+
+    <p class="l4p-say" data-say aria-live="polite"></p>
+    {note && <p class="l4p-note">{note}</p>}
+  </Figure>
+</air-ll04-params>
+
+<script>
+  type C = Record<string, number>;
+  type Mo = { name: string; arch: string; L: number; d: number; heads: number; kv?: number; ff: number; vocab: number; ctx: number; c: C; total: number };
+  class AirLl04Params extends HTMLElement {
+    connectedCallback() {
+      const { models, text } = JSON.parse(this.dataset.demo!) as { models: Mo[]; text: any };
+      const lang = document.documentElement.lang || 'tr';
+      const num = (v: number) => v.toLocaleString(lang);
+      const pct = (v: number) => v.toLocaleString(lang, v < 0.01 ? { style: 'percent', maximumSignificantDigits: 1 } : { style: 'percent', maximumFractionDigits: 1 });
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-m]')];
+      const cfg = this.querySelector('[data-cfg]')!;
+      const bars = [...this.querySelectorAll<HTMLElement>('[data-stack] i')];
+      const rows = [...this.querySelectorAll<HTMLElement>('[data-row]')];
+      const total = this.querySelector('[data-total]')!;
+      const say = this.querySelector('[data-say]')!;
+      const show = (i: number) => {
+        const m = models[i];
+        btns.forEach((b, j) => b.setAttribute('aria-pressed', String(j === i)));
+        const items: [string, number][] = [[text.cfg.L, m.L], [text.cfg.d, m.d], [text.cfg.heads, m.heads], [text.cfg.kv, m.kv ?? m.heads], [text.cfg.ff, m.ff], [text.cfg.vocab, m.vocab], [text.cfg.ctx, m.ctx]];
+        cfg.innerHTML = items.map(([k, v]) => `<div><dt>${k}</dt><dd>${num(v)}</dd></div>`).join('');
+        bars.forEach((b) => { b.style.width = `${(m.c[b.dataset.k!] / m.total) * 100}%`; });
+        rows.forEach((r) => {
+          const v = m.c[r.dataset.row!];
+          r.querySelector('[data-c]')!.textContent = v === 0 ? (r.dataset.row === 'head' ? text.tied : '0') : num(v);
+          r.querySelector('[data-pc]')!.textContent = v === 0 ? '' : pct(v / m.total);
+          r.classList.toggle('zero', v === 0);
+        });
+        total.textContent = num(m.total);
+        const bil = (v: number) => (v >= 1e9 ? (v / 1e9).toLocaleString(lang, { maximumFractionDigits: 2 }) + ' ' + text.billion : (v / 1e6).toLocaleString(lang, { maximumFractionDigits: 1 }) + ' ' + text.million);
+        say.textContent = text.say
+          .replace('{m}', m.name).replace('{total}', bil(m.total))
+          .replace('{mlp}', pct(m.c.mlp / m.total)).replace('{attn}', pct(m.c.attn / m.total))
+          .replace('{emb}', pct((m.c.emb + m.c.head + m.c.pos) / m.total));
+      };
+      btns.forEach((b, j) => b.addEventListener('click', () => show(j)));
+      show(0);
+    }
+  }
+  customElements.define('air-ll04-params', AirLl04Params);
+</script>
+
+<style>
+  .l4p-pick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .l4p-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-right: 6px; }
+  .l4p-pick button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l4p-pick button[aria-pressed='true'] { background: var(--ink); color: var(--cream); }
+  .l4p-cfg { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; }
+  .l4p-cfg :global(div) { border: 2px solid var(--ink); background: var(--paper); padding: 6px 8px; }
+  .l4p-cfg :global(dt) { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em; color: var(--ink-2); }
+  .l4p-cfg :global(dd) { margin: 2px 0 0; font-family: var(--font-mono); font-size: 15px; font-weight: 700; }
+  .l4p-stack { display: flex; height: 26px; border: 2px solid var(--ink); background: var(--paper); overflow: hidden; }
+  .l4p-stack i { display: block; height: 100%; transition: width 0.8s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l4p-tab { width: 100%; border-collapse: collapse; font-size: 14px; margin: 0; display: table; }
+  .l4p-tab th, .l4p-tab td { padding: 6px 8px; border-bottom: 1px solid var(--rule); text-align: left; font-weight: 400; background: none; }
+  .l4p-tab td { font-family: var(--font-mono); font-size: 13px; text-align: right; white-space: nowrap; }
+  .l4p-tab th i { display: inline-block; width: 10px; height: 10px; border: 1px solid var(--ink); margin-right: 8px; }
+  .l4p-tab :global(tr.zero) { opacity: 0.55; }
+  .l4p-tot th, .l4p-tot td { font-weight: 700; border-top: 2px solid var(--ink); border-bottom: 0; }
+  .l4p-say { margin: 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 14px; min-height: 3.2em; }
+  .l4p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l4p-tab { font-size: 12px; } .l4p-tab td { font-size: 11px; } .l4p-tab th, .l4p-tab td { padding: 5px 4px; } }
+</style>

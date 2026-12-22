@@ -1,0 +1,112 @@
+---
+// LL-12 · "Tahmin mi, bilmiyorum mu?" Beklenen puan hesabı (Kalai ve ark. 2025’teki güven eşiği fikri).
+// Kaydırıcı: modelin cevabından ne kadar emin olduğu (p). Modlar: ikili not (yanlış = 0) ya da eşik t (yanlış = −t/(1−t)).
+// Beklenen puan = p·1 − (1−p)·ceza; "bilmiyorum" = 0.
+// text.say şablonu: {p} güven, {pen} ceza, {ans} beklenen puan, {v} hüküm cümlesi.
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  modes: { label: string; t: number | null }[];
+  text: {
+    slider: string; answer: string; idk: string; mode: string;
+    say: string; vBinary: string; vAnswer: string; vAbstain: string;
+  };
+  start?: number;
+  note?: string;
+}
+const { n, label, modes, text, start = 30, note } = Astro.props;
+const data = JSON.stringify({ modes, text });
+---
+
+<air-l12-guess data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l12s-modes" role="group" aria-label={text.mode}>
+      {modes.map((m, i) => (<button type="button" class={`pxs ${i === 0 ? 'on' : ''}`} data-mode={i}>{m.label}</button>))}
+    </div>
+    <label class="l12s-sl">
+      <span class="l12s-k">{text.slider} <b data-pv></b></span>
+      <input type="range" min="1" max="99" value={start} data-p />
+    </label>
+    <div class="l12s-chart">
+      <div class="l12s-row">
+        <span class="l12s-lab">{text.answer}</span>
+        <span class="l12s-track"><span class="l12s-zero"></span><span class="l12s-bar" data-bar></span></span>
+        <b class="l12s-val" data-ans></b>
+      </div>
+      <div class="l12s-row">
+        <span class="l12s-lab">{text.idk}</span>
+        <span class="l12s-track"><span class="l12s-zero"></span></span>
+        <b class="l12s-val" data-idk></b>
+      </div>
+    </div>
+    <p class="l12s-say" data-say aria-live="polite"></p>
+    {note && <p class="l12s-note">{note}</p>}
+  </Figure>
+</air-l12-guess>
+
+<script>
+  type D = { modes: { label: string; t: number | null }[]; text: Record<string, string> };
+  class AirL12Guess extends HTMLElement {
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const pct = (v: number) => v.toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 });
+      const num = (v: number) => (v > 0 ? '+' : '') + v.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const slider = this.querySelector<HTMLInputElement>('[data-p]')!;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+      const bar = this.querySelector<HTMLElement>('[data-bar]')!;
+      let mode = 0;
+      const MAX = 3; // çubuk ölçeği: −3 … +1 aralığını kırp
+      const render = () => {
+        const p = Number(slider.value) / 100;
+        const t = d.modes[mode].t;
+        const pen = t === null ? 0 : t / (1 - t);
+        const ans = p - (1 - p) * pen;
+        this.querySelector('[data-pv]')!.textContent = pct(p);
+        this.querySelector('[data-ans]')!.textContent = num(ans);
+        this.querySelector('[data-idk]')!.textContent = num(0);
+        // sıfır noktası çubuğun %75’inde: sol taraf −MAX’e, sağ taraf +1’e kadar
+        const z = 75;
+        const clip = Math.max(-MAX, Math.min(1, ans));
+        const w = clip >= 0 ? clip * (100 - z) : (-clip / MAX) * z;
+        bar.style.left = clip >= 0 ? `${z}%` : `${z - w}%`;
+        bar.style.width = `${w}%`;
+        bar.classList.toggle('neg', ans < 0);
+        const v = t === null ? d.text.vBinary : ans > 0 ? d.text.vAnswer : d.text.vAbstain;
+        this.querySelector('[data-say]')!.textContent = d.text.say
+          .replace('{p}', pct(p)).replace('{pen}', pen.toLocaleString(lang, { maximumFractionDigits: 2 }))
+          .replace('{ans}', num(ans)).replace('{v}', v);
+      };
+      btns.forEach((b) => b.addEventListener('click', () => {
+        mode = Number(b.dataset.mode);
+        btns.forEach((x) => x.classList.toggle('on', x === b));
+        render();
+      }));
+      slider.addEventListener('input', render);
+      render();
+    }
+  }
+  customElements.define('air-l12-guess', AirL12Guess);
+</script>
+
+<style>
+  .l12s-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l12s-modes button { border: 2px solid var(--ink); min-height: 36px; padding: 0 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .l12s-modes button.on { background: var(--ink); color: var(--cream); }
+  .l12s-k { display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); margin-bottom: 6px; }
+  .l12s-k b { color: var(--ll); font-size: 14px; }
+  .l12s-sl input { width: 100%; accent-color: var(--ll); }
+  .l12s-chart { display: flex; flex-direction: column; gap: 10px; }
+  .l12s-row { display: grid; grid-template-columns: minmax(90px, 150px) 1fr 64px; gap: 10px; align-items: center; font-family: var(--font-mono); font-size: 13px; }
+  .l12s-track { position: relative; height: 22px; border: 2px solid var(--ink); background: var(--paper); }
+  .l12s-zero { position: absolute; left: 75%; top: -6px; bottom: -6px; width: 2px; background: var(--ink); }
+  .l12s-bar { position: absolute; top: 0; bottom: 0; background: #2C7A51; transition: left 0.3s, width 0.3s, background 0.3s; }
+  .l12s-bar.neg { background: #6A3FA3; }
+  .l12s-val { text-align: right; }
+  .l12s-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l12s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) { .l12s-row { grid-template-columns: 80px 1fr 52px; font-size: 12px; } }
+  @media (prefers-reduced-motion: reduce) { .l12s-bar { transition: none; } }
+</style>

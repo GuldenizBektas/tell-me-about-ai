@@ -1,0 +1,157 @@
+---
+// LL-18 · "Sığar mı?" hesaplayıcısı. Parametre sayısı × bit genişliği → bellek; cihazların kullanılabilir belleğiyle karşılaştırır.
+//   models: hazır düğmeler { name, p } (p: milyar parametre)
+//   bits:   { label, b } (b: parametre başına bit)
+//   devices:{ name, ram, usable, bw } (GB, GB, GB/s)
+//   overhead: ağırlıkların üstüne eklenen pay (0.2 = %20; KV cache + çalışma zamanı, kaba kural)
+//   text: bütün arayüz metinleri; say şablonunda {m} {p} {b} {w} {t} {fit} yer tutucuları var
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  models: { name: string; p: number }[];
+  bits: { label: string; b: number }[];
+  devices: { name: string; short?: string; ram: number; usable: number; bw: number }[];
+  overhead?: number;
+  start?: { model: number; bits: number };
+  text: {
+    model: string; custom: string; params: string; bits: string; weights: string; total: string;
+    ok: string; tight: string; no: string; speed: string; usable: string;
+    say: string; none: string; billion: string;
+  };
+  note?: string;
+}
+const { n, label, models, bits, devices, overhead = 0.2, start = { model: 0, bits: 0 }, text, note } = Astro.props;
+const data = JSON.stringify({ models, bits, devices, overhead, start, text });
+---
+
+<ll18-fit-calc data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l18f-block">
+      <div class="l18f-lab">{text.model}</div>
+      <div class="l18f-btns" data-models>
+        {models.map((m, i) => (<button type="button" class="l18f-b" data-i={i}>{m.name}</button>))}
+      </div>
+    </div>
+    <div class="l18f-block">
+      <div class="l18f-lab">{text.params}: <strong data-pval></strong></div>
+      <input type="range" min="0" max="1000" step="1" data-slider aria-label={text.params} />
+    </div>
+    <div class="l18f-block">
+      <div class="l18f-lab">{text.bits}</div>
+      <div class="l18f-btns" data-bits>
+        {bits.map((b, i) => (<button type="button" class="l18f-b" data-i={i}>{b.label}</button>))}
+      </div>
+    </div>
+    <pre class="l18f-math" data-math></pre>
+    <div class="l18f-devs">
+      {devices.map((d, i) => (
+        <div class="l18f-dev" data-dev={i}>
+          <div class="l18f-dhead"><span class="l18f-dname">{d.name}</span><span class="l18f-stat" data-stat></span></div>
+          <div class="l18f-track"><div class="l18f-fill" data-fill></div></div>
+          <div class="l18f-dmeta" data-meta></div>
+        </div>
+      ))}
+    </div>
+    <p class="l18f-say" data-say aria-live="polite"></p>
+    {note && <p class="l18f-note">{note}</p>}
+  </Figure>
+</ll18-fit-calc>
+
+<script>
+  type D = {
+    models: { name: string; p: number }[];
+    bits: { label: string; b: number }[];
+    devices: { name: string; short?: string; ram: number; usable: number; bw: number }[];
+    overhead: number;
+    start: { model: number; bits: number };
+    text: Record<string, string>;
+  };
+  // Kaydırıcı: 0.1B ile 100B arası logaritmik.
+  const LO = Math.log10(0.1), HI = Math.log10(100);
+  const toP = (v: number) => Math.pow(10, LO + (v / 1000) * (HI - LO));
+  const toV = (p: number) => Math.round(((Math.log10(p) - LO) / (HI - LO)) * 1000);
+
+  class Ll18FitCalc extends HTMLElement {
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const T = d.text;
+      const lang = document.documentElement.lang || 'tr';
+      const f1 = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: v < 1 ? 2 : 1 });
+      const f0 = (v: number) => Math.round(v).toLocaleString(lang);
+      const slider = this.querySelector<HTMLInputElement>('[data-slider]')!;
+      const pval = this.querySelector('[data-pval]')!;
+      const math = this.querySelector('[data-math]')!;
+      const say = this.querySelector('[data-say]')!;
+      const mBtns = [...this.querySelectorAll<HTMLButtonElement>('[data-models] button')];
+      const bBtns = [...this.querySelectorAll<HTMLButtonElement>('[data-bits] button')];
+      const devs = [...this.querySelectorAll<HTMLElement>('[data-dev]')];
+      let p = d.models[d.start.model].p, mi = d.start.model, bi = d.start.bits;
+
+      const render = () => {
+        const b = d.bits[bi].b;
+        const w = (p * 1e9 * b) / 8 / 1e9; // GB
+        const t = w * (1 + d.overhead);
+        const name = mi >= 0 ? d.models[mi].name : T.custom;
+        mBtns.forEach((x, i) => x.classList.toggle('on', i === mi));
+        bBtns.forEach((x, i) => x.classList.toggle('on', i === bi));
+        slider.value = String(toV(p));
+        pval.textContent = `${f1(p)} ${T.billion}`;
+        math.textContent =
+          `${T.weights}: ${f1(p)} × 10⁹ × ${f1(b)} bit ÷ 8 = ${f1(w)} GB\n` +
+          `${T.total}: ${f1(w)} GB × ${f1(1 + d.overhead)} ≈ ${f1(t)} GB`;
+        const fits: string[] = [];
+        devs.forEach((el, i) => {
+          const dv = d.devices[i];
+          const r = t / dv.usable;
+          const st = r <= 0.8 ? 'ok' : r <= 1 ? 'tight' : 'no';
+          if (st !== 'no') fits.push(dv.short || dv.name);
+          el.dataset.st = st;
+          el.querySelector<HTMLElement>('[data-fill]')!.style.width = `${Math.min(100, r * 100)}%`;
+          el.querySelector('[data-stat]')!.textContent = T[st];
+          const tps = dv.bw / w;
+          el.querySelector('[data-meta]')!.textContent =
+            `${T.usable}: ~${f0(dv.usable)} / ${f0(dv.ram)} GB` + (st === 'no' ? '' : ` · ${T.speed}: ~${f0(tps)} ${T.tps || 'token/s'}`);
+        });
+        say.textContent = T.say
+          .replace('{m}', name).replace('{p}', f1(p)).replace('{b}', d.bits[bi].label)
+          .replace('{w}', f1(w)).replace('{t}', f1(t))
+          .replace('{fit}', fits.length ? fits.join(', ') : T.none);
+      };
+      mBtns.forEach((x, i) => x.addEventListener('click', () => { mi = i; p = d.models[i].p; render(); }));
+      bBtns.forEach((x, i) => x.addEventListener('click', () => { bi = i; render(); }));
+      slider.addEventListener('input', () => {
+        p = toP(Number(slider.value));
+        p = p < 1 ? Math.round(p * 100) / 100 : Math.round(p * 10) / 10;
+        mi = d.models.findIndex((m) => Math.abs(m.p - p) / m.p < 0.02);
+        render();
+      });
+      render();
+    }
+  }
+  customElements.define('ll18-fit-calc', Ll18FitCalc);
+</script>
+
+<style>
+  .l18f-block { display: flex; flex-direction: column; gap: 8px; }
+  .l18f-lab { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
+  .l18f-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l18f-b { border: 2px solid var(--ink); min-height: 34px; padding: 0 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .l18f-b.on { background: var(--ink); color: var(--paper); }
+  input[type='range'] { width: 100%; accent-color: var(--ll); }
+  .l18f-math { margin: 0; padding: 12px 14px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.7; background: var(--paper); border: 2px dashed var(--ink); white-space: pre-wrap; color: var(--ink); }
+  .l18f-devs { display: flex; flex-direction: column; gap: 14px; }
+  .l18f-dhead { display: flex; justify-content: space-between; gap: 8px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .l18f-track { height: 18px; border: 2px solid var(--ink); background: var(--paper); margin-top: 4px; }
+  .l18f-fill { height: 100%; width: 0; background: #2C7A51; transition: width 0.6s cubic-bezier(0.45, 0, 0.2, 1), background 0.3s; }
+  .l18f-dev[data-st='tight'] .l18f-fill { background: var(--ll); }
+  .l18f-dev[data-st='no'] .l18f-fill { background: #B8323F; }
+  .l18f-dev[data-st='ok'] .l18f-stat { color: #2C7A51; }
+  .l18f-dev[data-st='tight'] .l18f-stat { color: var(--ll); }
+  .l18f-dev[data-st='no'] .l18f-stat { color: #B8323F; }
+  .l18f-dmeta { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); margin-top: 4px; }
+  .l18f-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  .l18f-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .l18f-fill { transition: none; } }
+</style>

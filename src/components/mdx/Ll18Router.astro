@@ -1,0 +1,184 @@
+---
+// LL-18 · Router animasyonu: sorular bir yönlendiriciden geçip küçük ya da büyük modele gidiyor.
+//   queries: { q, to: 'small' | 'large' | 'escalate' | 'none', tag?, conf?, caption }
+//     escalate: önce küçük model dener, güveni düşük çıkınca soru büyük modele aktarılır (cascade)
+//     none: sadece özet karesi (nokta hareket etmez)
+//   costs: { small, large } bir çağrının göreli maliyeti
+//   text: bütün arayüz metinleri
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  queries: { q: string; to: 'small' | 'large' | 'escalate' | 'none'; tag?: string; conf?: string; caption: string }[];
+  costs: { small: number; large: number };
+  text: {
+    prev: string; play: string; next: string; pause: string;
+    query: string; router: string; small: string; large: string; smallSub: string; largeSub: string;
+    nSmall: string; nLarge: string; cost: string; allLarge: string;
+  };
+  note?: string;
+}
+const { n, label, queries, costs, text, note } = Astro.props;
+const data = JSON.stringify({ queries, costs, text });
+const S = { x: 44, y: 140 }, RT = { x: 210, y: 140 }, SM = { x: 450, y: 62 }, LG = { x: 450, y: 218 };
+---
+
+<ll18-router data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l18r-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="l18r-q"><span>{text.query}</span><strong data-q></strong></div>
+    <svg viewBox="0 0 560 280" role="img" aria-label={label}>
+      <line class="l18r-e" x1={S.x} y1={S.y} x2={RT.x} y2={RT.y} />
+      <line class="l18r-e" data-e="small" x1={RT.x} y1={RT.y} x2={SM.x} y2={SM.y} />
+      <line class="l18r-e" data-e="large" x1={RT.x} y1={RT.y} x2={LG.x} y2={LG.y} />
+      <line class="l18r-e l18r-esc" data-e="esc" x1={SM.x} y1={SM.y} x2={LG.x} y2={LG.y} />
+      <circle class="l18r-start" cx={S.x} cy={S.y} r="12" />
+      <g class="l18r-node" data-node="router">
+        <rect x={RT.x - 52} y={RT.y - 26} width="104" height="52" />
+        <text x={RT.x} y={RT.y + 5} text-anchor="middle">{text.router}</text>
+      </g>
+      <text class="l18r-tag" data-tag x={RT.x} y={RT.y + 48} text-anchor="middle"></text>
+      <g class="l18r-node k-small" data-node="small">
+        <rect x={SM.x - 80} y={SM.y - 32} width="160" height="64" />
+        <text x={SM.x} y={SM.y - 4} text-anchor="middle">{text.small}</text>
+        <text class="sub" x={SM.x} y={SM.y + 16} text-anchor="middle">{text.smallSub}</text>
+      </g>
+      <text class="l18r-conf" data-conf x={SM.x + 80} y={SM.y + 54} text-anchor="end"></text>
+      <g class="l18r-node k-large" data-node="large">
+        <rect x={LG.x - 80} y={LG.y - 32} width="160" height="64" />
+        <text x={LG.x} y={LG.y - 4} text-anchor="middle">{text.large}</text>
+        <text class="sub" x={LG.x} y={LG.y + 16} text-anchor="middle">{text.largeSub}</text>
+      </g>
+      <circle class="l18r-dot" data-dot r="9" cx="0" cy="0" />
+    </svg>
+    <div class="l18r-stats">
+      <div><span>{text.nSmall}</span><strong data-ns>0</strong></div>
+      <div><span>{text.nLarge}</span><strong data-nl>0</strong></div>
+      <div><span>{text.cost}</span><strong data-cost>0</strong></div>
+      <div><span>{text.allLarge}</span><strong data-all>0</strong></div>
+    </div>
+    <div class="l18r-foot">
+      <span class="l18r-dots" data-dots>{queries.map(() => <i></i>)}</span>
+      <p class="l18r-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l18r-note">{note}</p>}
+  </Figure>
+</ll18-router>
+
+<script>
+  type Q = { q: string; to: 'small' | 'large' | 'escalate' | 'none'; tag?: string; conf?: string; caption: string };
+  const P = { start: [44, 140], router: [210, 140], small: [450, 62], large: [450, 218] } as const;
+  class Ll18Router extends HTMLElement {
+    i = 0;
+    timer = 0;
+    steps: number[] = [];
+    connectedCallback() {
+      const { queries, costs, text } = JSON.parse(this.dataset.demo!) as { queries: Q[]; costs: { small: number; large: number }; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => v.toLocaleString(lang);
+      const dot = this.querySelector<SVGCircleElement>('[data-dot]')!;
+      const qEl = this.querySelector('[data-q]')!;
+      const tag = this.querySelector('[data-tag]')!;
+      const conf = this.querySelector('[data-conf]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const nodes = [...this.querySelectorAll<SVGGElement>('[data-node]')];
+      const edges = [...this.querySelectorAll<SVGLineElement>('[data-e]')];
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const ns = this.querySelector('[data-ns]')!, nl = this.querySelector('[data-nl]')!;
+      const cost = this.querySelector('[data-cost]')!, all = this.querySelector('[data-all]')!;
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const move = (k: keyof typeof P, instant = false) => {
+        dot.style.transition = instant || reduce ? 'none' : '';
+        dot.style.transform = `translate(${P[k][0]}px, ${P[k][1]}px)`;
+      };
+      const lit = (names: string[]) => nodes.forEach((g) => g.classList.toggle('lit', names.includes(g.dataset.node!)));
+      const path = (names: string[]) => edges.forEach((e) => e.classList.toggle('lit', names.includes(e.dataset.e!)));
+      const clear = () => { this.steps.forEach((s) => clearTimeout(s)); this.steps = []; };
+      const at = (ms: number, fn: () => void) => this.steps.push(window.setTimeout(fn, reduce ? 0 : ms));
+
+      const show = (i: number) => {
+        clear();
+        this.i = i;
+        const f = queries[i];
+        let s = 0, l = 0, c = 0, a = 0;
+        queries.slice(0, i + 1).forEach((x) => {
+          if (x.to === 'none') return;
+          a += costs.large;
+          if (x.to === 'small') { s++; c += costs.small; }
+          if (x.to === 'large') { l++; c += costs.large; }
+          if (x.to === 'escalate') { s++; l++; c += costs.small + costs.large; }
+        });
+        ns.textContent = fmt(s); nl.textContent = fmt(l); cost.textContent = fmt(c); all.textContent = fmt(a);
+        qEl.textContent = f.q || '–';
+        tag.textContent = ''; conf.textContent = '';
+        lit([]); path([]);
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+        if (f.to === 'none') { dot.classList.add('off'); return; }
+        dot.classList.remove('off');
+        move('start', true);
+        at(60, () => { move('router'); lit(['router']); });
+        at(950, () => { tag.textContent = f.tag ?? ''; });
+        const first = f.to === 'large' ? 'large' : 'small';
+        at(1500, () => { move(first); path([first]); lit([first]); });
+        if (f.to === 'escalate') {
+          at(2500, () => { conf.textContent = f.conf ?? ''; });
+          at(3300, () => { move('large'); path(['small', 'esc']); lit(['small', 'large']); });
+        } else if (f.conf) at(2500, () => { conf.textContent = f.conf ?? ''; });
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = text.play; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(queries.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = text.pause;
+        this.timer = window.setInterval(() => { if (this.i >= queries.length - 1) return stop(); show(this.i + 1); }, 7000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); this.steps.forEach((s) => clearTimeout(s)); }
+  }
+  customElements.define('ll18-router', Ll18Router);
+</script>
+
+<style>
+  .l18r-ctl { display: flex; gap: 6px; }
+  .l18r-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l18r-ctl .go { background: var(--ink); color: var(--paper); }
+  .l18r-q { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border: 2px solid var(--ink); background: var(--paper); min-height: 4.4em; }
+  .l18r-q span { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); }
+  .l18r-q strong { font-size: 15px; line-height: 1.45; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l18r-e { stroke: var(--ink); stroke-opacity: 0.25; stroke-width: 2; stroke-dasharray: 5 4; transition: stroke-opacity 0.4s, stroke 0.4s; }
+  .l18r-e.lit { stroke: var(--ll); stroke-opacity: 1; stroke-width: 3; }
+  .l18r-start { fill: var(--lavender); stroke: var(--ink); stroke-width: 2; }
+  .l18r-node rect { fill: var(--paper); stroke: var(--ink); stroke-width: 2; transition: fill 0.4s; }
+  .l18r-node text { font-family: var(--font-mono); font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .l18r-node text.sub { font-size: 12px; font-weight: 400; }
+  .l18r-node.lit rect { fill: #E4DCF5; stroke-width: 3; }
+  .l18r-node.k-small.lit rect { fill: #CFE6D8; }
+  .l18r-node.k-large.lit rect { fill: #E9D9F5; }
+  .l18r-node.lit text { fill: #141414; }
+  .l18r-tag, .l18r-conf { font-family: var(--font-mono); font-size: 13px; font-weight: 700; fill: #6A3FA3; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  .l18r-dot { fill: var(--ll); stroke: var(--ink); stroke-width: 2; transition: transform 0.8s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.3s; }
+  .l18r-dot.off { opacity: 0; }
+  .l18r-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .l18r-stats div { border: 2px solid var(--ink); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--paper); }
+  .l18r-stats span { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-2); }
+  .l18r-stats strong { font-family: var(--font-mono); font-size: 18px; }
+  .l18r-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l18r-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l18r-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l18r-dots i.on { background: var(--ll); }
+  .l18r-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l18r-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .l18r-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .l18r-foot { flex-direction: column; gap: 8px; } }
+</style>

@@ -1,0 +1,152 @@
+---
+// LL-17 · Açıklık yelpazesi. Soldan sağa duraklar; her durakta hangi parçaların (API, ağırlık, lisans, kod, veri)
+// elinde olduğu kutucuklarla gösterilir. Her durağın tam cümlelik anlatımı (caption) ve örnek modelleri var.
+//   cols:  parça adları (ör. ['API erişimi', 'Ağırlıklar', ...])
+//   stops: [{ name, ex, have: (0 | 1 | 2)[], caption }]  0 = yok, 1 = kısmen / şartlı, 2 = var
+//   text:  { prev, play, next, ex, legend: [yok, kısmen, var] }
+import Figure from './Figure.astro';
+
+interface Stop { name: string; ex: string; have: number[]; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  cols: string[];
+  stops: Stop[];
+  text: { prev: string; play: string; next: string; ex: string; legend: [string, string, string]; left: string; right: string };
+  note?: string;
+}
+const { n, label, cols, stops, text, note } = Astro.props;
+const data = JSON.stringify({ stops });
+---
+
+<ll17-spectrum data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l17s-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+
+    <div class="l17s-track">
+      <div class="l17s-ends"><span>{text.left}</span><span>{text.right}</span></div>
+      <div class="l17s-bar" style={`--k:${stops.length}`}>
+        <i class="l17s-fill" data-fill></i>
+        {stops.map((s, i) => (
+          <button type="button" class="l17s-stop" data-stop={i} aria-label={s.name}>
+            <b>{i + 1}</b>
+            <span>{s.name}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <div class="l17s-grid" style={`--c:${cols.length}`}>
+      {cols.map((c, j) => (
+        <div class="l17s-cell" data-cell={j}>
+          <i class="l17s-box"></i>
+          <span>{c}</span>
+        </div>
+      ))}
+    </div>
+    <div class="l17s-legend">
+      <span><i class="l17s-box s0"></i>{text.legend[0]}</span>
+      <span><i class="l17s-box s1"></i>{text.legend[1]}</span>
+      <span><i class="l17s-box s2"></i>{text.legend[2]}</span>
+    </div>
+
+    <p class="l17s-ex"><b>{text.ex}</b> <span data-ex></span></p>
+    <div class="l17s-foot">
+      <span class="l17s-dots">{stops.map(() => <i></i>)}</span>
+      <p class="l17s-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l17s-note">{note}</p>}
+  </Figure>
+</ll17-spectrum>
+
+<script>
+  type S = { name: string; ex: string; have: number[]; caption: string };
+  class Ll17Spectrum extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stops: S[] = JSON.parse(this.dataset.demo!).stops;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-stop]')];
+      const cells = [...this.querySelectorAll<HTMLElement>('[data-cell]')];
+      const dots = [...this.querySelectorAll('.l17s-dots i')];
+      const cap = this.querySelector('[data-cap]')!;
+      const ex = this.querySelector('[data-ex]')!;
+      const fill = this.querySelector<HTMLElement>('[data-fill]')!;
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const s = stops[i];
+        btns.forEach((b, j) => { b.classList.toggle('on', j === i); b.classList.toggle('past', j < i); });
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+        cells.forEach((c, j) => { c.dataset.s = String(s.have[j] ?? 0); });
+        fill.style.width = stops.length > 1 ? `${(i / (stops.length - 1)) * 100}%` : '0';
+        cap.textContent = s.caption;
+        ex.textContent = s.ex;
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      btns.forEach((b, j) => b.addEventListener('click', () => { stop(); show(j); }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stops.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= stops.length - 1) return stop();
+          show(this.i + 1);
+        }, 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll17-spectrum', Ll17Spectrum);
+</script>
+
+<style>
+  .l17s-ctl { display: flex; gap: 6px; }
+  .l17s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l17s-ctl .go { background: var(--ink); color: var(--cream); }
+  .l17s-track { display: flex; flex-direction: column; gap: 8px; }
+  .l17s-ends { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); }
+  .l17s-bar { position: relative; display: grid; grid-template-columns: repeat(var(--k), minmax(0, 1fr)); gap: 4px; padding-top: 14px; }
+  .l17s-bar::before { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 6px; background: var(--rule); border: 2px solid var(--ink); }
+  .l17s-fill { position: absolute; left: 0; top: 4px; height: 6px; width: 0; background: var(--ll); border: 2px solid var(--ink); transition: width 0.8s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l17s-stop { all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 8px 6px; border: 2px solid var(--ink); background: var(--paper); min-height: 44px; transition: background 0.3s; }
+  .l17s-stop b { font-family: var(--font-mono); font-size: 12px; }
+  .l17s-stop span { font-size: 13px; line-height: 1.3; font-weight: 600; }
+  .l17s-stop:focus-visible { outline: 3px solid var(--ll); outline-offset: 2px; }
+  .l17s-stop.past { background: var(--lavender); }
+  .l17s-stop.on { background: var(--ll); }
+  .l17s-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .l17s-cell { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 12px 4px; border: 2px dashed var(--ink); background: var(--paper); transition: background 0.5s, border-style 0.5s; }
+  .l17s-cell span { font-family: var(--font-mono); font-size: 11px; font-weight: 700; line-height: 1.35; }
+  .l17s-cell[data-s='2'] { border-style: solid; background: var(--lavender); }
+  .l17s-cell[data-s='0'] { opacity: 0.55; }
+  .l17s-box { width: 22px; height: 22px; border: 2px solid var(--ink); display: inline-block; background: var(--paper); transition: background 0.5s; }
+  .l17s-cell[data-s='1'] .l17s-box, .l17s-box.s1 { background: linear-gradient(135deg, var(--ll) 50%, var(--paper) 50%); }
+  .l17s-cell[data-s='2'] .l17s-box, .l17s-box.s2 { background: var(--ll); }
+  .l17s-legend { display: flex; flex-wrap: wrap; gap: 16px; font-family: var(--font-mono); font-size: 11px; }
+  .l17s-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l17s-legend .l17s-box { width: 14px; height: 14px; }
+  .l17s-ex { margin: 0; font-size: 15px; line-height: 1.5; }
+  .l17s-ex b { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; margin-right: 6px; }
+  .l17s-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l17s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l17s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l17s-dots :global(i.on) { background: var(--ll); }
+  .l17s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l17s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 620px) {
+    .l17s-bar { grid-template-columns: 1fr; }
+    .l17s-bar::before, .l17s-fill { display: none; }
+    .l17s-stop { flex-direction: row; align-items: center; min-height: 40px; }
+    .l17s-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (prefers-reduced-motion: reduce) { .l17s-fill, .l17s-cell, .l17s-box { transition: none; } }
+</style>

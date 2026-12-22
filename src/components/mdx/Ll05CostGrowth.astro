@@ -1,0 +1,160 @@
+---
+// LL-05 · Context uzadıkça maliyet: n (doğrusal) ile n² (attention skorları) yan yana.
+// Kaydırıcı ya da OYNAT ile context uzunluğu değişir; altta canlı anlatım cümlesi.
+//   steps: x eksenindeki context uzunlukları (2’nin kuvvetleri önerilir), base: kıyas noktası (ilk adım)
+//   mult: bir modeldeki katman × head sayısı (toplam skor için)
+//   text.say: {n} {r} {r2} {n2} {tot} yer tutucuları
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  steps: number[];
+  mult: number;
+  text: { slider: string; linear: string; quad: string; yAxis: string; xAxis: string; say: string; play?: string };
+  start?: number;
+  note?: string;
+}
+const { n, label, steps, mult, text, start = 0, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ steps, mult, say: text.say, start });
+// SVG geometrisi (viewBox 0 0 360 220)
+const X0 = 46, X1 = 348, Y0 = 186, Y1 = 14;
+const base = steps[0];
+const maxR2 = (steps[steps.length - 1] / base) ** 2;
+const px = (i: number) => X0 + ((X1 - X0) * i) / (steps.length - 1);
+const py = (v: number) => Y0 - ((Y0 - Y1) * v) / maxR2;
+const lin = steps.map((s, i) => `${px(i).toFixed(1)},${py(s / base).toFixed(1)}`).join(' ');
+const quad = steps.map((s, i) => `${px(i).toFixed(1)},${py((s / base) ** 2).toFixed(1)}`).join(' ');
+const loc = Astro.url.pathname.startsWith('/en/') ? 'en' : 'tr';
+const short = (s: number) => (s >= 1024 ? `${Math.round(s / 1024)}K` : String(s));
+---
+
+<ll05-cost data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l5k-ctl">
+      <button type="button" class="pxs go" data-play>{text.play ?? M.play}</button>
+    </div>
+
+    <svg class="l5k-svg" viewBox="0 0 360 220" role="img" aria-label={`${text.linear} / ${text.quad}`}>
+      <line x1={X0} y1={Y0} x2={X1} y2={Y0} class="ax" />
+      <line x1={X0} y1={Y0} x2={X0} y2={Y1} class="ax" />
+      {[0.25, 0.5, 0.75, 1].map((f) => (
+        <line x1={X0} x2={X1} y1={py(maxR2 * f)} y2={py(maxR2 * f)} class="grid" />
+      ))}
+      <text x={X0 - 4} y={Y1 + 4} class="tick end">{Math.round(maxR2).toLocaleString(loc)}×</text>
+      <text x={X0 - 4} y={Y0} class="tick end">1×</text>
+      {steps.map((s, i) => (
+        <text x={px(i)} y={Y0 + 14} class="tick mid">{short(s)}</text>
+      ))}
+      <text x={X1} y={Y0 + 30} class="tick end lab">{text.xAxis}</text>
+      <text x={X0 + 4} y={Y1 - 2} class="tick lab">{text.yAxis}</text>
+      <polyline points={quad} class="quad" />
+      <polyline points={lin} class="lin" />
+      <line data-guide x1="0" x2="0" y1={Y1} y2={Y0} class="guide" />
+      <circle data-pq r="6" class="pq" cx="0" cy="0" />
+      <circle data-pl r="5" class="pl" cx="0" cy="0" />
+    </svg>
+
+    <div class="l5k-legend">
+      <span><i class="lq"></i>{text.quad}</span>
+      <span><i class="ll"></i>{text.linear}</span>
+    </div>
+
+    <label class="l5k-slider">
+      <span class="l5k-k">{text.slider}</span>
+      <input type="range" min="0" max={steps.length - 1} step="1" value={start} data-range />
+      <b data-nval></b>
+    </label>
+
+    <div class="l5k-foot">
+      <span class="l5k-dot" aria-hidden="true"></span>
+      <p class="l5k-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l5k-note">{note}</p>}
+  </Figure>
+</ll05-cost>
+
+<script>
+  class Ll05Cost extends HTMLElement {
+    timer = 0;
+    connectedCallback() {
+      const { steps, mult, say, start } = JSON.parse(this.dataset.demo!) as { steps: number[]; mult: number; say: string; start: number };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (x: number) => x.toLocaleString(lang, { maximumFractionDigits: 0 });
+      const X0 = 46, X1 = 348, Y0 = 186, Y1 = 14;
+      const base = steps[0];
+      const maxR2 = (steps[steps.length - 1] / base) ** 2;
+      const px = (i: number) => X0 + ((X1 - X0) * i) / (steps.length - 1);
+      const py = (v: number) => Y0 - ((Y0 - Y1) * v) / maxR2;
+      const range = this.querySelector<HTMLInputElement>('[data-range]')!;
+      const nval = this.querySelector('[data-nval]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const pq = this.querySelector('[data-pq]')!;
+      const pl = this.querySelector('[data-pl]')!;
+      const guide = this.querySelector('[data-guide]')!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        const nn = steps[i];
+        const r = nn / base;
+        range.value = String(i);
+        nval.textContent = fmt(nn);
+        pq.setAttribute('cx', String(px(i)));
+        pq.setAttribute('cy', String(py(r * r)));
+        pl.setAttribute('cx', String(px(i)));
+        pl.setAttribute('cy', String(py(r)));
+        guide.setAttribute('x1', String(px(i)));
+        guide.setAttribute('x2', String(px(i)));
+        cap.textContent = say
+          .replace('{n}', fmt(nn))
+          .replace('{r}', fmt(r))
+          .replace('{r2}', fmt(r * r))
+          .replace('{n2}', fmt(nn * nn))
+          .replace('{tot}', fmt(nn * nn * mult));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      range.addEventListener('input', () => { stop(); show(Number(range.value)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        let i = 0;
+        show(i);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => { i += 1; if (i >= steps.length) return stop(); show(i); }, 1500);
+      });
+      show(start);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  if (!customElements.get('ll05-cost')) customElements.define('ll05-cost', Ll05Cost);
+</script>
+
+<style>
+  .l5k-ctl { display: flex; gap: 6px; }
+  .l5k-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--ink); color: var(--cream); cursor: pointer; }
+  .l5k-svg { width: 100%; max-width: 640px; height: auto; display: block; overflow: visible; }
+  .l5k-svg .ax { stroke: var(--ink); stroke-width: 2; }
+  .l5k-svg .grid { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 3 3; }
+  .l5k-svg .tick { font-family: var(--font-mono); font-size: 9px; fill: var(--ink-2); }
+  .l5k-svg .tick.end { text-anchor: end; }
+  .l5k-svg .tick.mid { text-anchor: middle; }
+  .l5k-svg .tick.lab { font-weight: 700; letter-spacing: 0.08em; }
+  .l5k-svg .quad { fill: none; stroke: var(--ll); stroke-width: 3; }
+  .l5k-svg .lin { fill: none; stroke: #6A3FA3; stroke-width: 3; stroke-dasharray: 6 4; }
+  .l5k-svg .guide { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 2 3; transition: all 0.4s; }
+  .l5k-svg .pq { fill: var(--ll); stroke: var(--ink); stroke-width: 2; transition: all 0.4s; }
+  .l5k-svg .pl { fill: #6A3FA3; stroke: var(--ink); stroke-width: 2; transition: all 0.4s; }
+  .l5k-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--font-mono); font-size: 11px; }
+  .l5k-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l5k-legend i { display: inline-block; width: 22px; height: 0; border-top: 3px solid var(--ll); }
+  .l5k-legend i.ll { border-top: 3px dashed #6A3FA3; }
+  .l5k-slider { display: grid; grid-template-columns: 1fr; gap: 6px; }
+  .l5k-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l5k-slider input { width: 100%; accent-color: var(--ll); min-height: 32px; }
+  .l5k-slider b { font-family: var(--font-mono); font-size: 18px; }
+  .l5k-foot { display: flex; gap: 12px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l5k-dot { flex: none; width: 10px; height: 10px; margin-top: 7px; background: var(--ll); border: 2px solid var(--ink); }
+  .l5k-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; overflow-wrap: anywhere; }
+  .l5k-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

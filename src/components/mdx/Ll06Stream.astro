@@ -1,0 +1,137 @@
+---
+// LL-06 · Streaming zaman çizelgesi. Aynı cevap iki ekranda: streaming yokken (hepsi sonda gelir) ve varken
+// (her token üretildiği anda gelir). Altta bir zaman ekseni: prefill bloğu + her token için bir çentik.
+//   tokens: cevabın parçaları (boşluklar dahil). ttft: ilk token'a kadar geçen süre (ms), perToken: token başına ms.
+//   slow: animasyonun kaç kat yavaş oynatılacağı. say: { idle, prefill, decode, done } ({ttft} {tps} {total} {n} yer tutucuları)
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  question: string;
+  tokens: string[];
+  ttft: number;
+  perToken: number;
+  slow?: number;
+  text: { off: string; on: string; waiting: string; clock: string; prefill: string; decode: string; play: string; reset: string; user: string };
+  say: { idle: string; prefill: string; decode: string; done: string };
+  note?: string;
+}
+const { n, label, question, tokens, ttft, perToken, slow = 3, text, say, note } = Astro.props;
+const total = ttft + perToken * tokens.length;
+const data = JSON.stringify({ tokens, ttft, perToken, slow, say, text });
+---
+
+<air-ll06-stream data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l6t-ctl">
+      <button type="button" class="go" data-play>{text.play}</button>
+      <button type="button" data-reset>{text.reset}</button>
+    </div>
+    <p class="l6t-q"><span class="l6t-k">{text.user}</span>{question}</p>
+    <div class="l6t-panes">
+      <div class="l6t-pane">
+        <span class="l6t-k">{text.off}</span>
+        <p class="l6t-out" data-off><span class="l6t-wait" data-wait>{text.waiting}</span></p>
+      </div>
+      <div class="l6t-pane">
+        <span class="l6t-k">{text.on}</span>
+        <p class="l6t-out" data-on></p>
+      </div>
+    </div>
+    <div class="l6t-time">
+      <div class="l6t-meta"><span class="l6t-k">{text.clock}</span><span class="l6t-clock" data-clock>0 ms</span></div>
+      <div class="l6t-track" data-track>
+        <span class="l6t-pre" style={`width:${(ttft / total) * 100}%`}><em>{text.prefill}</em></span>
+        <span class="l6t-dec" style={`left:${(ttft / total) * 100}%`}><em>{text.decode}</em></span>
+        {tokens.map((_, k) => (<i class="l6t-tick" style={`left:${((ttft + perToken * (k + 1)) / total) * 100}%`}></i>))}
+        <span class="l6t-cur" data-cur></span>
+      </div>
+    </div>
+    <p class="l6t-cap" data-cap aria-live="polite"></p>
+    {note && <p class="l6t-note">{note}</p>}
+  </Figure>
+</air-ll06-stream>
+
+<script>
+  type D = { tokens: string[]; ttft: number; perToken: number; slow: number; say: Record<string, string>; text: Record<string, string> };
+  class AirLl06Stream extends HTMLElement {
+    raf = 0;
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const total = d.ttft + d.perToken * d.tokens.length;
+      const num = (v: number, k = 0) => v.toLocaleString(lang, { minimumFractionDigits: k, maximumFractionDigits: k });
+      const fill = (s: string) => s
+        .replaceAll('{ttft}', num(d.ttft / 1000, 1))
+        .replaceAll('{tps}', num(1000 / d.perToken))
+        .replaceAll('{total}', num(total / 1000, 1))
+        .replaceAll('{n}', String(d.tokens.length));
+      const $ = <T extends HTMLElement>(s: string) => this.querySelector<T>(s)!;
+      const on = $('[data-on]'), off = $('[data-off]'), wait = $('[data-wait]'), cur = $('[data-cur]'), clock = $('[data-clock]'), cap = $('[data-cap]');
+      const ticks = [...this.querySelectorAll<HTMLElement>('.l6t-tick')];
+      const play = $<HTMLButtonElement>('[data-play]');
+      let phase = '';
+      const setPhase = (p: string) => { if (p !== phase) { phase = p; cap.textContent = fill(d.say[p]); } };
+
+      const render = (t: number) => {
+        const shown = t < d.ttft ? 0 : Math.min(d.tokens.length, Math.floor((t - d.ttft) / d.perToken) + 1);
+        on.textContent = d.tokens.slice(0, shown).join('');
+        ticks.forEach((tk, k) => tk.classList.toggle('on', k < shown));
+        const doneAll = t >= total;
+        off.textContent = '';
+        if (doneAll) off.textContent = d.tokens.join('');
+        else { off.appendChild(wait); wait.classList.toggle('busy', t > 0); }
+        cur.style.left = `${Math.min(1, t / total) * 100}%`;
+        clock.textContent = `${num(Math.min(t, total))} ms`;
+        setPhase(t <= 0 ? 'idle' : t < d.ttft ? 'prefill' : doneAll ? 'done' : 'decode');
+      };
+      const reset = () => { cancelAnimationFrame(this.raf); this.raf = 0; play.disabled = false; render(0); };
+      play.addEventListener('click', () => {
+        cancelAnimationFrame(this.raf);
+        play.disabled = true;
+        const t0 = performance.now();
+        const tick = (now: number) => {
+          const t = (now - t0) / d.slow;
+          render(t);
+          if (t < total) this.raf = requestAnimationFrame(tick);
+          else { this.raf = 0; play.disabled = false; }
+        };
+        this.raf = requestAnimationFrame(tick);
+      });
+      $('[data-reset]').addEventListener('click', reset);
+      render(0);
+    }
+    disconnectedCallback() { cancelAnimationFrame(this.raf); }
+  }
+  customElements.define('air-ll06-stream', AirLl06Stream);
+</script>
+
+<style>
+  .l6t-ctl { display: flex; gap: 6px; }
+  .l6t-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l6t-ctl .go { background: var(--ink); color: var(--cream); }
+  .l6t-ctl button:disabled { opacity: 0.4; cursor: default; }
+  .l6t-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 6px; }
+  .l6t-q { margin: 0; font-size: 16px; font-weight: 600; }
+  .l6t-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .l6t-pane { border: 2px solid var(--ink); background: var(--paper); padding: 12px; min-height: 170px; }
+  .l6t-out { margin: 0; font-size: 15px; line-height: 1.55; white-space: pre-wrap; }
+  .l6t-wait { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+  :global(.l6t-wait.busy)::after { content: ' ●'; animation: l6t-blink 0.8s steps(1) infinite; color: var(--ll); }
+  .l6t-meta { display: flex; justify-content: space-between; }
+  .l6t-clock { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--ll); }
+  .l6t-track { position: relative; height: 46px; border: 2px solid var(--ink); background: var(--paper); }
+  .l6t-pre { position: absolute; left: 0; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, var(--lavender) 0 6px, transparent 6px 12px); border-right: 2px solid var(--ink); }
+  .l6t-pre em, .l6t-dec em { position: absolute; top: 3px; left: 4px; font-style: normal; font-family: var(--font-mono); font-size: 9px; font-weight: 700; letter-spacing: 0.08em; white-space: nowrap; }
+  .l6t-dec { position: absolute; top: 0; }
+  .l6t-dec em { left: 6px; }
+  .l6t-tick { position: absolute; bottom: 4px; width: 2px; height: 14px; margin-left: -1px; background: var(--ink); opacity: 0.2; }
+  :global(.l6t-tick.on) { background: var(--ll); opacity: 1; }
+  .l6t-cur { position: absolute; top: -6px; bottom: -6px; width: 3px; margin-left: -1px; background: var(--ll); left: 0; }
+  .l6t-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l6t-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @keyframes l6t-blink { 50% { opacity: 0; } }
+  @media (max-width: 560px) { .l6t-panes { grid-template-columns: 1fr; } .l6t-pane { min-height: 120px; } .l6t-out { font-size: 14px; } }
+  @media (prefers-reduced-motion: reduce) { :global(.l6t-wait.busy)::after { animation: none; } }
+</style>

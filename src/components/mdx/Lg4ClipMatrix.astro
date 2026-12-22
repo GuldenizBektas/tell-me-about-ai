@@ -1,0 +1,145 @@
+---
+// LL-G4 · CLIP benzerlik matrisi. Satırlar görseller, sütunlar açıklamalar; hücre = kosinüs benzerliği.
+// Bir satıra (görsel) ya da sütuna (açıklama) tıklayınca o yön için softmax olasılıkları ve anlatım çıkar.
+// “Eğitimden önce / sonra” düğmeleri iki matris arasında geçiş yapar. Değerler temsilidir.
+//   items: { icon: 'beach' | 'pizza' | 'cat' | 'car', name, caption }
+//   modes: [{ key, t, m: number[][], scale, say }]  say yer tutucuları: {a} {b} {cos} {s} {p}
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  items: { icon: string; name: string; caption: string }[];
+  modes: { t: string; m: number[][]; scale: number; sayRow: string; sayCol: string }[];
+  text: { imgs: string; caps: string; hint: string; probs: string; scale: string };
+  note?: string;
+}
+const { n, label, items, modes, text, note } = Astro.props;
+const data = JSON.stringify({ items, modes, text });
+const ICONS: Record<string, string> = {
+  beach: '<rect width="48" height="30" fill="#A9D6EC"/><circle cx="34" cy="14" r="7" fill="#F2B33D"/><rect y="28" width="48" height="10" fill="#2A6FA8"/><rect y="38" width="48" height="10" fill="#E8D19A"/>',
+  pizza: '<rect width="48" height="48" fill="#F4EEE3"/><circle cx="24" cy="24" r="19" fill="#E0A951"/><circle cx="24" cy="24" r="15" fill="#D9542F"/><circle cx="18" cy="18" r="3" fill="#F7E9C8"/><circle cx="29" cy="20" r="3" fill="#F7E9C8"/><circle cx="22" cy="30" r="3" fill="#F7E9C8"/><path d="M24 24 L43 24" stroke="#5B3A1E" stroke-width="1.5"/><path d="M24 24 L14 40" stroke="#5B3A1E" stroke-width="1.5"/>',
+  cat: '<rect width="48" height="48" fill="#DCD3EE"/><rect y="34" width="48" height="14" fill="#6A3FA3"/><ellipse cx="26" cy="33" rx="15" ry="7" fill="#7A6A5A"/><circle cx="14" cy="27" r="7" fill="#7A6A5A"/><path d="M8 24 L9 16 L14 21 Z" fill="#7A6A5A"/><path d="M15 20 L19 15 L20 23 Z" fill="#7A6A5A"/><path d="M11 27 h3 M16 27 h3" stroke="#222" stroke-width="1.2"/>',
+  car: '<rect width="48" height="48" fill="#D8D8D8"/><rect y="36" width="48" height="12" fill="#555"/><path d="M6 32 L10 22 L34 22 L40 28 L44 28 L44 34 L6 34 Z" fill="#B8323F"/><rect x="13" y="24" width="8" height="5" fill="#CBE7F3"/><rect x="24" y="24" width="8" height="5" fill="#CBE7F3"/><circle cx="14" cy="35" r="4" fill="#222"/><circle cx="36" cy="35" r="4" fill="#222"/>',
+};
+---
+
+<lg4-clip-matrix data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="lg4m-modes">
+      {modes.map((m, i) => (<button type="button" data-mode={i}>{m.t}</button>))}
+    </div>
+    <div class="lg4m-scroll">
+      <table class="lg4m-t">
+        <thead>
+          <tr>
+            <th class="lg4m-corner"><span>{text.imgs} ↓</span><span>{text.caps} →</span></th>
+            {items.map((it, j) => (<th><button type="button" class="lg4m-cap" data-col={j}>“{it.caption}”</button></th>))}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it, i) => (
+            <tr>
+              <th><button type="button" class="lg4m-img" data-row={i} aria-label={it.name}><svg viewBox="0 0 48 48" set:html={ICONS[it.icon] ?? ''}></svg><span>{it.name}</span></button></th>
+              {items.map((_, j) => (<td data-c={`${i}-${j}`}></td>))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <div class="lg4m-probs">
+      <span class="lg4m-k" data-plab>{text.probs}</span>
+      <div class="lg4m-bars" data-bars></div>
+    </div>
+    <p class="lg4m-say" data-say aria-live="polite">{text.hint}</p>
+    {note && <p class="lg4m-note">{note}</p>}
+  </Figure>
+</lg4-clip-matrix>
+
+<script>
+  type Mode = { t: string; m: number[][]; scale: number; sayRow: string; sayCol: string };
+  class Lg4ClipMatrix extends HTMLElement {
+    connectedCallback() {
+      const { items, modes, text } = JSON.parse(this.dataset.demo!) as { items: { name: string; caption: string }[]; modes: Mode[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const f2 = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const f1 = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      const pct = (v: number) => (lang.startsWith('tr') ? `%${f1(v)}` : `${f1(v)}%`);
+      let mode = modes.length - 1;
+      let sel: { kind: 'row' | 'col'; k: number } | null = null;
+      const bars = this.querySelector<HTMLElement>('[data-bars]')!;
+      const say = this.querySelector<HTMLElement>('[data-say]')!;
+      const softmax = (xs: number[], s: number) => { const e = xs.map((x) => Math.exp(s * x)); const z = e.reduce((a, b) => a + b, 0); return e.map((v) => v / z); };
+      const render = () => {
+        const M = modes[mode];
+        const flat = M.m.flat(); const lo = Math.min(...flat), hi = Math.max(...flat);
+        this.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => b.classList.toggle('on', Number(b.dataset.mode) === mode));
+        M.m.forEach((row, i) => row.forEach((v, j) => {
+          const td = this.querySelector<HTMLElement>(`[data-c="${i}-${j}"]`)!;
+          const a = hi > lo ? (v - lo) / (hi - lo) : 0;
+          td.style.background = `rgba(217,115,31,${(0.08 + a * 0.85).toFixed(2)})`;
+          td.textContent = f2(v);
+          const on = sel && ((sel.kind === 'row' && sel.k === i) || (sel.kind === 'col' && sel.k === j));
+          td.classList.toggle('on', !!on);
+          td.classList.toggle('dim', !!sel && !on);
+          td.classList.toggle('diag', i === j);
+        }));
+        this.querySelectorAll<HTMLElement>('[data-row]').forEach((b) => b.classList.toggle('on', sel?.kind === 'row' && Number(b.dataset.row) === sel.k));
+        this.querySelectorAll<HTMLElement>('[data-col]').forEach((b) => b.classList.toggle('on', sel?.kind === 'col' && Number(b.dataset.col) === sel.k));
+        bars.innerHTML = '';
+        if (!sel) { say.textContent = text.hint; return; }
+        const xs = sel.kind === 'row' ? M.m[sel.k] : M.m.map((r) => r[sel!.k]);
+        const ps = softmax(xs, M.scale);
+        const best = ps.indexOf(Math.max(...ps));
+        ps.forEach((p, j) => {
+          const row = document.createElement('div');
+          row.className = 'lg4m-bar' + (j === best ? ' best' : '');
+          const lab = sel!.kind === 'row' ? `“${items[j].caption}”` : items[j].name;
+          row.innerHTML = `<span class="l"></span><span class="b"><i style="width:${(p * 100).toFixed(1)}%"></i></span><span class="v">${pct(p * 100)}</span>`;
+          row.querySelector('.l')!.textContent = lab;
+          bars.appendChild(row);
+        });
+        const tpl = sel.kind === 'row' ? M.sayRow : M.sayCol;
+        const a = sel.kind === 'row' ? items[sel.k].name : `“${items[sel.k].caption}”`;
+        const b = sel.kind === 'row' ? `“${items[best].caption}”` : items[best].name;
+        say.textContent = tpl.replace('{a}', a).replace('{b}', b).replace('{cos}', f2(xs[best])).replace('{s}', f1(M.scale)).replace('{p}', f1(ps[best] * 100));
+      };
+      this.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => b.addEventListener('click', () => { mode = Number(b.dataset.mode); render(); }));
+      this.querySelectorAll<HTMLButtonElement>('[data-row]').forEach((b) => b.addEventListener('click', () => { sel = { kind: 'row', k: Number(b.dataset.row) }; render(); }));
+      this.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((b) => b.addEventListener('click', () => { sel = { kind: 'col', k: Number(b.dataset.col) }; render(); }));
+      render();
+    }
+  }
+  customElements.define('lg4-clip-matrix', Lg4ClipMatrix);
+</script>
+
+<style>
+  .lg4m-modes { display: flex; gap: 6px; flex-wrap: wrap; }
+  .lg4m-modes button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  :global(.lg4m-modes button.on) { background: var(--ink) !important; color: var(--cream) !important; }
+  .lg4m-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .lg4m-scroll { overflow-x: auto; }
+  .lg4m-t { border-collapse: collapse; width: 100%; table-layout: fixed; margin: 0; display: table; }
+  .lg4m-t th, .lg4m-t td { border: 2px solid var(--ink); padding: 0; text-align: center; vertical-align: middle; }
+  .lg4m-corner { font-family: var(--font-mono); font-size: 9px; font-weight: 700; color: var(--ink-2); padding: 4px !important; width: 22%; }
+  .lg4m-corner span { display: block; }
+  .lg4m-cap, .lg4m-img { width: 100%; border: 0; background: var(--paper); color: var(--ink); cursor: pointer; font-family: var(--font-mono); font-size: 11px; line-height: 1.3; padding: 8px 4px; min-height: 44px; overflow-wrap: anywhere; hyphens: auto; }
+  .lg4m-img { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .lg4m-img svg { width: 40px; height: 40px; border: 1px solid var(--ink); }
+  :global(.lg4m-cap.on), :global(.lg4m-img.on) { background: var(--lavender) !important; font-weight: 700; box-shadow: inset 0 0 0 3px #6A3FA3; }
+  .lg4m-t td { font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: var(--ink); height: 56px; transition: opacity 0.3s, background 0.4s; }
+  :global(.lg4m-t td.diag) { text-decoration: underline; text-decoration-thickness: 2px; }
+  :global(.lg4m-t td.dim) { opacity: 0.35; }
+  :global(.lg4m-t td.on) { outline: 3px solid #6A3FA3; outline-offset: -3px; }
+  .lg4m-probs { display: flex; flex-direction: column; gap: 6px; min-height: 120px; }
+  .lg4m-bars :global(.lg4m-bar) { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 2fr) 64px; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 12px; margin-bottom: 4px; }
+  .lg4m-bars :global(.l) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lg4m-bars :global(.b) { height: 14px; border: 2px solid var(--ink); background: var(--paper); display: block; }
+  .lg4m-bars :global(.b i) { display: block; height: 100%; background: #6A3FA3; transition: width 0.5s; }
+  .lg4m-bars :global(.best .b i) { background: var(--ll); }
+  .lg4m-bars :global(.best) { font-weight: 700; }
+  .lg4m-bars :global(.v) { text-align: right; }
+  .lg4m-say { margin: 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 14px; min-height: 4.8em; }
+  .lg4m-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) { .lg4m-corner { width: 17%; font-size: 7px; letter-spacing: 0; } .lg4m-cap { font-family: var(--font-sans); font-size: 10.5px; line-height: 1.2; padding: 6px 2px; overflow-wrap: normal; hyphens: manual; } .lg4m-img { font-size: 9px; } .lg4m-t td { font-size: 11px; } .lg4m-img svg { width: 30px; height: 30px; } }
+</style>

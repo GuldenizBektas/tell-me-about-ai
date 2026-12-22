@@ -1,0 +1,229 @@
+---
+// LL-11: örnekleme laboratuvarı. Aday token’ların logit’leri verilir; kaydırıcılarla temperature, top-k, top-p ve
+// min-p değiştirilir. Çubuklar hangi token’ların hayatta kaldığını ve yeniden ölçeklenmiş olasılıkları gösterir,
+// altta anlatım her harekette yeniden yazılır. ZAR AT düğmesi son dağılımdan bir token çeker.
+// Uygulama sırası Hugging Face generate() ile aynı: temperature → top-k → top-p → min-p → yeniden ölçekle.
+//   tokens: [{ t, logit }] (logit’e göre büyükten küçüğe sıralı ver)
+//   text.say: anlatım şablonları. {T} {k} {p} {m} {n} {cut} {top} {ptop} {low} {plow} {thr} {w} yer tutucular.
+//     temp: [[üst sınır, cümle], …] T bu sınırın altındaysa o cümle seçilir (ilk eşleşen)
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  prompt: string;
+  tokens: { t: string; logit: number }[];
+  init?: { T?: number; k?: number; p?: number; m?: number };
+  text: {
+    prompt: string; temp: string; topk: string; topp: string; minp: string; off: string;
+    sample: string; reset: string; history: string; legend: string;
+    say: { temp: [number, string][]; k: string; p: string; m: string; none: string; final: string; one: string; pick: string };
+  };
+  note?: string;
+}
+const { n, label, prompt, tokens, init = {}, text, note } = Astro.props;
+const data = JSON.stringify({ tokens, init, text });
+---
+
+<ll11-sampler-lab data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l11s-ctl">
+      <button type="button" class="go" data-sample>{text.sample}</button>
+      <button type="button" data-reset>{text.reset}</button>
+    </div>
+    <div class="l11s-prompt">
+      <span class="l11s-k">{text.prompt}</span>
+      <p>{prompt}<span class="l11s-blank">___</span></p>
+    </div>
+    <div class="l11s-sliders">
+      <label><span class="l11s-k">{text.temp} <b data-o="T"></b></span><input type="range" min="0" max="2" step="0.05" data-s="T" /></label>
+      <label><span class="l11s-k">{text.topk} <b data-o="k"></b></span><input type="range" min="0" max={tokens.length} step="1" data-s="k" /></label>
+      <label><span class="l11s-k">{text.topp} <b data-o="p"></b></span><input type="range" min="0.05" max="1" step="0.05" data-s="p" /></label>
+      <label><span class="l11s-k">{text.minp} <b data-o="m"></b></span><input type="range" min="0" max="0.5" step="0.01" data-s="m" /></label>
+    </div>
+    <ol class="l11s-bars" data-bars>
+      {tokens.map((tk) => (
+        <li><span class="l11s-tok">{tk.t}</span><span class="l11s-bar"><i class="ghost"></i><i class="real"></i></span><span class="l11s-val"></span></li>
+      ))}
+    </ol>
+    <p class="l11s-legend">{text.legend}</p>
+    <div class="l11s-say" data-say aria-live="polite"></div>
+    <div class="l11s-hist">
+      <span class="l11s-k">{text.history}</span>
+      <p data-hist>…</p>
+    </div>
+    {note && <p class="l11s-note">{note}</p>}
+  </Figure>
+</ll11-sampler-lab>
+
+<script>
+  type Tok = { t: string; logit: number };
+  type Text = {
+    off: string;
+    say: { temp: [number, string][]; k: string; p: string; m: string; none: string; final: string; one: string; pick: string };
+  };
+
+  class Ll11SamplerLab extends HTMLElement {
+    probs: number[] = [];
+    hist: string[] = [];
+    connectedCallback() {
+      const { tokens, init, text } = JSON.parse(this.dataset.demo!) as { tokens: Tok[]; init: Record<string, number>; text: Text };
+      const lang = document.documentElement.lang || 'tr';
+      const en = lang.startsWith('en');
+      const nf = (d: number) => new Intl.NumberFormat(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+      const pct = (x: number) => {
+        const s = nf(x < 0.1 && x > 0 ? 1 : 0).format(x * 100);
+        return en ? `${s}%` : `%${s}`;
+      };
+      const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k] ?? ''));
+      const sl = (k: string) => this.querySelector<HTMLInputElement>(`[data-s="${k}"]`)!;
+      const out = (k: string) => this.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+      const lis = [...this.querySelectorAll<HTMLElement>('[data-bars] li')];
+      const say = this.querySelector<HTMLElement>('[data-say]')!;
+      const histEl = this.querySelector<HTMLElement>('[data-hist]')!;
+      const defaults = { T: init.T ?? 1, k: init.k ?? 0, p: init.p ?? 1, m: init.m ?? 0 };
+      const softmax = (z: number[]) => {
+        const mx = Math.max(...z);
+        const e = z.map((x) => (x === -Infinity ? 0 : Math.exp(x - mx)));
+        const s = e.reduce((a, b) => a + b, 0);
+        return e.map((x) => x / s);
+      };
+      const base = softmax(tokens.map((x) => x.logit));
+
+      const render = () => {
+        const T = Number(sl('T').value), k = Number(sl('k').value), p = Number(sl('p').value), m = Number(sl('m').value);
+        out('T').textContent = T === 0 ? '0 (greedy)' : nf(2).format(T);
+        out('k').textContent = k === 0 ? text.off : String(k);
+        out('p').textContent = p >= 1 ? text.off : nf(2).format(p);
+        out('m').textContent = m === 0 ? text.off : nf(2).format(m);
+
+        // 1) temperature
+        let z = tokens.map((x) => x.logit);
+        let pr: number[];
+        if (T === 0) {
+          const best = z.indexOf(Math.max(...z));
+          pr = z.map((_, i) => (i === best ? 1 : 0));
+        } else pr = softmax(z.map((x) => x / T));
+        const alive = pr.map((x) => x > 0);
+        const lines: string[] = [];
+        const order = pr.map((_, i) => i).sort((a, b) => pr[b] - pr[a]);
+        const t0 = order[0];
+        const tl = text.say.temp.find(([lim]) => T <= lim) ?? text.say.temp[text.say.temp.length - 1];
+        lines.push(fill(tl[1], { T: nf(2).format(T), top: tokens[t0].t, ptop: pct(pr[t0]) }));
+
+        const renorm = () => {
+          const s = pr.reduce((a, b, i) => a + (alive[i] ? b : 0), 0);
+          pr = pr.map((x, i) => (alive[i] ? x / s : 0));
+        };
+        // 2) top-k
+        if (k > 0 && T > 0) {
+          let cut = 0;
+          order.forEach((idx, r) => { if (r >= k && alive[idx]) { alive[idx] = false; cut++; } });
+          renorm();
+          lines.push(fill(text.say.k, { k, cut }));
+        }
+        // 3) top-p
+        if (p < 1 && T > 0) {
+          let cum = 0, kept = 0, cut = 0;
+          order.forEach((idx) => {
+            if (!alive[idx]) return;
+            if (cum < p) { cum += pr[idx]; kept++; } else { alive[idx] = false; cut++; }
+          });
+          renorm();
+          lines.push(fill(text.say.p, { p: pct(p), n: kept, cut }));
+        }
+        // 4) min-p
+        if (m > 0 && T > 0) {
+          const mx = Math.max(...pr);
+          const thr = m * mx;
+          let cut = 0;
+          pr.forEach((x, i) => { if (alive[i] && x < thr) { alive[i] = false; cut++; } });
+          renorm();
+          lines.push(fill(text.say.m, { m: nf(2).format(m), ptop: pct(mx), thr: pct(thr), cut }));
+        }
+        if (lines.length === 1 && T > 0) lines.push(text.say.none);
+
+        const live = order.filter((i) => alive[i]);
+        const lo = live[live.length - 1];
+        if (live.length === 1) lines.push(fill(text.say.one, { top: tokens[live[0]].t }));
+        else lines.push(fill(text.say.final, { n: live.length, top: tokens[live[0]].t, ptop: pct(pr[live[0]]), low: tokens[lo].t, plow: pct(pr[lo]) }));
+
+        this.probs = pr;
+        lis.forEach((li, i) => {
+          li.classList.toggle('is-out', !alive[i]);
+          li.querySelector<HTMLElement>('.ghost')!.style.width = `${base[i] * 100}%`;
+          li.querySelector<HTMLElement>('.real')!.style.width = `${pr[i] * 100}%`;
+          li.querySelector('.l11s-val')!.textContent = alive[i] ? pct(pr[i]) : '×';
+          li.classList.remove('is-pick');
+        });
+        say.innerHTML = '';
+        lines.forEach((l) => { const pEl = document.createElement('p'); pEl.textContent = l; say.appendChild(pEl); });
+      };
+
+      const reset = () => {
+        sl('T').value = String(defaults.T); sl('k').value = String(defaults.k);
+        sl('p').value = String(defaults.p); sl('m').value = String(defaults.m);
+        this.hist = []; histEl.textContent = '…';
+        render();
+      };
+      this.querySelectorAll('input[type=range]').forEach((el) => el.addEventListener('input', render));
+      this.querySelector('[data-reset]')!.addEventListener('click', reset);
+      this.querySelector('[data-sample]')!.addEventListener('click', () => {
+        const r = Math.random();
+        let cum = 0, idx = -1;
+        for (let i = 0; i < this.probs.length; i++) {
+          if (this.probs[i] <= 0) continue;
+          idx = i; cum += this.probs[i];
+          if (r < cum) break;
+        }
+        lis.forEach((li, i) => li.classList.toggle('is-pick', i === idx));
+        this.hist.push(tokens[idx].t);
+        if (this.hist.length > 12) this.hist.shift();
+        histEl.textContent = this.hist.join(' · ');
+        const pEl = document.createElement('p');
+        pEl.className = 'l11s-pickline';
+        pEl.textContent = fill(text.say.pick, { w: tokens[idx].t, p: pct(this.probs[idx]) });
+        say.querySelector('.l11s-pickline')?.remove();
+        say.appendChild(pEl);
+      });
+      reset();
+    }
+  }
+  customElements.define('ll11-sampler-lab', Ll11SamplerLab);
+</script>
+
+<style>
+  .l11s-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l11s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l11s-ctl .go { background: var(--ink); color: var(--cream); }
+  .l11s-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l11s-k b { color: var(--ink); font-size: 12px; margin-left: 4px; }
+  .l11s-prompt p { margin: 6px 0 0; font-size: 20px; font-weight: 600; }
+  .l11s-blank { color: var(--ll); margin-left: 6px; }
+  .l11s-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; }
+  .l11s-sliders label { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+  .l11s-sliders input { width: 100%; accent-color: var(--ll); margin: 0; }
+  .l11s-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .l11s-bars li { display: grid; grid-template-columns: minmax(70px, 120px) 1fr 58px; gap: 10px; align-items: center; margin: 0; font-family: var(--font-mono); font-size: 14px; transition: opacity 0.3s; }
+  .l11s-tok { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .l11s-bar { position: relative; height: 20px; background: var(--paper); border: 2px solid var(--ink); overflow: hidden; }
+  .l11s-bar i { position: absolute; left: 0; top: 0; bottom: 0; display: block; transition: width 0.35s ease; }
+  .l11s-bar .ghost { background: repeating-linear-gradient(45deg, var(--lavender) 0 4px, transparent 4px 8px); }
+  .l11s-bar .real { background: var(--ll); opacity: 0.9; }
+  .l11s-val { text-align: right; font-size: 13px; }
+  .l11s-bars li.is-out { opacity: 0.35; }
+  .l11s-bars li.is-out .l11s-tok { text-decoration: line-through; }
+  .l11s-bars li.is-pick { outline: 3px solid var(--ll); outline-offset: 3px; }
+  .l11s-bars li.is-pick .l11s-tok { font-weight: 700; }
+  .l11s-legend { margin: 0; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l11s-say { border-top: 2px solid var(--ink); padding-top: 12px; min-height: 8em; }
+  .l11s-say :global(p) { margin: 0 0 6px; font-size: 15px; line-height: 1.6; }
+  .l11s-say :global(p.l11s-pickline) { font-weight: 700; }
+  .l11s-hist p { margin: 4px 0 0; font-family: var(--font-mono); font-size: 13px; }
+  .l11s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l11s-sliders { grid-template-columns: 1fr; }
+    .l11s-bars li { grid-template-columns: 74px 1fr 50px; gap: 6px; font-size: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l11s-bar i { transition: none; } }
+</style>

@@ -1,0 +1,203 @@
+---
+// LL-16: Tek bir isteğin zaman çizelgesi. Kuyruk → prefill → decode (token’lar akıyor).
+// Her karede zaman çizgisi verilen ana (t, ms) kadar ilerler; TTFT / TPOT / toplam süre işaretleri açılır.
+//   timing: { queue, prefill, tpot } milisaniye
+//   tokens: modelin ürettiği token’lar (ilk token prefill bitince çıkar, sonrakiler her tpot’ta bir)
+//   frames: { caption, t, marks?: ('ttft'|'tpot'|'total')[] }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  prompt: string;
+  promptTokens: number | string;
+  tokens: string[];
+  timing: { queue: number; prefill: number; tpot: number };
+  frames: { caption: string; t: number; marks?: string[] }[];
+  text: { queue: string; prefill: string; decode: string; ttft: string; tpot: string; total: string; user: string; model: string; clock: string; promptInfo: string };
+  controls?: { prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, prompt, promptTokens, tokens, timing, frames, text, controls, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const C = controls ?? { prev: t.mdx.prev, play: t.mdx.play, next: t.mdx.next };
+const { queue: q, prefill: p, tpot } = timing;
+const total = q + p + (tokens.length - 1) * tpot;
+const pct = (ms: number) => ((ms / total) * 100).toFixed(3) + '%';
+const emitAt = tokens.map((_, i) => q + p + i * tpot);
+const data = JSON.stringify({ frames, total, emitAt });
+---
+
+<air-ll16-timeline data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l16t-ctl">
+      <button type="button" class="pxs" data-prev>{C.prev}</button>
+      <button type="button" class="pxs" data-play>{C.play}</button>
+      <button type="button" class="pxs go" data-next>{C.next}</button>
+    </div>
+
+    <div class="l16t-chat">
+      <div class="l16t-msg l16t-user">
+        <span class="l16t-k">{text.user}</span>
+        <p>{prompt}</p>
+        <span class="l16t-info">{text.promptInfo.replace('{n}', String(promptTokens))}</span>
+      </div>
+      <div class="l16t-msg l16t-model">
+        <span class="l16t-k">{text.model}</span>
+        <p class="l16t-out">
+          {tokens.map((tk, i) => <span class="l16t-tok" data-i={i}>{tk}</span>)}<i class="l16t-caret"></i>
+        </p>
+      </div>
+    </div>
+
+    <div class="l16t-clock"><span class="l16t-k">{text.clock}</span> <b data-clock>0 ms</b></div>
+
+    <div class="l16t-track-wrap">
+      <div class="l16t-marks-top">
+        <div class="l16t-br l16t-br-ttft" data-mark="ttft" style={`left:0;width:${pct(q + p)}`}><span>{text.ttft} = {q + p} ms</span></div>
+        <div class="l16t-br l16t-br-tpot" data-mark="tpot" style={`left:${pct(q + p)};width:${pct(tpot)}`}><span>{text.tpot} = {tpot} ms</span></div>
+      </div>
+      <div class="l16t-track">
+        <div class="l16t-seg l16t-q" style={`left:0;width:${pct(q)}`}><span>{text.queue}</span></div>
+        <div class="l16t-seg l16t-p" style={`left:${pct(q)};width:${pct(p)}`}><span>{text.prefill}</span></div>
+        {tokens.slice(1).map((_, i) => (
+          <div class="l16t-seg l16t-d" style={`left:${pct(q + p + i * tpot)};width:${pct(tpot)}`}></div>
+        ))}
+        {emitAt.map((ms) => <i class="l16t-tick" style={`left:${pct(ms)}`}></i>)}
+        <div class="l16t-shade" data-shade></div>
+        <div class="l16t-head" data-head></div>
+      </div>
+      <div class="l16t-legend">
+        <span><i class="l16t-q"></i>{text.queue}</span>
+        <span><i class="l16t-p"></i>{text.prefill}</span>
+        <span><i class="l16t-d"></i>{text.decode}</span>
+      </div>
+      <div class="l16t-br l16t-br-total" data-mark="total"><span>{text.total} = {q} + {p} + ({tokens.length} − 1) × {tpot} = {total} ms</span></div>
+    </div>
+
+    <div class="l16t-foot">
+      <span class="l16t-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l16t-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l16t-note">{note}</p>}
+  </Figure>
+</air-ll16-timeline>
+
+<script>
+  type Fr = { caption: string; t: number; marks?: string[] };
+  class AirLl16Timeline extends HTMLElement {
+    i = 0;
+    timer = 0;
+    raf = 0;
+    now = 0;
+    connectedCallback() {
+      const { frames, total, emitAt } = JSON.parse(this.dataset.demo!) as { frames: Fr[]; total: number; emitAt: number[] };
+      const lang = document.documentElement.lang || 'tr';
+      const shade = this.querySelector<HTMLElement>('[data-shade]')!;
+      const head = this.querySelector<HTMLElement>('[data-head]')!;
+      const clock = this.querySelector('[data-clock]')!;
+      const toks = [...this.querySelectorAll<HTMLElement>('.l16t-tok')];
+      const marks = [...this.querySelectorAll<HTMLElement>('[data-mark]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const paint = (ms: number) => {
+        this.now = ms;
+        const f = Math.min(1, ms / total);
+        shade.style.left = `${f * 100}%`;
+        head.style.left = `${f * 100}%`;
+        clock.textContent = `${Math.round(ms).toLocaleString(lang)} ms`;
+        toks.forEach((el, j) => el.classList.toggle('in', ms >= emitAt[j] - 0.5));
+      };
+      const animateTo = (target: number) => {
+        cancelAnimationFrame(this.raf);
+        const from = target < this.now ? 0 : this.now;
+        if (reduce) return paint(target);
+        const dur = Math.max(500, Math.min(2600, Math.abs(target - from) * 4));
+        const t0 = performance.now();
+        const step = (ts: number) => {
+          const k = Math.min(1, (ts - t0) / dur);
+          paint(from + (target - from) * k);
+          if (k < 1) this.raf = requestAnimationFrame(step);
+        };
+        this.raf = requestAnimationFrame(step);
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        animateTo(f.t);
+        marks.forEach((m) => m.classList.toggle('on', (f.marks ?? []).includes(m.dataset.mark!)));
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        paint(0);
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      paint(0);
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); cancelAnimationFrame(this.raf); }
+  }
+  customElements.define('air-ll16-timeline', AirLl16Timeline);
+</script>
+
+<style>
+  .l16t-ctl { display: flex; gap: 6px; }
+  .l16t-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l16t-ctl .go { background: var(--ink); color: var(--cream); }
+  .l16t-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l16t-chat { display: flex; flex-direction: column; gap: 10px; }
+  .l16t-msg { border: 2px solid var(--ink); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .l16t-msg p { margin: 0; font-size: 16px; line-height: 1.5; }
+  .l16t-user { background: var(--lavender); margin-right: 12%; }
+  .l16t-model { background: var(--paper); margin-left: 12%; min-height: 4.6em; }
+  .l16t-info { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l16t-tok { opacity: 0; transition: opacity 0.25s, background-color 0.6s; white-space: pre-wrap; }
+  :global(air-ll16-timeline .l16t-tok.in) { opacity: 1; }
+  :global(air-ll16-timeline .l16t-tok.in:first-child) { background: rgba(217, 115, 31, 0.28); }
+  .l16t-caret { display: inline-block; width: 8px; height: 1em; background: var(--ll); vertical-align: -2px; margin-left: 2px; animation: l16t-blink 1s steps(1) infinite; }
+  @keyframes l16t-blink { 50% { opacity: 0; } }
+  .l16t-clock { font-family: var(--font-mono); font-size: 13px; }
+  .l16t-clock b { font-size: 18px; color: var(--ll); }
+  .l16t-track-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .l16t-marks-top { position: relative; height: 52px; }
+  .l16t-track { position: relative; height: 46px; border: 2px solid var(--ink); background: var(--paper); overflow: hidden; }
+  .l16t-seg { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; overflow: hidden; white-space: nowrap; border-right: 1px solid var(--ink); }
+  .l16t-q { background: repeating-linear-gradient(45deg, var(--paper) 0 6px, var(--rule) 6px 12px); color: var(--ink); }
+  .l16t-p { background: var(--ll); color: #1E1A24; }
+  .l16t-d { background: #6A3FA3; }
+  .l16t-tick { position: absolute; top: 0; width: 3px; height: 10px; background: var(--ink); transform: translateX(-1px); z-index: 1; }
+  .l16t-shade { position: absolute; top: 0; bottom: 0; right: 0; background: var(--paper); opacity: 0.86; z-index: 2; }
+  .l16t-head { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--ink); z-index: 3; transform: translateX(-1px); }
+  .l16t-legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; }
+  .l16t-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l16t-legend i { width: 14px; height: 12px; border: 2px solid var(--ink); display: inline-block; position: static; }
+  .l16t-br { position: absolute; bottom: 0; height: 12px; border: 2px solid var(--ll); border-bottom: 0; opacity: 0; transition: opacity 0.5s; }
+  .l16t-br span { position: absolute; bottom: 14px; left: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--ink); background: var(--paper); padding: 0 4px; }
+  .l16t-br-tpot { border-color: #6A3FA3; height: 30px; }
+  :global(air-ll16-timeline .l16t-br.on) { opacity: 1; }
+  .l16t-br-total { position: static; height: auto; border: 2px solid var(--ink); padding: 6px 8px; }
+  .l16t-br-total span { position: static; background: none; white-space: normal; padding: 0; }
+  .l16t-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l16t-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l16t-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l16t-dots :global(i.on) { background: var(--ll); }
+  .l16t-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l16t-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l16t-user, .l16t-model { margin: 0; }
+    .l16t-seg span { display: none; }
+    .l16t-br span { font-size: 10px; }
+  }
+</style>

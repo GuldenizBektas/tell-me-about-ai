@@ -1,0 +1,165 @@
+---
+// LL-05 · Q·K → ölçekle → softmax → V’lerin ağırlıklı toplamı, elle hesap gibi adım adım.
+// Bütün sayılar tarayıcıda verilen vektörlerden hesaplanır, anlatım metinleri (stages) MDX’ten gelir.
+//   q: bakan token’ın query vektörü, qTok: onun adı
+//   rows: [{ t, k, v }] bakılan token’lar (key ve value vektörleri)
+//   stages: 6 adımın anlatımı (0 vektörler, 1 nokta çarpımı, 2 ölçekleme, 3 softmax, 4 ağırlıklı toplam, 5 sonuç)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  q: number[];
+  qTok: string;
+  rows: { t: string; k: number[]; v: number[] }[];
+  text: { query: string; key: string; value: string; dot: string; scaled: string; exp: string; weight: string; mix: string; out: string; prev?: string; play?: string; next?: string };
+  stages: string[];
+  note?: string;
+}
+const { n, label, q, qTok, rows, text, stages, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ q, rows, stages });
+---
+
+<ll05-qkv data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l5q-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="l5q-query">
+      <span class="l5q-k">{text.query}</span>
+      <span class="l5q-qtok">{qTok}</span>
+      <code class="l5q-vec q" data-qvec></code>
+    </div>
+
+    <div class="l5q-rows">
+      {rows.map((r, i) => (
+        <div class="l5q-row" data-row={i}>
+          <span class="l5q-tok">{r.t}</span>
+          <div class="l5q-cells">
+            <span class="l5q-cell" data-s="0"><b>{text.key}</b><code data-k></code></span>
+            <span class="l5q-cell" data-s="0"><b>{text.value}</b><code data-v></code></span>
+            <span class="l5q-cell" data-s="1"><b>{text.dot}</b><code data-dot></code></span>
+            <span class="l5q-cell" data-s="2"><b>{text.scaled}</b><code data-sc></code></span>
+            <span class="l5q-cell" data-s="3"><b>{text.exp}</b><code data-ex></code></span>
+            <span class="l5q-cell wide" data-s="3"><b>{text.weight}</b><span class="l5q-bar"><i data-bar></i></span><code data-w></code></span>
+            <span class="l5q-cell" data-s="4"><b>{text.mix}</b><code data-mix></code></span>
+          </div>
+        </div>
+      ))}
+    </div>
+
+    <div class="l5q-out" data-s="4">
+      <span class="l5q-k">{text.out}</span>
+      <code data-out></code>
+    </div>
+
+    <div class="l5q-foot">
+      <span class="l5q-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="l5q-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l5q-note">{note}</p>}
+  </Figure>
+</ll05-qkv>
+
+<script>
+  class Ll05Qkv extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { q, rows, stages } = JSON.parse(this.dataset.demo!) as { q: number[]; rows: { t: string; k: number[]; v: number[] }[]; stages: string[] };
+      const lang = document.documentElement.lang || 'tr';
+      const f = (x: number, d = 2) => (Math.round(x * 10 ** d) / 10 ** d).toLocaleString(lang, { maximumFractionDigits: d }).replace('-', '−');
+      // Türkçede ondalık virgül olduğu için kesirli vektörlerde ayraç noktalı virgül
+      const vec = (v: number[], d = 2) => {
+        const sep = lang.startsWith('tr') && v.some((x) => !Number.isInteger(Math.round(x * 10 ** d) / 10 ** d)) ? '; ' : ', ';
+        return `[${v.map((x) => f(x, d)).join(sep)}]`;
+      };
+      const dk = q.length;
+      const dots = rows.map((r) => r.k.reduce((s, x, j) => s + x * q[j], 0));
+      const sc = dots.map((d) => d / Math.sqrt(dk));
+      const ex = sc.map((x) => Math.exp(x));
+      const Z = ex.reduce((a, b) => a + b, 0);
+      const w = ex.map((x) => x / Z);
+      const out = q.map((_, j) => rows.reduce((s, r, i) => s + w[i] * (r.v[j] ?? 0), 0));
+      const $ = (s: string) => this.querySelector(s)!;
+      $('[data-qvec]').textContent = `q = ${vec(q)}`;
+      this.querySelectorAll<HTMLElement>('[data-row]').forEach((el, i) => {
+        const r = rows[i];
+        el.querySelector('[data-k]')!.textContent = vec(r.k);
+        el.querySelector('[data-v]')!.textContent = vec(r.v);
+        el.querySelector('[data-dot]')!.textContent = `${q.map((x, j) => `${f(x)}·${f(r.k[j])}`).join(' + ')} = ${f(dots[i])}`;
+        el.querySelector('[data-sc]')!.textContent = `${f(dots[i])} / √${dk} = ${f(sc[i])}`;
+        el.querySelector('[data-ex]')!.textContent = `e^${f(sc[i])} = ${f(ex[i])}`;
+        el.querySelector('[data-w]')!.textContent = `${f(ex[i])} / ${f(Z)} = ${f(w[i])}`;
+        (el.querySelector('[data-bar]') as HTMLElement).style.width = `${Math.round(w[i] * 100)}%`;
+        el.querySelector('[data-mix]')!.textContent = `${f(w[i])} × ${vec(r.v)}`;
+      });
+      $('[data-out]').textContent = `${rows.map((r, i) => `${f(w[i])}·${vec(r.v)}`).join(' + ')} ≈ ${vec(out)}`;
+
+      const parts = [...this.querySelectorAll<HTMLElement>('[data-s]')];
+      const cap = $('[data-cap]');
+      const dotsEl = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        parts.forEach((p) => {
+          const s = Number(p.dataset.s);
+          p.classList.toggle('in', s <= i);
+          p.classList.toggle('now', s === i || (i === 5 && p.classList.contains('l5q-out')));
+        });
+        cap.textContent = stages[i];
+        dotsEl.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  if (!customElements.get('ll05-qkv')) customElements.define('ll05-qkv', Ll05Qkv);
+</script>
+
+<style>
+  .l5q-ctl { display: flex; gap: 6px; }
+  .l5q-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l5q-ctl .go { background: var(--ink); color: var(--cream); }
+  .l5q-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l5q-query { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .l5q-qtok { font-size: 18px; font-weight: 700; padding: 4px 10px; background: var(--ink); color: var(--cream); }
+  .l5q-vec.q, .l5q-cell code, .l5q-out code { font-family: var(--font-mono); font-size: 13px; background: none; padding: 0; border: 0; }
+  .l5q-vec.q { color: var(--ll); font-weight: 700; font-size: 15px; }
+  .l5q-rows { display: flex; flex-direction: column; gap: 10px; }
+  .l5q-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; align-items: start; border: 2px solid var(--ink); padding: 10px; background: var(--paper); }
+  .l5q-tok { font-size: 16px; font-weight: 700; padding-top: 2px; overflow-wrap: anywhere; }
+  .l5q-cells { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .l5q-cell { display: flex; flex-direction: column; gap: 2px; transition: opacity 0.45s, transform 0.45s; }
+  .l5q-cell.wide { min-width: 150px; }
+  .l5q-cell b { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.1em; color: var(--ink-2); font-weight: 700; }
+  .l5q-bar { display: block; height: 8px; background: rgba(27,21,34,0.1); border: 1px solid var(--ink); }
+  .l5q-bar i { display: block; height: 100%; background: var(--ll); transition: width 0.6s; }
+  :global(ll05-qkv [data-s]:not(.in)) { opacity: 0; transform: translateY(6px); pointer-events: none; }
+  :global(ll05-qkv .l5q-cell.now code) { color: #6A3FA3; font-weight: 700; }
+  .l5q-out { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 2px dashed var(--ink); transition: opacity 0.45s, transform 0.45s, background 0.4s; }
+  :global(ll05-qkv .l5q-out.now) { background: var(--lavender); border-style: solid; }
+  .l5q-out code { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+  .l5q-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l5q-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l5q-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l5q-dots :global(i.on) { background: var(--ll); }
+  .l5q-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l5q-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l5q-row { grid-template-columns: 1fr; gap: 6px; } .l5q-dots { flex-direction: column; } }
+</style>

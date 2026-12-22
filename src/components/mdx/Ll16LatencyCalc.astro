@@ -1,0 +1,165 @@
+---
+// LL-16: Gecikme hesaplayıcı. Üst panel: prompt / çıktı uzunluğu, prefill ve decode hızı → TTFT, TPOT, toplam.
+// Alt panel: bant genişliği ÷ model boyutu → decode hızının tavanı. "AKTAR" düğmesi bu tavanı üst panele taşır.
+//   text.say: {ttft} {tpot} {gen} {total} {p} {o} {pf} {dc} yer tutucuları
+//   text.ceilSay: {size} {bw} {tps} {ms} {gpu} yer tutucuları; text.noFit: {size} {mem} {gpu}
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  gpus: { name: string; bw: number; mem: number }[];
+  precisions: { name: string; bytes: number }[];
+  text: {
+    prompt: string; output: string; prefill: string; decode: string; queue: string;
+    ttft: string; tpot: string; gen: string; total: string; tps: string;
+    say: string;
+    ceilTitle: string; params: string; precision: string; gpu: string; size: string; ceil: string;
+    ceilSay: string; noFit: string; apply: string;
+  };
+  note?: string;
+}
+const { n, label, gpus, precisions, text, note } = Astro.props;
+const data = JSON.stringify({ gpus, precisions, text });
+const PROMPTS = [10, 50, 100, 250, 500, 1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000];
+const OUTS = [1, 10, 50, 100, 200, 300, 500, 1000, 2000, 4000];
+const PREFILLS = [200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+const DECODES = [5, 10, 15, 20, 30, 40, 60, 80, 100, 150, 200, 300, 500];
+const QUEUES = [0, 50, 100, 250, 500, 1000, 2000, 5000];
+const PARAMS = [1, 3, 7, 8, 13, 14, 32, 70];
+const lists = JSON.stringify({ PROMPTS, OUTS, PREFILLS, DECODES, QUEUES, PARAMS });
+---
+
+<air-ll16-calc data-demo={data} data-lists={lists}>
+  <Figure n={n} label={label}>
+    <div class="l16c-grid">
+      <label class="l16c-in"><span class="l16c-k">{text.prompt}</span><b data-v="p"></b><input type="range" min="0" max={PROMPTS.length - 1} value="5" data-s="p" aria-label={text.prompt} /></label>
+      <label class="l16c-in"><span class="l16c-k">{text.output}</span><b data-v="o"></b><input type="range" min="0" max={OUTS.length - 1} value="5" data-s="o" aria-label={text.output} /></label>
+      <label class="l16c-in"><span class="l16c-k">{text.queue}</span><b data-v="q"></b><input type="range" min="0" max={QUEUES.length - 1} value="0" data-s="q" aria-label={text.queue} /></label>
+      <label class="l16c-in"><span class="l16c-k">{text.prefill}</span><b data-v="pf"></b><input type="range" min="0" max={PREFILLS.length - 1} value="4" data-s="pf" aria-label={text.prefill} /></label>
+      <label class="l16c-in"><span class="l16c-k">{text.decode}</span><b data-v="dc"></b><input type="range" min="0" max={DECODES.length - 1} value="6" data-s="dc" aria-label={text.decode} /></label>
+    </div>
+
+    <div class="l16c-stats">
+      <div><span class="l16c-k">{text.ttft}</span><b data-o="ttft"></b></div>
+      <div><span class="l16c-k">{text.tpot}</span><b data-o="tpot"></b></div>
+      <div><span class="l16c-k">{text.gen}</span><b data-o="gen"></b></div>
+      <div class="l16c-tot"><span class="l16c-k">{text.total}</span><b data-o="total"></b></div>
+    </div>
+    <div class="l16c-bar" aria-hidden="true"><i class="l16c-bq" data-b="q"></i><i class="l16c-bp" data-b="p"></i><i class="l16c-bd" data-b="d"></i></div>
+    <p class="l16c-say" data-say aria-live="polite"></p>
+
+    <div class="l16c-ceil">
+      <span class="l16c-k l16c-title">{text.ceilTitle}</span>
+      <div class="l16c-grid l16c-grid3">
+        <label class="l16c-in"><span class="l16c-k">{text.params}</span><b data-v="n"></b><input type="range" min="0" max={PARAMS.length - 1} value="3" data-s="n" aria-label={text.params} /></label>
+        <label class="l16c-in"><span class="l16c-k">{text.precision}</span>
+          <select data-sel="prec">{precisions.map((pr, i) => <option value={i}>{pr.name}</option>)}</select>
+        </label>
+        <label class="l16c-in"><span class="l16c-k">{text.gpu}</span>
+          <select data-sel="gpu">{gpus.map((g, i) => <option value={i} selected={i === 1}>{g.name}</option>)}</select>
+        </label>
+      </div>
+      <div class="l16c-stats l16c-stats2">
+        <div><span class="l16c-k">{text.size}</span><b data-o="size"></b></div>
+        <div class="l16c-tot"><span class="l16c-k">{text.ceil}</span><b data-o="ceil"></b></div>
+      </div>
+      <p class="l16c-say" data-csay aria-live="polite"></p>
+      <button type="button" class="pxs l16c-apply" data-apply>{text.apply}</button>
+    </div>
+    {note && <p class="l16c-note">{note}</p>}
+  </Figure>
+</air-ll16-calc>
+
+<script>
+  class AirLl16Calc extends HTMLElement {
+    connectedCallback() {
+      const { gpus, precisions, text } = JSON.parse(this.dataset.demo!);
+      const L = JSON.parse(this.dataset.lists!);
+      const lang = document.documentElement.lang || 'tr';
+      const nf = (v: number, d = 0) => v.toLocaleString(lang, { maximumFractionDigits: d, minimumFractionDigits: 0 });
+      const dur = (ms: number) => (ms < 1000 ? `${nf(ms, ms < 10 ? 1 : 0)} ms` : `${nf(ms / 1000, ms < 10000 ? 2 : 1)} s`);
+      const s = (k: string) => this.querySelector<HTMLInputElement>(`[data-s="${k}"]`)!;
+      const v = (k: string) => this.querySelector(`[data-v="${k}"]`)!;
+      const o = (k: string) => this.querySelector(`[data-o="${k}"]`)!;
+      const b = (k: string) => this.querySelector<HTMLElement>(`[data-b="${k}"]`)!;
+      const sel = (k: string) => this.querySelector<HTMLSelectElement>(`[data-sel="${k}"]`)!;
+      const fill = (tpl: string, m: Record<string, string>) => tpl.replace(/\{(\w+)\}/g, (_, k) => m[k] ?? '');
+      let ceilTps = 0;
+
+      const run = () => {
+        const p = L.PROMPTS[+s('p').value], out = L.OUTS[+s('o').value], q = L.QUEUES[+s('q').value];
+        const pf = L.PREFILLS[+s('pf').value], dc = L.DECODES[+s('dc').value];
+        v('p').textContent = nf(p); v('o').textContent = nf(out); v('q').textContent = `${nf(q)} ms`;
+        v('pf').textContent = `${nf(pf)} tok/s`; v('dc').textContent = `${nf(dc)} tok/s`;
+        const prefillMs = (p / pf) * 1000;
+        const ttft = q + prefillMs;
+        const tpot = 1000 / dc;
+        const gen = (out - 1) * tpot;
+        const total = ttft + gen;
+        o('ttft').textContent = dur(ttft); o('tpot').textContent = dur(tpot);
+        o('gen').textContent = dur(gen); o('total').textContent = dur(total);
+        b('q').style.width = `${(q / total) * 100}%`;
+        b('p').style.width = `${(prefillMs / total) * 100}%`;
+        b('d').style.width = `${(gen / total) * 100}%`;
+        this.querySelector('[data-say]')!.textContent = fill(text.say, {
+          p: nf(p), o: nf(out), pf: nf(pf), dc: nf(dc), ttft: dur(ttft), tpot: dur(tpot), gen: dur(gen), total: dur(total),
+          share: nf((gen / total) * 100),
+        });
+
+        const N = L.PARAMS[+s('n').value];
+        const pr = precisions[+sel('prec').value], g = gpus[+sel('gpu').value];
+        v('n').textContent = `${nf(N)}B`;
+        const size = N * pr.bytes;
+        ceilTps = g.bw / size;
+        o('size').textContent = `${nf(size, 1)} GB`;
+        o('ceil').textContent = `≈ ${nf(ceilTps)} tok/s`;
+        const csay = this.querySelector('[data-csay]')!;
+        const apply = this.querySelector<HTMLButtonElement>('[data-apply]')!;
+        if (size > g.mem) {
+          csay.textContent = fill(text.noFit, { size: nf(size, 1), mem: nf(g.mem), gpu: g.name });
+          apply.disabled = true;
+        } else {
+          csay.textContent = fill(text.ceilSay, { size: nf(size, 1), bw: nf(g.bw), tps: nf(ceilTps), ms: nf(1000 / ceilTps, 1), gpu: g.name });
+          apply.disabled = false;
+        }
+      };
+      this.querySelectorAll('input, select').forEach((el) => el.addEventListener('input', run));
+      this.querySelector('[data-apply]')!.addEventListener('click', () => {
+        let best = 0;
+        L.DECODES.forEach((d: number, i: number) => { if (Math.abs(d - ceilTps) < Math.abs(L.DECODES[best] - ceilTps)) best = i; });
+        s('dc').value = String(best);
+        run();
+      });
+      run();
+    }
+  }
+  customElements.define('air-ll16-calc', AirLl16Calc);
+</script>
+
+<style>
+  .l16c-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l16c-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 18px; }
+  .l16c-in { display: flex; flex-direction: column; gap: 4px; }
+  .l16c-in b { font-family: var(--font-mono); font-size: 16px; }
+  .l16c-in input[type='range'] { width: 100%; accent-color: var(--ll); min-height: 28px; }
+  .l16c-in select { font-family: var(--font-mono); font-size: 13px; padding: 8px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); min-height: 40px; }
+  .l16c-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .l16c-stats div { border: 2px solid var(--ink); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--paper); }
+  .l16c-stats b { font-family: var(--font-mono); font-size: 18px; }
+  .l16c-stats .l16c-tot { background: var(--ll); }
+  .l16c-stats .l16c-tot b, .l16c-stats .l16c-tot .l16c-k { color: #1E1A24; }
+  .l16c-stats2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .l16c-bar { display: flex; height: 22px; border: 2px solid var(--ink); background: var(--paper); overflow: hidden; }
+  .l16c-bar i { display: block; height: 100%; transition: width 0.4s; }
+  .l16c-bq { background: repeating-linear-gradient(45deg, var(--paper) 0 6px, var(--rule) 6px 12px); }
+  .l16c-bp { background: var(--ll); }
+  .l16c-bd { background: #6A3FA3; }
+  .l16c-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l16c-ceil { border-top: 2px solid var(--ink); padding-top: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .l16c-title { font-size: 11px; color: var(--ink); }
+  .l16c-apply { align-self: flex-start; border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--ink); color: var(--cream); cursor: pointer; }
+  .l16c-apply:disabled { opacity: 0.4; cursor: not-allowed; }
+  .l16c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l16c-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .l16c-stats b { font-size: 16px; } }
+</style>

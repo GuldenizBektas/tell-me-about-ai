@@ -4,6 +4,395 @@ code: "LL-16"
 line: "ll"
 order: 16
 shortName: "Inference"
+subtitle: Cevabın ilk kelimesi neden biraz bekletiyor da sonrası akıp gidiyor? Bir isteğin GPU’daki yolculuğu.
+description: "TTFT, TPOT ve throughput ne demek, prefill neden hesap gücüne, decode neden bellek bant genişliğine takılıyor, saniyedeki token’ı kâğıt kalemle nasıl tahmin edersin, batching ve continuous batching, speculative decoding, quantization ve KV cache’in gecikmeye etkisi, vLLM, TGI, llama.cpp ve Ollama, gecikmeyi doğru ölçmek. Etkileşimli örneklerle."
 why: "İlk token’a kadar geçen süre, saniyedeki token. Production hattına aktarma noktası."
+quip: "Decode’da GPU düşünmekten çok okuyor."
 transfer: ["PD-02"]
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: A guide to LLM inference and performance
+    source: Varun Shenoy, Philip Kiely · Baseten
+    note: Decode’un neden bellek bant genişliğine takıldığını bir A10 GPU’su üzerinden sayılarla hesaplıyor. Bu istasyonun 2. ve 3. bölümleriyle birlikte oku.
+    url: https://www.baseten.co/blog/llm-transformer-inference-guide/
+  - kind: BLOG
+    title: How continuous batching enables 23x throughput in LLM inference while reducing p50 latency
+    source: Cade Daniel ve ark. · Anyscale
+    note: Statik ve sürekli batching’i çok iyi çizimlerle karşılaştırıyor, ölçüm sonuçlarını da veriyor. 4. bölümden sonra oku.
+    url: https://www.anyscale.com/blog/continuous-batching-llm-inference
+  - kind: BLOG
+    title: "Assisted Generation: a new direction toward low-latency text generation"
+    source: Joao Gante · Hugging Face
+    note: Speculative decoding’in transformers’taki karşılığı. 6. bölümle birlikte oku.
+    url: https://huggingface.co/blog/assisted-generation
+  - kind: DOCS
+    title: vLLM dokümantasyonu
+    source: vLLM · docs
+    note: Kurulum, OpenAI uyumlu sunucu, speculative decoding ve benchmark araçları burada.
+    url: https://docs.vllm.ai
+  - kind: DOCS
+    title: Text Generation Inference dokümantasyonu
+    source: Hugging Face · docs
+    note: TGI artık bakım modunda, ama dokümanındaki kavram sayfaları (streaming, continuous batching, quantization) hâlâ çok öğretici.
+    url: https://huggingface.co/docs/text-generation-inference/index
+  - kind: REPO
+    title: llama.cpp
+    source: ggml-org · GitHub
+    note: Modeli dizüstü bilgisayarda, CPU’da ya da Apple Silicon’da çalıştırmak için. GGUF formatı ve quantize modeller burada.
+    url: https://github.com/ggml-org/llama.cpp
+papers:
+  - title: Fast Inference from Transformers via Speculative Decoding
+    authors: Leviathan, Kalman, Matias
+    year: 2023
+    note: Speculative decoding’i tanıtan makale. Kabul kuralı ve beklenen hızlanma formülü burada.
+    url: https://arxiv.org/abs/2211.17192
+  - title: Accelerating Large Language Model Decoding with Speculative Sampling
+    authors: Chen ve ark.
+    year: 2023
+    note: Aynı fikri DeepMind’dan bağımsız olarak öneren makale.
+    url: https://arxiv.org/abs/2302.01318
+  - title: "Orca: A Distributed Serving System for Transformer-Based Generative Models"
+    authors: Yu ve ark.
+    year: 2022
+    note: Continuous batching’in temelindeki iterasyon düzeyinde zamanlama fikri.
+    url: https://www.usenix.org/conference/osdi22/presentation/yu
+  - title: Efficient Memory Management for Large Language Model Serving with PagedAttention
+    authors: Kwon ve ark.
+    year: 2023
+    note: vLLM makalesi. KV cache’i işletim sistemindeki sayfalar gibi yönetiyor.
+    url: https://arxiv.org/abs/2309.06180
+sideNote: TPOT (time per output token) ile ITL (inter-token latency) çoğu yerde aynı şey için kullanılıyor. Küçük bir fark var. TPOT bir isteğin ortalaması, ITL ise art arda gelen iki token arasındaki her bir aralık. Ölçerken ITL’leri toplayıp yüzdeliklerine bakıyorsun.
+seeAlso: [LL-14, LL-15, PD-02]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll16RequestTimeline from '../../../../components/mdx/Ll16RequestTimeline.astro';
+import Ll16LatencyCalc from '../../../../components/mdx/Ll16LatencyCalc.astro';
+import Ll16Batching from '../../../../components/mdx/Ll16Batching.astro';
+import Ll16SpecDecode from '../../../../components/mdx/Ll16SpecDecode.astro';
+
+LL-01’de modelin tek bir işi olduğunu gördük. Önündeki metne bakıyor ve sıradaki token için bir olasılık dağılımı çıkarıyor, sonra seçilen token metne ekleniyor ve aynı soru yeniden soruluyor. LL-14’te modeli quantization ile nasıl küçülttüğümüzü, LL-15’te ise KV cache sayesinde her adımda bütün metni baştan hesaplamaktan nasıl kurtulduğumuzu konuştuk. Bu istasyonda bu parçaları bir araya getirip çok pratik bir soruya bakacağız. Model eğitildi ve hazır, peki bir kullanıcı soru sorduğunda cevap ne kadar sürede geliyor ve bu süre nereye harcanıyor?
+
+ChatGPT’ye ya da Claude’a uzun bir soru sorduğunda bir şey fark etmiş olabilirsin. Cevabın ilk kelimesi bazen biraz bekletiyor, ama ilk kelime geldikten sonra metin düzenli bir hızla akmaya başlıyor. Bu iki farklı davranışın arkasında GPU’nun yaptığı iki farklı iş var ve bu istasyon tamamen bu iki işi anlamak üzerine kurulu. İstasyonun sonunda bir modelin senin GPU’nda saniyede kaç token üretebileceğini kâğıt kalemle tahmin edebilecek, “ilk token neden geç geldi?” ile “metin neden yavaş akıyor?” sorularının farklı sorular olduğunu açıklayabilecek ve kendi kurduğun bir modelin gecikmesini doğru şekilde ölçebileceksin.
+
+Bu istasyon aynı zamanda bir aktarma noktası. Burada öğrendiğin her kavram Production hattında, PD-02’de bir modeli gerçek kullanıcılara servis ederken tekrar karşına çıkacak.
+
+## 1. Bir isteğin hayatı
+
+Önce tek bir isteği baştan sona izleyelim. Kullanıcı sohbet penceresine kısa bir mesaj yazıyor, ama arka planda sistem prompt’u ve önceki mesajlar da bu mesaja ekleniyor, yani modele giden metin toplamda 1.200 token tutuyor. Aşağıdaki şekilde bu isteğin sunucuya ulaştığı andan son token’ın ekrana düştüğü ana kadar geçen süreyi milisaniye milisaniye görebilirsin. OYNAT’a bas ya da İLERİ ile adım adım ilerle. Alttaki zaman çizgisi saatin nereye harcandığını, üstteki sohbet penceresi ise kullanıcının aynı anda ne gördüğünü gösteriyor.
+
+<Ll16RequestTimeline
+  n={1}
+  label="Bir isteğin zaman çizelgesi"
+  prompt="Bana kısa bir merhaba cümlesi yaz."
+  promptTokens="1.200"
+  tokens={['Merhaba', ',', ' bugün', ' sana', ' nasıl', ' yardımcı', ' olabilirim', '?']}
+  timing={{ queue: 60, prefill: 140, tpot: 30 }}
+  text={{ queue: 'KUYRUK', prefill: 'PREFILL', decode: 'DECODE ADIMI', ttft: 'TTFT', tpot: 'TPOT', total: 'TOPLAM', user: 'KULLANICI', model: 'MODEL', clock: 'SAAT', promptInfo: 'Sistem prompt’u ve geçmişle birlikte modele giden metin: {n} token' }}
+  controls={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  frames={[
+    { t: 0, caption: 'Kullanıcı mesajını gönderdi ve istek sunucuya ulaştı, saat de bu anda çalışmaya başladı. Modele giden metin sistem prompt’u ve sohbet geçmişiyle birlikte 1.200 token tutuyor, ama ekranda henüz hiçbir şey yok.' },
+    { t: 60, caption: 'Sunucu o sırada başka kullanıcıların istekleriyle meşgul olduğu için istek 60 ms boyunca kuyrukta bekliyor. Bu süre boyunca GPU bizim isteğimiz için hiçbir şey hesaplamıyor, ama kullanıcının gözünden bu da bekleme süresinin bir parçası.' },
+    { t: 200, marks: ['ttft'], caption: 'Sıra bize geldi ve prefill başladı. Model 1.200 token’ın hepsini tek bir büyük hesapta, paralel olarak işliyor ve LL-15’te gördüğümüz KV cache’i dolduruyor. Prefill bittiği anda ilk token olan “Merhaba” ekrana düşüyor. İsteğin gelişinden bu ana kadar geçen 200 ms’ye TTFT, yani time to first token diyoruz.' },
+    { t: 230, marks: ['ttft', 'tpot'], caption: 'Artık decode aşamasındayız. Model her adımda yalnızca bir token üretiyor ve bunun için bütün modeli bir kez baştan sona çalıştırması gerekiyor. İkinci token olan virgül 30 ms sonra geldi. İki token arasındaki bu süreye TPOT (time per output token) ya da ITL (inter-token latency) deniyor.' },
+    { t: 410, marks: ['ttft', 'tpot'], caption: 'Geri kalan token’lar da 30 ms arayla, düzenli bir ritimle akıyor. 30 ms’lik bir TPOT saniyede yaklaşık 33 token demek ve bu, bir insanın okuyabileceğinden çok daha hızlı. Kullanıcı bu yüzden metnin “aktığını” hissediyor.' },
+    { t: 410, marks: ['ttft', 'tpot', 'total'], caption: 'Son token da geldi ve istek 410 ms’de tamamlandı. Toplam süre, TTFT’ye kalan token sayısı ile TPOT’un çarpımı eklenerek bulunuyor. Uzun bir cevapta bu toplamın büyük kısmı decode’da geçiyor, ama kullanıcının ilk izlenimini belirleyen şey TTFT.' },
+  ]}
+  note="Süreler temsili ama tek GPU’da çalışan 8B civarı bir model için gerçekçi büyüklükte. Zaman çizgisindeki siyah çentikler token’ların çıktığı anları gösteriyor."
+/>
+
+Animasyonda gördüğümüz üç sayıyı bir de düz bir dille tanımlayalım, çünkü bu istasyonun geri kalanında hep bunlarla konuşacağız.
+
+İlk sayı *TTFT* (time to first token), yani isteğin gönderildiği andan ilk token’ın kullanıcıya ulaştığı ana kadar geçen süre. Kullanıcı açısından bakıldığında TTFT kuyrukta bekleme süresini, prefill süresini ve ağ gecikmesini birlikte içeriyor. Sohbet uygulamalarında “sistem bana cevap veriyor mu?” hissini belirleyen sayı bu.
+
+İkinci sayı *TPOT* (time per output token) ya da *ITL* (inter-token latency), yani ilk token’dan sonra gelen her token için harcanan süre. TPOT metnin ne hızla aktığını belirliyor. Bazı kaynaklar bunun tersini, yani saniyedeki token sayısını (tokens per second, tok/s) kullanıyor. 30 ms’lik bir TPOT, saniyede 1000 ÷ 30 ≈ 33 token ile aynı şeyi söylüyor.
+
+Üçüncü sayı ise *throughput*. İlk iki sayı tek bir kullanıcının deneyimini ölçerken throughput sunucunun bütününe bakıyor ve “bu makine bütün kullanıcılar için toplamda saniyede kaç token üretiyor?” sorusunu cevaplıyor. Bu ayrım çok önemli, çünkü 4. bölümde göreceğimiz gibi throughput’u artırmak için yapılan şeyler tek bir kullanıcının gecikmesini biraz kötüleştirebiliyor. Üç sayının arasındaki ilişkiyi şöyle yazabiliriz:
+
+```text
+toplam süre = TTFT + (N − 1) × TPOT
+              (N: çıktı token sayısı)
+TTFT        = kuyruk + prefill (+ ağ)
+tek kullanıcı hızı (tok/s) = 1000 / TPOT (ms)
+throughput  = bütün kullanıcıların token’ı / s
+```
+
+Animasyondaki sayılarla hesap 60 + 140 + 7 × 30 = 410 ms ediyor. Şimdi asıl soruya geçebiliriz. Prefill 1.200 token’ı 140 ms’de bitirirken decode neden tek bir token için 30 ms harcıyor?
+
+## 2. Prefill ve decode: iki farklı iş
+
+Animasyonda prefill sırasında 1.200 token işlendi ve bu 140 ms sürdü, yani token başına 0,12 ms bile düşmüyor. Decode’da ise tek bir token 30 ms sürdü. Token başına 250 kattan fazla bir fark var. Bu farkı anlamak için GPU’nun bir işi yaparken iki farklı kaynağa ihtiyaç duyduğunu bilmemiz gerekiyor.
+
+Birinci kaynak hesap gücü, yani GPU’nun saniyede yapabildiği çarpma ve toplama sayısı. Bunu FLOPS (floating point operations per second) ile ölçüyoruz. İkinci kaynak ise bellek bant genişliği, yani GPU’nun kendi belleğinden (HBM) hesap birimlerine saniyede kaç byte taşıyabildiği. Bir modeli çalıştırmak için modelin ağırlıklarının bellekten okunup hesap birimlerine getirilmesi ve orada çarpılması gerekiyor. Bir iş hangi kaynağı önce tüketiyorsa ona takılıyor. Hesap gücüne takılan işe *compute-bound*, bant genişliğine takılan işe ise *memory-bound* (ya da memory-bandwidth-bound) deniyor.
+
+Bunu bir mutfak benzetmesiyle düşünebilirsin. Aşçının hızı hesap gücü, kilerden tezgâha malzeme taşıyan tek bir yardımcının hızı da bant genişliği. Yardımcı bir kasa domatesi getirdiğinde aşçı o kasadan 1.200 tabak salata yapıyorsa, iş aşçının hızına takılır. Aynı kasa sadece tek bir tabak için getiriliyorsa aşçı çoğu zaman elleri boş bekler ve iş yardımcının taşıma hızına takılır.
+
+Prefill ilk duruma benziyor. Model ağırlıkları bellekten bir kez okuyor ve o ağırlıkları prompt’taki 1.200 token’ın hepsiyle aynı anda çarpıyor. Okunan her byte çok kez kullanıldığı için GPU’nun hesap birimleri dolu dolu çalışıyor. Decode ise ikinci duruma benziyor. Model tek bir token üretmek için bütün ağırlıkları yine baştan sona okumak zorunda, ama bu kez o ağırlıkları yalnızca tek bir token’la çarpıyor. Hesap birimleri işlerini çabucak bitirip bir sonraki ağırlığın bellekten gelmesini bekliyor.
+
+### Sayılarla bakalım
+
+Bu farkı gerçek sayılarla görelim. Kaba bir kural olarak, `N` parametreli bir modelin tek bir token’ı işlemesi yaklaşık `2 × N` işlem (FLOP) gerektiriyor, çünkü her parametre bir çarpma ve bir toplamaya katılıyor. 8 milyar parametreli bir model (Llama 3 8B gibi) ve NVIDIA’nın A100 80GB GPU’su için hesabı yapalım. A100’ün yaklaşık 312 TFLOPS’luk bf16 hesap gücü ve saniyede yaklaşık 2.039 GB’lık bellek bant genişliği var.
+
+```text
+Prefill (1.000 token’lık prompt):
+  işlem = 2 × 8·10⁹ × 1.000 = 16 TFLOP
+  süre  ≈ 16 / 312 ≈ 0,05 s  (teorik en iyi)
+
+Decode (tek token):
+  işlem = 2 × 8·10⁹ = 16 GFLOP
+  süre  ≈ 16·10⁹ / 312·10¹² ≈ 0,05 ms
+  okuma = 8·10⁹ × 2 byte = 16 GB
+  süre  ≈ 16 / 2.039 ≈ 7,8 ms
+```
+
+Decode satırına dikkat et. Hesap kısmı 0,05 ms’de bitiyor, ama ağırlıkları bellekten okumak 7,8 ms sürüyor. Yani GPU decode sırasında zamanının yüzde 99’undan fazlasını hesap yapmak yerine veri bekleyerek geçiriyor. Prefill tarafında ise durum tam tersi, çünkü aynı 16 GB’lık okuma 1.000 token’a bölünüyor ve süreyi hesap gücü belirliyor.
+
+Bu dengeyi tek bir oranla da ifade edebiliriz. A100 saniyede 312 TFLOP hesap yapıp 2.039 GB veri okuyabildiği için, hesap birimlerini tam doldurmak isteyen bir iş okuduğu her byte başına yaklaşık 312.000 ÷ 2.039 ≈ 153 işlem yapmalı. Bir işin byte başına yaptığı işlem sayısına *arithmetic intensity* (aritmetik yoğunluk) deniyor. Tek kullanıcılı decode’da her parametre için 2 byte okuyup 2 işlem yapıyoruz, yani byte başına sadece 1 işlem düşüyor ve 153’e ulaşmamıza çok var. Baseten’in inference rehberi aynı hesabı bir A10 GPU’su için yapıyor ve oradaki oran 208 çıkıyor, sonuç da aynı. Decode bellek bant genişliğine takılıyor.
+
+<PullQuote>Decode’da GPU düşünmekten çok okuyor.</PullQuote>
+
+Bu bulgunun iki önemli sonucu var ve istasyonun geri kalanı bu iki sonuç üzerine kurulu. Birincisi, decode hızını tahmin etmek için GPU’nun FLOPS değeri yerine bant genişliğine ve modelin byte cinsinden boyutuna bakmamız gerekiyor. İkincisi, decode sırasında GPU’nun hesap gücünün büyük kısmı boşta kaldığı için, aynı ağırlık okumasıyla birden fazla kullanıcıya hizmet edebiliriz. Birinci sonucu 3. bölümde, ikincisini 4. bölümde açacağız.
+
+## 3. Zarfın arkasına hesap: saniyede kaç token?
+
+Önceki bölümdeki gözlemden çok kullanışlı bir kural çıkıyor. Tek bir kullanıcı için decode’da her token, model ağırlıklarının tamamının bellekten bir kez okunmasını gerektiriyor. O halde bir saniyede en fazla kaç token üretebileceğimizi bant genişliğini modelin boyutuna bölerek bulabiliriz:
+
+```text
+tok/s tavanı ≈ bant genişliği (GB/s)
+               ÷ ağırlıkların boyutu (GB)
+model boyutu ≈ parametre × byte/parametre
+```
+
+Hesabı 8B parametreli bir model için fp16 hassasiyetinde, yani parametre başına 2 byte ile yapalım. Modelin ağırlıkları 8 × 2 = 16 GB tutuyor. Bu modeli A100 80GB’de çalıştırırsan 2.039 ÷ 16 ≈ 127 tok/s’lik bir tavan buluyorsun, yani her token en az 1000 ÷ 127 ≈ 7,8 ms sürüyor. Aynı modeli saniyede yaklaşık 3.350 GB okuyabilen H100 SXM’de çalıştırırsan tavan 3.350 ÷ 16 ≈ 209 tok/s’ye çıkıyor. Bu hesabın ne kadar basit olduğuna dikkat et, çünkü GPU’nun kaç TFLOPS olduğu sonuca hiç girmedi.
+
+Bulduğumuz sayı bir tavan, yani gerçekte bu değerin altında kalırsın. Bunun birkaç sebebi var. GPU’lar teorik bant genişliğinin hiçbir zaman tamamını kullanamıyor, katmanların arasında küçük yönetim işleri yapılıyor ve en önemlisi, decode’da sadece ağırlıklar değil KV cache de okunuyor. Yine de bu tavan çok değerli, çünkü bir donanım ya da model seçmeden önce sana büyüklük sırasını veriyor. Bir model kâğıt üzerinde 20 tok/s’lik bir tavana sahipse, hiçbir yazılım hilesi onu tek kullanıcı için 200 tok/s’ye çıkaramaz.
+
+Aşağıdaki hesaplayıcıyla bu iki fikri birlikte deneyebilirsin. Üst bölümde prompt ve çıktı uzunluğunu, kuyruk süresini, prefill ve decode hızını değiştirip TTFT’nin ve toplam sürenin nasıl değiştiğine bak. Alt bölümde ise bir model boyutu, hassasiyet ve GPU seçip decode hızının tavanını hesapla, sonra AKTAR düğmesiyle bu tavanı üstteki hesaba taşı.
+
+<Ll16LatencyCalc
+  n={2}
+  label="Gecikme hesaplayıcı"
+  gpus={[
+    { name: 'RTX 4090 · 24 GB', bw: 1008, mem: 24 },
+    { name: 'A100 80GB SXM', bw: 2039, mem: 80 },
+    { name: 'H100 SXM · 80 GB', bw: 3350, mem: 80 },
+    { name: 'Apple M2 Max · 96 GB', bw: 400, mem: 96 },
+  ]}
+  precisions={[
+    { name: 'fp16 · 2 byte', bytes: 2 },
+    { name: 'int8 · 1 byte', bytes: 1 },
+    { name: '4-bit · 0,5 byte', bytes: 0.5 },
+  ]}
+  text={{
+    prompt: 'PROMPT (TOKEN)', output: 'ÇIKTI (TOKEN)', queue: 'KUYRUK', prefill: 'PREFILL HIZI', decode: 'DECODE HIZI',
+    ttft: 'TTFT', tpot: 'TPOT', gen: 'DECODE SÜRESİ', total: 'TOPLAM', tps: 'TOK/S',
+    say: '{p} token’lık prompt saniyede {pf} token’la işlendiği için, kuyruk beklemesiyle birlikte ilk token {ttft} sonra geliyor. Sonraki her token {tpot} sürdüğü için kalan token’ların üretimi {gen} tutuyor. Toplam süre {total} ve bu sürenin yüzde {share} kadarı decode’da geçiyor.',
+    ceilTitle: 'DECODE HIZININ TAVANI · BANT GENİŞLİĞİ ÷ MODEL BOYUTU',
+    params: 'PARAMETRE', precision: 'HASSASİYET', gpu: 'DONANIM', size: 'AĞIRLIKLAR', ceil: 'TEK KULLANICI TAVANI',
+    ceilSay: 'Ağırlıklar {size} GB tutuyor ve her token için bu ağırlıkların tamamı bellekten bir kez okunuyor. Bu donanım ({gpu}) saniyede yaklaşık {bw} GB okuyabildiği için tek bir istek en fazla ≈ {tps} tok/s hızla ilerleyebiliyor, yani her token en az {ms} ms sürüyor. Gerçek hız bu tavanın altında kalır.',
+    noFit: '{size} GB’lık ağırlıklar bu donanımın ({gpu}) {mem} GB’lık belleğine sığmıyor. Daha düşük bir hassasiyet seç ya da modeli birden fazla GPU’ya bölmeyi düşün.',
+    apply: 'TAVANI DECODE HIZINA AKTAR',
+  }}
+  note="Bant genişlikleri üreticilerin açıkladığı teorik değerler. Hesap KV cache okumalarını ve yazılım yükünü yok sayıyor, bu yüzden bir tavan. Apple’da belleğin tamamı GPU’ya ayrılamıyor; 4-bit dosyalar da pratikte parametre başına 0,5 byte’tan biraz fazla tutuyor."
+/>
+
+Hesaplayıcıyla oynarken iki şeye dikkat etmeni öneririm. Birincisi, kısa bir prompt ve uzun bir cevapta toplam sürenin neredeyse tamamı decode’da geçiyor, bu yüzden uzun cevaplar üreten bir uygulamada asıl önemli sayı TPOT oluyor. Prompt’u 32.000 token’a çıkardığında ise tablo değişiyor ve TTFT saniyeler mertebesine çıkıyor. RAG sistemlerinde modele uzun dokümanlar verdiğinde ilk token’ın neden geç geldiğini bu şekilde görebilirsin. İkincisi, alt bölümde hassasiyeti fp16’dan 4-bit’e indirdiğinde tavan dört katına çıkıyor, çünkü okunacak byte sayısı dörtte birine düşüyor. Quantization’ın inference’ı neden bu kadar hızlandırdığını 5. bölümde konuşacağız.
+
+## 4. Batching: aynı okumayla birden fazla kullanıcı
+
+2. bölümde decode sırasında GPU’nun hesap gücünün neredeyse tamamen boşta kaldığını gördük. Bu boşluğu değerlendirmenin yolu çok basit. Ağırlıkları bellekten bir kez okuyup tek bir kullanıcının token’ıyla çarpmak yerine, aynı anda gelen 16 kullanıcının token’larıyla birlikte çarpabiliriz. Okunan byte sayısı neredeyse hiç değişmiyor, ama bu okumadan 1 yerine 16 token çıkıyor. Bu fikre *batching* deniyor.
+
+Batching’in etkisini sayılarla düşünelim. Tek kullanıcıda bir decode adımı 8B’lik model için A100’de en az 7,8 ms sürüyordu. Batch’te 16 kullanıcı olduğunda adım süresi biraz uzuyor, çünkü her kullanıcının KV cache’i de okunmak zorunda, ama süre 16 katına çıkmıyor. Sonuçta her kullanıcı neredeyse aynı hızda token alırken sunucunun throughput’u kabaca 16 katına çıkıyor. Arithmetic intensity açısından bakarsan, batch büyüdükçe okunan her byte daha çok token için kullanılıyor ve byte başına işlem sayısı A100’ün 153’lük oranına doğru yaklaşıyor. O orana ulaşıldığında decode da compute-bound hale geliyor ve bundan sonra batch’i büyütmek her kullanıcının TPOT’unu belirgin şekilde yavaşlatmaya başlıyor. Throughput ile tek kullanıcının gecikmesi arasındaki ödünleşimin kaynağı bu.
+
+### Statik batching’in sorunu
+
+Batching’in en basit hali *statik batching*. Sunucu birkaç isteği bir grupta topluyor, hepsini birlikte çalıştırıyor ve gruptaki bütün istekler bitince yeni bir grup alıyor. Sorun şu ki LLM’lerde isteklerin uzunlukları birbirinden çok farklı. Biri 3 token’lık bir “Evet.” cevabı alırken diğeri 800 token’lık bir e-posta yazdırıyor olabilir. Statik batching’de kısa cevap bittiğinde onun yeri, en uzun cevap bitene kadar boş bekliyor ve kuyruktaki yeni istekler de bu sırada içeri giremiyor.
+
+Bu sorunun çözümü 2022’de Orca adlı sistemle önerilen *iterasyon düzeyinde zamanlama* (iteration-level scheduling) fikri. Bugün buna genellikle *continuous batching* (sürekli batching) deniyor. Sunucu her decode adımından sonra batch’e bakıyor, biten bir istek varsa onu çıkarıyor ve boşalan yere kuyruktaki bir sonraki isteği yerleştiriyor. Aşağıdaki animasyonda aynı yedi isteğin, üç slot’luk bir GPU’da iki yöntemle nasıl işlendiğini yan yana izleyebilirsin. İLERİ düğmesi önemli anlara atlıyor, OYNAT ise animasyonu adım adım oynatıyor.
+
+<Ll16Batching
+  n={3}
+  label="Statik ve sürekli batching"
+  slots={3}
+  requests={[{ id: 'A', len: 3 }, { id: 'B', len: 8 }, { id: 'C', len: 4 }, { id: 'D', len: 5 }, { id: 'E', len: 3 }, { id: 'F', len: 6 }, { id: 'G', len: 4 }]}
+  text={{ static: 'STATİK BATCHING', continuous: 'SÜREKLİ (CONTINUOUS) BATCHING', slot: 'SLOT', step: 'ADIM', waiting: 'KUYRUKTA:', done: 'BİTEN', idle: 'BOŞ HÜCRE', none: 'kimse yok' }}
+  controls={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  stages={[
+    { at: 0, text: 'A’dan G’ye yedi istek aynı anda geldi ve GPU her adımda en fazla üç diziyi birlikte işleyebiliyor. Her sütun bir decode adımı, her satır bir slot. Üstteki listede her isteğin kaç adım süreceği yazıyor ve her isteğin çizgili ilk hücresi (P) onun prefill adımı.' },
+    { at: 1, text: 'İki yöntem de aynı şekilde başlıyor. İlk üç istek olan A, B ve C slot’lara yerleşiyor ve önce prompt’ları prefill ile işleniyor. D, E, F ve G kuyrukta bekliyor.' },
+    { at: 3, text: 'A yalnızca üç adım sürdüğü için 3. adımda bitti. Statik batching’de A’nın slot’u, grubun en uzun isteği olan B bitene kadar boş kalacak. Sürekli batching ise bu slot’u hemen D’ye veriyor ve D bir sonraki adımda prefill ile başlıyor.' },
+    { at: 5, text: 'C de 4. adımda bitti. Statik batching’de artık üç slot’tan ikisi boş, yani GPU her adımda bütün ağırlıkları baştan sona okuyor ama bu okumadan yalnızca B için tek bir token çıkıyor. Sürekli batching’de C’nin yerini E aldı ve üç slot da dolu.' },
+    { at: 8, text: 'B 8. adımda bittiği için statik batching’deki ilk grup ancak şimdi kapanıyor. D, E ve F sekiz adım boyunca hiçbir iş yapılmadan kuyrukta bekledi. Sürekli batching’de ise A, C, E, B ve D çoktan bitti ve E’nin boşalttığı slot’ta F çalışmaya başladı.' },
+    { at: 13, text: 'Sürekli batching yedi isteğin hepsini 13. adımda bitirdi. Boş kalan hücreler, kuyrukta bekleyen istek kalmadığı için doldurulamayan son birkaç hücreden ibaret. Statik batching ise hâlâ ikinci grubun sonunda ve G henüz başlamadı bile.' },
+    { at: 18, text: 'Statik batching işi 18. adımda bitirdi ve son grupta G yalnız çalışırken iki slot dört adım boyunca boş kaldı. Aynı iş için sürekli batching 13 adım harcadı, G de 15. adım yerine 9. adımda başladı. Boş hücre sayılarını karşılaştırırsan GPU’nun ne kadar zamanı boşa harcadığını görürsün.' },
+  ]}
+  note="Temsili: her istek aynı anda geliyor ve bir prefill bir decode adımı kadar sürüyor. Gerçekte prefill daha uzun sürebiliyor ve sunucular uzun prompt’ları parçalara bölüp decode adımlarının arasına yerleştiriyor (chunked prefill)."
+/>
+
+Animasyondaki farkın gerçek dünyadaki karşılığı oldukça büyük. Anyscale’in 2023’te yayımladığı ölçümde, tek bir A100 40GB üzerinde OPT-13B modeliyle sürekli batching kullanan sistemler, Hugging Face Pipelines ile yapılan basit statik batching’e göre yaklaşık 8 kat daha fazla throughput elde etti. Sürekli batching’e bir de KV cache için özel bellek yönetimi ekleyen vLLM ise 23 kata kadar çıktı. Bu 23 kat bir üst sınır ve çıktı uzunluklarının çok değişken olduğu senaryoda ölçüldü, ama yönü çok net gösteriyor.
+
+vLLM’in eklediği bellek yönetiminin adı *PagedAttention*. Her isteğin KV cache’i için, isteğin en fazla ne kadar uzayabileceğini bilmeden baştan büyük ve bitişik bir bellek alanı ayırmak çok fazla belleği boşa harcıyor. PagedAttention bunun yerine KV cache’i işletim sistemlerindeki sanal bellek gibi küçük sayfalara bölüyor ve sayfaları ihtiyaç oldukça veriyor. Böylece aynı belleğe çok daha fazla istek sığıyor, bu da daha büyük bir batch ve daha yüksek bir throughput demek.
+
+## 5. Quantization ve KV cache gecikmeye nasıl dokunuyor?
+
+Bu iki konuyu LL-14 ve LL-15’te ayrıntılı olarak gördük. Burada sadece gecikmeyle olan bağlarına bakacağız, çünkü 2. bölümdeki bulgu sayesinde ikisinin etkisini de tek bir cümleyle açıklayabiliyoruz. Decode’da süreyi belirleyen şey, her adımda bellekten okunan byte sayısı.
+
+Quantization tam olarak bu sayıyı azaltıyor. 8B’lik bir modeli fp16’dan 4-bit’e indirdiğinde ağırlıklar 16 GB’tan yaklaşık 4–5 GB’a düşüyor. Örneğin llama.cpp’nin yaygın Q4_K_M formatında Llama 3 8B yaklaşık 4,9 GB tutuyor. Okunacak byte sayısı üçte bire düştüğü için decode hızının tavanı da kabaca üç katına çıkıyor ve RTX 4090’da bu hesap 1.008 ÷ 4,9 ≈ 206 tok/s ediyor. Prefill’de ise kazanç bu kadar büyük olmuyor, çünkü prefill zaten hesap gücüne takılıyor ve bazı quantization yöntemlerinde ağırlıklar çarpılmadan önce yeniden açılmak (dequantize) zorunda. Quantization’ın kalite tarafındaki bedelini LL-14’te konuşmuştuk ve bir model seçerken bu iki tarafı birlikte tartman gerekiyor.
+
+KV cache’in gecikmeyle iki bağı var. İlki olumlu. KV cache olmasaydı model her yeni token için bütün metni baştan işlemek zorunda kalırdı ve decode her adımda biraz daha yavaşlardı. KV cache sayesinde her adımda sadece yeni token hesaplanıyor. Aynı sistem prompt’uyla gelen isteklerde bu prompt’un KV cache’ini saklayıp tekrar kullanmak (prefix ya da prompt caching) prefill’in büyük kısmını atladığı için TTFT’yi de ciddi biçimde düşürüyor.
+
+İkinci bağ ise bir bedel, çünkü KV cache de her decode adımında okunması gereken byte’lara ekleniyor. Llama 3 8B’de 32 katman, 8 KV head ve 128 boyutlu head’ler var, bu yüzden fp16’da tek bir token’ın KV cache’i şöyle hesaplanıyor:
+
+```text
+token başına KV
+  = 2 (K ve V) × 32 katman × 8 head
+    × 128 boyut × 2 byte
+  = 131.072 byte = 128 KiB
+
+8.000 token’lık sohbet    → ≈ 1 GiB
+  (ağırlıkların yanında küçük)
+128.000 token’lık context → ≈ 16 GiB (≈ 17 GB)
+  (16 GB’lık ağırlıklardan biraz fazla)
+```
+
+Bu yüzden çok uzun bir context’te her decode adımında ağırlıklardan bile biraz fazla KV cache okunuyor ve TPOT kabaca ikiye katlanabiliyor. Aynı hesap batching’in de sınırını çiziyor. A100 80GB’de 16 GB’lık ağırlıklardan sonra geriye kabaca 60 GB kalıyor ve bu alana 8.000 token’lık sohbetlerden kabaca 60 tane sığıyor. Daha fazla kullanıcıyı aynı batch’e almak istersen ya KV cache’i de quantize etmen (örneğin fp8) ya da PagedAttention gibi yöntemlerle boşa giden belleği azaltman gerekiyor.
+
+## 6. Speculative decoding: küçük model tahmin etsin, büyük model onaylasın
+
+Şimdiye kadar decode’u hızlandırmak için ya daha hızlı bir belleğe ya da daha az byte okumaya ihtiyacımız olduğunu söyledik. *Speculative decoding* bambaşka bir yoldan gidiyor ve 2. bölümdeki asimetriden yararlanıyor. Büyük modelin tek bir token üretmesi ile birkaç token’ı tek geçişte kontrol etmesi neredeyse aynı süreyi alıyor, çünkü iki durumda da ağırlıklar bir kez okunuyor. Kontrol etmek prefill’e benziyor, yani paralel yapılabiliyor.
+
+Fikir şöyle işliyor. Yanına aynı tokenizer’ı kullanan çok daha küçük bir *taslak model* (draft model) koyuyorsun. Taslak model hızlı olduğu için sıradaki birkaç token’ı, örneğin 4 tanesini, art arda tahmin ediyor. Ardından büyük model metni ve bu 4 tahmini tek bir geçişte okuyor ve her pozisyonda “ben olsam burada ne üretirdim?” sorusunu cevaplıyor. Büyük modelin de aynı şeyi söylediği tahminler kabul ediliyor. İlk uyuşmazlıkta büyük model kendi token’ını yazıyor ve o noktadan sonraki tahminler atılıyor. Aşağıdaki animasyonda bunu iki tur boyunca izleyebilirsin.
+
+<Ll16SpecDecode
+  n={4}
+  label="Speculative decoding: taslak ve doğrulama"
+  text={{ text: 'METİN', draft: 'TASLAK MODELİN TAHMİNLERİ', verify: 'BÜYÜK MODELİN KONTROLÜ (TEK GEÇİŞ)', calls: 'BÜYÜK MODEL ÇAĞRISI', made: 'ÜRETİLEN TOKEN', small: 'TASLAK MODEL ÇAĞRISI', ok: 'aynı', no: 'farklı', fix: 'büyük modelin token’ı' }}
+  controls={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  frames={[
+    { ctx: ['Türkiye’nin', ' başkenti'], calls: 0, made: 0, small: 0, caption: 'Normal decode’da büyük model her token için bir kez çalışıyor, yani 8 token istiyorsan 8 kez bütün ağırlıkları bellekten okuman gerekiyor. Speculative decoding’de yanına çok daha küçük bir taslak model koyuyoruz.' },
+    { ctx: ['Türkiye’nin', ' başkenti'], draft: [' Ankara', '’dır', ',', ' en'], calls: 0, made: 0, small: 4, caption: 'Taslak model sıradaki dört token’ı art arda tahmin ediyor. Küçük olduğu için her tahmin, büyük modelin bir adımının çok küçük bir kesrine mal oluyor. Bu tahminler henüz metne eklenmedi, şimdilik sadece birer öneri.' },
+    { ctx: ['Türkiye’nin', ' başkenti'], draft: [' Ankara', '’dır', ',', ' en'], check: ['ok', 'ok', 'no', 'skip'], fix: '.', calls: 1, made: 0, small: 4, caption: 'Büyük model metni ve dört tahmini tek bir geçişte okuyor ve her pozisyonda kendi tercihini hesaplıyor. “Ankara” ve “’dır” onun da seçeceği token’lar, ama üçüncü pozisyonda virgül yerine nokta koyardı. Bu yüzden virgül reddediliyor ve virgülün üstüne kurulmuş olan dördüncü tahmin de atılıyor.' },
+    { ctx: ['Türkiye’nin', ' başkenti', ' Ankara', '’dır', '.'], calls: 1, made: 3, small: 4, caption: 'Kabul edilen iki token ile büyük modelin kendi noktası metne ekleniyor. Normalde üç token için büyük modeli üç kez çalıştırmamız gerekirdi, burada tek bir büyük çağrıyla üç token elde ettik.' },
+    { ctx: ['Türkiye’nin', ' başkenti', ' Ankara', '’dır', '.'], draft: [' Şehir', ' İç', ' Anadolu', '’da'], calls: 1, made: 3, small: 8, caption: 'İkinci tur başlıyor ve taslak model yine dört token öneriyor. Bu kez cümle daha kolay tahmin edilebilir bir yöne gidiyor.' },
+    { ctx: ['Türkiye’nin', ' başkenti', ' Ankara', '’dır', '.'], draft: [' Şehir', ' İç', ' Anadolu', '’da'], check: ['ok', 'ok', 'ok', 'ok'], fix: ' yer', calls: 2, made: 3, small: 8, caption: 'Büyük model dört tahminin hepsine katılıyor. Üstelik aynı geçişte son pozisyondan sonra ne geleceğini de hesapladığı için bir token’ı bedavaya ekliyor. Bu tur tek büyük çağrıdan beş token çıkıyor.' },
+    { ctx: ['Türkiye’nin', ' başkenti', ' Ankara', '’dır', '.', ' Şehir', ' İç', ' Anadolu', '’da', ' yer'], calls: 2, made: 8, small: 8, caption: 'Sonuçta 8 token için büyük modeli 8 yerine 2 kez çalıştırdık. Taslak modelin tahminleri yanlış olsa bile metin bozulmuyor, çünkü her token büyük modelin onayından geçiyor. Çıktı, büyük modelin tek başına üreteceği metinle aynı dağılıma sahip.' },
+  ]}
+  note="Token sınırları ve kabul/ret kararları temsili. Gerçekte kabul kuralı olasılıklara dayanıyor (rastgele örneklemede bile büyük modelin dağılımını koruyacak şekilde) ve taslak uzunluğu genellikle birkaç token ile sınırlı tutuluyor."
+/>
+
+Bu yöntemin ne kadar hızlandırdığı, taslak modelin büyük modelle ne sıklıkla aynı fikirde olduğuna bağlı. Leviathan ve arkadaşlarının 2023 tarihli makalesi bunu basit bir formülle ifade ediyor. Taslak modelin bir token’ının kabul edilme olasılığına `α`, her turda önerilen token sayısına `γ` dersek, büyük modelin her çağrısında ortalama şu kadar token üretiliyor:
+
+```text
+token / büyük çağrı = (1 − α^(γ+1)) / (1 − α)
+
+α = 0,8 ve γ = 4 için:
+  (1 − 0,8⁵) / (1 − 0,8)
+  = (1 − 0,328) / 0,2 ≈ 3,36 token
+```
+
+Yani her büyük model çağrısından bir yerine ortalama 3,36 token çıkıyor. Gerçek hızlanma bundan biraz daha az, çünkü taslak modelin çalışması da zaman alıyor. Makale T5-XXL modeli üzerinde, çıktıyı hiç değiştirmeden 2–3 katlık hızlanmalar raporluyor. En çok işe yaradığı yer, kod tamamlama ya da bir metni yeniden yazma gibi sıradaki token’ların kolay tahmin edildiği işler. Yaratıcı ve beklenmedik metinlerde kabul oranı düşüyor ve kazanç da azalıyor. Ayrıca speculative decoding asıl olarak tek kullanıcının gecikmesini iyileştiriyor. Batch zaten büyükse GPU’nun boştaki hesap gücü azaldığı için kazanç küçülüyor.
+
+Bugün vLLM, llama.cpp ve Hugging Face transformers bu yöntemi destekliyor. Transformers’ta bunun adı *assisted generation* ve `generate` fonksiyonuna `assistant_model` vermen yeterli. Ayrı bir taslak model yerine büyük modelin kendisine birkaç token’ı birden tahmin eden ek kafalar takan Medusa ve EAGLE gibi varyantlar da var, ama temel fikir aynı kalıyor. Ucuza tahmin ediyor, sonra pahalı ama paralel bir geçişle doğruluyorsun.
+
+## 7. Servis motorları: vLLM, TGI, llama.cpp, Ollama
+
+Buraya kadar anlattığımız teknikleri kendin yazman gerekmiyor, çünkü hepsi hazır servis motorlarının içinde geliyor. Bir modeli `transformers` ile bir Python döngüsünde çalıştırmak öğrenmek için harika, ama gerçek kullanıcılara servis etmek için bu motorlardan birini kullanman gerekiyor. Hangisini seçeceğin büyük ölçüde nerede çalıştıracağına ve kaç kullanıcıya hizmet edeceğine bağlı.
+
+<KeyList
+  items={[
+    { k: 'vLLM', t: 'GPU sunucusunda çok kullanıcı.', d: 'PagedAttention ve continuous batching’in evi. “vllm serve <model>” komutuyla OpenAI uyumlu bir API açıyor; quantization, speculative decoding, prefix caching ve modeli birden fazla GPU’ya bölmeyi destekliyor. Throughput’un önemli olduğu production ortamları için ilk bakılacak yer.' },
+    { k: 'SGL', t: 'SGLang.', d: 'vLLM’e benzer hedefleri olan ve özellikle prefix caching’de güçlü bir başka açık kaynak servis motoru.' },
+    { k: 'TGI', t: 'Text Generation Inference.', d: 'Hugging Face’in servis motoru. Continuous batching ve token streaming’i erken benimseyenlerden biriydi, ama artık bakım modunda ve Hugging Face yeni projeler için vLLM, SGLang ya da llama.cpp gibi motorları öneriyor.' },
+    { k: 'LCPP', t: 'llama.cpp.', d: 'C/C++ ile yazılmış, CPU’da, tüketici GPU’larında ve Apple Silicon’da çalışan motor. GGUF formatındaki quantize modellerle çalışıyor ve “llama-server” ile OpenAI uyumlu bir sunucu açabiliyor. Dizüstünde ya da tek bir makinede model çalıştırmak için ideal.' },
+    { k: 'OLLM', t: 'Ollama.', d: 'Yerel kullanım için en kolay başlangıç. İlk olarak llama.cpp üzerine kuruldu; “ollama run <model>” ile modeli indirip çalıştırıyor ve 11434 portunda OpenAI uyumlu bir API sunuyor. Tek kullanıcı ve deneme için çok rahat, çok kullanıcılı yük için vLLM gibi bir motora geçmek gerekiyor.' },
+  ]}
+/>
+
+Bu motorların neredeyse hepsinin OpenAI uyumlu bir API sunması pratikte çok işine yarıyor, çünkü aynı istemci kodunu motoru değiştirerek tekrar kullanabiliyorsun. 9. bölümdeki ölçüm kodu da bu yüzden hem Ollama hem vLLM ile çalışıyor. Bir modeli gerçek trafiğe açmanın geri kalanını, yani otomatik ölçekleme, maliyet hesabı ve izleme konularını Production hattında, PD-02’de konuşacağız.
+
+## 8. Gecikmeyi doğru ölçmek
+
+Gecikmeyi ölçmek basit görünüyor, ama yanlış ölçmek de çok kolay. En sık yapılan hata, isteği streaming olmadan gönderip cevabın tamamının gelmesini beklemek ve geçen süreye “gecikme” demek. Bu ölçüm TTFT ile decode süresini tek bir sayıda birleştirdiği için sorunun nerede olduğunu sana söyleyemiyor. Doğru ölçüm için cevabı akış halinde, yani streaming ile alman ve her parçanın geldiği anı kaydetmen gerekiyor. Aşağıdaki adımlar bir ölçümün iskeletini gösteriyor.
+
+<Steps
+  n={5}
+  caption="Bir LLM uç noktasının gecikmesini ölçmek"
+  steps={[
+    { label: '1 · Akışı aç', code: 'stream=True', note: 'Cevabı parça parça al ve her parçanın geldiği anı kaydet.' },
+    { label: '2 · TTFT', code: 'ilk parça − gönderim', note: 'İçerik taşıyan ilk parçaya kadar geçen süre. Kuyruk, prefill ve ağ bunun içinde.' },
+    { label: '3 · ITL', code: 'parça[i] − parça[i−1]', note: 'Art arda gelen parçalar arasındaki her aralık. Ortalamaları TPOT’u veriyor.' },
+    { label: '4 · Yük altında', code: 'p50 · p95 · p99', note: 'Tek bir istekle yetinme, gerçekçi sayıda eşzamanlı istekle ölç ve yüzdeliklere bak.' },
+    { label: '5 · Throughput', code: 'toplam token / süre', note: 'Bütün isteklerin ürettiği token’ları toplam süreye böl.' },
+  ]}
+/>
+
+Dördüncü adım en çok atlanan adım, ama production’da en önemlisi o. Tek bir istekle yaptığın ölçümde sunucu tamamen sana ayrılmış oluyor ve sonuç gerçek trafikte göreceğinden çok daha iyi çıkıyor. Ayrıca kullanıcılar bir ortalama hissetmiyor, her biri kendi yaşadığı gecikmeyi hissediyor. p95 değeri, isteklerin yüzde 95’inin bu süreden kısa sürdüğünü, yani her 20 kullanıcıdan birinin bu değerden daha kötü bir deneyim yaşadığını söylüyor. Ortalama TTFT’n 300 ms olabilir, ama p99 değerin 4 saniyeyse her yüz kullanıcıdan biri cevabın gelmediğini düşünüp sayfayı yeniliyor demektir. vLLM gibi motorlar bu tür yük testleri için kendi benchmark araçlarıyla geliyor (örneğin `vllm bench serve`), ama aşağıdaki gibi küçük bir betikle başlamak bile çok şey öğretiyor.
+
+<Callout type="hata">
+Sık yapılan bir hata, ölçüme ilk isteği de katmak. Sunucu yeni açıldığında ilk istek modelin belleğe yüklenmesini, GPU çekirdeklerinin hazırlanmasını ve önbelleklerin ısınmasını da içerdiği için normalden çok daha uzun sürüyor. Ölçüme başlamadan önce birkaç ısınma isteği gönder ve onları sonuçlara dahil etme. İkinci yaygın hata ise TPOT’u hesaplarken TTFT’yi de içine katmak. Toplam süreyi token sayısına bölersen uzun bir prompt’un prefill süresi her token’a dağıtılıyor ve decode’u gerçekte olduğundan yavaş sanıyorsun.
+</Callout>
+
+## 9. Kendin dene
+
+Bu deneyde kendi bilgisayarında çalışan küçük bir modelin TTFT’sini ve ITL’sini ölçeceğiz. Kod, OpenAI uyumlu herhangi bir uç noktayla çalışıyor. Aşağıdaki hali Ollama için yazıldı, ama `base_url` ve model adını değiştirerek bir vLLM sunucusunda da çalıştırabilirsin. Önce Ollama’yı kur ve `ollama pull llama3.2:1b` komutuyla küçük bir model indir. Uzun prompt’u bilerek birkaç bin token’da tuttuk, çünkü Ollama varsayılan olarak 4.096 token’lık bir context ile çalışıyor ve bundan uzun bir istek hata döndürüyor.
+
+```python title="gecikme_olc.py"
+# pip install openai
+# Önce: ollama pull llama3.2:1b   (Ollama arka planda çalışıyor olmalı)
+import time, statistics
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")
+MODEL = "llama3.2:1b"
+
+def olc(prompt, max_tokens=150):
+    t0 = time.perf_counter()
+    stream = client.chat.completions.create(
+        model=MODEL, stream=True, max_tokens=max_tokens, temperature=0,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    anlar = []                                   # içerik taşıyan her parçanın geldiği an
+    for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            anlar.append(time.perf_counter())
+    ttft = anlar[0] - t0
+    itl = sorted(b - a for a, b in zip(anlar, anlar[1:]))
+    p95 = itl[int(0.95 * (len(itl) - 1))]
+    hiz = (len(anlar) - 1) / (anlar[-1] - anlar[0])   # decode hızı, TTFT hariç
+    print(f"prompt ≈ {len(prompt.split()):>5} kelime | TTFT {ttft*1000:7.0f} ms | "
+          f"ITL medyan {statistics.median(itl)*1000:5.1f} ms, p95 {p95*1000:5.1f} ms | "
+          f"{hiz:5.1f} parça/s")
+
+olc("Merhaba!")                                  # ısınma: model belleğe yükleniyor, sonuca bakma
+kisa = "Bana bir LLM’in nasıl çalıştığını üç cümleyle anlat."
+uzun = "Aşağıdaki metni oku. " + "Ankara Türkiye’nin başkentidir ve İç Anadolu’da yer alır. " * 120 + kisa
+for p in [kisa, uzun]:
+    olc(p)
+```
+
+Kodu çalıştırdığında dikkat etmeni istediğim birkaç şey var.
+
+İlk satırdaki ısınma çağrısını bilerek ekledim. Ollama modeli ilk istekte belleğe yüklediği için bu çağrının TTFT’si diğerlerinden çok daha yüksek çıkacak. Bu sayıyı ölçüme katsaydın modeli olduğundan çok daha yavaş sanırdın.
+
+Kısa ve uzun prompt’u karşılaştırdığında TTFT’nin belirgin şekilde arttığını, ama ITL’nin ve saniyedeki parça sayısının pek değişmediğini görmeyi bekleyebilirsin. Bu, 1. ve 2. bölümdeki ayrımın kendi bilgisayarındaki karşılığı. Uzun prompt prefill’i uzatıyor, ama prefill bittikten sonra her token yine yaklaşık aynı sürede geliyor. Context çok uzadığında ITL’nin de biraz arttığını görebilirsin ve bunun sebebi 5. bölümde gördüğümüz KV cache okuması.
+
+Son olarak saniyedeki parça sayısını 3. bölümdeki tavanla karşılaştır. Ollama’daki `llama3.2:1b` varsayılan olarak 8-bit (Q8_0) quantize edilmiş halde geliyor ve yaklaşık 1,3 GB tutuyor, bu yüzden kendi makinenin bant genişliğini bu sayıya bölerek bir tavan hesaplayabilirsin. Ölçtüğün değerin bu tavanın altında ama aynı büyüklük mertebesinde çıkması lazım. Ollama’da her parça çoğunlukla tek bir token taşıyor, ama bu bir garanti sayılmaz. Kesin token sayısı için sunucunun döndürdüğü kullanım bilgisine bakman gerekiyor.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'TTFT ile TPOT arasındaki fark ne ve kullanıcı her birini nasıl hisseder?', a: 'TTFT isteği gönderdiğin andan ilk token’ın geldiği ana kadar geçen süre ve “sistem bana cevap veriyor mu?” hissini belirliyor. TPOT ise ilk token’dan sonraki her token’ın süresi ve metnin ne hızla aktığını belirliyor.' },
+    { q: 'Prefill 1.000 token’ı işlerken decode tek bir token için neden token başına çok daha uzun sürüyor?', a: 'İki aşamada da ağırlıklar bellekten bir kez okunuyor. Prefill bu okumayı 1.000 token’a paylaştırıyor ve hesap gücüne takılıyor. Decode aynı okumayı tek bir token için yapıyor, bu yüzden bellek bant genişliğine takılıyor ve hesap birimleri çoğu zaman boşta bekliyor.' },
+    { q: '8B parametreli bir model fp16’da A100 80GB’de (≈ 2.039 GB/s) tek kullanıcı için en fazla kaç tok/s üretebilir?', a: 'Ağırlıklar 8 × 2 = 16 GB. Her token için hepsi bir kez okunduğundan tavan 2.039 ÷ 16 ≈ 127 tok/s, yani her token en az ≈ 7,8 ms. Gerçek değer bunun altında kalır.' },
+    { q: 'Batching decode’da throughput’u neden neredeyse bedavaya artırıyor?', a: 'Decode bellek okumasına takılı ve hesap birimleri boşta. Aynı ağırlık okumasını birçok kullanıcının token’ıyla birlikte çarpınca okuma süresi neredeyse aynı kalıyor ama okumadan birden fazla token çıkıyor. Batch işi compute-bound hale getirecek kadar büyüyünce bu avantaj bitiyor ve her kullanıcının TPOT’u uzamaya başlıyor.' },
+    { q: 'Statik batching ile continuous batching arasındaki fark ne?', a: 'Statik batching bir gruptaki bütün istekler bitmeden yeni istek almıyor, bu yüzden kısa isteklerin slot’ları boş bekliyor. Continuous batching her decode adımından sonra biten istekleri çıkarıp yerlerine kuyruktaki yeni istekleri alıyor.' },
+    { q: 'Quantization prefill’den çok decode’u neden hızlandırıyor?', a: 'Decode’un süresini okunan byte sayısı belirliyor ve quantization bu sayıyı doğrudan azaltıyor. 4-bit’te ağırlıklar fp16’nın kabaca dörtte biri. Prefill ise zaten hesap gücüne takılı olduğu için okunan byte’ın azalması orada daha az fark yaratıyor.' },
+    { q: 'Context 8.000 token’dan 128.000 token’a çıktığında Llama 3 8B’nin TPOT’u neden belirgin şekilde artar?', a: 'Her decode adımında ağırlıkların yanında KV cache de okunuyor. Token başına 128 KiB’lık KV cache 128.000 token’da ≈ 16 GiB (≈ 17 GB) ediyor, yani modelin yaklaşık 16 GB’lık ağırlıklarından biraz fazla. Okunacak byte kabaca ikiye katlandığı için adım süresi de artıyor.' },
+    { q: 'Speculative decoding’de taslak model yanlış tahmin yaparsa çıktı bozulur mu?', a: 'Bozulmaz. Her tahmin büyük modelin kontrolünden geçiyor ve ilk uyuşmazlıkta büyük modelin kendi token’ı kullanılıyor. Yanlış tahminler sadece hızlanmayı azaltıyor. Kabul kuralı, çıktının büyük modelin tek başına üreteceği dağılımla aynı olmasını garanti ediyor.' },
+    { q: 'Bir uç noktayı stream olmadan çağırıp toplam süreyi ölçmek neden yanıltıcı?', a: 'Toplam süre TTFT ile decode süresini birleştirdiği için sorunun kuyrukta mı, prefill’de mi yoksa decode’da mı olduğunu ayıramıyorsun. Ayrıca tek istekle ölçmek ve ilk (ısınma) isteği hesaba katmak gerçek trafikteki yüzdelikleri göstermiyor.' },
+  ]}
+/>

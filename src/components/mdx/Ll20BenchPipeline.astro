@@ -1,0 +1,142 @@
+---
+// LL-20: Bir benchmark’ın bir modeli nasıl puanladığı, kare kare.
+// Üstte boru hattı aşamaları (soru → prompt → model → cevabı ayıkla → karşılaştır), ortada o karede
+// aşamanın içeriği, altta skor tablosu (o = doğru, x = yanlış, . = henüz sorulmadı).
+//   stages: aşama adları
+//   frames: { caption, stage, title, body, tag?: 'ok' | 'bad', tally: 'oox..' }
+//   text: { prev, play, next, tally, acc }
+import Figure from './Figure.astro';
+
+interface Frame { caption: string; stage: number; title: string; body: string; tag?: 'ok' | 'bad'; tally: string }
+interface Props {
+  n?: number;
+  label?: string;
+  stages: string[];
+  frames: Frame[];
+  text: { prev: string; play: string; next: string; tally: string; acc: string; ok: string; bad: string };
+  note?: string;
+}
+const { n, label, stages, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames, text });
+const cells = Math.max(...frames.map((f) => f.tally.length));
+---
+
+<ll20-bench-pipe data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l20p-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <ol class="l20p-stages">
+      {stages.map((s, i) => (<li data-st={i}><span class="l20p-num">{i + 1}</span>{s}</li>))}
+    </ol>
+    <div class="l20p-panel">
+      <div class="l20p-ph">
+        <span class="l20p-title" data-title></span>
+        <span class="l20p-tag" data-tag></span>
+      </div>
+      <pre class="l20p-body" data-body></pre>
+    </div>
+    <div class="l20p-tally">
+      <span class="l20p-k">{text.tally}</span>
+      <span class="l20p-cells">{Array.from({ length: cells }, () => <i></i>)}</span>
+      <span class="l20p-acc" data-acc></span>
+    </div>
+    <div class="l20p-foot">
+      <span class="l20p-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l20p-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l20p-note">{note}</p>}
+  </Figure>
+</ll20-bench-pipe>
+
+<script>
+  type F = { caption: string; stage: number; title: string; body: string; tag?: 'ok' | 'bad'; tally: string };
+  class Ll20BenchPipe extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, text } = JSON.parse(this.dataset.demo!) as { frames: F[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const st = [...this.querySelectorAll<HTMLElement>('[data-st]')];
+      const cells = [...this.querySelectorAll<HTMLElement>('.l20p-cells i')];
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const $ = (s: string) => this.querySelector<HTMLElement>(s)!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        st.forEach((el, j) => { el.classList.toggle('on', j === f.stage); el.classList.toggle('done', j < f.stage); });
+        $('[data-title]').textContent = f.title;
+        const body = $('[data-body]');
+        body.textContent = f.body;
+        body.classList.remove('l20p-in'); void body.offsetWidth; body.classList.add('l20p-in');
+        const tag = $('[data-tag]');
+        tag.textContent = f.tag === 'ok' ? text.ok : f.tag === 'bad' ? text.bad : '';
+        tag.className = 'l20p-tag' + (f.tag ? ' ' + f.tag : '');
+        let ok = 0, all = 0;
+        cells.forEach((c, j) => {
+          const v = f.tally[j] ?? '.';
+          c.className = v === 'o' ? 'ok' : v === 'x' ? 'bad' : '';
+          if (v === 'o') ok++;
+          if (v !== '.') all++;
+        });
+        const pct = all ? (ok / all).toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 }) : '–';
+        $('[data-acc]').textContent = `${text.acc} ${ok}/${all} = ${pct}`;
+        $('[data-cap]').textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = text.play; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => { if (this.i >= frames.length - 1) return stop(); show(this.i + 1); }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll20-bench-pipe', Ll20BenchPipe);
+</script>
+
+<style>
+  .l20p-ctl { display: flex; gap: 6px; }
+  .l20p-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l20p-ctl .go { background: var(--ink); color: var(--cream); }
+  .l20p-stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  .l20p-stages li { margin: 0; border: 2px solid var(--ink); background: var(--paper); padding: 8px 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-align: center; line-height: 1.3; transition: background 0.4s, color 0.4s; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .l20p-num { width: 20px; height: 20px; border: 2px solid currentColor; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; }
+  .l20p-stages :global(li.on) { background: var(--ll); color: #1E1726; }
+  .l20p-stages :global(li.done) { background: var(--lavender); color: var(--ink); }
+  .l20p-panel { border: 2px solid var(--ink); background: var(--paper); }
+  .l20p-ph { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 2px dashed var(--ink); font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
+  .l20p-tag { padding: 2px 8px; }
+  .l20p-tag:empty { display: none; }
+  .l20p-tag.ok { background: #2C7A51; color: #FBF8F2; }
+  .l20p-tag.bad { background: #B8323F; color: #FBF8F2; }
+  .l20p-body { margin: 0; padding: 14px 14px; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; min-height: 9.5em; background: transparent; border: 0; color: var(--ink); }
+  :global(.l20p-in) { animation: l20p-fade 0.5s both; }
+  @keyframes l20p-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .l20p-tally { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  .l20p-cells { display: flex; gap: 4px; }
+  .l20p-cells i { width: 18px; height: 18px; border: 2px solid var(--ink); display: inline-block; background: var(--paper); transition: background 0.4s; }
+  .l20p-cells :global(i.ok) { background: #2C7A51; }
+  .l20p-cells :global(i.bad) { background: #B8323F; }
+  .l20p-acc { color: var(--ll); font-size: 13px; }
+  .l20p-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l20p-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l20p-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l20p-dots :global(i.on) { background: var(--ll); }
+  .l20p-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l20p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .l20p-stages { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+    .l20p-stages li { font-size: 9px; padding: 6px 2px; letter-spacing: 0; word-break: break-word; }
+    .l20p-body { font-size: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(.l20p-in) { animation: none; } }
+</style>

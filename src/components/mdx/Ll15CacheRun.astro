@@ -1,0 +1,205 @@
+---
+// LL-15 · Üretim sırasında K/V hesabı: cache yokken her adımda her şey yeniden hesaplanıyor,
+// cache varken sadece yeni token’ın K ve V’si hesaplanıp eskiler okunuyor. Kare kare, anlatımlı.
+//   tokens: bütün token’lar (prompt + üretilecekler), promptLen: ilk kaç tanesi prompt
+//   frames: { caption, phase: 'idle' | 'prefill' | 'decode' | 'hold', upto } (upto: o karede görünen token sayısı; hold: önceki kareyi sayaç artırmadan tekrar göster)
+//   text: panel başlıkları, lejant, sayaç etiketi
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Frame { caption: string; phase: 'idle' | 'prefill' | 'decode' | 'hold'; upto?: number }
+interface Props {
+  n?: number;
+  label?: string;
+  tokens: string[];
+  promptLen: number;
+  frames: Frame[];
+  text: { noCache: string; withCache: string; k: string; v: string; fresh: string; recomputed: string; reused: string; counter: string; q: string; prompt: string; gen: string };
+  note?: string;
+}
+const { n, label, tokens, promptLen, frames, text, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+
+// Her kare için iki panelin hücre durumlarını ve birikimli sayaçları derleme anında hesapla.
+type St = '' | 'pend' | 'new' | 're' | 'reuse';
+let cNo = 0, cYes = 0;
+const resolved: { caption: string; no: St[]; yes: St[]; cNo: number; cYes: number; q: number }[] = [];
+frames.forEach((f, fi) => {
+  if (f.phase === 'hold') { const p = resolved[fi - 1]; resolved.push({ ...p, caption: f.caption, q: -1 }); return; }
+  f = { ...f, upto: f.upto ?? 0 } as Frame & { upto: number };
+  const no: St[] = [], yes: St[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (i >= f.upto!) { no.push(''); yes.push(''); continue; }
+    if (f.phase === 'idle') { no.push('pend'); yes.push('pend'); continue; }
+    if (f.phase === 'prefill') { no.push('new'); yes.push('new'); continue; }
+    const isNew = i === f.upto! - 1;
+    no.push(isNew ? 'new' : 're');
+    yes.push(isNew ? 'new' : 'reuse');
+  }
+  if (f.phase === 'prefill') { cNo += f.upto!; cYes += f.upto!; }
+  if (f.phase === 'decode') { cNo += f.upto!; cYes += 1; }
+  resolved.push({ caption: f.caption, no, yes, cNo, cYes, q: f.phase === 'decode' ? f.upto! - 1 : -1 });
+});
+const max = Math.max(1, ...resolved.map((r) => r.cNo));
+const data = JSON.stringify({ frames: resolved, max });
+const panels = [
+  { key: 'no', title: text.noCache },
+  { key: 'yes', title: text.withCache },
+];
+---
+
+<air-ll15-cache-run data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l15r-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+
+    <div class="l15r-legend">
+      <span><i class="l15r-sw new"></i>{text.fresh}</span>
+      <span><i class="l15r-sw re"></i>{text.recomputed}</span>
+      <span><i class="l15r-sw reuse"></i>{text.reused}</span>
+    </div>
+
+    {panels.map((p) => (
+      <div class="l15r-panel" data-panel={p.key}>
+        <div class="l15r-ph">
+          <span class="l15r-title">{p.title}</span>
+          <span class="l15r-count"><b data-count>0</b> {text.counter}</span>
+        </div>
+        <div class="l15r-bar"><i data-bar></i></div>
+        <div class="l15r-grid" style={`--n:${tokens.length}`}>
+          <span class="l15r-rk"></span>
+          {tokens.map((tk, i) => (
+            <span class={`l15r-tok ${i < promptLen ? 'p' : 'g'}`} data-tok={i}>
+              <em class="l15r-q" aria-hidden="true">{text.q}</em>{tk}
+            </span>
+          ))}
+          <span class="l15r-rk">{text.k}</span>
+          {tokens.map((_, i) => <span class="l15r-cell" data-cell={i}></span>)}
+          <span class="l15r-rk">{text.v}</span>
+          {tokens.map((_, i) => <span class="l15r-cell" data-cell={i}></span>)}
+        </div>
+      </div>
+    ))}
+
+    <div class="l15r-kinds">
+      <span><i class="l15r-dot p"></i>{text.prompt}</span>
+      <span><i class="l15r-dot g"></i>{text.gen}</span>
+    </div>
+
+    <div class="l15r-foot">
+      <span class="l15r-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l15r-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l15r-note">{note}</p>}
+  </Figure>
+</air-ll15-cache-run>
+
+<script>
+  type R = { caption: string; no: string[]; yes: string[]; cNo: number; cYes: number; q: number };
+  class AirLl15CacheRun extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, max } = JSON.parse(this.dataset.demo!) as { frames: R[]; max: number };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => v.toLocaleString(lang);
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const panels = [...this.querySelectorAll<HTMLElement>('[data-panel]')];
+
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        panels.forEach((p) => {
+          const key = p.dataset.panel as 'no' | 'yes';
+          const st = f[key];
+          p.querySelectorAll<HTMLElement>('[data-cell]').forEach((c) => {
+            const s = st[Number(c.dataset.cell)];
+            c.className = 'l15r-cell' + (s ? ' ' + s : '');
+            // animasyonu her karede yeniden başlat
+            c.style.animation = 'none';
+            void c.offsetWidth;
+            c.style.animation = '';
+          });
+          p.querySelectorAll<HTMLElement>('[data-tok]').forEach((tk) => {
+            const j = Number(tk.dataset.tok);
+            tk.classList.toggle('off', !st[j]);
+            tk.classList.toggle('isq', j === f.q);
+          });
+          const count = key === 'no' ? f.cNo : f.cYes;
+          p.querySelector('[data-count]')!.textContent = fmt(count);
+          (p.querySelector('[data-bar]') as HTMLElement).style.width = `${(count / max) * 100}%`;
+        });
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll15-cache-run', AirLl15CacheRun);
+</script>
+
+<style>
+  .l15r-ctl { display: flex; gap: 6px; }
+  .l15r-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l15r-ctl .go { background: var(--ink); color: var(--cream); }
+  .l15r-legend, .l15r-kinds { display: flex; flex-wrap: wrap; gap: 8px 16px; font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
+  .l15r-legend span, .l15r-kinds span { display: inline-flex; align-items: center; gap: 6px; }
+  .l15r-sw { width: 14px; height: 14px; border: 2px solid var(--ink); display: inline-block; }
+  .l15r-sw.new { background: #6A3FA3; }
+  .l15r-sw.re { background: var(--ll); }
+  .l15r-sw.reuse { background: var(--lavender); }
+  .l15r-dot { width: 10px; height: 10px; display: inline-block; border: 2px solid var(--ink); }
+  .l15r-dot.p { background: var(--paper); }
+  .l15r-dot.g { background: var(--ll); border: 0; height: 4px; width: 16px; }
+  .l15r-panel { border: 2px solid var(--ink); background: var(--paper); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .l15r-ph { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; color: var(--ink); }
+  .l15r-title { font-weight: 700; }
+  .l15r-count b { font-size: 16px; color: var(--ll); }
+  .l15r-bar { height: 8px; border: 2px solid var(--ink); background: var(--cream); }
+  .l15r-bar i { display: block; height: 100%; width: 0; background: var(--ll); transition: width 0.8s ease; }
+  .l15r-grid { display: grid; grid-template-columns: 22px repeat(var(--n), minmax(0, 1fr)); gap: 5px; align-items: center; }
+  .l15r-rk { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--ink); text-align: center; }
+  .l15r-tok { position: relative; font-family: var(--font-mono); font-size: 12px; text-align: center; color: var(--ink); padding: 14px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity 0.4s; }
+  .l15r-tok.g { font-weight: 700; text-decoration: underline; text-decoration-color: var(--ll); text-decoration-thickness: 3px; text-underline-offset: 3px; }
+  :global(.l15r-tok.off) { opacity: 0.18; }
+  .l15r-q { position: absolute; top: 0; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 10px; font-weight: 700; background: #6A3FA3; color: #FBF8F2; padding: 0 4px; opacity: 0; transition: opacity 0.3s; }
+  :global(.l15r-tok.isq) .l15r-q { opacity: 1; }
+  .l15r-cell { height: 26px; border: 2px dashed var(--ink-2); opacity: 0.35; background: transparent; }
+  :global(.l15r-cell.pend) { opacity: 0.6; }
+  :global(.l15r-cell.new) { border: 2px solid var(--ink); opacity: 1; background: #6A3FA3; animation: l15r-pop 0.5s both; }
+  :global(.l15r-cell.re) { border: 2px solid var(--ink); opacity: 1; background: var(--ll); animation: l15r-pop 0.5s both; }
+  :global(.l15r-cell.reuse) { border: 2px solid var(--ink); opacity: 1; background: var(--lavender); }
+  @keyframes l15r-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+  .l15r-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l15r-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l15r-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l15r-dots :global(i.on) { background: var(--ll); }
+  .l15r-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l15r-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) {
+    .l15r-tok { font-size: 10px; }
+    .l15r-grid { gap: 3px; grid-template-columns: 18px repeat(var(--n), minmax(0, 1fr)); }
+    .l15r-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(.l15r-cell) { animation: none !important; } .l15r-bar i { transition: none; } }
+</style>

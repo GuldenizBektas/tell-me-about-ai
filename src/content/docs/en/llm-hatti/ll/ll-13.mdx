@@ -4,5 +4,498 @@ code: "LL-13"
 line: "ll"
 order: 13
 shortName: "Fine-tuning, LoRA"
+subtitle: Bending a ready-made model to your own job. When is it worth it, how much memory does it cost, and how does LoRA shrink that cost?
+description: "When fine-tuning is actually needed and when prompting plus RAG is enough; the memory math of full fine-tuning (worked by hand for a 7B model), PEFT, LoRA’s W + BA, rank and alpha, counting parameters by hand, QLoRA, merging adapters, data quality, overfitting, catastrophic forgetting and evaluation. With interactive figures."
 why: "When it’s actually needed, and when prompt + RAG is enough. Most teams fine-tune when they don’t need to."
+quip: "RAG for knowledge, fine-tuning for behavior."
+readingMinutes: 45
+practiceMinutes: 45
+updated: 2026-12-22
+resources:
+  - kind: COURSE
+    title: "LLM Course · Chapter 11: Fine-tune Large Language Models"
+    source: Hugging Face · course
+    note: Walks through chat templates, SFT and LoRA with TRL. Read it alongside sections 5–9 of this station; 11.4 is all about LoRA.
+    url: https://huggingface.co/learn/llm-course/chapter11/1
+  - kind: DOCS
+    title: "PEFT · LoRA conceptual guide"
+    source: Hugging Face · docs
+    note: Explains the idea behind LoRA, the LoraConfig parameters (r, lora_alpha, target_modules) and merging adapters.
+    url: https://huggingface.co/docs/peft/conceptual_guides/lora
+  - kind: DOCS
+    title: "TRL · SFT Trainer"
+    source: Hugging Face · docs + sample code
+    note: The page the code in section 13 is based on. Shows how to train with LoRA by passing peft_config to SFTTrainer.
+    url: https://huggingface.co/docs/trl/sft_trainer
+  - kind: BLOG
+    title: "Making LLMs even more accessible with bitsandbytes, 4-bit quantization and QLoRA"
+    source: Hugging Face · blog
+    note: Shows NF4 and 4-bit training in code. Read it after section 8.
+    url: https://huggingface.co/blog/4bit-transformers-bitsandbytes
+  - kind: BLOG
+    title: "Practical Tips for Finetuning LLMs Using LoRA"
+    source: Sebastian Raschka · blog
+    note: Practical notes from many experiments, on rank, alpha, number of epochs and which layers to put LoRA on.
+    url: https://magazine.sebastianraschka.com/p/practical-tips-for-finetuning-llms
+papers:
+  - title: "LoRA: Low-Rank Adaptation of Large Language Models"
+    authors: Hu et al.
+    year: 2021
+    note: The paper that introduced LoRA. The method description in section 4 is short and readable.
+    url: https://arxiv.org/abs/2106.09685
+  - title: "QLoRA: Efficient Finetuning of Quantized LLMs"
+    authors: Dettmers et al.
+    year: 2023
+    note: A 4-bit base model plus LoRA. Introduces NF4, double quantization and paged optimizers.
+    url: https://arxiv.org/abs/2305.14314
+  - title: "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models"
+    authors: Rajbhandari et al.
+    year: 2019
+    note: Source of the “16 bytes per parameter” math in section 3.
+    url: https://arxiv.org/abs/1910.02054
+  - title: "LIMA: Less Is More for Alignment"
+    authors: Zhou et al.
+    year: 2023
+    note: Fine-tuning on 1,000 carefully chosen examples. The most cited evidence that data quality beats quantity.
+    url: https://arxiv.org/abs/2305.11206
+  - title: "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?"
+    authors: Gekhman et al.
+    year: 2024
+    note: Shows why teaching new facts through fine-tuning is hard and how it can increase hallucination.
+    url: https://arxiv.org/abs/2405.05904
+  - title: "LoRA Learns Less and Forgets Less"
+    authors: Biderman et al.
+    year: 2024
+    note: Compares LoRA and full fine-tuning on how much they learn and forget. Read it with section 11.
+    url: https://arxiv.org/abs/2405.09673
+sideNote: The memory figures in this station are rough hand calculations and leave out activation memory. Activations depend on batch size and sequence length, so real usage always comes out somewhat higher.
+seeAlso: [LL-08, LL-14, LL-20, RG-01]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll13Decision from '../../../../../components/mdx/Ll13Decision.astro';
+import Ll13LoraMatrix from '../../../../../components/mdx/Ll13LoraMatrix.astro';
+import Ll13TrainLoop from '../../../../../components/mdx/Ll13TrainLoop.astro';
+import Ll13MemoryBars from '../../../../../components/mdx/Ll13MemoryBars.astro';
+import Ll13Curves from '../../../../../components/mdx/Ll13Curves.astro';
+
+In LL-07 we saw how a model goes through pre-training by reading a large slice of the internet, and in LL-08 we saw how that raw model is turned into an assistant that follows instructions. The instruction tuning in LL-08 was actually a form of fine-tuning, because it took a ready-made model and kept training it on a smaller, more specific dataset. In this station we’ll look at the same move from your side of the table. You have a ready-made model and you want to bend it to your own job. When should you do that, when should you not do it at all, and if you do, how can you get it done on a single GPU?
+
+By the end of this station you’ll be able to answer three questions. First, when you want an assistant that knows your company’s documents, why should you reach for RAG and not fine-tuning? Second, why does training a 7-billion-parameter model as is need more than 100 GB of memory? Third, how does LoRA do the same job while training less than one percent of the parameters? As before, I’ll show every idea with an example and a figure first, and we’ll work the numbers by hand once the idea has settled.
+
+## 1. What does fine-tuning mean?
+
+Let’s start with a concrete example. Imagine you work at an online store and you’re building a system that reads customer messages and turns each one into a fixed JSON schema. The schema has the fields `category`, `urgency` and `summary`, and the categories are the company’s own internal labels. When you describe this to a ready-made model in a prompt, it usually works, but in a few out of every hundred messages it renames a field, invents a category of its own, or puts a sentence like “Sure, here’s your answer” in front of the JSON. What you want is a model that handles thousands of messages in exactly the same format without ever slipping.
+
+This is where fine-tuning comes in. You take a few hundred of those messages, write the correct JSON for each one by hand, and keep training the model on these example pairs. The training is the same training we saw in LL-01. On every example the model predicts the next token, its prediction is compared with the correct answer you wrote, and gradient descent nudges the weights in the direction that reduces the error. The only difference is that you don’t start from scratch. The model already knows language, the world and how to follow instructions, so you’re only pushing its behavior a little toward your job. That’s why a few hundred or a few thousand examples can be enough, instead of the trillions of tokens pre-training needs.
+
+This kind of training is called *supervised fine-tuning* (SFT), because you provide the correct output for every input. The Hugging Face LLM course defines fine-tuning the same way and presents SFT as the most widely used method. Whenever this station says fine-tuning, that’s what it means. The preference-based methods from LL-09, like RLHF and DPO, are also a kind of fine-tuning, but they’re a separate topic.
+
+## 2. First ask: do you really need it?
+
+Because fine-tuning sounds exciting, most teams reach for it too early. The reason I hear most often is “the model doesn’t know our company’s documents, so let’s fine-tune it on them.” In my opinion this is the most common mistake in the whole area, and to see why, you need to separate two kinds of gaps.
+
+The first kind is a **knowledge** gap. The model doesn’t know your company’s return policy, your product catalog, or the prices that changed last month. The second kind is a **behavior** gap. The model knows the information, or it’s handed the information in the prompt, but it doesn’t answer in the format, tone or length you want. Fine-tuning is good at fixing the second kind of problem and a poor tool for the first.
+
+There are a few reasons for that. First, knowledge changes. If prices change every month you’d have to retrain the model every month, while with RAG you only update the document index. Second, an answer that comes through RAG can point to the document it came from, while knowledge baked into the weights of a fine-tuned model can’t cite anything. Third, and to me the most interesting, teaching a model new facts through fine-tuning is harder than you’d think. A 2024 study by Gekhman and colleagues shows that during fine-tuning, models learn examples containing facts they didn’t see in pre-training much more slowly, and that as they do learn them, their tendency to hallucinate goes up. In other words, before the model has properly learned the new facts, it can learn to talk confidently about things it doesn’t know, and the hallucination problem from LL-12 can get worse.
+
+The decision tree below applies this distinction step by step. Think of your own project, press YES or NO at each question, and see where you end up. The text underneath explains why each question is being asked, and once you reach an outcome, it explains the reasoning behind that decision.
+
+<Ll13Decision
+  n={1}
+  label="Should I fine-tune?"
+  text={{ yes: 'YES', no: 'NO', reset: 'RESET', start: 'Start with the first question and answer with your own project in mind. After each answer you’ll either move on to the next question or land on one of the outcomes shown in dashed boxes.' }}
+  rows={[
+    {
+      q: 'Do you want the model to use information it doesn’t know, or information that changes often? For example company documents, a price list or current regulations.',
+      why: 'The first question matters most, because most teams start fine-tuning with “the model doesn’t know our documents.” Telling a knowledge gap apart from a behavior gap gives you half of the decision.',
+      exit: 'yes',
+      leaf: { kind: 'rag', t: 'Build RAG (RG line)', say: 'Solve a knowledge problem with RAG. When a document changes you only update the index, answers can cite their sources, and you never have to retrain the model. Adding knowledge through fine-tuning is both expensive and unreliable, because the model learns new facts slowly and may meanwhile start speaking confidently about things it doesn’t know.' },
+    },
+    {
+      q: 'Can you get the output you want consistently with a well-written prompt and a few examples (few-shot)?',
+      why: 'There’s no knowledge problem, so the issue is how the model behaves. Before moving on to fine-tuning, you need to have really tried the cheapest route, which is the prompt.',
+      exit: 'yes',
+      leaf: { kind: 'prompt', t: 'The prompt is enough, don’t fine-tune', say: 'Fine-tuning a job a prompt already handles means a model, a dataset and a training pipeline that you now have to maintain. Versioning a prompt and tracking it with evals is far cheaper, and when your provider ships a new model you can switch without losing anything. The PR line exists exactly for this.' },
+    },
+    {
+      q: 'Is the problem about style, format, or a narrow and repetitive task? For example the same JSON schema every time, a fixed brand voice, or classification with specific labels.',
+      why: 'If the prompt isn’t enough, we look at what kind of problem it is. Fine-tuning works best for teaching behaviors that are clearly defined and repeat over and over.',
+      exit: 'no',
+      leaf: { kind: 'model', t: 'Try a stronger model', say: 'If the problem is the model’s general reasoning ability, a few thousand examples are very unlikely to fix it. Trying a larger or reasoning-focused model (LL-19) usually gets you there faster and cheaper.' },
+    },
+    {
+      q: 'Do you have at least a few hundred clean, consistent examples that show this behavior?',
+      why: 'You have a problem that suits fine-tuning. Now it’s time to check the fuel, which is the data, because the model can only be as good as the examples you show it.',
+      exit: 'no',
+      leaf: { kind: 'data', t: 'Collect data first', say: 'No data, no fine-tuning. Keep working with a prompt and few-shot examples in the meantime, collect good examples from real usage, and fix the bad ones by hand. A few hundred clean examples are worth more than thousands of sloppy ones.' },
+    },
+  ]}
+  end={{ kind: 'ft', t: 'Fine-tune: start with LoRA or QLoRA', say: 'You have the right kind of problem and enough data, so fine-tuning really makes sense here. Start with LoRA or QLoRA instead of full fine-tuning, keep the prompted base model as your baseline, and compare the two on a separate test set. You can also combine fine-tuning with RAG, because one carries the behavior and the other carries the knowledge.' }}
+  note="“A few hundred examples” is a rough starting point. How much you need varies a lot with how hard the task is; we look at data quality separately in section 10."
+/>
+
+I’d like you to notice two things about the tree. First, there is only one path that ends in fine-tuning, and it opens up only after four questions. Second, none of the paths rule each other out. In most real systems RAG fetches the knowledge, a good prompt describes the task, and, if needed, a small fine-tune makes sure the model hits the format every single time. The table below puts the three routes side by side.
+
+| | Prompt | RAG | Fine-tuning |
+|---|---|---|---|
+| What does it change? | The instructions given to the model | The information given to the model | The model’s weights |
+| Best at | Describing the task | Fresh and private knowledge | Format, tone, narrow repetitive tasks |
+| How to update | Edit the prompt | Update the index | Retrain |
+| Upfront cost | Very low | Medium | High (data + training + evals) |
+| Can it cite sources? | No | Yes | No |
+
+There are a few more situations where fine-tuning really shines. One is handing a narrow job that a large model does through prompting over to a much smaller fine-tuned model, which can cut the cost and latency you pay on every request quite a lot. Another is when you’d otherwise have to send thousands of tokens of instructions with every request. Once the instructions are baked into the weights, the prompt gets shorter and you use the context window from LL-10 more efficiently.
+
+<PullQuote>RAG for knowledge, fine-tuning for behavior.</PullQuote>
+
+## 3. The cost of full fine-tuning: working out the memory by hand
+
+Let’s say the decision tree led you to fine-tuning. The most direct route is to train all of the model’s weights, which is called *full fine-tuning*. To see why this is usually impractical, let’s work out by hand how much memory a 7-billion-parameter model needs during training.
+
+To just run a model (inference), all you need is the weights in memory. Today models are usually stored in bf16, where each parameter takes 2 bytes. So 7 billion parameters need 7 × 10⁹ × 2 = 14 GB, and a 24 GB graphics card handles that comfortably.
+
+Training, however, needs three more things on top of the weights. The first is the *gradients*. As we saw in LL-01, for every weight the model computes the answer to “which way, and by how much, should I change this weight to lower the loss?”, and that answer is one more number per parameter. The second is the *optimizer state*. Adam, the most common optimizer in LLM training, keeps two extra numbers per parameter that summarize the history of its gradients. One is a moving average of the gradient (`m`) and the other a moving average of its square (`v`), and both are stored in 4-byte fp32. The third is an fp32 *master copy* of the weights. In mixed precision training the math is done in bf16, but so that each step’s tiny updates don’t get rounded away in bf16, an extra 4-byte copy of the weights is kept. The standard accounting from the ZeRO paper adds these up like this:
+
+```text
+per parameter:
+  weight (bf16)             2 bytes
+  gradient (bf16)           2 bytes
+  Adam m and v (fp32)       4 + 4 = 8 bytes
+  master copy (fp32)        4 bytes
+  ─────────────────────────────────
+  total                     16 bytes
+
+7 billion parameters × 16 bytes = 112 GB
+  weights 14 + gradients 14 + Adam 56 + master copy 28 = 112 GB
+```
+
+Those 112 GB don’t include *activations* yet. Activations are the intermediate results each layer produces in the forward pass and needs again in the backward pass, and their size depends on batch size and sequence length. So fully fine-tuning a 7B model doesn’t even fit on an 80 GB data center card like an A100 or H100. It needs several cards and methods that split the state across them. Depending on the setup, Hugging Face’s training docs put this number as high as 18 bytes per parameter, but whichever you take, the conclusion is the same. Full fine-tuning needs roughly 8 times the memory it takes to run the model.
+
+Then there’s storage. Full fine-tuning leaves you with a brand-new 14 GB model. Train one for customer messages, one for email summaries and one for sales notes, and you have to store and serve a separate 14 GB for each. In the next section we move to the idea that solves both problems at once.
+
+## 4. PEFT: freezing most of the model
+
+The methods developed to deal with this go by a shared name, *PEFT*, short for parameter-efficient fine-tuning. They all rest on the same observation. The model already knows a lot, and the change you want is a small adjustment next to everything it knows. Making that small adjustment shouldn’t require moving every one of billions of parameters.
+
+So PEFT methods freeze the model’s original weights, meaning they never change during training, and add a small number of new, trainable parameters next to them. Because no gradients or optimizer state are kept for the frozen weights, 14 of the 16 bytes in our memory math disappear at once, leaving just the weights themselves. The new trainable parameters are so few that paying 16 bytes for each of them costs almost nothing.
+
+There are different ideas about where to add the new parameters. *Adapter* methods insert small new layers between existing ones, while *prompt tuning* and *prefix tuning* put trainable virtual tokens in front of the input. Hugging Face’s PEFT library supports all of these, but the most widely used by far today is LoRA, and the rest of this station is about it.
+
+## 5. LoRA: writing the change as two small matrices
+
+To understand LoRA, let’s first look at a typical weight matrix inside a model. The attention layer from LL-05 has a matrix that turns each token vector into a query. In Llama 2 7B the vectors are 4,096 numbers long, so this matrix is 4,096 × 4,096 and holds 16,777,216 parameters on its own. Fine-tuning turns this matrix from `W` into `W + ΔW`. Here `ΔW` (delta W) is the change training adds to the matrix, and it has the same shape, so it’s also a matrix of 16.7 million numbers.
+
+The idea of the LoRA paper rests on an observation. When you adapt a model to a specific task, the change you make, `ΔW`, turns out to contain very few “directions.” You can think of it like a filter in a photo editing app. The filter changes every pixel of the photo, but the setting behind it is just a handful of sliders like “a bit warmer, a bit more contrast.” Instead of describing the change to millions of pixels with millions of separate numbers, you can describe it with a few sliders. In math, matrices that can be described with only a few directions like this are called *low-rank* matrices.
+
+A low-rank matrix can be written as the product of two thin matrices. So instead of learning `ΔW` directly, LoRA writes it as the product `B · A` and trains only `B` and `A`:
+
+```text
+W  : d × k   (frozen, never changes)
+B  : d × r   (trained)
+A  : r × k   (trained)
+
+ΔW = B · A   →   d × k, the same shape as W
+h  = W·x + B·A·x
+```
+
+Here `r` is the LoRA *rank*, and it’s chosen to be much, much smaller than `d` and `k`, usually between 4 and 64. The `A` matrix first squeezes the input down to `r` numbers, and the `B` matrix expands it back to `d`. This way the change a big matrix would make is pushed through a narrow bottleneck.
+
+In the figure below, move the slider to change `r` and watch how many parameters the two thin matrices hold compared with the full matrix. The whole grid of 1,000 squares at the bottom stands for the parameters of `W`, and the orange squares are the ones LoRA trains. From the menu at the top you can also pick a wider matrix from the MLP layer.
+
+<Ll13LoraMatrix
+  n={2}
+  label="LoRA: W + B·A"
+  shapes={[
+    { name: 'Attention q_proj · 4,096 × 4,096', d: 4096, k: 4096 },
+    { name: 'MLP up_proj · 11,008 × 4,096', d: 11008, k: 4096 },
+  ]}
+  ranks={[1, 2, 4, 8, 16, 32, 64, 128, 256]}
+  start={3}
+  text={{
+    rank: 'RANK', shape: 'MATRIX (LLAMA 2 7B)', full: 'FULL FINE-TUNING', lora: 'LORA (B + A)', ratio: 'RATIO',
+    frozen: 'FROZEN', trainable: 'TRAINED', grid: 'EACH SQUARE = ONE THOUSANDTH OF W',
+    say: 'With r = {r}, B is {d} × {r} and A is {r} × {k}. Together they hold {lora} parameters, which is {pct} of the full matrix. Put another way, LoRA trains about {times} times fewer parameters than full fine-tuning in this layer.',
+  }}
+  note="Shapes from Llama 2 7B. B and A are drawn to true scale, except that they get at least 3 pixels of thickness so they stay visible at small ranks. You can read the true ratio from the squares in the grid."
+/>
+
+Let’s also work the figure’s default setting by hand. When we add a rank-8 LoRA to a 4,096 × 4,096 matrix, the two thin matrices come out like this:
+
+```text
+full matrix:  4,096 × 4,096          = 16,777,216 parameters
+B:            4,096 × 8              =     32,768
+A:                8 × 4,096          =     32,768
+LoRA total:   8 × (4,096 + 4,096)    =     65,536 parameters
+
+ratio: 65,536 / 16,777,216 ≈ 0.39%  →  256 times fewer
+```
+
+The general formula is `r × (d + k)`, and the formula itself shows why the result is so small. The full matrix grows with the product of its two sides, while LoRA grows with their sum. Multiply 4,096 by 4,096 and you get 16 million, add them and you get only 8 thousand, and LoRA multiplies that 8 thousand by `r`.
+
+Now let’s scale up to the whole model. Llama 2 7B has 32 transformer blocks, and each block has four attention matrices (q, k, v, o) and three MLP matrices (gate, up, down). Adding a rank-16 LoRA to all seven of them gives:
+
+```text
+attention: 4 × 16 × (4,096 + 4,096)   = 524,288
+MLP:       3 × 16 × (4,096 + 11,008)  = 724,992
+per block: 524,288 + 724,992           = 1,249,280
+32 blocks: 1,249,280 × 32              = 39,976,960 ≈ 40 million
+```
+
+In a model of about 6.7 billion parameters, 40 million trainable parameters come to roughly 0.6% of the total. The LoRA paper reports that on the 175-billion-parameter GPT-3, it cut the number of trainable parameters by 10,000 times and the GPU memory requirement by 3 times.
+
+But are this few parameters really enough? In the paper’s experiments on GPT-3, even very small ranks like `r = 1` or `2` did well on some tasks. The reason is the observation we started with: the change needed to adapt to a task already lives in only a few directions. Still, the further the task is from what the model already knows, say a new programming language or a very different domain, the larger the rank you may need. We’ll come back to this in section 11.
+
+## 6. What happens in the training loop?
+
+To see where LoRA’s memory savings come from, let’s follow the training loop step by step through a single layer. In the animation below, the purple box is the frozen `W` matrix and the orange boxes are the trained `A` and `B` matrices. You can step through with NEXT, or press PLAY to watch the whole loop.
+
+<Ll13TrainLoop
+  n={3}
+  label="The training loop in one LoRA layer"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', frozen: 'FROZEN', trainable: 'TRAINED', target: 'correct token', file: 'adapter: A + B', merge: 'W′ = W + (α/r)·B·A', noGrad: 'no gradient' }}
+  frames={[
+    { on: ['W', 'A', 'B'], bZero: true, readouts: [['STEP', '0'], ['B·A', '0'], ['W CHANGED?', 'NO']],
+      caption: 'This is the state before training starts. W is the 4,096 × 4,096 matrix from pre-training, and it’s frozen, so not a single one of its numbers will change during training. Two small matrices are added next to it. A starts with small random numbers, and B starts as all zeros. Since B is zero, the product B·A is zero too, and right now the model gives exactly the same answers as the original.' },
+    { on: ['x', 'W', 'A', 'B', 'plus', 'h'], flow: 'fwd', bZero: true, readouts: [['STEP', '1'], ['B·A', '0'], ['W CHANGED?', 'NO']],
+      caption: 'The forward pass. The input vector x goes down two paths at once. On the top path it’s multiplied by W as usual. On the bottom path it’s first multiplied by A and squeezed down to r = 8 numbers, then multiplied by B and expanded back to 4,096 numbers. Adding the two results gives the layer’s output h.' },
+    { on: ['h', 'loss'], flow: 'fwd', bZero: true, readouts: [['STEP', '1'], ['LOSS', '2.31']],
+      caption: 'The model uses these outputs to predict the next token, and the prediction is compared with the correct token from the training example. This is the same cross-entropy loss we saw in LL-01, a single number that tells the model how wrong it was.' },
+    { on: ['loss', 'h', 'plus', 'A', 'B'], flow: 'bwd', wHit: true, bZero: true, readouts: [['STEP', '1'], ['GRADIENTS KEPT', 'A and B'], ['GRADIENT FOR W', 'NONE']],
+      caption: 'Backpropagation. Gradients are computed backward from the loss, but they’re only stored for A and B. Because W is frozen, its gradient is never kept. The signal still flows through W to reach earlier layers; there’s just no update computed for W itself. Instead of a 16.7-million-number gradient matrix, only the gradients of two thin matrices are kept, and that’s where most of the memory savings come from.' },
+    { on: ['A', 'B'], readouts: [['STEP', '1'], ['UPDATED', '65,536 numbers'], ['W CHANGED?', 'NO']],
+      caption: 'The optimizer step. Adam nudges only the 65,536 numbers in A and B, and the two extra numbers it keeps per parameter exist only for these parameters. Since B is no longer zero, B·A isn’t zero either, which means the model has drifted from the original for the first time, even if only slightly.' },
+    { on: ['x', 'W', 'A', 'B', 'plus', 'h', 'loss'], flow: 'fwd', readouts: [['STEP', '500'], ['LOSS', '0.82'], ['W CHANGED?', 'NO']],
+      caption: 'The same loop repeats hundreds of times: forward pass, loss, backpropagation and update. With each step the loss drops a little, and the product B·A turns into a useful correction that, added to W, fits the model to your data. W, meanwhile, stays exactly as it was on day one.' },
+    { on: ['A', 'B', 'file'], readouts: [['SAVED', 'only A and B'], ['7B, r = 16', '≈ 80 MB']],
+      caption: 'Training is done. What you save is just the A and B matrices, and this small package is called an adapter. An adapter added to every linear layer of a 7B model with r = 16 comes to about 40 million parameters and takes around 80 MB in bf16. You can plug different adapters for different jobs into the same base model.' },
+    { on: ['W', 'merge'], readouts: [['MERGED MATRIX', '4,096 × 4,096'], ['EXTRA LATENCY', 'NONE']],
+      caption: 'If you like, you can fold the adapter into the base. W′ = W + (α/r)·B·A is computed once, and the result is again a single 4,096 × 4,096 matrix. That leaves no extra multiplication at run time, so, as the LoRA paper stresses, the merged model is no slower than the original.' },
+  ]}
+  note="Illustrative: the loss values are made up, the shapes come from one attention matrix of Llama 2 7B. We explain the α/r scale in the next section."
+/>
+
+Two details in the animation matter most. The first is that `B` starts at zero. Thanks to that, on the first training step the model behaves exactly like the original, and training begins by adding a small correction on top of what the model already knows. `A` is initialized randomly, because if both matrices started at zero, the gradients would be zero too and training could never get going.
+
+The second is the difference between gradients flowing *through* `W` and gradients being computed *for* `W`. During backpropagation the signal has to pass through the frozen layers to reach the LoRA matrices in earlier layers, so the computation still flows through `W`. But `W`’s own gradient, the 16.7-million-number update matrix, is never stored, and Adam keeps no state for it. That is exactly what it means for 14 of the 16 bytes from section 3 to disappear.
+
+## 7. Alpha: setting the volume of the change
+
+In the last frame of the animation you also saw an `α/r` factor in the formula. LoRA’s actual formula is:
+
+```text
+h = W·x + (α / r) · B·A·x
+```
+
+Here `α` (alpha) is a setting called `lora_alpha` in PEFT, and it works like a volume knob for how loudly LoRA’s change is heard. Why do we need a knob like that? Because when you raise `r`, the number of terms summed inside `B·A` grows as well, and the size of the change shifts on its own. To avoid retuning the learning rate every time you try a new `r`, the product is divided by `r`. The LoRA authors describe the same thing. They set `α` to the first `r` they tried and never tuned it, and they note that this scaling reduces the need to retune hyperparameters when `r` changes.
+
+Let’s look at an example. With `r = 8` and `α = 16` the scale is 16 / 8 = 2, so the contribution of `B·A` is doubled. If you raise `r` to 16 and leave `α` at 16, the scale drops to 1. Two common starting points in practice are `α = r` and `α = 2r`. Some work shows that at large ranks this scale shrinks the change too much, and for that PEFT offers *rsLoRA* through the `use_rslora=True` option, which computes the scale as `α / √r`. When you’re starting out, sticking with the defaults is fine.
+
+Besides alpha, there’s one more setting you need to know: which matrices LoRA gets added to. In PEFT this setting is called `target_modules`. In most of its experiments, the LoRA paper added LoRA only to the query and value matrices in attention. The QLoRA paper, on the other hand, found that to match the quality of full fine-tuning you need LoRA on every linear layer, MLP matrices included. Today you can do that in one line in PEFT with `target_modules="all-linear"`.
+
+<KeyList
+  items={[
+    { k: 'r', t: 'Rank.', d: 'The shared dimension of B and A, i.e. how many “directions” the change can have. 8 or 16 is a good start; raise it as the task moves further from what the model knows.' },
+    { k: 'α', t: 'lora_alpha.', d: 'The scale of the change (α / r). Common starting points are α = r or α = 2r.' },
+    { k: 'TGT', t: 'target_modules.', d: 'The matrices LoRA is added to. Only q and v is the cheapest; "all-linear" usually gives better results.' },
+    { k: 'DROP', t: 'lora_dropout.', d: 'Dropout on the LoRA path. On small datasets a value like 0.05 can help against overfitting.' },
+    { k: 'LR', t: 'Learning rate.', d: 'Higher with LoRA than with full fine-tuning; the TRL docs suggest around 1e-4 for adapter training.' },
+  ]}
+/>
+
+## 8. QLoRA: shrinking the base model too
+
+With LoRA, training memory for a 7B model drops from 112 GB to about 15 GB. So where does almost all of those 15 GB come from? From the bf16 weights of the frozen base model, the 14 GB. LoRA shrank the trained part, but the base model is still there as it was. For a 70B model that base alone is 140 GB and doesn’t fit on any of the common 24, 48 or 80 GB cards.
+
+QLoRA, published by Dettmers and colleagues in 2023, removes this last obstacle. The idea is simple. Since the base model is frozen anyway, we can store it in 4 bits, half a byte per parameter. This is exactly what *quantization* is, which we’ll cover in detail in LL-14: storing numbers with fewer bits at the cost of a little precision. In QLoRA, when a computation happens, the 4-bit weights are unpacked to bf16 on the fly, the math is done in bf16, and the gradients flow into the LoRA matrices, which are in bf16. So the base model stays frozen in 4 bits while the LoRA matrices are trained in 16-bit precision.
+
+The QLoRA paper introduces three techniques that make this work. The first is *NF4* (4-bit NormalFloat), a 4-bit number format designed specifically for model weights, which roughly follow a normal distribution. The second is *double quantization*. The 4-bit numbers are stored in small blocks, and each block has a scale constant. Those constants are themselves quantized, bringing the extra overhead down from about 0.5 bits per parameter to 0.127 bits. The third is the *paged optimizer*, a mechanism that temporarily moves optimizer state to CPU memory when GPU memory suddenly fills up. The paper’s best-known result is that this let them fine-tune a 65-billion-parameter model on a single 48 GB GPU.
+
+Now let’s put the three methods side by side. In the figure below, choose the 7B or 70B model at the top, then click a bar to read how that method’s memory adds up. The red dashed lines mark common GPU memory sizes.
+
+<Ll13MemoryBars
+  n={4}
+  label="Training memory: full, LoRA, QLoRA"
+  text={{ model: 'MODEL', total: 'TOTAL', hint: 'Click a bar. I’ll explain here, in plain sentences, which parts that method’s memory is made of.' }}
+  parts={[
+    { key: 'w', label: 'weights (bf16)', color: '#DCD3EE' },
+    { key: 'q', label: 'weights (4-bit NF4)', color: '#6A3FA3' },
+    { key: 'g', label: 'gradients', color: '#2A5BA8' },
+    { key: 'opt', label: 'Adam m, v', color: '#B8323F' },
+    { key: 'master', label: 'fp32 master copy', color: '#C9A227' },
+    { key: 'lora', label: 'LoRA (weights + gradients + Adam)', color: '#D9731F' },
+  ]}
+  gpus={[{ gb: 24, label: '24 GB' }, { gb: 48, label: '48 GB' }, { gb: 80, label: '80 GB' }]}
+  models={[
+    { name: '7B', methods: [
+      { name: 'FULL', segs: [['w', 14], ['g', 14], ['opt', 56], ['master', 28]], say: 'In full fine-tuning you pay 16 bytes for each of the 7 billion parameters. The weights take 14 GB, the gradients 14 GB, Adam’s two states 56 GB and the fp32 master copy 28 GB, for a total of 112 GB. That’s more than even an 80 GB card, and activations haven’t been added yet.' },
+      { name: 'LORA', segs: [['w', 14], ['lora', 0.64]], say: 'With LoRA the base model is frozen, so only its bf16 weights remain, 14 GB. Even paying 16 bytes each for the roughly 40 million LoRA parameters added to every linear layer with r = 16 comes to only 0.64 GB. The total is about 14.6 GB, which can fit on a 24 GB card as long as there’s room left for activations.' },
+      { name: 'QLORA', segs: [['q', 3.61], ['lora', 0.64]], say: 'With QLoRA the base model is stored in 4 bits. 7 billion × 0.5 bytes is 3.5 GB, plus about 0.11 GB of scale constants after double quantization. The LoRA part is the same as with LoRA, 0.64 GB. The total is around 4.3 GB, roughly a 26th of full fine-tuning.' },
+    ] },
+    { name: '70B', methods: [
+      { name: 'FULL', segs: [['w', 140], ['g', 140], ['opt', 560], ['master', 280]], say: '70 billion parameters × 16 bytes = 1,120 GB. That means at least 14 cards with 80 GB each, and it won’t run at all without methods that split the state across those cards.' },
+      { name: 'LORA', segs: [['w', 140], ['lora', 3.31]], say: 'LoRA shrinks the trained part. Adding LoRA with r = 16 to every linear layer of Llama 2 70B gives about 207 million parameters, which take 3.3 GB. But the 140 GB bf16 base model is still there as it was, and it still doesn’t fit on a single 80 GB card.' },
+      { name: 'QLORA', segs: [['q', 36.1], ['lora', 3.31]], say: 'In 4 bits the base model drops to about 35 GB, around 36 GB with the constants. With LoRA the total comes to 39.4 GB, which fits on a single 48 GB card. That’s consistent with the QLoRA paper’s “65B model on a single 48 GB GPU” result.' },
+    ] },
+  ]}
+  note="Rough math: GB = 10⁹ bytes; activations and framework overhead are not included. The 4-bit math ignores the detail that some parts, like the embeddings and the output layer, stay at higher precision."
+/>
+
+QLoRA has a cost, and it’s worth knowing. Unpacking the 4-bit weights to bf16 on every forward and backward pass means extra computation, so QLoRA training runs slower than LoRA on the same hardware. And because the base model loses a little precision, the LoRA matrices also learn to compensate for that loss. The paper shows that with NF4 this loss stays very small in practice, but when memory allows it, plain LoRA is still the simpler and faster choice. A rough rule: LoRA if memory is enough, QLoRA if it isn’t.
+
+## 9. Saving, swapping and merging adapters
+
+One of LoRA’s most practical advantages is that you end up with a small file. For a 7B model this adapter file is around 80 MB in bf16 (PEFT keeps adapter weights in fp32 by default, so in practice you may see about 160 MB) and holds only the `A` and `B` matrices plus a small config saying which layers they plug into. The base model never changed, so you only need to download and store it once.
+
+That has two nice consequences. First, you can train different adapters for different jobs on top of the same base model and swap them as needed. You plug in one adapter for customer messages and another for email summaries, while the 14 GB base model stays in memory as a single copy. Some serving software can even serve several adapters at the same time on top of one base model. Second, adapters are easy to share. On the Hugging Face Hub, many models are published as a base model name plus an adapter instead of a full copy of the model.
+
+When you don’t want to keep the adapter separate, you can *merge* it into the base model. As you saw in the last frame of the animation in section 6, `W′ = W + (α/r)·B·A` is computed once per layer, and the result is an ordinary model with the same shape as the original. In PEFT, `merge_and_unload()` does this. Since no extra multiplication remains in the merged model, it adds no latency at run time.
+
+<Callout type="uyari">
+Be careful when merging an adapter you trained with QLoRA. The adapter was trained on top of a 4-bit base model, but merging it directly into 4-bit weights doesn’t work well. The common route is to reload the base model in bf16, merge the adapter into that, and then quantize the result again if you need to. Before you use the merged model, always compare it with the adapter version on the same test set.
+</Callout>
+
+## 10. Data: where the real work is
+
+Everything we’ve covered so far, rank, alpha and 4 bits, was the technical side of the job. Whether a fine-tuning project succeeds, though, is usually decided by the data. The model learns the good and the bad parts of your examples with equal care. If a quarter of your examples have a stray comma at the end of the JSON, the model learns the comma too.
+
+The most cited evidence for this is the 2023 LIMA study. The researchers fine-tuned a 65-billion-parameter LLaMA model on just 1,000 carefully selected examples and got results that, in human evaluation, held their own against models trained on much larger datasets. The lesson is that starting with a few hundred clean, consistent examples usually beats starting with thousands of sloppy ones. The steps below sum up how a good dataset is put together.
+
+<Steps
+  n={5}
+  caption="Preparing a fine-tuning dataset"
+  steps={[
+    { label: '1 · Collect', code: 'real inputs', note: 'Pick examples from the inputs the model will see in production; made-up, overly clean examples don’t teach the messiness of the real world.' },
+    { label: '2 · Fix', code: 'correct outputs', note: 'Check every output by hand against a single standard. Two examples that contradict each other teach the model two different behaviors.' },
+    { label: '3 · Format', code: 'chat template', note: 'Turn the examples into messages that follow the model’s chat template (LL-08), and compute the loss only on the assistant’s answer.' },
+    { label: '4 · Split', code: 'train / val / test', note: 'Remove duplicates, then split the data three ways. Never touch the test set during training.' },
+  ]}
+/>
+
+The note in step three, “compute the loss only on the assistant’s answer,” is an important detail. A training example contains both the user’s message and the model’s answer, but what you want to teach is the answer. If the loss is also computed on the user’s message, the model tries to predict what the user writes as well, and that’s usually not what you want. In TRL, the `assistant_only_loss=True` setting or a dataset with separate prompt and completion fields takes care of this.
+
+## 11. Overfitting and catastrophic forgetting
+
+Two kinds of damage get mixed up in fine-tuning, and it’s worth telling them apart. The first is *overfitting*, where the model memorizes the training examples instead of generalizing from them. With small datasets and many epochs this happens very quickly. The second is *catastrophic forgetting*, where the model loses general abilities it used to have while learning the new task. A model that turns customer messages into JSON and now starts answering a plain question with JSON as well is a small example of this.
+
+You can catch both from the curves you watch during training. The animation below has three curves. The orange curve is the loss on the training set, the purple curve is the loss on the validation set the model never trains on, and the dashed green curve is the score on a separate test of the model’s general abilities. Step through and watch when the curves split apart.
+
+<Ll13Curves
+  n={6}
+  label="Overfitting and forgetting"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  xLabel="TRAINING STEP →"
+  yLabel="VALUE (ILLUSTRATIVE)"
+  series={[
+    { name: 'train loss', color: '#D9731F', v: [0.9, 0.72, 0.58, 0.48, 0.4, 0.34, 0.29, 0.25, 0.21, 0.18, 0.15, 0.12, 0.1, 0.08, 0.06, 0.05] },
+    { name: 'validation loss', color: '#6A3FA3', v: [0.92, 0.75, 0.62, 0.53, 0.47, 0.43, 0.41, 0.4, 0.41, 0.43, 0.46, 0.5, 0.54, 0.58, 0.62, 0.66] },
+    { name: 'general ability score (higher is better)', color: '#2C7A51', dash: true, v: [0.85, 0.85, 0.84, 0.84, 0.83, 0.82, 0.81, 0.8, 0.78, 0.75, 0.72, 0.68, 0.64, 0.6, 0.56, 0.52] },
+  ]}
+  frames={[
+    { upto: 1, caption: 'The start of training. Both losses are high because the model doesn’t know your format yet. The general ability score is high, because the model still has everything it learned in pre-training.' },
+    { upto: 5, caption: 'In the first steps both losses fall together. That’s a good sign, because the model is learning something general from the training examples, and it helps on validation examples it has never seen. General abilities have barely moved.' },
+    { upto: 7, mark: 7, markLabel: 'best point', caption: 'Validation loss hits its lowest value here. This is the best moment to stop training, or to keep the checkpoint from this step, and that approach is called early stopping.' },
+    { upto: 11, mark: 7, markLabel: 'best point', caption: 'As training goes on, train loss keeps falling but validation loss has started to rise. The curves have split, which means the model has moved on from learning general rules to memorizing the training examples themselves. That is exactly what overfitting is.' },
+    { upto: 15, mark: 7, markLabel: 'best point', caption: 'Long training has one more cost. The green curve has dropped noticeably, which means the model adapted so hard to your narrow task that it started losing general abilities it used to have. This is called catastrophic forgetting, and because your validation set only measures your task, you need to track it separately.' },
+  ]}
+  note="The curves are illustrative, not taken from a real run. Real curves are noisier, and when the split starts varies a lot from dataset to dataset."
+/>
+
+The first remedy for both problems is the same: train less. In fine-tuning 1 to 3 epochs is usually enough, and watching validation loss and keeping the best checkpoint prevents most problems up front. Against overfitting, more and more varied data, a lower learning rate or `lora_dropout` also help. Against forgetting, a common approach is to mix a small amount of general-purpose examples into the training data.
+
+LoRA sits in an interesting spot here. The 2024 study “LoRA Learns Less and Forgets Less” shows that in domains like code and math, LoRA doesn’t learn as well as full fine-tuning, but it also preserves the base model’s general abilities better. Constraining the change to a low-rank matrix also limits how much the model can change. That’s usually an advantage, but if you want a very large shift into a new domain, you may need to raise the rank or consider full fine-tuning.
+
+## 12. Evaluation: how will you know it worked?
+
+Evaluation is the most often skipped step in fine-tuning, and to me it’s the most important one. A falling training loss only tells you the model fits its training data, not that it does its job better. A good evaluation plan should be set up before training starts and should have at least three parts.
+
+The first is a **baseline**. If you don’t compare the fine-tuned model with the base model running your best prompt on the same task, you can’t know whether you gained anything, and surprisingly often a good prompt beats a sloppy fine-tune. The second is a task-specific **test set** and metric. In our JSON example that could be the share of outputs that are valid JSON, match the schema and pick the right category. When you can’t find a measurable metric, you’ll need an LLM as a judge or to read a sample of outputs by hand. The third is a **regression check**. Remember the green curve from section 11. Running the same small general test before and after training is the easiest way to catch forgetting and make sure the model’s general abilities haven’t broken. We’ll cover evaluation methods in general in LL-20.
+
+<Callout type="hata">
+A common mistake is to ask a few questions that resemble the training examples, see good-looking answers and call the model a success. The model may have memorized the training examples, and a check like that can’t catch it. Set the test set aside before training, don’t look at it at all during training, and always report the results next to the prompted base model.
+</Callout>
+
+## 13. Try it yourself
+
+There are two small experiments in this section. The first adds LoRA to a small model and compares the number of trainable parameters with the number we work out by hand with the formula from section 5, and it doesn’t need a GPU. The second runs a real LoRA training with TRL’s `SFTTrainer`. The second one also runs on a CPU, but there it can take well over an hour, so I’d suggest an environment with a GPU, like Google Colab.
+
+We’ll use Qwen2.5-0.5B-Instruct. According to its config file, its vectors are 896 numbers long, it has 24 blocks, and because it uses grouped-query attention, the value matrix maps 896 numbers down to 128. For Qwen models, when `target_modules` isn’t given, PEFT adds LoRA to the query and value matrices by default. Let’s predict the result by hand before running the code:
+
+```text
+q_proj: 896 → 896   →  8 × (896 + 896) = 14,336
+v_proj: 896 → 128   →  8 × (896 + 128) =  8,192
+per block                              = 22,528
+24 blocks: 22,528 × 24                 = 540,672
+```
+
+```python title="lora_count.py"
+# pip install transformers peft torch
+from transformers import AutoModelForCausalLM
+from peft import LoraConfig, get_peft_model
+
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+print(model.model.layers[0].self_attn.q_proj)   # 896 → 896
+print(model.model.layers[0].self_attn.v_proj)   # 896 → 128
+
+config = LoraConfig(r=8, lora_alpha=16, task_type="CAUSAL_LM")
+peft_model = get_peft_model(model, config)
+peft_model.print_trainable_parameters()
+# prediction: trainable params: 540,672 (about 0.11% of the total)
+
+# What if we add LoRA to every linear layer of the same model?
+model2 = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+get_peft_model(model2, LoraConfig(r=8, lora_alpha=16, target_modules="all-linear",
+                                  task_type="CAUSAL_LM")).print_trainable_parameters()
+```
+
+```python title="lora_train.py"
+# pip install transformers peft trl datasets torch
+from datasets import load_dataset
+from peft import LoraConfig
+from trl import SFTConfig, SFTTrainer
+
+dataset = load_dataset("trl-lib/Capybara", split="train[:300]")   # a small slice
+
+trainer = SFTTrainer(
+    model="Qwen/Qwen2.5-0.5B-Instruct",
+    train_dataset=dataset,
+    args=SFTConfig(
+        output_dir="qwen-lora-test",
+        max_steps=60,                    # a short trial; use epochs for real work
+        per_device_train_batch_size=2,
+        learning_rate=1e-4,              # higher than full FT for adapter training
+        logging_steps=10,
+    ),
+    peft_config=LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05,
+                           target_modules="all-linear", task_type="CAUSAL_LM"),
+)
+trainer.model.print_trainable_parameters()
+trainer.train()
+trainer.save_model("qwen-lora-adapter")   # saves only the adapter
+
+# If you want to merge the adapter into the base:
+merged = trainer.model.merge_and_unload()
+merged.save_pretrained("qwen-lora-merged")
+```
+
+When you run the code, there are a few things to watch for.
+
+In the first file, you can expect the number printed by `print_trainable_parameters()` to match the 540,672 we worked out by hand exactly. In the second call, k, o and the three MLP matrices are added too, so the number will climb to about 4.4 million. Try checking that one by hand as well with the same formula, using the MLP sizes of 896 and 4,864.
+
+In the second file, the loss is printed every 10 steps and you’ll see it go down. Then look in the `qwen-lora-adapter` folder. The `adapter_model.safetensors` file inside is about 35 MB, while the merged model in `qwen-lora-merged` takes about 2 GB (SFTTrainer loads the model in fp32 by default, so the merged model is saved in fp32 too). That difference shows at a glance why LoRA is so practical. Don’t expect 60 steps of training to change the model in a visible way, because the point of this experiment is to run the pipeline end to end. For real work you need your own dataset prepared as in section 10 and an evaluation plan as in section 12.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'You want an assistant that knows your company’s return policy. Fine-tuning or RAG?', a: 'RAG. This is a knowledge problem, and the knowledge changes. With RAG you only update the index, and answers can cite their sources. Teaching new facts through fine-tuning is slow and unreliable, and it can also increase hallucination.' },
+    { q: 'What kinds of problems does fine-tuning actually help with?', a: 'Behavior problems: a fixed format or schema, a consistent tone, a narrow and repetitive task, or handing a job a large model does with prompting over to a smaller, cheaper model. The prompt should have been seriously tried first.' },
+    { q: 'Why does fully fine-tuning a 7B model need about 112 GB?', a: '16 bytes per parameter: bf16 weight 2, bf16 gradient 2, Adam’s m and v states in fp32 8, fp32 master copy 4. 7 billion × 16 bytes = 112 GB, not counting activations.' },
+    { q: 'How many parameters are trained if you add a rank-8 LoRA to a 4,096 × 4,096 matrix?', a: 'r × (d + k) = 8 × (4,096 + 4,096) = 65,536. The full matrix has 16,777,216 parameters, so LoRA is about 0.39% of it, 256 times fewer.' },
+    { q: 'Why does LoRA start B at zero and A at random?', a: 'With B at zero, B·A is zero, so at the start of training the model behaves exactly like the original. A is random because if both were zero, the gradients would be zero too and training couldn’t start.' },
+    { q: 'In LoRA, do gradients flow through the frozen W? Where do the memory savings come from?', a: 'They do, because the signal has to reach the LoRA matrices in earlier layers. But W’s own gradient is never stored and Adam keeps no state for W. That’s why 14 of the 16 bytes disappear.' },
+    { q: 'What does lora_alpha do? With r = 8 and α = 16, what’s the scale?', a: 'It scales the contribution of B·A by α / r, so you don’t have to retune the learning rate when r changes. 16 / 8 = 2.' },
+    { q: 'What does QLoRA do differently from LoRA, and what does it cost?', a: 'It stores the frozen base model in 4 bits (NF4) while the LoRA matrices are trained in bf16. For 7B, memory drops from about 15 GB to around 4 GB, but training is slower because the weights have to be unpacked on every pass.' },
+    { q: 'Train loss is falling while validation loss has started to rise. What’s happening, and what do you do?', a: 'Overfitting: the model is memorizing the training examples. Take the checkpoint where validation loss was lowest and reduce the number of epochs; more and more varied data, a lower learning rate or dropout also help.' },
+  ]}
+/>

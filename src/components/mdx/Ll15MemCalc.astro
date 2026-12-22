@@ -1,0 +1,158 @@
+---
+// LL-15 · KV cache bellek hesaplayıcısı.
+// 2 × katman × kv_head × head_dim × bayt = token başına bayt; × uzunluk × batch = toplam.
+//   models: { name, layers, kvHeads, headDim, params (milyar) }
+//   text: etiketler; say / sayMore: {kv} {w} {ratio} {tok} yer tutuculu anlatım cümleleri
+import Figure from './Figure.astro';
+
+interface Model { name: string; layers: number; kvHeads: number; headDim: number; params: number }
+interface Props {
+  n?: number;
+  label?: string;
+  models: Model[];
+  text: {
+    model: string; seq: string; batch: string; dtype: string; d16: string; d8: string;
+    perToken: string; total: string; cache: string; weights: string; tokens: string;
+    say: string; sayMore: string;
+  };
+  note?: string;
+}
+const { n, label, models, text, note } = Astro.props;
+const SEQ = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072];
+const data = JSON.stringify({ models, SEQ, text });
+---
+
+<air-ll15-memcalc data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l15m-models" role="group" aria-label={text.model}>
+      {models.map((m, i) => (
+        <button type="button" class={`pxs ${i === 0 ? 'on' : ''}`} data-model={i}>{m.name}</button>
+      ))}
+    </div>
+
+    <div class="l15m-ctrls">
+      <label class="l15m-sl">
+        <span>{text.seq} <b data-seqv></b></span>
+        <input type="range" min="0" max={SEQ.length - 1} step="1" value="4" data-seq />
+      </label>
+      <label class="l15m-sl">
+        <span>{text.batch} <b data-batchv></b></span>
+        <input type="range" min="1" max="64" step="1" value="1" data-batch />
+      </label>
+      <div class="l15m-dt">
+        <span>{text.dtype}</span>
+        <div>
+          <button type="button" class="pxs on" data-bytes="2">{text.d16}</button>
+          <button type="button" class="pxs" data-bytes="1">{text.d8}</button>
+        </div>
+      </div>
+    </div>
+
+    <pre class="l15m-formula" data-formula></pre>
+
+    <div class="l15m-out">
+      <div><span>{text.perToken}</span><b data-pt></b></div>
+      <div><span>{text.total}</span><b data-tot class="hot"></b></div>
+    </div>
+
+    <div class="l15m-bars">
+      <div class="l15m-brow"><span>{text.cache}</span><div class="l15m-track"><i class="kv" data-bkv></i></div><em data-lkv></em></div>
+      <div class="l15m-brow"><span>{text.weights}</span><div class="l15m-track"><i class="w" data-bw></i></div><em data-lw></em></div>
+    </div>
+
+    <p class="l15m-say" data-say aria-live="polite"></p>
+    {note && <p class="l15m-note">{note}</p>}
+  </Figure>
+</air-ll15-memcalc>
+
+<script>
+  type Model = { name: string; layers: number; kvHeads: number; headDim: number; params: number };
+  class AirLl15MemCalc extends HTMLElement {
+    connectedCallback() {
+      const { models, SEQ, text } = JSON.parse(this.dataset.demo!) as { models: Model[]; SEQ: number[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const int = (v: number) => v.toLocaleString(lang);
+      const dec = (v: number, d = 1) => v.toLocaleString(lang, { maximumFractionDigits: d, minimumFractionDigits: d });
+      const GB = 1024 ** 3;
+      const gb = (b: number) => (b / GB >= 100 ? int(Math.round(b / GB)) : dec(b / GB, b / GB < 1 ? 2 : 1)) + ' GiB';
+      const pct = (v: number) => (lang.startsWith('tr') ? '%' + int(v) : int(v) + '%');
+      let mi = 0, bytes = 2;
+      const seq = this.querySelector<HTMLInputElement>('[data-seq]')!;
+      const batch = this.querySelector<HTMLInputElement>('[data-batch]')!;
+      const $ = (s: string) => this.querySelector<HTMLElement>(s)!;
+
+      const render = () => {
+        const m = models[mi];
+        const L = SEQ[Number(seq.value)], B = Number(batch.value);
+        const perTok = 2 * m.layers * m.kvHeads * m.headDim * bytes;
+        const total = perTok * L * B;
+        const weights = m.params * 1e9 * 2;
+        $('[data-seqv]').textContent = int(L);
+        $('[data-batchv]').textContent = int(B);
+        $('[data-formula]').textContent =
+          `2 × ${m.layers} × ${m.kvHeads} × ${m.headDim} × ${bytes} = ${int(perTok)} B  (${dec(perTok / 1024, 0)} KiB / token)\n` +
+          `${int(perTok)} B × ${int(L)} × ${int(B)} = ${gb(total)}`;
+        $('[data-pt]').textContent = `${dec(perTok / 1024, 0)} KiB`;
+        $('[data-tot]').textContent = gb(total);
+        const mx = Math.max(total, weights);
+        $('[data-bkv]').style.width = `${Math.max(0.6, (total / mx) * 100)}%`;
+        $('[data-bw]').style.width = `${Math.max(0.6, (weights / mx) * 100)}%`;
+        $('[data-lkv]').textContent = gb(total);
+        $('[data-lw]').textContent = gb(weights);
+        const ratio = total / weights;
+        const tpl = ratio >= 1 ? text.sayMore : text.say;
+        $('[data-say]').textContent = tpl
+          .replaceAll('{name}', m.name)
+          .replaceAll('{kv}', gb(total))
+          .replaceAll('{w}', gb(weights))
+          .replaceAll('{ratio}', ratio >= 1 ? dec(ratio, 1) : pct(Math.max(1, Math.round(ratio * 100))))
+          .replaceAll('{tok}', int(L * B));
+      };
+      this.querySelectorAll<HTMLButtonElement>('[data-model]').forEach((b) => b.addEventListener('click', () => {
+        mi = Number(b.dataset.model);
+        this.querySelectorAll('[data-model]').forEach((x) => x.classList.toggle('on', x === b));
+        render();
+      }));
+      this.querySelectorAll<HTMLButtonElement>('[data-bytes]').forEach((b) => b.addEventListener('click', () => {
+        bytes = Number(b.dataset.bytes);
+        this.querySelectorAll('[data-bytes]').forEach((x) => x.classList.toggle('on', x === b));
+        render();
+      }));
+      seq.addEventListener('input', render);
+      batch.addEventListener('input', render);
+      render();
+    }
+  }
+  customElements.define('air-ll15-memcalc', AirLl15MemCalc);
+</script>
+
+<style>
+  .l15m-models, .l15m-dt div { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l15m-models button, .l15m-dt button { border: 0; min-height: 34px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l15m-models button.on, .l15m-dt button.on { background: var(--ink); color: var(--cream); }
+  .l15m-ctrls { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; align-items: end; }
+  .l15m-sl, .l15m-dt { display: flex; flex-direction: column; gap: 6px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; color: var(--ink); }
+  .l15m-dt { grid-column: 1 / -1; }
+  .l15m-sl b { color: var(--ll); font-size: 13px; }
+  .l15m-sl input { width: 100%; accent-color: #D9731F; }
+  .l15m-formula { margin: 0; padding: 12px 14px; background: var(--ink); color: var(--cream); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .l15m-out { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .l15m-out div { border: 2px solid var(--ink); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--paper); }
+  .l15m-out span { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; color: var(--ink-2); }
+  .l15m-out b { font-family: var(--font-mono); font-size: 22px; color: var(--ink); }
+  .l15m-out b.hot { color: var(--ll); }
+  .l15m-bars { display: flex; flex-direction: column; gap: 8px; }
+  .l15m-brow { display: grid; grid-template-columns: 110px 1fr 80px; gap: 10px; align-items: center; font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
+  .l15m-brow em { font-style: normal; font-weight: 700; text-align: right; }
+  .l15m-track { height: 16px; border: 2px solid var(--ink); background: var(--cream); }
+  .l15m-track i { display: block; height: 100%; transition: width 0.5s ease; }
+  .l15m-track i.kv { background: var(--ll); }
+  .l15m-track i.w { background: #6A3FA3; }
+  .l15m-say { margin: 0; font-size: 15px; line-height: 1.6; border-left: 4px solid var(--ll); padding-left: 12px; }
+  .l15m-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 600px) {
+    .l15m-ctrls { grid-template-columns: 1fr; }
+    .l15m-brow { grid-template-columns: 76px 1fr 64px; }
+    .l15m-out b { font-size: 18px; }
+  }
+</style>

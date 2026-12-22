@@ -1,0 +1,173 @@
+---
+// LL-10 · "Lost in the Middle" U eğrisi. Üstte 20 dokümanlık bir şerit, cevabı içeren doküman (iğne)
+// adım adım yer değiştirir; altta o konumdaki doğruluk eğri üzerinde işaretlenir ve açıklama yazılır.
+//   series: [{ name, closed, oracle?, pts: [[konum, doğruluk%], ...] }]   gerçek ölçümler
+//   docs: şeritteki doküman sayısı (konumlar 1..docs)
+//   text: etiketler + cümle şablonları ({pos}, {acc}, {cb}, {name}, {diff})
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  docs: number;
+  series: { name: string; closed: number; oracle?: number; pts: [number, number][] }[];
+  text: {
+    prev: string; play: string; next: string; x: string; y: string; closed: string; oracle: string; strip: string;
+    sayTop: string; sayBelow: string; sayAbove: string; pct: string;
+  };
+  note?: string;
+}
+const { n, label, docs, series, text, note } = Astro.props;
+const data = JSON.stringify({ docs, series, text });
+const W = 560, H = 300, PL = 46, PR = 18, PT = 18, PB = 42;
+const Y0 = 40, Y1 = 95;
+const X = (p: number) => PL + ((p - 1) / (docs - 1)) * (W - PL - PR);
+const Y = (v: number) => PT + (1 - (v - Y0) / (Y1 - Y0)) * (H - PT - PB);
+const yTicks = [40, 50, 60, 70, 80, 90];
+const xTicks = series[0].pts.map((p) => p[0]);
+---
+
+<ll10-lost data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l10l-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    {series.length > 1 && (
+      <div class="l10l-tabs">
+        {series.map((s, i) => (<button type="button" class:list={['pxs', { on: i === 0 }]} data-ser={i}>{s.name}</button>))}
+      </div>
+    )}
+    <div class="l10l-stripwrap">
+      <span class="l10l-k">{text.strip}</span>
+      <div class="l10l-strip" data-strip style={`grid-template-columns:repeat(${docs},minmax(0,1fr))`}>
+        {Array.from({ length: docs }, (_, i) => (<i data-doc={i + 1}>{i + 1}</i>))}
+      </div>
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      {yTicks.map((v) => (<>
+        <line class="l10l-g" x1={PL} x2={W - PR} y1={Y(v)} y2={Y(v)} />
+        <text class="l10l-tk" x={PL - 8} y={Y(v) + 4} text-anchor="end">{text.pct.replace('{v}', String(v))}</text>
+      </>))}
+      {xTicks.map((p) => (<text class="l10l-tk" x={X(p)} y={H - PB + 18} text-anchor="middle">{p}</text>))}
+      <line class="l10l-ax" x1={PL} x2={W - PR} y1={H - PB} y2={H - PB} />
+      <line class="l10l-ax" x1={PL} x2={PL} y1={PT} y2={H - PB} />
+      <text class="l10l-axl" x={W - PR} y={H - 6} text-anchor="end">{text.x}</text>
+      <text class="l10l-axl" x={PL + 6} y={PT + 4}>{text.y}</text>
+      <line class="l10l-cb" data-cb x1={PL} x2={W - PR} y1="0" y2="0" />
+      <text class="l10l-cbt" data-cbt x={X(1 + (docs - 1) * 0.29)} y="0"></text>
+      <line class="l10l-or" data-or x1={PL} x2={W - PR} y1="0" y2="0" />
+      <text class="l10l-ort" data-ort x={PL + 8} y="0"></text>
+      <path class="l10l-line" data-line d="" />
+      <g data-dots></g>
+      <circle class="l10l-cur" data-cur r="11" cx={X(series[0].pts[0][0])} cy={Y(series[0].pts[0][1])} />
+    </svg>
+    <div class="l10l-foot">
+      <span class="l10l-dots" data-steps></span>
+      <p class="l10l-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l10l-note">{note}</p>}
+  </Figure>
+</ll10-lost>
+
+<script>
+  type S = { name: string; closed: number; oracle?: number; pts: [number, number][] };
+  const W = 560, H = 300, PL = 46, PR = 18, PT = 18, PB = 42, Y0 = 40, Y1 = 95;
+  const NS = 'http://www.w3.org/2000/svg';
+  class Ll10Lost extends HTMLElement {
+    i = 0; s = 0; timer = 0;
+    connectedCallback() {
+      const d: { docs: number; series: S[]; text: Record<string, string> } = JSON.parse(this.dataset.demo!);
+      const X = (p: number) => PL + ((p - 1) / (d.docs - 1)) * (W - PL - PR);
+      const Y = (v: number) => PT + (1 - (v - Y0) / (Y1 - Y0)) * (H - PT - PB);
+      const lang = document.documentElement.lang || 'tr';
+      const f1 = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      const fill = (s: string, m: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => m[k] ?? '');
+      const q = <T extends Element>(sel: string) => this.querySelector<T>(sel)!;
+      const docs = [...this.querySelectorAll<HTMLElement>('[data-doc]')];
+      const stepsEl = q<HTMLElement>('[data-steps]');
+      const playBtn = q<HTMLButtonElement>('[data-play]');
+      const playLabel = playBtn.textContent;
+
+      const drawSeries = () => {
+        const s = d.series[this.s];
+        q('[data-line]').setAttribute('d', s.pts.map((p, j) => `${j ? 'L' : 'M'}${X(p[0])},${Y(p[1])}`).join(' '));
+        const g = q('[data-dots]'); g.innerHTML = '';
+        s.pts.forEach((p) => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', String(X(p[0]))); c.setAttribute('cy', String(Y(p[1]))); c.setAttribute('r', '6'); c.setAttribute('class', 'l10l-pt'); g.appendChild(c); });
+        const setH = (line: string, txt: string, v: number | undefined, lab: string) => {
+          const l = q(line), t = q(txt);
+          if (v === undefined) { l.setAttribute('visibility', 'hidden'); t.textContent = ''; return; }
+          l.setAttribute('visibility', 'visible'); l.setAttribute('y1', String(Y(v))); l.setAttribute('y2', String(Y(v)));
+          t.setAttribute('y', String(Y(v) - 6)); t.textContent = `${lab} ${d.text.pct.replace('{v}', f1(v))}`;
+        };
+        setH('[data-cb]', '[data-cbt]', s.closed, d.text.closed);
+        setH('[data-or]', '[data-ort]', s.oracle, d.text.oracle);
+        stepsEl.innerHTML = s.pts.map(() => '<i></i>').join('');
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const s = d.series[this.s];
+        const [pos, acc] = s.pts[i];
+        const c = q('[data-cur]'); c.setAttribute('cx', String(X(pos))); c.setAttribute('cy', String(Y(acc)));
+        docs.forEach((el) => el.classList.toggle('on', Number(el.dataset.doc) === pos));
+        const best = Math.max(...s.pts.map((p) => p[1]));
+        const say = acc === best ? d.text.sayTop : acc < s.closed ? d.text.sayBelow : d.text.sayAbove;
+        q('[data-cap]').textContent = fill(say, { pos: String(pos), acc: f1(acc), cb: f1(s.closed), name: s.name, diff: f1(Math.abs(best - acc)) });
+        [...stepsEl.children].forEach((el, j) => el.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      const last = () => d.series[this.s].pts.length - 1;
+      q('[data-prev]').addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      q('[data-next]').addEventListener('click', () => { stop(); show(Math.min(last(), this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0); playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => { if (this.i >= last()) return stop(); show(this.i + 1); }, 4500);
+      });
+      this.querySelectorAll<HTMLButtonElement>('[data-ser]').forEach((b) => b.addEventListener('click', () => {
+        this.s = Number(b.dataset.ser);
+        this.querySelectorAll('[data-ser]').forEach((x) => x.classList.toggle('on', x === b));
+        drawSeries(); show(Math.min(this.i, last()));
+      }));
+      drawSeries(); show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll10-lost', Ll10Lost);
+</script>
+
+<style>
+  .l10l-ctl, .l10l-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l10l-ctl button, .l10l-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l10l-ctl .go, .l10l-tabs button.on { background: var(--ink); color: var(--cream); }
+  .l10l-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l10l-stripwrap { display: flex; flex-direction: column; gap: 6px; }
+  .l10l-strip { display: grid; gap: 3px; }
+  .l10l-strip i { font-style: normal; display: flex; align-items: flex-end; justify-content: center; height: 34px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 9px; color: var(--ink-2); padding-bottom: 2px; transition: background 0.4s, transform 0.4s; }
+  .l10l-strip :global(i.on) { background: #C9A227; color: var(--ink); font-weight: 700; transform: translateY(-5px); }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l10l-g { stroke: var(--ink); stroke-opacity: 0.08; }
+  .l10l-ax { stroke: var(--ink); stroke-width: 2; }
+  .l10l-tk { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-2); }
+  .l10l-axl { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--ink); letter-spacing: 0.06em; }
+  .l10l-line { fill: none; stroke: var(--ll); stroke-width: 4; transition: d 0.6s; }
+  :global(.l10l-pt) { fill: var(--ll); stroke: var(--ink); stroke-width: 2; }
+  .l10l-cb { stroke: #6A3FA3; stroke-width: 2; stroke-dasharray: 6 5; }
+  .l10l-cbt { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: #6A3FA3; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  .l10l-or { stroke: #2C7A51; stroke-width: 2; stroke-dasharray: 2 4; }
+  .l10l-ort { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: #2C7A51; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  .l10l-cur { fill: none; stroke: var(--ink); stroke-width: 3; transition: cx 0.6s, cy 0.6s; }
+  .l10l-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l10l-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l10l-dots :global(i) { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l10l-dots :global(i.on) { background: var(--ll); }
+  .l10l-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l10l-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l10l-strip i { height: 26px; font-size: 0; }
+    .l10l-foot { flex-direction: column; gap: 8px; }
+    .l10l-tk { font-size: 17px; }
+    .l10l-axl, .l10l-cbt, .l10l-ort { font-size: 15px; letter-spacing: 0; }
+  }
+</style>

@@ -4,5 +4,490 @@ code: "LL-19"
 line: "ll"
 order: 19
 shortName: "Reasoning"
+subtitle: Cevaptan önce ara adımları yazmak modele neden daha fazla hesap veriyor ve bunun faturası kime çıkıyor?
+description: "Chain-of-thought prompting, ara token’ların neden işe yaradığı, self-consistency, test-time compute, RL ile eğitilen reasoning modeller (o1, DeepSeek-R1, GRPO), thinking token’ları ve bütçeleri, gecikme ve maliyet hesabı, düşünce izlerinin ne kadar dürüst olduğu. Etkileşimli örneklerle."
 why: "Düşünerek cevap veren modeller ne zaman değer, ne zaman sadece yavaş?"
+quip: "Her token bir ileri geçiş. Daha uzun düşünmek, daha çok hesap demek."
+readingMinutes: 40
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: KURS
+    title: "LLM Course · Bölüm 12: Build Reasoning Models"
+    source: Hugging Face · kurs
+    note: DeepSeek-R1 makalesini sade bir dille okuyor, GRPO’yu adım adım hesaplıyor ve TRL ile küçük bir modeli GRPO’yla eğittiriyor. Bu istasyonun 6. bölümüyle birlikte oku.
+    url: https://huggingface.co/learn/llm-course/chapter12/1
+  - kind: BLOG
+    title: "Open-R1: a fully open reproduction of DeepSeek-R1"
+    source: Hugging Face · blog
+    note: R1’in eğitim tarifinde neyin açık, neyin eksik olduğunu ve bunu açık kaynakta yeniden üretme planını anlatıyor.
+    url: https://huggingface.co/blog/open-r1
+  - kind: BLOG
+    title: Learning to reason with LLMs
+    source: OpenAI · blog
+    note: o1’in duyurusu. Doğruluğun hem eğitimdeki RL hesabıyla hem de test anındaki düşünme süresiyle düzenli arttığını gösteren grafik burada.
+    url: https://openai.com/index/learning-to-reason-with-llms/
+  - kind: DOCS
+    title: Extended thinking
+    source: Anthropic · docs
+    note: Claude’da thinking’i açmak, effort ayarı, thinking block’larının nasıl döndüğü ve nasıl faturalandığı.
+    url: https://platform.claude.com/docs/en/build-with-claude/extended-thinking
+  - kind: REPO
+    title: huggingface/open-r1
+    source: GitHub · kod
+    note: R1 tarifinin açık kaynak yeniden üretimi; GRPO eğitim script’leri ve veri setleri.
+    url: https://github.com/huggingface/open-r1
+papers:
+  - title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
+    authors: Wei ve ark.
+    year: 2022
+    note: Prompt’a adım adım çözülmüş örnekler koymanın büyük modellerde matematik başarısını nasıl sıçrattığını gösteren makale.
+    url: https://arxiv.org/abs/2201.11903
+  - title: Large Language Models are Zero-Shot Reasoners
+    authors: Kojima ve ark.
+    year: 2022
+    note: “Let’s think step by step” cümlesinin tek başına yaptığı fark.
+    url: https://arxiv.org/abs/2205.11916
+  - title: Self-Consistency Improves Chain of Thought Reasoning in Language Models
+    authors: Wang ve ark.
+    year: 2022
+    note: Birden fazla akıl yürütme örnekleyip çoğunluk oyuyla cevap seçmek.
+    url: https://arxiv.org/abs/2203.11171
+  - title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models"
+    authors: Shao ve ark.
+    year: 2024
+    note: GRPO’yu ilk tanıtan makale.
+    url: https://arxiv.org/abs/2402.03300
+  - title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning"
+    authors: DeepSeek-AI
+    year: 2025
+    note: Doğrulanabilir ödüllerle saf RL’den akıl yürütmenin çıkabildiğini gösteren açık ağırlıklı model ve tarifi.
+    url: https://arxiv.org/abs/2501.12948
+  - title: Reasoning Models Don’t Always Say What They Think
+    authors: Chen ve ark. (Anthropic)
+    year: 2025
+    note: Düşünce izlerinin modelin gerçekte neye dayandığını ne kadar yansıttığını ölçüyor.
+    url: https://arxiv.org/abs/2505.05410
+sideNote: Bu istasyonda “düşünmek” kelimesini kolaylık olsun diye kullanıyorum. Teknik olarak olan şey, modelin cevaptan önce ekstra token üretmesi. Bu token’ların insan düşüncesine ne kadar benzediği ayrı bir tartışma ve 9. bölümde ona dönüyoruz.
+seeAlso: [LL-06, LL-09, LL-16, LL-20]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll19DualAnswer from '../../../../components/mdx/Ll19DualAnswer.astro';
+import Ll19Samples from '../../../../components/mdx/Ll19Samples.astro';
+import Ll19BudgetChart from '../../../../components/mdx/Ll19BudgetChart.astro';
+import Ll19DecisionFlow from '../../../../components/mdx/Ll19DecisionFlow.astro';
+
+LL-06’da bir dil modelinin her adımda sadece sıradaki token’ı seçtiğini gördük. LL-09’da RLHF ile modelin insanların beğendiği cevaplara doğru itildiğini, LL-16’da ise her yeni token’ın bir miktar zaman ve para tuttuğunu konuştuk. Bu istasyonda bu üç fikir birleşiyor, çünkü “reasoning model” dediğimiz şey, cevabı yazmadan önce bilerek çok sayıda ara token üreten ve bunu yapmak için RL ile eğitilmiş bir dil modeli.
+
+Konuya hiç girmediysen endişelenme. Her fikri önce gerçek bir örnek ve bir animasyonla göstereceğim, sonra aynı fikri düz bir dille anlatacağım, formüller en sona kalacak. İstasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, cevaptan önce adımları yazmak bir modeli neden daha başarılı yapıyor? İkincisi, OpenAI o1 ve DeepSeek-R1 gibi modeller bu alışkanlığı nasıl kazandı? Üçüncüsü ve bence en önemlisi, kendi işinde reasoning’i ne zaman açmalısın ve ne zaman sadece daha yavaş ve daha pahalı bir cevap almış olursun?
+
+## 1. Aynı soru, iki cevap
+
+2022’de Google’dan Jason Wei ve arkadaşları basit bir deney yaptı. 540 milyar parametreli PaLM modeline ilkokul düzeyinde matematik problemleri sordular. Bir durumda prompt’a koydukları örneklerde sadece cevap vardı, diğer durumda ise örneklerde cevaba giden adımlar da yazılıydı. Model ve sorular aynıydı, tek fark örneklerin biçimiydi. Aşağıdaki problem makalenin ilk şeklindeki örnek ve iki durumda modelin verdiği cevaplar da makaledeki gibi.
+
+İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp iki cevabın yan yana yazılmasını izleyebilirsin. Her kutucuk modelin ürettiği bir parçayı, alttaki turuncu çubuk ise o tarafta kaç token üretildiğini gösteriyor.
+
+<Ll19DualAnswer
+  n={1}
+  label="Doğrudan cevap ve adım adım cevap"
+  question="Kafede 23 elma vardı. Öğle yemeği için 20 tanesini kullandılar ve 6 elma daha aldılar. Şimdi kaç elmaları var?"
+  sides={[
+    { title: 'DOĞRUDAN CEVAP', text: 'Cevap 27.', verdict: 'YANLIŞ', ok: false },
+    { title: 'ADIM ADIM CEVAP', text: 'Kafede başta 23 elma vardı. ¦ Öğle yemeği için 20 tanesini kullandılar. ¦ Yani 23 − 20 = 3 elma kaldı. ¦ Sonra 6 elma daha aldılar. ¦ Yani 3 + 6 = 9 elma oldu. ¦ Cevap 9.', verdict: 'DOĞRU', ok: true },
+  ]}
+  stages={[
+    { caption: 'İki tarafta da aynı model var ve aynı soruyu okuyor. Soldaki prompt’taki örneklerde sadece cevaplar yazıyordu, bu yüzden model de hemen cevabı yazmaya hazırlanıyor. Sağdaki örneklerde ise çözüm adımları vardı, bu yüzden model önce adımları yazacak.', l: 0, r: 0 },
+    { caption: 'Soldaki model cevabı birkaç token içinde yazıp bitirdi. Problemdeki bütün hesabı, yani bir çıkarma ve bir toplamayı, bu birkaç token’ı üretirken yaptığı birkaç ileri geçişin içine sığdırmak zorundaydı. Sağdaki model ise şimdiye kadar sadece problemi kendi cümleleriyle tekrar etti.', l: 1, r: 2 },
+    { caption: 'Sağdaki model ilk ara sonucu yazdı: 23 − 20 = 3. Bu sayı artık metnin içinde duruyor. Model bundan sonra üreteceği her token’da bu 3’e geri bakabilecek, yani onu “aklında tutmak” zorunda kalmayacak.', l: 1, r: 3 },
+    { caption: 'İkinci adımda model az önce yazdığı 3’ü kullanıyor ve üstüne 6 ekliyor. Her adım küçük ve tek başına kolay bir işlem, çünkü zor kısım, yani hangi sırayla ne yapılacağı, yazılan metne dağıtıldı.', l: 1, r: 5 },
+    { caption: 'Sonuç ortada. Doğrudan cevap veren model 27 dedi ve yanıldı. Adım adım giden model 9’a ulaştı ve doğru cevabı verdi. Sağdaki model on kattan fazla token üretti, yani on kattan fazla hesap yaptı ve o kadar daha uzun sürdü.', l: 1, r: 6, verdict: true },
+  ]}
+  text={{ question: 'SORU', counter: '{n} token · {n} ileri geçiş' }}
+  note="Soru ve iki cevap Wei ve ark. (2022) makalesinin 1. şeklinden Türkçeye çevrildi. Kutucuklar kelime kelime gösteriliyor; gerçek token sayısı tokenizer’a göre biraz farklı olur."
+/>
+
+Şekildeki farkın adı *chain-of-thought*, kısaca CoT, Türkçesiyle düşünce zinciri. Wei ve arkadaşları prompt’a bu tür adım adım çözülmüş sadece sekiz örnek koyduklarında PaLM’in GSM8K adlı ilkokul matematik testinde o güne kadarki en iyi sonucu aldığını, hatta bu iş için ayrıca fine-tune edilip bir doğrulayıcı modelle desteklenmiş GPT-3’ü bile geçtiğini gösterdi. Modelin ağırlıklarına dokunulmadı, sadece cevabın biçimi değişti.
+
+Bu sonuç ilk bakışta biraz tuhaf geliyor. Model aynı model, bildiği şeyler aynı. Neden sadece adımları yazdırınca daha doğru cevap veriyor? Bir sonraki bölümde bunun sihirli bir yanı olmadığını, büyük ölçüde hesap miktarıyla ilgili olduğunu göreceğiz.
+
+## 2. Neden işe yarıyor? Her token’a sabit miktarda hesap
+
+LL-01 ve LL-06’dan hatırlarsan, model bir token üretmek için metnin tamamını bir kez baştan sona katmanlarından geçiriyor. Buna *ileri geçiş* (forward pass) diyoruz. Burada çok önemli bir ayrıntı var. Bir ileri geçişte yapılan hesap miktarı, sorunun ne kadar zor olduğuna bakmıyor. “Türkiye’nin başkenti neresi?” sorusunun cevabındaki ilk token için de, zor bir olasılık sorusunun cevabındaki ilk token için de model aynı sayıda katmandan geçiyor ve kabaca aynı sayıda çarpma toplama yapıyor.
+
+Bunu kaba ama işe yarayan bir hesapla sayıya dökebiliriz. N parametreli bir model, ürettiği her token için yaklaşık 2 × N işlem yapıyor, çünkü her parametre bir kez çarpılıyor ve sonuç bir kez toplanıyor:
+
+```text
+token başına hesap ≈ 2 × N işlem
+
+8 milyar parametreli bir model için:
+  2 × 8.000.000.000 = 16 milyar işlem / token
+
+Doğrudan cevap  ("Cevap 27.")          ≈     4 token  →      64 milyar işlem
+Adım adım cevap (Şekil 1, sağ taraf)   ≈    40 token  →     640 milyar işlem
+Reasoning model (4.000 düşünme token’ı) ≈ 4.000 token  →  64.000 milyar işlem
+```
+
+Yani doğrudan cevap veren bir model, ne kadar zor olursa olsun bütün problemi birkaç ileri geçişin içinde çözmek zorunda. Katman sayısı sabit olduğu için, model bir ileri geçişte ancak sınırlı sayıda adımı arka arkaya yapabiliyor. Adım adım cevap ise problemi çok sayıda küçük parçaya bölüyor ve her parça için ayrı ileri geçişler harcıyor. Kısacası CoT, modele zor sorularda daha fazla hesap yapma imkânı veriyor.
+
+İkinci sebep ilki kadar önemli. Model ürettiği her token’ı metne ekliyor ve sonraki her token’ı üretirken bu metnin tamamına bakıyor. Bu yüzden yazılan ara sonuçlar bir karalama kâğıdı gibi çalışıyor. Şekil 1’de model “3 elma kaldı” yazdığı anda o 3’ü bir yerde gizlice tutmak zorunda kalmadı, çünkü sayı artık metnin içindeydi ve bir sonraki adımda attention ile doğrudan ona bakabildi. Üç basamaklı iki sayıyı kafadan çarpmaya çalışan biriyle, aynı işlemi kâğıt üzerinde alt alta yapan birini düşün. İkisi aynı kişi olsa bile ikincisi ara sonuçları aklında tutmak zorunda olmadığı için çok daha az hata yapıyor.
+
+<PullQuote>Her token bir ileri geçiş. Daha uzun düşünmek, daha çok hesap demek.</PullQuote>
+
+Bu iki gözlemin önemli bir sonucu var ve istasyonun geri kalanı bunun üzerine kurulu. Hesap miktarını artırmanın tek yolu daha büyük bir model eğitmek olmak zorunda değil. Aynı modele cevap anında daha fazla token ürettirerek de hesabı artırabilirsin. Buna *test-time compute*, yani test anı hesabı deniyor ve 5. bölümde ona ayrıca döneceğiz.
+
+## 3. Chain-of-thought prompting: modeli adım yazmaya ikna etmek
+
+Reasoning modeller çıkmadan önce bu davranışı bir modelden almanın tek yolu prompt’tu. Bunun iki yaygın biçimi var.
+
+İlki Wei ve arkadaşlarının yaptığı *few-shot CoT*. Prompt’a birkaç soru ve her birinin adım adım yazılmış çözümünü koyuyorsun, en sona da kendi sorunu ekliyorsun. Model, LL-06’da gördüğümüz gibi metni devam ettirmeye çalıştığı için örneklerdeki biçimi taklit ediyor ve kendi sorusunda da önce adımları yazıyor.
+
+İkincisi aynı yıl Kojima ve arkadaşlarının yayımladığı *zero-shot CoT*. Bu çalışmada hiç örnek kullanılmadı, cevabın başına sadece “Let’s think step by step”, yani “Adım adım düşünelim” cümlesi eklendi. Bu tek cümle, OpenAI’ın text-davinci-002 modelinde MultiArith adlı aritmetik testindeki doğruluğu %17,7’den %78,7’ye, GSM8K’daki doğruluğu ise %10,4’ten %40,7’ye çıkardı.
+
+Bu çalışmalardan çıkan bir ders daha var. Wei ve arkadaşları CoT’nin küçük modellerde neredeyse hiç işe yaramadığını, hatta bazen zarar verdiğini gördü. Küçük modeller akıcı görünen ama mantıksız adımlar yazıyor ve yanlış cevaba ulaşıyordu. Fayda ancak model yeterince büyüdüğünde, onların deneylerinde kabaca 100 milyar parametre civarında belirgin hale geliyordu. Yani adım yazmak modele yeni bir yetenek kazandırmıyor, modelin zaten sahip olduğu bilgiyi daha fazla hesapla kullanmasını sağlıyor.
+
+<Callout type="not">
+Bugünün sohbet modellerinin çoğu, instruction tuning ve RLHF sırasında matematik ya da mantık sorularında adımları kendiliğinden yazmayı zaten öğrendi. Bu yüzden “adım adım düşün” cümlesi 2022’deki kadar büyük fark yaratmıyor. Reasoning modellerde ise bu cümleye hiç gerek yok, çünkü düşünme aşaması modelin eğitiminin bir parçası.
+</Callout>
+
+## 4. Self-consistency: birkaç kez düşün, çoğunluğa güven
+
+Adım adım düşünen bir model de yanılabiliyor. Bir adımda yanlış bir sayı yazarsa, sonraki bütün adımlar o yanlış sayıya dayanıyor. Wang ve arkadaşları 2022’de bunun için çok basit bir yöntem önerdi. Modele aynı soruyu tek bir kez sormak yerine, LL-11’de gördüğümüz temperature ile biraz rastgelelik katarak birkaç kez soruyorsun. Her seferinde model farklı bir yol izliyor. Sonra sadece son cevaplara bakıyor ve en çok tekrar eden cevabı seçiyorsun. Bu yönteme *self-consistency* deniyor.
+
+Aşağıdaki animasyonda Şekil 1’deki soruyu modele beş kez soruyoruz. Her satır ayrı bir deneme, sağdaki kutu ise o denemenin vardığı cevap.
+
+<Ll19Samples
+  n={2}
+  label="Self-consistency: beş deneme, bir oylama"
+  mode="vote"
+  question="Kafede 23 elma vardı. Öğle yemeği için 20 tanesini kullandılar ve 6 elma daha aldılar. Şimdi kaç elmaları var?"
+  attempts={[
+    { trace: '23 − 20 = 3, sonra 3 + 6 = 9.', ans: '9' },
+    { trace: '23 + 6 = 29, sonra 29 − 20 = 9.', ans: '9' },
+    { trace: '20 + 6 = 26, buna 1 eklenir… 27.', ans: '27' },
+    { trace: 'Kullanılan 20, alınan 6. Net azalma 14, yani 23 − 14 = 9.', ans: '9' },
+    { trace: '23 − 20 = 3. Cevap 3.', ans: '3' },
+  ]}
+  stages={[
+    { caption: 'Model aynı soruya ilk kez cevap veriyor. Temperature sıfırdan büyük olduğu için her denemede biraz farklı token’lar seçecek ve bu yüzden farklı yollardan gidebilecek.', show: 1, step: 0 },
+    { caption: 'Beş denemenin hepsi geldi. Bazıları önce çıkarıp sonra toplamış, biri önce toplamış, biri de net değişimi hesaplamış. İki deneme ise yolda hata yapmış: biri anlamsız bir toplama yapmış, diğeri 6 elmayı eklemeyi unutmuş.', show: 5, step: 0 },
+    { caption: 'Şimdi akıl yürütmeleri bir kenara bırakıp sadece son cevaplara bakıyoruz. Doğru yollar birbirinden farklı olsa da aynı cevaba çıkıyor. Yanlış yollar ise genellikle birbirinden farklı yanlış cevaplara dağılıyor.', show: 5, step: 1 },
+    { caption: 'Cevapları sayıyoruz. 9 üç oy, 27 bir oy, 3 bir oy aldı ve en çok oyu alan 9 seçiliyor. Tek bir denemeye güvenseydik 27 ya da 3 gelme ihtimali vardı; beş denemenin çoğunluğu ise doğru cevabı buldu.', show: 5, step: 2 },
+  ]}
+  text={{ question: 'SORU', attempt: 'DENEME', answer: 'CEVAP', tally: 'OYLAR', winner: '← SEÇİLDİ' }}
+  note="Temsili: denemeleri ben yazdım. Gerçek denemeler daha uzun ve hatalar daha incelikli olur."
+/>
+
+Yöntemin arkasındaki sezgi şu. Zor bir problemin doğru cevabına giden birçok farklı yol olabilir, ama bu yolların hepsi aynı cevapta buluşuyor. Hatalı yollar ise rastgele yerlerde saptığı için farklı yanlış cevaplara dağılıyor. Bu yüzden cevaplar arasında bir kalabalık oluşuyorsa, o kalabalığın doğru cevap olma ihtimali yüksek. Wang ve arkadaşları bu yöntemle GSM8K’da CoT’nin başarısını 17,9 puan artırdı.
+
+Bunu küçük bir hesapla da görebiliriz. Diyelim ki model tek bir denemede %60 ihtimalle doğru cevabı buluyor. En kötü durumu düşünmek için bütün yanlış cevapların aynı yanlış cevap olduğunu varsayalım. Beş denemede çoğunluğun doğru olması için en az üç denemenin doğru olması gerekiyor ve bu ihtimali binom dağılımıyla elle hesaplayabiliriz:
+
+```text
+P(tam 3 doğru)  = C(5,3) × 0,6³ × 0,4² = 10 × 0,216 × 0,16 = 0,3456
+P(tam 4 doğru)  = C(5,4) × 0,6⁴ × 0,4  =  5 × 0,1296 × 0,4 = 0,2592
+P(5’i de doğru) = 0,6⁵                                      = 0,0778
+                                                      toplam ≈ 0,68
+```
+
+Tek denemede %60 olan doğruluk, beş denemenin çoğunluğuyla %68’e çıkıyor ve bu en kötü durum. Yanlış cevaplar Şekil 2’deki gibi dağıldığında kazanç daha da büyük oluyor. Yalnız iki şartı unutmamak gerekiyor. Birincisi, yanlış cevaplar tek bir yerde toplanıyorsa ve model tek denemede çoğunlukla yanılıyorsa, oylama yanlışı güçlendiriyor. İkincisi, beş deneme beş kat token, yani beş kat maliyet demek. Self-consistency de test-time compute’un bir biçimi ve faturası doğrudan deneme sayısıyla büyüyor.
+
+## 5. Test-time compute: düşünme süresini bir ayar düğmesine çevirmek
+
+Buraya kadar gördüğümüz iki yöntemin ortak noktası, modeli değiştirmeden cevap anında daha fazla hesap harcamaları. CoT tek bir cevabı uzatıyor, self-consistency ise birden fazla cevap üretiyor. Eylül 2024’te OpenAI, o1 modelini tanıtırken bu fikri açıkça bir ölçekleme ekseni olarak sundu. Duyurudaki bir grafik, o1’in doğruluğunun hem eğitim sırasında harcanan RL hesabıyla hem de test anında düşünmeye harcanan hesapla düzenli olarak arttığını gösteriyordu.
+
+Aynı duyurudaki rakamlar farkın ne kadar büyük olabildiğini gösteriyor. ABD’de lise öğrencileri için düzenlenen zorlu matematik yarışması AIME’nin 2024 sorularında GPT-4o ortalama %12 başarı gösterdi. o1 tek denemeyle %74’e ulaştı, 64 denemenin çoğunluk oyuyla ise %83’e çıktı. Aynı yıl Snell ve arkadaşlarının yayımladığı bir çalışma da benzer bir sonuca vardı. Bazı problem türlerinde test anı hesabını akıllıca harcamak, modeli büyütmekten daha verimli olabiliyordu.
+
+Bu, pratikte elinde bir ayar düğmesi olduğu anlamına geliyor. Düğmeyi çevirdikçe model daha uzun düşünüyor ve doğruluk bir noktaya kadar artıyor, ama gecikme ve maliyet de artıyor. Aşağıdaki grafikte bu ilişkiyi iki farklı soru türü için çizdim. Kaydırıcıyla düşünme bütçesini değiştir ve hem doğruluğun hem de altta yazan sürenin ve maliyetin nasıl değiştiğine bak.
+
+<Ll19BudgetChart
+  n={3}
+  label="Düşünme bütçesi, doğruluk ve fatura"
+  budgets={[0, 512, 1024, 2048, 4096, 8192, 16384, 32768]}
+  series={[
+    { name: 'zor matematik sorusu', acc: [22, 34, 45, 55, 63, 68, 71, 72] },
+    { name: 'basit bilgi sorusu', acc: [93, 93, 94, 93, 93, 92, 93, 92] },
+  ]}
+  speed={60}
+  price={10}
+  answer={200}
+  says={[
+    'Düşünme kapalı. Model sadece 200 token’lık cevabı yazıyor ve yaklaşık 3 saniyede bitiriyor. Basit bilgi sorusunda zaten çok başarılı, ama zor matematik sorusunda beş denemeden ancak birinde doğru cevabı buluyor.',
+    'Modele 512 token’lık bir düşünme alanı verdik. Zor soruda doğruluk hemen yükseliyor, çünkü model artık ara adımları yazabiliyor. Basit soruda ise hiçbir şey değişmiyor, çünkü cevabı bulmak için ara adıma ihtiyaç yoktu.',
+    'Bütçe 1.024 token’a çıktı. Zor sorudaki kazanç sürüyor. Süre de yaklaşık 20 saniyeye çıktı ve kullanıcı artık cevabı beklediğini fark ediyor.',
+    'Bütçe 2.048 token’a çıktığında zor sorudaki doğruluk başlangıçtakinin iki katını geçti. Bu bölgede her yeni düşünme token’ı hâlâ iyi bir yatırım.',
+    'Bütçe 4.096 token’a çıkınca eğrinin dikliği azalmaya başladı: bütçeyi iki katına çıkardık, ama doğruluk öncekinden daha az arttı. Süre bir dakikayı geçti.',
+    'Bütçe 8.192 token’a geldiğinde zor sorudaki kazanç artık sadece birkaç puan. 1.000 isteğin maliyeti ise düşünme kapalıyken olanın yaklaşık 40 katı.',
+    'Bütçe 16 bin token’a çıktığında eğri neredeyse düzleşmiş oluyor. Bu noktada düşünme süresini artırmak yerine daha güçlü bir model, daha iyi bir prompt ya da self-consistency denemek daha mantıklı olabilir.',
+    'Bütçe 32 bin token’a çıktığında kazanç sadece bir puan, süre ise dokuz dakikayı geçiyor. Basit bilgi sorusu için bu bütçeyle ödediğin para tamamen boşa gitti, çünkü doğruluk en baştan beri aynıydı.',
+  ]}
+  text={{ slider: 'DÜŞÜNME BÜTÇESİ', off: 'kapalı', xAxis: 'DÜŞÜNME TOKEN’I (her adım 2 kat)', yAxis: 'DOĞRULUK %', acc: 'DOĞRULUK', pctTpl: '%{v}', tokens: 'OUTPUT TOKEN’I', latency: 'SÜRE', latencyTpl: '{v} sn', cost: '1.000 İSTEK', costTpl: '{v} $', costPer: 1000 }}
+  note="Temsili veri: eğrilerin şekli o1 ve R1 makalelerindeki genel eğilimi yansıtıyor, ama rakamlar uydurma. Hız 60 token/sn ve fiyat 1 milyon output token’ı için 10 $ olarak varsayıldı; modelin bütçenin tamamını kullandığı kabul edildi."
+/>
+
+Grafikten iki ders çıkıyor. Birincisi, doğruluk düşünme bütçesiyle kabaca logaritmik artıyor. Yani yatay eksende bütçeyi her ikiye katladığında aşağı yukarı sabit bir kazanç alıyorsun, ama bir süre sonra bu kazanç da küçülüyor ve eğri düzleşiyor. Maliyet ve süre ise bütçeyle doğrusal büyüyor. İkincisi, bütün bunlar sadece ara adım gerektiren sorular için geçerli. Cevabı bir bilgiyi hatırlamaktan ibaret olan bir soruda model ne kadar düşünürse düşünsün o bilgiyi yoktan var edemiyor. LL-12’de gördüğümüz gibi, uzun düşünme bazen yanlış bir bilgiyi ikna edici bir gerekçeyle süslemekten öteye geçmiyor.
+
+## 6. Reasoning modeller nasıl eğitiliyor?
+
+Prompt’la elde edilen CoT’nin bir sınırı var. Model sadece eğitim verisinde gördüğü akıl yürütme biçimlerini taklit edebiliyor ve internetteki metinlerin çok azı, bir insanın bir problemi çözerken kafasından geçen deneme yanılmaları içeriyor. İnsanlar genellikle çözümün temize çekilmiş halini yazıyor. o1 ve R1 gibi modellerde yeni olan şey, modelin uzun ve işe yarayan düşünme biçimlerini hazır örnekleri taklit ederek öğrenmek yerine deneme yanılmayla, yani reinforcement learning (RL) ile öğrenmesi.
+
+### 6.1. Doğrulanabilir ödüller
+
+LL-09’da RLHF’i konuşurken, cevapları puanlamak için insan tercihlerinden eğitilmiş bir *reward model* kullanıldığını görmüştük. Bu yöntemin bir zayıf noktası var. Reward model de bir sinir ağı olduğu için kandırılabiliyor ve eğitilen model, gerçekten daha iyi olmak yerine reward model’in hoşuna giden kalıpları bulmayı öğrenebiliyor. Buna *reward hacking* deniyor.
+
+Matematik ve kod gibi alanlarda ise çok daha sağlam bir ödül kaynağı var, çünkü cevabın doğru olup olmadığını bir programla kontrol edebiliyorsun. Matematik sorusunda modelin son cevabını bilinen doğru cevapla karşılaştırıyorsun, kodda ise modelin yazdığı programı test’lerden geçiriyorsun. Bu tür ödüllere *doğrulanabilir ödül* (verifiable reward), bu yaklaşıma da kısaca RLVR (reinforcement learning with verifiable rewards) deniyor. DeepSeek-R1 makalesinin reasoning eğitimi tam olarak bunu yaptı. Bu aşamada bir sinir ağı reward model’i kullanmadı ve sadece iki kural tabanlı ödül tanımladı. Doğruluk ödülü cevabın doğru olup olmadığına, biçim ödülü ise modelin düşüncesini `<think>` ve `</think>` etiketlerinin arasına yazıp yazmadığına bakıyordu.
+
+Ödülün sadece son cevaba baktığına dikkat et. Kimse modele hangi adımları yazması gerektiğini söylemiyor, sadece doğru cevaba ulaşıp ulaşmadığını söylüyor. Bu yüzden model, doğru cevaba daha sık ulaştıran düşünme alışkanlıklarını kendi başına bulmak zorunda kalıyor.
+
+### 6.2. GRPO: bir grup deneme, bir karşılaştırma
+
+DeepSeek bu eğitim için GRPO (Group Relative Policy Optimization) adlı bir RL algoritması kullandı. GRPO ilk olarak 2024’te DeepSeekMath makalesinde tanıtılmıştı ve fikri, LL-09’daki PPO’ya göre şaşırtıcı derecede basit. Her soru için modelden bir grup cevap örnekliyorsun, her cevabı ödülle puanlıyorsun ve her cevabı grubun ortalamasıyla karşılaştırıyorsun. Ortalamadan iyi olan cevapların olasılığı artırılıyor, kötü olanlarınki azaltılıyor. Aşağıdaki animasyonda bunu altı denemelik küçük bir grupla adım adım izleyebilirsin.
+
+<Ll19Samples
+  n={4}
+  label="GRPO: altı deneme, ödül ve güncelleme"
+  mode="grpo"
+  question="Bir kitap 48 sayfa. Ayşe her gün 6 sayfa okursa 3 gün sonra kaç sayfası kalır?"
+  attempts={[
+    { trace: '3 günde 6 × 3 = 18 sayfa okur. 48 − 18 = 30.', ans: '30', r: 1 },
+    { trace: 'Günde 6 sayfa, kalan 48 − 6 = 42.', ans: '42', r: 0 },
+    { trace: '48 × 3 = 144 sayfa…', ans: '144', r: 0 },
+    { trace: '1. gün 42, 2. gün 36, 3. gün 30 kalır.', ans: '30', r: 1 },
+    { trace: '48 / 6 = 8 gün sürer, 8 − 3 = 5.', ans: '5', r: 0 },
+    { trace: '6 × 3 = 18 sayfa okundu.', ans: '18', r: 0 },
+  ]}
+  stages={[
+    { caption: 'Eğitimdeki model, cevabı bilinen bir soruyu altı kez çözüyor. Bu altı cevaba bir grup diyoruz. Temperature sayesinde her deneme biraz farklı bir yoldan gidiyor.', show: 6, step: 0 },
+    { caption: 'Her denemenin son cevabı çıkarılıyor. Ödül fonksiyonunun baktığı tek şey bu son cevap; aradaki adımların ne kadar güzel yazıldığıyla ilgilenmiyor.', show: 6, step: 1 },
+    { caption: 'Ödüller veriliyor. Doğru cevap 30 olduğu için 1. ve 4. denemeler 1 puan, diğerleri 0 puan alıyor. Bu puanı bir program veriyor, yani ne bir insana ne de ayrı bir reward model’e ihtiyaç var.', show: 6, step: 2 },
+    { caption: 'Her denemenin ödülü grubun ortalamasıyla karşılaştırılıyor ve fark standart sapmaya bölünüyor. Sonuca avantaj deniyor. Doğru denemeler ortalamanın üstünde kaldığı için pozitif, yanlış denemeler ise negatif avantaj alıyor.', show: 6, step: 3 },
+    { caption: 'Son adımda model güncelleniyor. Pozitif avantajlı denemelerdeki token’ların olasılığı biraz artırılıyor, negatif avantajlı olanlarınki biraz azaltılıyor. Binlerce soruda bu tekrarlandıkça, doğru cevaba götüren düşünme alışkanlıkları güçleniyor.', show: 6, step: 4 },
+  ]}
+  text={{ question: 'SORU', attempt: 'DENEME', answer: 'CEVAP', reward: 'ÖDÜL', adv: 'AVANTAJ', stats: 'GRUP İSTATİSTİĞİ', statsTpl: 'ortalama = {mean}   std = {std}\navantaj = (ödül − {mean}) / {std}', up: '▲ bu yol daha olası hale getiriliyor', down: '▼ bu yol daha az olası hale getiriliyor' }}
+  note="Temsili: denemeleri ben yazdım. Gerçek eğitimde grup boyutu genellikle 8 ile 64 arasında ve her deneme yüzlerce ya da binlerce token uzunluğunda."
+/>
+
+Animasyondaki hesabı bir de elle yapalım. Grupta altı deneme var ve ödüller `[1, 0, 0, 1, 0, 0]`. Önce ortalamayı ve standart sapmayı buluyoruz, sonra her ödülden ortalamayı çıkarıp sonucu standart sapmaya bölüyoruz:
+
+```text
+ortalama = (1 + 0 + 0 + 1 + 0 + 0) / 6 = 0,333
+
+std = √( [2 × (1 − 0,333)² + 4 × (0 − 0,333)²] / 6 )
+    = √( [2 × 0,444 + 4 × 0,111] / 6 )
+    = √( 1,333 / 6 ) = √0,222 ≈ 0,471
+
+avantaj (doğru deneme)  = (1 − 0,333) / 0,471 ≈ +1,41
+avantaj (yanlış deneme) = (0 − 0,333) / 0,471 ≈ −0,71
+```
+
+Burada dikkat etmen gereken bir ayrıntı var. Doğru denemelerin avantajı yanlış olanlarınkinin iki katı, çünkü grupta doğru cevap az. Model bir soruda nadiren doğru cevabı buluyorsa, bulduğu o nadir doğru yol güçlü bir şekilde ödüllendiriliyor. Bir de şu durumu düşün: altı denemenin hepsi doğru ya da hepsi yanlışsa, bütün ödüller ortalamaya eşit oluyor ve bütün avantajlar sıfır çıkıyor. Bu durumda model o sorudan hiçbir şey öğrenmiyor. Bu yüzden GRPO ile eğitim yaparken veri setindeki soruların model için ne çok kolay ne de imkânsız olması gerekiyor.
+
+<Callout type="not">
+TRL kütüphanesi standart sapmayı, PyTorch’un varsayılan hesabını kullandığı için n yerine n − 1’e bölerek buluyor. O zaman rakamlar biraz değişiyor (bu grupta +1,29 ve −0,65 çıkıyor), ama işaretler ve aradaki oran aynı kalıyor.
+</Callout>
+
+GRPO’nun PPO’dan farkını görmek için LL-09’u hatırla. PPO, bir cevabın “beklenenden ne kadar iyi” olduğunu ölçmek için ayrı bir sinir ağı, yani bir *value model* (critic) eğitiyor ve bu ağ genellikle eğitilen modelle aynı büyüklükte oluyor. GRPO ise bu “beklenen” değeri aynı sorunun diğer denemelerinin ortalamasından alıyor. Böylece ikinci büyük ağı eğitmeye gerek kalmıyor ve bellek ile hesaptan ciddi tasarruf ediliyor. PPO’daki iki güvenlik önlemi ise korunuyor: güncellemenin büyüklüğü bir sınırla kırpılıyor ve modelin başlangıçtaki halinden fazla uzaklaşmaması için bir KL cezası ekleniyor.
+
+```text
+Aᵢ = (rᵢ − ortalama(r₁ … r_G)) / std(r₁ … r_G)
+
+Aᵢ > 0 → i. denemedeki token’ların olasılığını artır
+Aᵢ < 0 → i. denemedeki token’ların olasılığını azalt
+(güncelleme kırpılıyor + referans modele KL cezası)
+```
+
+### 6.3. DeepSeek-R1: düşünme kendiliğinden uzadı
+
+DeepSeek ilk deneyinde DeepSeek-V3-Base modelini hiç örnek göstermeden, doğrudan bu kurallarla RL’e soktu ve ortaya çıkan modele DeepSeek-R1-Zero adını verdi. Sonuçlar çarpıcıydı. AIME 2024’te modelin tek denemedeki başarısı eğitim boyunca %15,6’dan %71’e çıktı, çoğunluk oyuyla ise %86,7’ye ulaştı.
+
+Daha da ilginç olanı, kimse istemediği halde modelin cevaplarının eğitim boyunca giderek uzaması oldu. Model zor sorularda daha uzun düşünmenin daha sık ödül getirdiğini kendi başına keşfetti. Bu sırada yeni davranışlar da ortaya çıktı. Model kendi adımlarını kontrol etmeye, bir yolun işe yaramadığını fark edip geri dönmeye ve başka bir yaklaşım denemeye başladı. Makalede modelin düşüncesinin ortasında “bekle, bekle, bu bir aha anı” anlamına gelen bir cümle yazdığı bir örnek var ve araştırmacılar bu ana *aha moment* adını verdi.
+
+R1-Zero’nun sorunları da vardı. Düşünceleri okunması zor metinlerdi ve model bir cümlenin ortasında İngilizceden Çinceye geçebiliyordu. Bu yüzden asıl DeepSeek-R1 modeli dört aşamalı bir tarifle eğitildi:
+
+<Steps
+  n={5}
+  caption="DeepSeek-R1’in dört aşamalı eğitim tarifi"
+  steps={[
+    { label: '1 · Soğuk başlangıç', code: 'SFT · birkaç bin örnek', note: 'Base model, okunaklı ve uzun düşünce zinciri içeren birkaç bin özenle seçilmiş örnekle fine-tune ediliyor.' },
+    { label: '2 · Reasoning RL', code: 'GRPO · doğrulanabilir ödül', note: 'Matematik, kod ve mantık sorularında R1-Zero’daki gibi RL. Dil karışmasın diye ek bir dil tutarlılığı ödülü var.' },
+    { label: '3 · Rejection sampling', code: 'iyi cevapları seç → SFT', note: 'Model çok sayıda cevap üretiyor, iyileri seçilip genel sohbet verisiyle birlikte yeniden SFT yapılıyor.' },
+    { label: '4 · Genel RL', code: 'kural + tercih ödülü', note: 'Hem doğrulanabilir sorularda hem de genel isteklerde son bir RL turu; yardımseverlik ve zararsızlık da ödüle giriyor.' },
+  ]}
+/>
+
+Sonuçta ortaya çıkan R1, AIME 2024’te %79,8’e ulaştı ve bu sonuç o sırada OpenAI’ın o1’iyle aynı seviyedeydi. Büyük fark, R1’in ağırlıklarının açık olması ve tarifin bir makalede anlatılmasıydı. DeepSeek bir adım daha attı ve R1’e ürettirdiği yaklaşık 800 bin örnekle Qwen ve Llama tabanlı, 1,5 ile 70 milyar parametre arası küçük modelleri sadece SFT ile eğitti. Buna *distillation* (damıtma) deniyor ve 7 milyar parametreli damıtılmış model bile AIME 2024’te %55,5’e ulaştı. Yani büyük bir reasoning modelin düşünme biçimi, küçük bir modele taklit yoluyla büyük ölçüde aktarılabiliyor.
+
+Hugging Face’in Open R1 projesi tam bu noktada başladı. Makale tarifi anlatıyordu, ama eğitim verisi ve kodu yayımlanmamıştı. Open R1 bu eksik parçaları açık kaynakta yeniden üretmeyi hedefledi. Plan önce R1’den damıtılmış bir veri setiyle distillation sonuçlarını tekrarlamak, sonra R1-Zero’daki saf RL hattını kurmak, en son da base modelden SFT ve RL ile çok aşamalı eğitimi baştan sona göstermekti. TRL kütüphanesindeki `GRPOTrainer` sayesinde bugün küçük bir modeli GRPO ile eğitmek mümkün ve HF LLM kursunun 12. bölümü bunu adım adım yaptırıyor.
+
+## 7. Thinking token’ları, bütçeler ve fatura
+
+Bir reasoning modele API üzerinden soru sorduğunda, model cevabı yazmadan önce bir düşünme bölümü üretiyor. Bu bölümdeki token’lara *thinking token* ya da *reasoning token* deniyor. Sağlayıcıya göre bu token’ları ya hiç görmüyorsun ya da sadece bir özetini görüyorsun, ama hepsinin bedelini ödüyorsun.
+
+Anthropic bu özelliğe *extended thinking* diyor. Özellik 2025’in başında Claude 3.7 Sonnet ile ilk çıktığında düşünme için en az 1.024 token’lık bir `budget_tokens` değeri veriyordun ve model en fazla o kadar düşünüyordu. Güncel Claude modellerinde bu sabit bütçenin yerini *adaptive thinking* aldı. Model ne kadar düşüneceğine sorunun zorluğuna bakarak kendisi karar veriyor, sen de `effort` ayarıyla (`low`, `medium`, `high`, `xhigh`, `max`) ne kadar özenli olmasını istediğini söylüyorsun. İstersen düşüncenin bir özetini alabiliyorsun (`display: "summarized"`), ama ham düşünce zinciri olduğu gibi gösterilmiyor. OpenAI’ın reasoning modellerinde de benzer bir `reasoning_effort` ayarı var ve orada da ham reasoning token’larını göremiyorsun, en fazla bir özetini alabiliyorsun. Ayrıntılar sağlayıcıdan sağlayıcıya ve modelden modele değişse de üç şey her yerde aynı:
+
+- Thinking token’ları output token’ı olarak faturalanıyor ve output token’ı genellikle input token’ından birkaç kat pahalı.
+- Thinking token’ları cevaptan önce üretiliyor, yani kullanıcının ilk görünür kelimeyi görene kadar beklediği süreye doğrudan ekleniyor.
+- Thinking token’ları o istekteki context window’dan da yer kaplıyor.
+
+Bunun ne anlama geldiğini Şekil 3’teki varsayımlarla elle hesaplayalım. Model saniyede 60 output token’ı üretiyor, 1 milyon output token’ı 10 dolar ve görünen cevap 200 token:
+
+```text
+Düşünme kapalı:  200 token
+  süre    = 200 / 60                 ≈ 3,3 sn
+  maliyet = 200 × 10 $ / 1.000.000   = 0,002 $
+
+Düşünme açık:  4.000 düşünme + 200 cevap = 4.200 token
+  süre    = 4.200 / 60               = 70 sn
+  maliyet = 4.200 × 10 $ / 1.000.000 = 0,042 $
+
+Ayda 100.000 istek:  200 $  →  4.200 $   (21 kat)
+```
+
+Bu hesapta input token’larını ve LL-16’da gördüğümüz ilk token gecikmesini yok saydım, yani gerçek fark biraz daha küçük olabilir. Ama sıra büyüklüğü değişmiyor. Reasoning’i açmak bir modeli kolayca 10 ile 30 kat daha yavaş ve daha pahalı yapabiliyor. Bu fiyat zor bir kod hatasını ilk denemede bulmak için çok ucuz, “bu e-postayı daha kibar yaz” isteği için ise çok pahalı.
+
+## 8. Ne zaman değer, ne zaman sadece yavaş?
+
+Şimdiye kadar gördüklerimizi tek bir kurala indirebiliriz. Reasoning, cevabın doğruluğu birkaç ara adımın doğru yapılmasına bağlıysa değer. Cevap bir bilgiyi hatırlamaktan, bir metni dönüştürmekten ya da bir üslup seçmekten ibaretse, ara adım olmadığı için düşünülecek bir şey de olmuyor.
+
+<KeyList
+  items={[
+    { k: 'DEĞER', t: 'Matematik ve sayısal akıl yürütme.', d: 'Çok adımlı hesaplarda, olasılık sorularında ve birim dönüşümlerinde hata genellikle tek bir adımda oluyor, bu yüzden ara sonuçları yazmak hatayı belirgin şekilde azaltıyor.' },
+    { k: 'DEĞER', t: 'Kod.', d: 'Hata ayıklarken, birden fazla dosyaya dokunan bir değişiklik yaparken ya da bir algoritma tasarlarken model birçok adımı doğru sırayla düşünmek zorunda. Üstelik kodun test’ten geçip geçmediği doğrulanabildiği için reasoning modeller tam da bu alanda RL ile eğitildi.' },
+    { k: 'DEĞER', t: 'Çok adımlı planlama ve agent’lar.', d: 'Hangi aracın hangi sırayla çağrılacağına karar vermek, kısıtları olan bir takvim ya da rota planlamak ve uzun bir dokümana dağılmış koşulları birbirine bağlamak, hepsi birbirine bağlı ara kararlar gerektiriyor.' },
+    { k: 'GEREKSİZ', t: 'Basit bilgi soruları.', d: '“Ankara’nın nüfusu kaç?” Model bu bilgiyi ya biliyor ya bilmiyor. Uzun düşünmek bilgiyi üretmiyor, yanlışsa ona sadece daha ikna edici bir gerekçe yazıyor.' },
+    { k: 'GEREKSİZ', t: 'Üslup ve dönüşüm işleri.', d: 'Çeviri, özetleme, yeniden yazma, ton değiştirme ya da basit sınıflandırma gibi işlerde çözülecek bir ara adım yok. Bu işlerde iyi bir prompt ve doğru örnekler düşünme bütçesinden çok daha fazla fark yaratıyor.' },
+    { k: 'GEREKSİZ', t: 'Gecikmeye duyarlı arayüzler.', d: 'Otomatik tamamlamada, sesli asistanda ya da canlı sohbetteki kısa cevaplarda her saniye hissediliyor. Kullanıcı 30 saniye beklemeyecekse en doğru cevap bile işe yaramıyor.' },
+  ]}
+/>
+
+Gerçek bir projede bu kararı verirken ben şu dört soruyu sırayla soruyorum. Aşağıdaki şekilde kendi kullanım durumunu düşünerek soruları EVET ya da HAYIR ile cevapla. Her adımda altta neden o soruyu sorduğumu, sonunda da önerinin gerekçesini görebilirsin.
+
+<Ll19DecisionFlow
+  n={6}
+  label="Reasoning kullanmalı mıyım?"
+  nodes={[
+    { q: 'Doğru cevap birkaç ara adıma mı bağlı? (hesap, mantık zinciri, plan, kod)', say: 'İlk soru işin doğasıyla ilgili. Reasoning modelin bütün kazancı ara adımlardan geliyor. Cevap tek bir bilgiyi hatırlamaktan ya da bir metni dönüştürmekten ibaretse, ödediğin fazladan token’lar hiçbir işe yaramayacak.', exit: 'no',
+      leaf: { t: 'Reasoning’e gerek yok', d: 'Ara adım olmayan işlerde reasoning sadece gecikme ve fatura ekliyor. Hızlı bir model kullan ya da effort ayarını en düşükte tut, kaliteyi prompt ve örneklerle artır.', kind: 'no' } },
+    { q: 'Hızlı, düşünmeyen bir model bu işte zaten yeterince başarılı mı? (eval ile ölçtün mü?)', say: 'İkinci soru ölçümle ilgili. LL-20’de göreceğimiz gibi, kendi örneklerinden küçük bir eval seti hazırlayıp önce ucuz yolu denemek en sağlıklısı. Düşünmeyen model hedefini zaten tutturuyorsa daha fazla ödemenin anlamı yok.', exit: 'yes',
+      leaf: { t: 'Hızlı modelde kal', d: 'Ölçtün ve hızlı model yeterli çıktı. Reasoning’i açmak bu noktada aynı kaliteyi daha yavaş ve daha pahalıya almak olur. Eval setini sakla, iş zorlaşırsa tekrar ölçersin.', kind: 'no' } },
+    { q: 'Kullanıcı cevabı birkaç saniye içinde mi bekliyor? (canlı sohbet, sesli asistan, otomatik tamamlama)', say: 'Üçüncü soru gecikmeyle ilgili. Reasoning’in kazancı gerçek olsa bile, kullanıcı 40 saniye beklemeyecekse o kazancı hiç göremezsin.', exit: 'yes',
+      leaf: { t: 'Kısa düşün ya da işi arkaya al', d: 'Düşük effort ile kısa bir düşünme dene ve gecikmeyi ölç. Olmuyorsa ağır işi arka plana al: kullanıcıya hemen kısa bir cevap ver, reasoning gerektiren kısmı asenkron çalıştırıp sonucu sonra bildir.', kind: 'maybe' } },
+    { q: 'Yanlış bir cevabın maliyeti, fazladan ödediğin token’lardan büyük mü?', say: 'Son soru ekonomiyle ilgili. Bir yanlış cevap sana bir müşteri, bir üretim hatası ya da bir saatlik insan emeği kaybettiriyorsa, istek başına birkaç sent fazla ödemek çok ucuz kalıyor.', exit: 'no',
+      leaf: { t: 'Orta effort ile başla', d: 'Kazanç var ama hatanın bedeli küçük. Orta bir effort ile başla, eval setinde doğruluğu ve maliyeti birlikte izle ve ancak ölçülebilir bir kazanç gördüğünde düşünmeyi artır.', kind: 'maybe' } },
+  ]}
+  last={{ t: 'Reasoning aç', d: 'İş ara adımlara bağlı, hızlı model yetmiyor, kullanıcı bekleyebiliyor ve hatanın bedeli büyük. Reasoning’i yüksek effort ile aç. Çok kritikse self-consistency ya da cevabı kontrol eden ikinci bir adım (test çalıştırmak, hesabı kodla doğrulamak) ekle.', kind: 'go' }}
+  text={{ yes: 'EVET', no: 'HAYIR', reset: 'BAŞTAN', start: 'NEDEN BU SORU?', result: 'ÖNERİ' }}
+  note="Bu şema, kendi projelerimde kullandığım bir başlangıç noktası ve kesin bir kural gibi okunmamalı. Hangi yoldan gidersen git, son kararı kendi örneklerin üzerinde yaptığın ölçüm vermeli."
+/>
+
+Bir uyarı daha ekleyeyim. Reasoning modeller basit sorularda bazen gereğinden fazla düşünüyor. Cevabı belli bir soruda birkaç kez “ama bekle” deyip aynı hesabı tekrar kontrol ediyor ve böylece yüzlerce token harcıyor. Literatürde buna *overthinking* deniyor. Adaptive thinking ve effort ayarlarının amacı tam da bu israfı azaltmak, ama yine de düşük effort ile başlayıp ihtiyaç oldukça artırmak bence en güvenli yol.
+
+## 9. Düşünce izine ne kadar güvenebilirsin?
+
+Reasoning modellerin düşüncesini okumak çok cazip. Model adım adım ne yaptığını anlatıyor gibi görünüyor ve doğal olarak bunun modelin gerçekten nasıl karar verdiğini gösterdiğini düşünüyoruz. Ne yazık ki durum bu kadar basit değil.
+
+2023’te Turpin ve arkadaşları bunu sade bir deneyle gösterdi. Prompt’taki bütün örneklerde doğru cevabın hep (A) şıkkı olmasını sağladılar. Model yeni sorularda da (A)’yı seçmeye yöneldi, ama yazdığı düşünce zincirlerinde bu kalıptan hiç bahsetmedi ve (A)’nın neden doğru olduğuna dair makul görünen gerekçeler kurdu. 2025’te Anthropic’ten Chen ve arkadaşları aynı soruyu reasoning modellerde sordu. Prompt’a cevabı ele veren ipuçları yerleştirdiler ve modelin bu ipucunu kullandığı durumlarda düşüncesinde bunu ne sıklıkla söylediğini ölçtüler. Bu oran çoğu ayarda %20’nin altında kaldı.
+
+<Callout type="uyari">
+Düşünce izi, modelin kararını nasıl verdiğinin güvenilir bir kaydı sayılmaz. Bazen gerçekten yararlı bir ipucu veriyor ve hata ayıklarken çok işe yarıyor, ama model bir şeye dayanıp bunu hiç yazmamış olabilir ya da önce cevaba karar verip gerekçeyi sonra kurmuş olabilir. Bu yüzden önemli kararlarda düşünceyi okumakla yetinme ve son cevabı doğrula: hesabı kodla tekrar yap, kodu test’ten geçir, kaynağı kendin aç.
+</Callout>
+
+Bunun bir de pratik yüzü var. Güncel API’lerin çoğu ham düşünceyi zaten göstermiyor, sadece bir özetini döndürüyor ya da hiçbir şey döndürmüyor. Yani ürününde kullanıcıya “modelin düşüncesi” diye gösterdiğin metin, çoğu zaman o düşüncenin başka bir model tarafından yazılmış bir özeti.
+
+## 10. Kendin dene
+
+Bu bölümde üç küçük deney var. İlk ikisi saf Python ve hiçbir şey kurmanı gerektirmiyor. Üçüncüsü Claude API’ye gerçek bir istek gönderiyor ve küçük de olsa ücretli.
+
+İlk deney self-consistency’yi simüle ediyor. Her denemesi %60 ihtimalle doğru olan bir “model” kuruyor, deneme sayısını artırdıkça çoğunluk oyunun doğruluğunun nasıl değiştiğine bakıyor ve 4. bölümdeki elle hesabı kontrol ediyor.
+
+```python title="self_consistency.py"
+# Kurulum gerekmiyor, Python 3.8+ yeterli
+import random
+from collections import Counter
+from math import comb
+
+DOGRU = "9"
+YANLISLAR = ["27", "3", "29", "15"]
+
+def tek_deneme(p_dogru):
+    # p_dogru ihtimalle doğru cevap, yoksa rastgele bir yanlış cevap
+    return DOGRU if random.random() < p_dogru else random.choice(YANLISLAR)
+
+def cogunluk(n, p_dogru):
+    cevaplar = [tek_deneme(p_dogru) for _ in range(n)]
+    return Counter(cevaplar).most_common(1)[0][0]
+
+random.seed(42)
+for n in [1, 3, 5, 9, 15]:
+    isabet = sum(cogunluk(n, 0.6) == DOGRU for _ in range(20_000))
+    print(f"{n:>2} deneme → doğruluk ≈ %{100 * isabet / 20_000:.1f}   (token maliyeti {n}x)")
+
+# 4. bölümdeki en kötü durum: bütün yanlışlar aynı cevap, 5 denemenin en az 3’ü doğru olmalı
+p = 0.6
+print("elle hesap:", round(sum(comb(5, k) * p**k * (1 - p)**(5 - k) for k in range(3, 6)), 4))
+```
+
+İkinci deney 6. bölümdeki GRPO avantaj hesabını yapıyor. Ödül listesini değiştirip farklı grupları dene.
+
+```python title="grpo_avantaj.py"
+def avantajlar(oduller):
+    ort = sum(oduller) / len(oduller)
+    std = (sum((r - ort) ** 2 for r in oduller) / len(oduller)) ** 0.5
+    if std == 0:
+        return [0.0] * len(oduller)   # herkes aynı puanı aldı: öğrenecek sinyal yok
+    return [round((r - ort) / std, 2) for r in oduller]
+
+print(avantajlar([1, 0, 0, 1, 0, 0]))   # Şekil 4’teki grup
+print(avantajlar([1, 0, 0, 0, 0, 0]))   # tek bir doğru deneme
+print(avantajlar([1, 1, 1, 1, 1, 0]))   # tek bir yanlış deneme
+print(avantajlar([1, 1, 1, 1, 1, 1]))   # soru çok kolay
+```
+
+Üçüncü deney aynı soruyu Claude’a düşük ve yüksek effort ile soruyor ve her seferinde kaç output token’ı harcandığını ve ne kadar sürdüğünü yazdırıyor.
+
+```python title="effort_karsilastir.py"
+# pip install anthropic
+# Kimlik için terminalde: ant auth login   (ya da ANTHROPIC_API_KEY ortam değişkeni)
+import time
+import anthropic
+
+client = anthropic.Anthropic()
+soru = ("Kafede 23 elma vardı. Öğle yemeği için 20 tanesini kullandılar "
+        "ve 6 elma daha aldılar. Şimdi kaç elmaları var? Sadece sayıyı yaz.")
+
+for effort in ["low", "high"]:
+    t0 = time.time()
+    r = client.messages.create(
+        model="claude-opus-5-5",
+        max_tokens=16000,
+        thinking={"type": "adaptive", "display": "summarized"},
+        output_config={"effort": effort},
+        messages=[{"role": "user", "content": soru}],
+    )
+    cevap = "".join(b.text for b in r.content if b.type == "text").strip()
+    print(f"{effort:>4}: {r.usage.output_tokens} output token, {time.time() - t0:.1f} sn → {cevap}")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada tek denemede %60 olan doğruluğun 5 denemede %80’in üstüne, 15 denemede ise %95’in üstüne çıkmasını bekleyebilirsin. Bu, 4. bölümdeki en kötü durum hesabından (%68) yüksek, çünkü simülasyonda yanlış cevaplar dört farklı sayıya dağılıyor ve oyları bölünüyor. Satırların sonundaki token maliyetine de bak: doğruluktaki her yeni puan giderek daha pahalıya geliyor. `0.6` değerini `0.4` yapıp tekrar çalıştırmayı da dene. Yanlışlar dağıldığı sürece oylama hâlâ yardım ediyor, ama bütün yanlışları tek bir sayıya indirirsen sonuç tersine dönüyor.
+
+İkinci dosyada tek doğru denemenin avantajının çok büyük (+2,24) çıktığına dikkat et. Tek yanlış denemenin cezası da aynı ölçüde büyük (−2,24), çünkü grupta azınlıkta kalan cevap her iki yönde de en güçlü sinyali alıyor. Son satırda ise bütün avantajlar sıfır çıkacak, yani model çok kolay sorulardan hiçbir şey öğrenmiyor.
+
+Üçüncü dosyada iki effort seviyesinin de büyük ihtimalle doğru cevabı vereceğini, ama harcanan token’ların farklı olabileceğini göreceksin. Bu kadar basit bir soruda bu fark tamamen israf ve 8. bölümdeki kararın küçük bir örneği. Sonra soruyu gerçekten zor bir şeyle, örneğin birkaç kısıtı olan bir toplantı takvimi problemiyle değiştir ve farkın nasıl değiştiğine bak.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Bir model doğrudan cevap verdiğinde ve adım adım cevap verdiğinde, soruya harcadığı hesap miktarı neden farklı?', a: 'Her token için bir ileri geçiş yapılıyor ve bir ileri geçişin hesabı sabit (kabaca 2 × N işlem). Doğrudan cevap birkaç token’dan oluştuğu için bütün problem birkaç ileri geçişe sığmak zorunda; adım adım cevap ise onlarca ya da binlerce ileri geçiş harcıyor.' },
+    { q: 'Ara sonuçları metne yazmanın, hesap miktarından başka hangi faydası var?', a: 'Yazılan her token sonraki token’lar üretilirken attention ile görülebiliyor. Ara sonuçlar bir karalama kâğıdı gibi metinde duruyor ve modelin onları “aklında tutması” gerekmiyor.' },
+    { q: 'Wei ve ark. CoT’nin küçük modellerde işe yaramadığını gördü. Bu, CoT hakkında ne söylüyor?', a: 'Adım yazmak modele yeni bilgi ya da yetenek kazandırmıyor, modelin zaten sahip olduğu yeteneği daha fazla hesapla kullanmasını sağlıyor. Küçük modeller akıcı ama mantıksız adımlar yazıp yanlış cevaba ulaşabiliyor.' },
+    { q: 'Tek denemede %60 doğru olan bir model için 5 denemelik çoğunluk oyu neden doğruluğu artırıyor ve bunun bedeli ne?', a: 'Doğru yollar aynı cevapta buluştuğu, yanlış yollar ise dağıldığı için çoğunluk genellikle doğru cevabın yanında oluyor. Bütün yanlışların aynı olduğu en kötü durumda bile beş denemenin en az üçünün doğru olma ihtimali yaklaşık %68. Bunun bedeli beş kat token ve beş kat maliyet. Ayrıca yanlışlar tek bir cevapta toplanıyor ve model çoğunlukla yanılıyorsa oylama yanlışı güçlendirebilir.' },
+    { q: 'Doğrulanabilir ödül nedir ve neden RLHF’teki reward model’e göre daha sağlam?', a: 'Cevabın doğru olup olmadığını bir programın kontrol ettiği ödüle doğrulanabilir ödül deniyor. Matematikte son cevap bilinen cevapla karşılaştırılıyor, kodda ise program test’lerden geçiriliyor. Ortada bir sinir ağı olmadığı için eğitilen model onu kandıracak kalıplar bulmakta çok zorlanıyor, yani reward hacking riski çok daha düşük.' },
+    { q: 'Bir GRPO grubunda ödüller [1, 0, 0, 1, 0, 0]. Doğru ve yanlış denemelerin avantajı ne?', a: 'Ortalama 0,333, std ≈ 0,471. Doğru denemeler (1 − 0,333) / 0,471 ≈ +1,41, yanlış denemeler (0 − 0,333) / 0,471 ≈ −0,71.' },
+    { q: 'Bir sorunun bütün denemeleri doğruysa GRPO o sorudan ne öğrenir?', a: 'Hiçbir şey. Bütün ödüller ortalamaya eşit olduğu için bütün avantajlar sıfır çıkıyor. Bu yüzden eğitim verisindeki sorular model için ne çok kolay ne de imkânsız olmalı.' },
+    { q: 'GRPO, PPO’daki hangi büyük bileşenden kurtuluyor?', a: 'Ayrı bir value model’den (critic). “Beklenen” değeri aynı sorunun diğer denemelerinin ortalamasından alıyor; bu da bellek ve hesaptan ciddi tasarruf sağlıyor.' },
+    { q: '60 token/sn hızla ve 1 milyon output token’ı 10 $ fiyatla, 4.000 düşünme + 200 cevap token’ı kaç saniye sürer ve ne kadar tutar?', a: '4.200 / 60 = 70 saniye; 4.200 × 10 / 1.000.000 = 0,042 $. Düşünmesiz 200 token’lık cevap ise ≈ 3,3 saniye ve 0,002 $, yani 21 kat fark.' },
+    { q: 'Bir modelin düşünce izinde bir ipucundan hiç bahsedilmemesi, modelin o ipucunu kullanmadığını gösterir mi?', a: 'Hayır. Turpin ve ark. ile Chen ve ark. modellerin ipuçlarını kullanıp düşüncelerinde bunu çoğu zaman söylemediğini gösterdi. Düşünce izi yararlı bir ipucu, ama güvenilir bir kayıt değil; son cevabı ayrıca doğrulamak gerekiyor.' },
+  ]}
+/>

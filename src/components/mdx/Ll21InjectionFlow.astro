@@ -1,0 +1,174 @@
+---
+// LL-21 · Dolaylı prompt injection akışı, kare kare ve anlatımlı.
+// Üstte dört düğüm (kullanıcı, asistan, web sayfası, araç) ve aralarında gidip gelen bir paket;
+// altta modelin o anda gördüğü context penceresi satır satır doluyor.
+//   nodes: { user, model, web, tool } için { t: başlık, sub: alt satır }
+//   ctx:   context satırları { id, who, t, bad? }  (bad: talimat taşıyan, güvenilmeyen satır)
+//   frames: { caption, from?, to?, on?: düğüm id’leri, ctx: gösterilecek satır id’leri, hot?: vurgulanacak satır id’leri }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+type NodeId = 'user' | 'model' | 'web' | 'tool';
+interface Props {
+  n?: number;
+  label?: string;
+  nodes: Record<NodeId, { t: string; sub: string }>;
+  ctx: { id: string; who: string; t: string; bad?: boolean }[];
+  frames: { caption: string; from?: NodeId; to?: NodeId; on?: NodeId[]; ctx: string[]; hot?: string[] }[];
+  text: { ctx: string; prev?: string; play?: string; next?: string; untrusted: string };
+  note?: string;
+}
+const { n, label, nodes, ctx, frames, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+// İki yerleşim: geniş ekranda yatay (600×220), dar ekranda dikey (320×300) bir SVG.
+// Mobilde yatay SVG küçülünce yazılar okunmaz hale geldiği için CSS ikisinden birini gösteriyor.
+const BW = 140, BH = 70;
+const LAYOUTS = [
+  { cls: 'wide', vb: '0 0 600 220', pos: { user: [80, 110], model: [300, 110], web: [520, 52], tool: [520, 168] } as Record<NodeId, [number, number]>,
+    links: [[150, 110, 230, 110], [370, 95, 450, 62], [370, 125, 450, 158]] },
+  { cls: 'narrow', vb: '0 0 320 300', pos: { user: [160, 45], model: [160, 150], web: [80, 255], tool: [240, 255] } as Record<NodeId, [number, number]>,
+    links: [[160, 80, 160, 115], [130, 185, 90, 220], [190, 185, 230, 220]] },
+];
+// Zarf, düğümün üst kenarına oturuyor ki başlığı örtmesin.
+const data = JSON.stringify({ frames, pos: LAYOUTS.map((l) => l.pos), dy: -BH / 2 });
+---
+
+<ll21-injection-flow data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l21f-ctl">
+      <button type="button" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    {LAYOUTS.map((L, li) => (
+      <svg class={`l21f-svg l21f-${L.cls}`} viewBox={L.vb} role="img" aria-label={label} data-layout={li}>
+        {L.links.map(([x1, y1, x2, y2]) => <line class="l21f-link" x1={x1} y1={y1} x2={x2} y2={y2} />)}
+        {(Object.keys(L.pos) as NodeId[]).map((id) => (
+          <g class="l21f-node" data-node={id} transform={`translate(${L.pos[id][0] - BW / 2},${L.pos[id][1] - BH / 2})`}>
+            <rect width={BW} height={BH} />
+            <text class="l21f-t" x={BW / 2} y="32">{nodes[id].t}</text>
+            <text class="l21f-s" x={BW / 2} y="52">{nodes[id].sub}</text>
+          </g>
+        ))}
+        <g class="l21f-pkt" data-pkt style={`transform:translate(${L.pos.user[0]}px,${L.pos.user[1] - BH / 2}px)`}>
+          <rect x="-11" y="-8" width="22" height="16" />
+          <path d="M-11 -8 L0 1 L11 -8" />
+        </g>
+      </svg>
+    ))}
+
+    <div class="l21f-ctx">
+      <span class="l21f-k">{text.ctx}</span>
+      <ol>
+        {ctx.map((c) => (
+          <li data-line={c.id} class={c.bad ? 'bad' : ''}>
+            <span class="who">{c.who}{c.bad && <em>{text.untrusted}</em>}</span>
+            <span class="txt">{c.t}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+
+    <div class="l21f-foot">
+      <span class="l21f-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l21f-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l21f-note">{note}</p>}
+  </Figure>
+</ll21-injection-flow>
+
+<script>
+  type F = { caption: string; from?: string; to?: string; on?: string[]; ctx: string[]; hot?: string[] };
+  class Ll21InjectionFlow extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, pos, dy } = JSON.parse(this.dataset.demo!) as { frames: F[]; pos: Record<string, [number, number]>[]; dy: number };
+      const nodes = [...this.querySelectorAll<SVGGElement>('[data-node]')];
+      const lines = [...this.querySelectorAll<HTMLElement>('[data-line]')];
+      const pkts = [...this.querySelectorAll<SVGGElement>('[data-pkt]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const place = (id: string, instant: boolean) => {
+        pkts.forEach((pkt, li) => {
+          const p = pos[li][id];
+          pkt.style.transition = instant ? 'none' : '';
+          pkt.style.transform = `translate(${p[0]}px,${p[1] + dy}px)`;
+        });
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const on = new Set([...(f.on ?? []), ...(f.from ? [f.from] : []), ...(f.to ? [f.to] : [])]);
+        nodes.forEach((g) => g.classList.toggle('on', on.has(g.dataset.node!)));
+        if (f.from && f.to) {
+          pkts.forEach((pkt) => pkt.classList.remove('off'));
+          place(f.from, true);
+          pkts.forEach((pkt) => void pkt.getBoundingClientRect());
+          requestAnimationFrame(() => requestAnimationFrame(() => place(f.to!, false)));
+        } else pkts.forEach((pkt) => pkt.classList.add('off'));
+        lines.forEach((l) => {
+          l.classList.toggle('in', f.ctx.includes(l.dataset.line!));
+          l.classList.toggle('hot', (f.hot ?? []).includes(l.dataset.line!));
+        });
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll21-injection-flow', Ll21InjectionFlow);
+</script>
+
+<style>
+  .l21f-ctl { display: flex; gap: 6px; }
+  .l21f-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l21f-ctl .go { background: var(--ink); color: var(--cream); }
+  .l21f-narrow { display: none !important; }
+  .l21f-svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); display: block; }
+  .l21f-link { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 5 4; opacity: 0.35; }
+  .l21f-node rect { fill: var(--paper); stroke: var(--ink); stroke-width: 2; transition: fill 0.4s; }
+  :global(.l21f-node.on) rect { fill: var(--lavender); stroke-width: 3; }
+  .l21f-t { font-family: var(--font-mono); font-size: 15px; font-weight: 700; fill: var(--ink); text-anchor: middle; }
+  .l21f-s { font-family: var(--font-mono); font-size: 11px; fill: var(--ink); opacity: 0.7; text-anchor: middle; }
+  .l21f-pkt { transition: transform 1.3s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.4s; }
+  .l21f-pkt rect { fill: var(--ll); stroke: var(--ink); stroke-width: 2; }
+  .l21f-pkt path { fill: none; stroke: var(--ink); stroke-width: 2; }
+  :global(.l21f-pkt.off) { opacity: 0; }
+  .l21f-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l21f-ctx { display: flex; flex-direction: column; gap: 8px; }
+  .l21f-ctx ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .l21f-ctx li { margin: 0; display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); font-size: 14px; line-height: 1.45; transition: opacity 0.5s, transform 0.5s, box-shadow 0.3s; }
+  .l21f-ctx li:not(.in) { display: none; }
+  .l21f-ctx li.bad { border-style: dashed; }
+  .l21f-ctx li.hot { box-shadow: 0 0 0 3px var(--ll); }
+  .who { font-family: var(--font-mono); font-size: 11px; font-weight: 700; display: flex; flex-direction: column; gap: 4px; }
+  .who em { font-style: normal; font-weight: 700; color: #fff; background: #6A3FA3; padding: 1px 5px; align-self: flex-start; font-size: 9px; letter-spacing: 0.08em; }
+  .txt { overflow-wrap: anywhere; }
+  .l21f-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l21f-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l21f-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l21f-dots :global(i.on) { background: var(--ll); }
+  .l21f-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l21f-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l21f-ctx li { grid-template-columns: 1fr; gap: 4px; }
+    .l21f-dots { display: none; }
+    .l21f-wide { display: none !important; }
+    .l21f-narrow { display: block !important; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l21f-pkt { transition: none; } }
+</style>

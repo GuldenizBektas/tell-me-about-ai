@@ -1,0 +1,112 @@
+---
+// LL-04 · Üç transformer ailesi: encoder-only (BERT), decoder-only (GPT), encoder-decoder (T5).
+// Her sekmede “kim kime bakabilir” tablosu, örnek görev ve anlatım.
+//   mask: 'full' (herkes herkese), 'causal' (sadece kendine ve öncesine), 'encdec' (iki tablo + cross-attention)
+import Figure from './Figure.astro';
+
+interface Tab { name: string; models: string; mask: 'full' | 'causal' | 'encdec'; task: string; say: string; tokens: string[]; outTokens?: string[] }
+interface Props {
+  n?: number;
+  label?: string;
+  tabs: Tab[];
+  text: { grid: string; enc: string; dec: string; cross: string; models: string; task: string; legend: string };
+  note?: string;
+}
+const { n, label, tabs, text, note } = Astro.props;
+const grid = (toks: string[], causal: boolean) => ({ toks, causal });
+---
+
+<air-ll04-fam>
+  <Figure n={n} label={label}>
+    <div class="l4f-tabs" role="tablist">
+      {tabs.map((tb, i) => (<button type="button" role="tab" class="pxs" data-tab={i} aria-selected={i === 0 ? 'true' : 'false'}>{tb.name}</button>))}
+    </div>
+
+    {tabs.map((tb, i) => {
+      const grids = tb.mask === 'encdec'
+        ? [{ title: text.enc, ...grid(tb.tokens, false) }, { title: text.dec, ...grid(tb.outTokens ?? [], true) }]
+        : [{ title: '', ...grid(tb.tokens, tb.mask === 'causal') }];
+      return (
+        <section class="l4f-panel" data-panel={i} hidden={i !== 0} role="tabpanel">
+          <dl class="l4f-meta">
+            <div><dt>{text.models}</dt><dd>{tb.models}</dd></div>
+            <div><dt>{text.task}</dt><dd>{tb.task}</dd></div>
+          </dl>
+          <span class="l4f-k">{text.grid}</span>
+          <div class="l4f-grids">
+            {grids.map((g, gi) => (<>
+              {gi === 1 && <div class="l4f-cross"><span>→</span><em>{text.cross}</em></div>}
+              <div class="l4f-g">
+                {g.title && <span class="l4f-gt">{g.title}</span>}
+                <div class="l4f-mat" style={`--t:${g.toks.length}`}>
+                  <span></span>
+                  {g.toks.map((tk) => <span class="l4f-ch">{tk}</span>)}
+                  {g.toks.map((row, r) => (<>
+                    <span class="l4f-rh">{row}</span>
+                    {g.toks.map((_, c) => {
+                      const ok = !g.causal || c <= r;
+                      return <span class={ok ? 'on' : 'off'} style={`--dl:${(r * g.toks.length + c) * 0.03}s`}>{ok ? '✓' : ''}</span>;
+                    })}
+                  </>))}
+                </div>
+              </div>
+            </>))}
+          </div>
+          <p class="l4f-say">{tb.say}</p>
+        </section>
+      );
+    })}
+    <p class="l4f-legend">{text.legend}</p>
+    {note && <p class="l4f-note">{note}</p>}
+  </Figure>
+</air-ll04-fam>
+
+<script>
+  class AirLl04Fam extends HTMLElement {
+    connectedCallback() {
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const panels = [...this.querySelectorAll<HTMLElement>('[data-panel]')];
+      tabs.forEach((b, i) => b.addEventListener('click', () => {
+        tabs.forEach((x, j) => x.setAttribute('aria-selected', String(i === j)));
+        panels.forEach((p, j) => (p.hidden = i !== j));
+      }));
+    }
+  }
+  customElements.define('air-ll04-fam', AirLl04Fam);
+</script>
+
+<style>
+  .l4f-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l4f-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l4f-tabs button[aria-selected='true'] { background: var(--ink); color: var(--cream); }
+  .l4f-panel { display: flex; flex-direction: column; gap: 12px; }
+  .l4f-panel[hidden] { display: none; }
+  .l4f-meta { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .l4f-meta div { border: 2px solid var(--ink); background: var(--paper); padding: 6px 10px; }
+  .l4f-meta dt { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.1em; color: var(--ink-2); }
+  .l4f-meta dd { margin: 2px 0 0; font-size: 14px; line-height: 1.45; }
+  .l4f-k, .l4f-gt { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l4f-grids { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .l4f-g { display: flex; flex-direction: column; gap: 6px; }
+  .l4f-mat { display: grid; grid-template-columns: auto repeat(var(--t), 34px); gap: 3px; align-items: center; }
+  .l4f-ch { font-family: var(--font-mono); font-size: 10px; text-align: center; writing-mode: vertical-rl; transform: rotate(180deg); justify-self: center; max-height: 70px; overflow: hidden; }
+  .l4f-rh { font-family: var(--font-mono); font-size: 11px; text-align: right; padding-right: 4px; white-space: nowrap; }
+  .l4f-mat .on, .l4f-mat .off { height: 28px; display: grid; place-items: center; border: 1px solid var(--ink); font-size: 13px; }
+  .l4f-mat .on { background: var(--ll); animation: l4f-in 0.35s var(--dl) both; }
+  .l4f-mat .off { background: var(--paper); opacity: 0.5; }
+  @keyframes l4f-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+  .l4f-cross { display: flex; flex-direction: column; align-items: center; max-width: 120px; text-align: center; }
+  .l4f-cross span { font-size: 22px; color: var(--ll); font-weight: 700; }
+  .l4f-cross em { font-style: normal; font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); }
+  .l4f-say { margin: 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .l4f-legend { margin: 0; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l4f-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l4f-meta { grid-template-columns: 1fr; }
+    .l4f-mat { grid-template-columns: auto repeat(var(--t), 26px); }
+    .l4f-mat .on, .l4f-mat .off { height: 24px; }
+    .l4f-cross { max-width: none; flex-direction: row; gap: 6px; width: 100%; }
+    .l4f-cross span { transform: rotate(90deg); }
+  }
+  @media (prefers-reduced-motion: reduce) { .l4f-mat .on { animation: none; } }
+</style>

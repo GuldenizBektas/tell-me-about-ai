@@ -5,4 +5,475 @@ line: "ll"
 order: 3
 shortName: "GAN and VAE"
 branch: "LL-G"
+subtitle: One squeezes data into clouds, the other pits a counterfeiter against a detective. Before diffusion, these two ideas carried image generation.
+description: "From autoencoders to VAEs (the encoder outputting μ and σ, the reparameterization trick, reconstruction + KL loss, a smooth latent space and interpolation), to GANs (the generator vs discriminator game, the minimax objective, training dynamics, mode collapse, StyleGAN), and a GAN vs VAE vs diffusion comparison. With interactive examples."
+why: "The image tools you use today still have a VAE inside (the compressor of latent diffusion) and often a GAN too (upscalers, fast few-step generators). Without these two, half of the diffusion story is missing."
+quip: "The better the counterfeiter, the sharper the detective."
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: From Autoencoder to Beta-VAE
+    source: Lilian Weng · Lil’Log
+    note: The tidiest walk from autoencoders to VAEs and beyond, with the math. Read it after sections 1–4 of this station.
+    url: https://lilianweng.github.io/posts/2018-08-12-vae/
+  - kind: BLOG
+    title: From GAN to WGAN
+    source: Lilian Weng · Lil’Log
+    note: Explains step by step why GANs are hard to train and how Wasserstein GAN improves things. Read it alongside sections 5–7.
+    url: https://lilianweng.github.io/posts/2017-08-20-gan/
+  - kind: DEMO
+    title: "GAN Lab: Play with Generative Adversarial Networks in Your Browser"
+    source: Kahng et al. · Georgia Tech + Google PAIR
+    note: The actually-trained version of the game in Figure 4. You can watch the generator and discriminator change step by step on 2D data in your browser.
+    url: https://poloclub.github.io/ganlab/
+  - kind: COURSE
+    title: Variational Autoencoders
+    source: Hugging Face · Computer Vision Course
+    note: A short, visual explanation of VAEs from the generative models unit of the HF course.
+    url: https://huggingface.co/learn/computer-vision-course/unit5/generative-models/variational_autoencoders
+  - kind: COURSE
+    title: Generative Adversarial Networks
+    source: Hugging Face · Computer Vision Course
+    note: The GAN chapter of the same unit, covering the generator, the discriminator and the training objective.
+    url: https://huggingface.co/learn/computer-vision-course/unit5/generative-models/gans
+  - kind: COURSE
+    title: "GAN: Common Problems"
+    source: Google · Machine Learning course
+    note: A short page on mode collapse, vanishing gradients and failure to converge.
+    url: https://developers.google.com/machine-learning/gan/problems
+papers:
+  - title: Auto-Encoding Variational Bayes
+    authors: Kingma and Welling
+    year: 2013
+    note: The VAE paper. The reparameterization trick is in section 2.4.
+    url: https://arxiv.org/abs/1312.6114
+  - title: Generative Adversarial Nets
+    authors: Goodfellow et al.
+    year: 2014
+    note: The GAN paper. The counterfeiters-and-police analogy, the minimax objective and the optimal discriminator formula are all here.
+    url: https://arxiv.org/abs/1406.2661
+  - title: A Style-Based Generator Architecture for Generative Adversarial Networks
+    authors: Karras, Laine and Aila
+    year: 2018
+    note: StyleGAN. The mapping network, per-layer styles and the FFHQ face dataset.
+    url: https://arxiv.org/abs/1812.04948
+  - title: High-Resolution Image Synthesis with Latent Diffusion Models
+    authors: Rombach et al.
+    year: 2022
+    note: The basis of Stable Diffusion. It runs diffusion in the latent space of an autoencoder, and that autoencoder is trained with an adversarial loss.
+    url: https://arxiv.org/abs/2112.10752
+  - title: Tackling the Generative Learning Trilemma with Denoising Diffusion GANs
+    authors: Xiao, Kreis and Vahdat
+    year: 2021
+    note: The paper that named the quality, diversity and speed trilemma. The table in section 9 builds on this framing.
+    url: https://arxiv.org/abs/2112.07804
+sideNote: The word “latent” comes up a lot in this station. A latent is the short list of numbers a model squeezes an image into, so it’s the image-world cousin of the embedding from LL-03. In the figures we always use 2 numbers so we can draw the list.
+seeAlso: [LL-G1, LL-G2, LL-G4, LL-03]
 ---
+
+import { SpaceStory, Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Lg3VaeDemo from '../../../../../components/mdx/Lg3VaeDemo.astro';
+import Lg3LatentSlider from '../../../../../components/mdx/Lg3LatentSlider.astro';
+import Lg3GanGame from '../../../../../components/mdx/Lg3GanGame.astro';
+import Lg3Compare from '../../../../../components/mdx/Lg3Compare.astro';
+
+In LL-G1 we said that a generative model’s job is to learn the distribution of the data and then draw new samples from it. In LL-G2 we met the family that does this best today, diffusion models, which clean up noise step by step. In this station we’ll step back a little and open up the two ideas that carried image generation before diffusion. The first is the VAE (variational autoencoder) from 2013, and the second is the GAN (generative adversarial network) from 2014. Both might look like they belong in a history book, but both are still running inside the tools you use today, and we’ll see exactly where in section 10.
+
+As in LL-03, I’ll show every idea first with an animation, then explain it in plain words, and leave the formulas for last. By the end of this station you’ll be able to answer these questions. Why can’t an autoencoder generate new images, and how does a VAE fix that? How do two networks competing with each other end up learning to draw realistic faces? Why does a GAN sometimes start producing the same thing over and over? And with diffusion around, why are GANs and VAEs still here?
+
+## 1. Squeeze, then unsqueeze: the autoencoder
+
+The easiest way into the VAE is through its ancestor, the plain *autoencoder*. An autoencoder is a network in two parts. The first part, the *encoder*, takes an image and squeezes it into a very short list of numbers. The second part, the *decoder*, starts from that short list and tries to draw the image again. The short list in the middle is called the *latent* (hidden representation) or *latent vector*, and its length is kept small on purpose. For example, squeezing a handwritten digit of 28×28 pixels, which is 784 numbers, down to 2 or 16 numbers is a classic experiment.
+
+Training this network is very simple, because the right answer comes with the input. You give the network an image, it squeezes and unsqueezes it, and you check how close the output is to the input. That difference is called the *reconstruction loss*, and its most common form is the average of the squared pixel-by-pixel differences. As training pushes this loss down, the encoder learns to pack the information that matters most for redrawing the image into those few numbers. In other words, the latent becomes a kind of summary of the image.
+
+These summaries look a lot like the embeddings from LL-03. Similar images land at nearby points in latent space, and different images land far apart. So far so good, but what we want is to generate. The first idea that comes to mind is to put the encoder aside, pick a random point in latent space and hand it to the decoder. In the next section we’ll see why that doesn’t work.
+
+## 2. The holes in the autoencoder’s map
+
+In the animation below we keep the latent space 2-dimensional, so the encoder squeezes every shape into just 2 numbers. The training data has pictures of circles, stars and ellipses. Step through the frames and pay special attention to the question mark that shows up near the end.
+
+<SpaceStory
+  n={1}
+  label="The autoencoder’s latent space"
+  groups={['Circles', 'Stars', 'Ellipses', 'Random point']}
+  points={[
+    { w: 'circle 1', g: 0 }, { w: 'circle 2', g: 0 }, { w: 'circle 3', g: 0 },
+    { w: 'star 1', g: 1 }, { w: 'star 2', g: 1 }, { w: 'star 3', g: 1 },
+    { w: 'ellipse 1', g: 2 }, { w: 'ellipse 2', g: 2 }, { w: 'ellipse 3', g: 2 },
+    { w: '?', g: 3 },
+  ]}
+  frames={[
+    { caption: 'The encoder squeezes every training image into 2 numbers, and those two numbers become the image’s address on this plane. Similar shapes landed next to each other, so the encoder has learned a useful summary. But notice that the points are bunched into a few small corners of the plane, with big empty gaps between them.', x: 'LATENT 1', y: 'LATENT 2',
+      pts: { 'circle 1': [1.2, 1.4], 'circle 2': [1.8, 1.0], 'circle 3': [1.5, 2.0], 'star 1': [8.4, 8.6], 'star 2': [8.9, 8.0], 'star 3': [8.0, 8.1], 'ellipse 1': [1.4, 8.3], 'ellipse 2': [2.0, 8.9], 'ellipse 3': [1.0, 7.7] } },
+    { caption: 'When we give the decoder the address of “circle 1”, it redraws the circle almost perfectly. It only ever saw these points during training, so it is very good at these points. That was the autoencoder’s only job, and it does it well.', x: 'LATENT 1', y: 'LATENT 2', hl: ['circle 1'],
+      pts: { 'circle 1': [1.2, 1.4], 'circle 2': [1.8, 1.0], 'circle 3': [1.5, 2.0], 'star 1': [8.4, 8.6], 'star 2': [8.9, 8.0], 'star 3': [8.0, 8.1], 'ellipse 1': [1.4, 8.3], 'ellipse 2': [2.0, 8.9], 'ellipse 3': [1.0, 7.7] },
+      labels: { 'circle 1': 'circle 1 → decoder → circle' } },
+    { caption: 'Now let’s pick a random point in the gap to generate something new. The decoder never saw a single example from this region, so it has no idea what to draw there. The result is usually a smudgy, meaningless blob that looks like neither a circle nor a star.', x: 'LATENT 1', y: 'LATENT 2', hl: ['?'],
+      pts: { 'circle 1': [1.2, 1.4], 'circle 2': [1.8, 1.0], 'circle 3': [1.5, 2.0], 'star 1': [8.4, 8.6], 'star 2': [8.9, 8.0], 'star 3': [8.0, 8.1], 'ellipse 1': [1.4, 8.3], 'ellipse 2': [2.0, 8.9], 'ellipse 3': [1.0, 7.7], '?': [5.2, 4.6] },
+      labels: { '?': '? → decoder → meaningless blob' }, lines: [['circle 1', '?'], ['?', 'star 3']],
+      notes: [{ x: 4.6, y: 6.6, t: 'a gap nobody visited' }] },
+    { caption: 'The root of the problem is that the autoencoder’s loss only says “redraw the input”. It says nothing about how the latent space should be filled, so the encoder is free to put points wherever it likes, as far apart as it likes. A random point is very likely to fall into one of those gaps. The VAE was invented precisely to fill them.', x: 'LATENT 1', y: 'LATENT 2',
+      pts: { 'circle 1': [1.2, 1.4], 'circle 2': [1.8, 1.0], 'circle 3': [1.5, 2.0], 'star 1': [8.4, 8.6], 'star 2': [8.9, 8.0], 'star 3': [8.0, 8.1], 'ellipse 1': [1.4, 8.3], 'ellipse 2': [2.0, 8.9], 'ellipse 3': [1.0, 7.7], '?': [5.2, 4.6] },
+      notes: [{ x: 3.4, y: 5.6, t: 'random points usually land here' }] },
+  ]}
+  note="Illustrative: I chose the positions. Real autoencoders also show gaps between clusters and unevenly spread points, but the exact shape depends on the data and the training."
+/>
+
+Here’s another way to picture the problem. An autoencoder is like a librarian who puts every book on a shelf but never brings any order to the space between the shelves. Ask where a book is and you get the exact shelf, but point at the empty wall between two shelves and ask “what should go here?” and there’s no answer. To generate, we need a model that can answer exactly that question. In other words, every part of the latent space should mean something, and even a randomly chosen point should map to a reasonable image.
+
+## 3. The VAE: a cloud instead of a point
+
+The VAE paper that Kingma and Welling published in 2013 solves this with two small changes. The first change is in the encoder’s output. In a VAE, the encoder describes a cloud for each image, and that cloud is defined by two lists of numbers. The first is *μ* (mu, the mean), which marks the center of the cloud, and the second is *σ* (sigma, the standard deviation), which says how far the cloud spreads in each direction. The latent that goes to the decoder is then a point drawn at random from that cloud.
+
+The second change is in the loss, and we’ll get to it in a moment. First, follow a single image through the VAE step by step in the figure below. On the last step, press “DRAW NEW ε” a few times and you’ll see a slightly different output come out of the same input each time.
+
+<Lg3VaeDemo
+  n={2}
+  label="One image passing through a VAE"
+  input={[1.0, -0.5]}
+  mu={[0.9, -0.4]}
+  sigma={[0.3, 0.5]}
+  eps={[-1.2, 0.6]}
+  text={{
+    prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', resample: 'DRAW NEW ε',
+    input: 'INPUT', encoder: 'ENCODER', latent: 'LATENT SPACE', decoder: 'DECODER', output: 'OUTPUT',
+    recon: 'reconstruction error', kl: 'KL', prior: 'N(0, 1)',
+  }}
+  stages={[
+    'We have an image from the training data, a brick-red shape with five slightly pointed corners. The VAE’s job is to squeeze this shape into a 2-number latent and then draw it again.',
+    'The encoder looks at the image and returns two lists instead of a single point. μ = (0.90, −0.40) is the center of the cloud, and σ = (0.30, 0.50) says how far the cloud spreads horizontally and vertically. The dark orange ellipse is one σ from the center, the light one is two σ. This is the encoder’s way of saying “this image is most likely somewhere around here”.',
+    'Now we need to draw a point from the cloud. Instead of doing that directly, we first draw two random numbers ε = (−1.20, 0.60) from the standard normal distribution, the one centered at 0 with a spread of 1. The grey dot is this ε. These numbers have nothing to do with the image; we’re just rolling dice.',
+    'We find the latent point with the formula z = μ + σ·ε. Horizontally that gives 0.90 + 0.30 × (−1.20) = 0.54, and vertically −0.40 + 0.50 × 0.60 = −0.10. So we scaled ε by σ, added it to μ, and the orange dot landed somewhere inside the cloud. This little trick is called the reparameterization trick, and the text explains why we need it.',
+    'The decoder takes the point z and redraws the shape. The dashed outline is the input shape. The output looks very much like the input but isn’t an exact copy, because z was drawn a little to the side of the cloud’s center.',
+    'Training measures two things. The reconstruction error says how different the output is from the input. The KL measures how far the orange cloud strays from the standard normal distribution, drawn as the dashed purple circles, and here it comes out at 1.55. Now press DRAW NEW ε a few times. Each time z lands somewhere else inside the cloud and the output changes a little, but every result is a shape similar to the input.',
+  ]}
+  note="The shapes are procedural: the 1st latent number sets how pointy the shape is, the 2nd sets how squashed it is and its color. A real decoder is a neural network, and the latent usually has far more than 2 dimensions. The KL value uses the real formula; the error value is an illustrative measure of how different the two shapes are."
+/>
+
+Let’s put what happened in the figure into words. The plain autoencoder put every image at a single point. The VAE gives every image a cloud and trains the decoder on points picked at random from inside that cloud. So the decoder has to learn to draw the right shape over a small region around the point, too. And because the clouds take up room in latent space, the empty space between them shrinks.
+
+### Why do we need the reparameterization trick?
+
+In steps three and four of the figure, we took a roundabout route instead of drawing a point from the cloud directly. The reason has to do with how training works. As we saw in LL-01, a neural network learns by computing the derivative of the loss with respect to each parameter and nudging the parameters a little in the opposite direction. This computation is called backpropagation, and it walks backward from the loss one operation at a time. But the operation “draw a random point from this cloud” has no derivative, because a dice roll decides its result. To find out how the network should change μ and σ, the gradient would have to pass through that dice roll, and it can’t.
+
+Kingma and Welling’s fix is to move the randomness out of the computation. We roll the dice independently of μ and σ, from the standard normal distribution, and set the result aside as ε. Then we compute the latent with an ordinary formula:
+
+```text
+ε ~ N(0, 1)          (a dice roll that doesn’t depend on μ or σ)
+z = μ + σ · ε        (an ordinary multiply and add)
+
+example:  μ = 0.9   σ = 0.3   ε = −1.2
+          z = 0.9 + 0.3 × (−1.2) = 0.9 − 0.36 = 0.54
+```
+
+In this formula, z is tied to μ and σ by a plain multiplication and addition, so the gradient can flow from z back to μ and σ without trouble. ε isn’t something we train, so we don’t need its derivative. In the end we’re drawing from the same cloud with the same distribution, but now the network can be trained. In practice the encoder usually outputs log σ² instead of σ, because σ has to be positive and taking the log removes that constraint.
+
+### The VAE loss: reconstruction + KL
+
+What I’ve described so far isn’t enough on its own, and the reason is a bit sneaky. To shrink the reconstruction error, the encoder can choose σ very close to zero and turn the clouds back into tiny points. It can also push the clouds very far apart. If it does both, we’re back to the map full of holes from the animation. The VAE’s second change closes this escape route by adding a second term to the loss:
+
+```text
+loss = reconstruction error  +  KL( encoder’s cloud ‖ N(0, 1) )
+```
+
+The second term is the *KL divergence* (Kullback–Leibler divergence), a number that measures how different two distributions are. Here one distribution is the cloud the encoder produced for this image, and the other is the standard normal distribution, centered at 0 with a spread of 1. The dashed purple circles in the last step of Figure 2 showed that standard distribution. The KL term pushes every cloud to look like that circle, which means staying close to the center and not shrinking too much.
+
+Because both distributions are normal (Gaussian), this term has a closed formula, computed separately for each latent dimension and summed:
+
+```text
+KL = ½ · Σ ( μ² + σ² − ln σ² − 1 )
+
+The cloud in Figure 2,  μ = (0.9, −0.4)   σ = (0.3, 0.5):
+  dim 1: ½ · (0.81 + 0.09 − ln 0.09 − 1) = ½ · (0.81 + 0.09 + 2.41 − 1) ≈ 1.15
+  dim 2: ½ · (0.16 + 0.25 − ln 0.25 − 1) = ½ · (0.16 + 0.25 + 1.39 − 1) ≈ 0.40
+  total ≈ 1.55
+
+A perfectly standard cloud,  μ = 0   σ = 1:    ½ · (0 + 1 − 0 − 1) = 0
+A tiny cloud far away,       μ = 2   σ = 0.1:  ½ · (4 + 0.01 + 4.61 − 1) ≈ 3.81
+```
+
+Looking at the numbers, you can see the formula punishes two things. The μ² term punishes drifting away from the center, and the `− ln σ²` term grows quickly as σ shrinks, which stops the cloud from collapsing into a point. The tiny faraway cloud in the last line pays a penalty of 3.81, while the perfectly standard cloud pays nothing.
+
+The two terms pull against each other, and the beauty of the VAE lies in that balance. The reconstruction error says “keep each image’s cloud distinguishable so I can draw the right shape”. The KL says “gather all the clouds around the center and keep them wide enough”. The result is clouds that sit around the center, packed tightly enough to touch but separate enough not to blur together.
+
+<Callout type="not">
+In the VAE paper, the negative of this loss is called the *ELBO* (evidence lower bound). The name comes from the fact that it’s a lower bound on the probability of the data (log p(x)). So when we train a VAE, we’re indirectly raising the probability that the model produces the training data. In LL-G1 we said that generative models try to learn the probability of the data, and the VAE does it through this lower bound.
+</Callout>
+
+## 4. A smooth latent space and interpolation
+
+The reward for the KL term is a smooth latent space that makes generation possible. Because the clouds overlap around the center, no gaps are left, and the decoder learns to draw something reasonable everywhere in the space. That makes generating a new image very easy. You draw a z from the standard normal distribution, hand it to the decoder and take the image that comes out. The encoder isn’t needed at all during generation.
+
+A smooth space has another consequence. If you draw a straight line between the latent points of two images and walk along it, the output morphs smoothly from one image into the other. This is called *interpolation*. In the figure below, drag the slider from A to B. Try it in VAE mode first, then press AUTOENCODER and see what the same walk looks like in a plain autoencoder.
+
+<Lg3LatentSlider
+  n={3}
+  label="Walking from A to B in latent space"
+  a={[-2.2, -1.6]}
+  b={[2.2, 1.8]}
+  train={[[-2.2, -1.6], [-1.8, -2.3], [-2.6, -0.9], [2.2, 1.8], [1.7, 2.4], [2.6, 1.1], [-1.6, 2.1], [1.9, -2.1], [-0.9, 0.9], [0.9, -0.9]]}
+  text={{
+    ae: 'AUTOENCODER', vae: 'VAE', slider: 'FROM A TO B', a: 'A', b: 'B', latent: 'LATENT SPACE', out: 'WHAT THE DECODER DRAWS', strip: '7 STOPS ALONG THE WAY',
+    sayAe: [
+      'Point A is an image from the training data, so the autoencoder draws it cleanly. The purple dots are the latent addresses of the training examples. Now drag the slider to the right.',
+      'We’re in the middle and the decoder draws a broken, smudgy, grey shape. The autoencoder’s loss says nothing about this region, so the decoder never visited it and has no idea what to draw. In the strip below, all the middle stops are broken.',
+      'We’re close to B, back next to training data, so the shape has cleaned up again. The autoencoder is only reliable around the points it has seen, and the road between them is dark.',
+    ],
+    sayVae: [
+      'Point A is an orange, almost round shape. The purple rings are the clouds the VAE learned for the training examples, and they’re wide enough to touch each other. Drag the slider to the right.',
+      'We’re in the middle and the decoder still draws a clean shape. It sits somewhere between A’s roundness and B’s pointiness, and its color has shifted from orange toward purple. The clouds cover this region too, so the decoder learned to draw here as well.',
+      'We’ve reached B. Look at the strip below: all seven stops are clean shapes, and each one is a little different from the one before. Walking through a smooth latent space corresponds to a smooth transformation in the image.',
+    ],
+  }}
+  note="Illustrative. I animated the autoencoder’s breakdown as noise that grows the farther you get from the training points. What a real autoencoder draws in the gaps depends on its training, but it certainly isn’t reliable."
+/>
+
+This property has a practical payoff. In a VAE trained on a face dataset, you can take the difference between the average latents of smiling and non-smiling faces, add that difference to another face’s latent, and make that face smile. If you remember the `king − man + woman ≈ queen` calculation from LL-03, it’s exactly the same idea, because in a smooth space directions carry meaning too.
+
+<Callout type="uyari">
+The VAE has a well-known weakness, which is that its images tend to be blurry. The reason is that the reconstruction error is usually measured as squared pixel differences. When the decoder isn’t sure exactly where a strand of hair should go, drawing the average of all the possible positions minimizes that loss, and the average of many sharp options is a blurry smear. This blurriness is one of the reasons GANs took the stage.
+</Callout>
+
+## 5. The GAN: a counterfeiter and a detective
+
+One way to escape the VAE’s blur is to drop the question “how close is the output to the input, pixel by pixel?” altogether. The GAN paper that Ian Goodfellow and colleagues published in 2014 asks “does the output look like a real image?” instead, and it trains a second neural network to ask that question.
+
+The paper’s own analogy is spot on. On one side there’s a team of counterfeiters whose goal is to print fake money good enough to go unnoticed. On the other side there are the police, whose goal is to tell fake money from real. As they compete, the counterfeiters get better at printing and the police get better at spotting. In the end the fakes get so good that the police can do no better than a coin flip.
+
+In a GAN, the counterfeiter is called the *generator* (G). It takes a random noise vector z as input and turns it into an image. The police are called the *discriminator* (D). It takes an image and returns the probability that the image is real, as a score between 0 and 1. The generator never sees the real data, and everything it knows about the real data comes from the discriminator’s gradients.
+
+In the figure below we’ll watch this game on one-dimensional data, so each “image” here is just a single number. The purple hill is the distribution of the real data, the orange curve and dots are what the generator produces, and the dashed black line is the “real” score the discriminator gives to each value of x. The grey dots at the bottom are the noise values going into the generator, and the thin orange lines show where the generator sends each noise value.
+
+<Lg3GanGame
+  n={4}
+  label="The generator vs discriminator game"
+  real={[{ m: 6.5, s: 0.8, w: 1 }]}
+  frames={[
+    { caption: 'Training begins. The generator starts out random, so it sends the noise to a region on the left of the x axis, while the real data is gathered on the right, around 6.5. The discriminator hasn’t been trained yet, so its line isn’t shown.', gen: [{ m: 2.2, s: 1.4, w: 1 }], showD: false },
+    { caption: 'The discriminator has trained for a few steps. It gives scores close to 1 on the right, where the real data is, and close to 0 on the left, where the fakes are. Check the averages below too: its score for real samples is very close to 1 and for fakes very close to 0. Right now the police have an easy job.', gen: [{ m: 2.2, s: 1.4, w: 1 }] },
+    { caption: 'Now it’s the generator’s turn. The discriminator’s line rises to the right, so the gradient tells the generator that shifting its numbers to the right will raise its score, and it pushes its dots that way. The discriminator’s line is still drawn for the old generator, because only the generator was updated in this step.', gen: [{ m: 4.0, s: 1.2, w: 1 }], dFor: [{ m: 2.2, s: 1.4, w: 1 }] },
+    { caption: 'Now the discriminator sees the new fakes and updates itself. The fakes have moved closer to the real data, so the boundary shifted right and the two average scores moved a little closer together. Training is just these two steps taking turns, thousands of times.', gen: [{ m: 4.0, s: 1.2, w: 1 }] },
+    { caption: 'The generator follows the discriminator’s slope again, moving right and narrowing its spread a little. Some of the fakes now land inside the real data.', gen: [{ m: 5.4, s: 1.0, w: 1 }], dFor: [{ m: 4.0, s: 1.2, w: 1 }] },
+    { caption: 'The discriminator updates again, but its job is getting harder. Its line isn’t as steep as before, because real and fake samples now share the same region and there’s little left to hold on to when telling them apart.', gen: [{ m: 5.4, s: 1.0, w: 1 }] },
+    { caption: 'The theoretical end of the game. The generator’s distribution matches the real one exactly. The discriminator says 0.5 everywhere, so it can do no better than a coin flip, and both averages have dropped to 0.5. Goodfellow and colleagues prove in the paper that this is exactly the equilibrium of the game.', gen: [{ m: 6.5, s: 0.8, w: 1 }] },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', real: 'real data', gen: 'what the generator makes', d: 'D(x): “real” score', noise: 'noise z', dReal: 'D’s average score on real samples:', dFake: 'on fakes:' }}
+  note="The discriminator line is computed with the paper’s optimal discriminator formula: D(x) = p_real(x) / (p_real(x) + p_generated(x)). In real training D only approximates this ideal, and the generator’s path is never this straight. You can watch an actually-trained version in GAN Lab."
+/>
+
+The most important detail in the figure is that the generator never sees the real data. All it gets is the answer to “what score did the discriminator give my number, and how would that score change if I nudged the number?”, which is the gradient. The slope of the discriminator’s dashed line works like a compass for the generator, and at every step the generator moves in the direction where that slope points up. The discriminator, in turn, looks at the new fakes at every step and updates the compass.
+
+Notice the grey dots at the very bottom too. What the generator really learns is a transformation, a function that carries a simple noise distribution onto the distribution of the real data. Once training is over, producing a new sample only takes drawing fresh noise and passing it through the generator once. Compare that with the dozens of steps in diffusion and you can see why GANs are so fast.
+
+## 6. The minimax objective
+
+Now we can write the game as a formula. The objective in the paper looks like this:
+
+```text
+min  max  V(D, G) = E_x[ log D(x) ]  +  E_z[ log(1 − D(G(z))) ]
+ G    D
+```
+
+Let’s read it piece by piece. The first term is the average log of the score the discriminator gives to real images. As the discriminator gives real images scores closer to 1, this term approaches 0, which means it grows. The second term is the log of one minus the score the discriminator gives to fakes. As the discriminator gives fakes scores closer to 0, this term also approaches 0 and grows. The discriminator tries to make the sum of these two terms as large as possible (max), and the generator tries to make it as small as possible (min). The generator can only affect the second term, and it does so by raising the score the discriminator gives to its fakes. That’s where the name comes from, since one side maximizes while the other minimizes.
+
+With numbers, at a moment when the discriminator gives a real image 0.9 and a fake 0.2, the value works out like this:
+
+```text
+V = ln 0.9 + ln(1 − 0.2) = −0.105 + (−0.223) = −0.33     (D is doing well)
+
+at equilibrium, D says 0.5 to everything:
+V = ln 0.5 + ln 0.5 = −1.386 = −ln 4
+```
+
+Keep that −ln 4 at equilibrium in mind. In code, we usually write the discriminator’s loss as the negative of this value, which is the sum of two binary cross-entropy losses. That’s why, in a GAN run that’s going well, the discriminator’s loss hovers around 2 × ln 2 ≈ 1.386. You’ll see it yourself in the code in section 11.
+
+<Callout type="not">
+The paper itself suggests a practical fix. Early in training the discriminator catches fakes easily, so the `log(1 − D(G(z)))` term flattens out and almost no gradient reaches the generator. So instead of minimizing that term, the generator is trained to maximize `log D(G(z))`. The goal stays the same, “make the discriminator call the fake real”, but the gradients are much stronger early on. This is called the *non-saturating* loss, and almost every GAN implementation today uses it.
+</Callout>
+
+## 7. Why training is hard: mode collapse
+
+Everything went smoothly in Figure 4, but real GAN training is famously temperamental. The root cause is that there’s no single loss being minimized. Two networks play against each other, and one getting better makes the other’s loss worse. So training behaves like two players chasing each other, and instead of settling into a balance it can keep circling around one.
+
+The best-known symptom of this is *mode collapse*. When the real data has more than one peak (mode), for example a dataset with both cat and dog photos, the generator can learn to produce only one of them and skip the others entirely. In the figure below the real data has two peaks.
+
+<Lg3GanGame
+  n={5}
+  label="Mode collapse: the chase on two-peaked data"
+  real={[{ m: 3, s: 0.6, w: 0.5 }, { m: 7.5, s: 0.6, w: 0.5 }]}
+  frames={[
+    { caption: 'The real data has two peaks, one around 3 and one around 7.5. The generator has learned to send all of its noise to the left peak and makes really good fakes there, but it never produces the right peak. The discriminator calls the right peak “definitely real”, because it has never seen a fake there.', gen: [{ m: 2.95, s: 0.35, w: 0.5 }, { m: 3.05, s: 0.35, w: 0.5 }] },
+    { caption: 'The generator sees that the discriminator scores the right peak at 1, takes the easy way out and moves all of its dots over there. From the generator’s loss this makes perfect sense, because finding one good answer is easier than balancing two at once.', gen: [{ m: 7.45, s: 0.35, w: 0.5 }, { m: 7.55, s: 0.35, w: 0.5 }], dFor: [{ m: 2.95, s: 0.35, w: 0.5 }, { m: 3.05, s: 0.35, w: 0.5 }] },
+    { caption: 'The discriminator updates and now knows there are fakes at the right peak. This time it calls the left peak “definitely real”, because the generator abandoned it.', gen: [{ m: 7.45, s: 0.35, w: 0.5 }, { m: 7.55, s: 0.35, w: 0.5 }] },
+    { caption: 'The generator runs back to the left and the game starts over. The two networks chase each other from one peak to the other, and the generator never learns to produce both at the same time. Google’s GAN course describes this as the generator rotating through a small set of output types.', gen: [{ m: 2.95, s: 0.35, w: 0.5 }, { m: 3.05, s: 0.35, w: 0.5 }], dFor: [{ m: 7.45, s: 0.35, w: 0.5 }, { m: 7.55, s: 0.35, w: 0.5 }] },
+    { caption: 'A healthy generator sends half of the noise to one peak and half to the other. Then the discriminator says 0.5 everywhere again. In terms of the loss this is the best solution, but there’s no guarantee that training will get here on its own.', gen: [{ m: 3, s: 0.6, w: 0.5 }, { m: 7.5, s: 0.6, w: 0.5 }] },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', real: 'real data', gen: 'what the generator makes', d: 'D(x): “real” score', noise: 'noise z', dReal: 'D’s average score on real samples:', dFake: 'on fakes:' }}
+  note="Illustrative: in real training the generator’s jump from one peak to the other is spread over many steps, and the cycle is rarely this clean. Sometimes the generator just sits on one peak and never moves."
+/>
+
+Mode collapse looks the same with images. A GAN that generates digits starts drawing only 1s, or a GAN that generates faces produces nearly the same face from different noise. So when you judge a GAN, you have to look beyond the quality of individual images and check how varied they are when you put them side by side.
+
+Besides mode collapse there are two more headaches. If the discriminator learns much faster than the generator, it catches fakes so easily that no useful gradient reaches the generator, and the generator stops learning. And when the balance between the two networks breaks, the losses keep bouncing up and down and training never converges. The years after 2014 brought hundreds of papers looking for fixes. The list below sums up the most widely used ones.
+
+<KeyList
+  items={[
+    { k: 'WGAN', t: 'Wasserstein GAN (2017).', d: 'Has the discriminator output an unbounded score instead of a probability between 0 and 1, and measures the “earth mover’s distance” between the two distributions. The generator gets a useful gradient even when the distributions don’t overlap at all, and training becomes more stable.' },
+    { k: 'SN', t: 'Spectral normalization (2018).', d: 'Rescales the discriminator’s weights in every layer so it can’t make overly harsh decisions. It’s easy to add, so it spread quickly.' },
+    { k: 'MB', t: 'Minibatch discrimination (2016).', d: 'Shows the discriminator how varied a whole group of samples is, alongside the individual samples. A group where everything looks alike gives itself away as fake, which punishes mode collapse.' },
+  ]}
+/>
+
+<PullQuote>The better the counterfeiter, the sharper the detective.</PullQuote>
+
+## 8. StyleGAN: the peak of GANs
+
+The most celebrated GAN result was StyleGAN, published by Tero Karras and colleagues at NVIDIA at the end of 2018. The site thispersondoesnotexist.com, launched in 2019, showed a StyleGAN-generated face of a person who doesn’t exist every time you refreshed, and for many people it was the first time they saw AI draw faces this realistic. The model was trained on FFHQ, a dataset of 70,000 face photos at 1024×1024 resolution that the same team put together.
+
+StyleGAN’s real innovation is in how the noise is fed to the generator. In a classic GAN, the z vector goes straight into the first layer of the network. In StyleGAN, z first passes through an 8-layer *mapping network* and becomes a new 512-dimensional vector called w, and w is fed separately to every layer of the network as a “style”. The early layers work at low resolution, so they control coarse features like pose and face shape, while the late layers control fine features like color and texture. This has a lovely consequence. If you mix the w vectors of two different faces and give the early layers one face’s style and the late layers the other’s, you can dress one person’s face shape in the other’s skin tone and hair color. The paper calls this *style mixing*. On top of that, a little noise added at each layer takes care of random details like the exact placement of hair strands and freckles.
+
+StyleGAN was followed by StyleGAN2 (2019) and StyleGAN3 (2021). Within a single narrow category such as faces, cars or bedrooms, these models still produce impressive results today. But for broad and varied tasks, like generating an image from scratch out of a sentence such as “an astronaut riding a horse”, they fell behind diffusion models after 2021. The title of Dhariwal and Nichol’s 2021 paper sums up that shift in one sentence: *Diffusion Models Beat GANs on Image Synthesis*.
+
+## 9. GAN, VAE and diffusion side by side
+
+Now that we’ve seen all three families, we can line them up. In 2021, Xiao and colleagues framed this comparison as a trilemma. We want three things from a generative model, which are high-quality samples, diversity that covers the whole dataset, and fast generation. At the time, each of the three families could only do two of these well. In the table below, click a model’s name to highlight its column and read a summary of that family underneath.
+
+<Lg3Compare
+  n={6}
+  label="Comparing the three families"
+  models={[
+    { name: 'GAN', say: 'A GAN produces sharp, realistic images in a single forward pass, so it is very strong on quality and speed. Its weak spots are diversity and training stability. Because of mode collapse it can skip parts of the data entirely, and balancing two networks takes careful tuning. It also has no encoder to map an image back into the latent space.' },
+    { name: 'VAE', say: 'A VAE trains stably, generates in a single forward pass and covers the whole dataset, because it has to reconstruct every training example. It also comes with a smooth latent space and an encoder. It pays for this in quality: a loss built on pixel differences rewards averaging, so its images come out blurry.' },
+    { name: 'Diffusion', say: 'Diffusion is the best on both quality and diversity, and it trains stably with a simple noise-prediction loss. It pays for this in speed, because generating one image means running the network dozens of times. As you will see in section 10, part of that slowness is reduced thanks to VAEs and GANs.' },
+  ]}
+  rows={[
+    { k: 'QUALITY', v: [3, 1, 3], cells: ['Sharp and realistic', 'Tends to be blurry', 'Best today'] },
+    { k: 'DIVERSITY', v: [1, 3, 3], cells: ['Risk of mode collapse', 'Covers the whole dataset', 'Covers the whole dataset'] },
+    { k: 'SAMPLING SPEED', v: [3, 3, 1], cells: ['One forward pass', 'One forward pass', 'Dozens of steps'] },
+    { k: 'TRAINING STABILITY', v: [1, 3, 3], cells: ['Delicate two-network balance', 'One loss, goes down smoothly', 'Simple loss, stable'] },
+    { k: 'ENCODER / LATENT', v: [1, 3, 2], cells: ['No encoder', 'Encoder and smooth latent', 'Latent is image-sized'] },
+  ]}
+  text={{ hint: 'Click a model’s name and I’ll explain where that family sits in the table, right here.' }}
+  note="Rough 1–3 scores showing each family’s typical behavior. Every family has models that push against this table: VAEs like VQ-VAE and NVAE are much sharper, and distilled diffusion models generate in 1–4 steps."
+/>
+
+As you read the table, notice that the three families’ weak spots complement each other. The VAE’s blur can be balanced by the GAN’s sharpness, and diffusion’s slowness by the VAE’s compression and the GAN’s one-step speed. That’s exactly what today’s systems do, and it’s what the next section is about.
+
+## 10. Where do they live today?
+
+### The VAE as latent diffusion’s compressor
+
+The latent diffusion paper (Rombach et al.) behind Stable Diffusion came up with a clever answer to diffusion’s slowness. Instead of running diffusion directly on pixels, it first squeezes the image into a much smaller latent with an autoencoder, and does all the noising and denoising on that small latent. In Stable Diffusion 1.x, a 512×512 color image is 512 × 512 × 3 = 786,432 numbers. The encoder shrinks it to a latent of 64 × 64 × 4 = 16,384 numbers, so the diffusion model deals with 48 times fewer numbers.
+
+This autoencoder uses the VAE’s KL term with a light weight. That’s why its class in the diffusers library is called `AutoencoderKL`, and why tools simply call this part “the VAE”. The interesting bit is that, to avoid blur, the paper trains this autoencoder with an *adversarial* loss on top of the pixel loss. In other words, a small discriminator checks whether the decoder’s outputs look like patches of real images. So every time you use an image generation tool today, a decoder trained with both the VAE idea and a GAN discriminator is running.
+
+<Steps
+  n={7}
+  caption="Where the VAE sits in latent diffusion (Stable Diffusion 1.x sizes)"
+  steps={[
+    { label: '1 · Compress', code: '512×512×3 → 64×64×4', note: 'The VAE encoder shrinks the image into a latent 48 times smaller. Used during training and for image-to-image work.' },
+    { label: '2 · Generate', code: 'noise → latent', note: 'The diffusion model runs the steps from LL-G2 on this small latent. For text-to-image, it starts from pure noise.' },
+    { label: '3 · Expand', code: '64×64×4 → 512×512×3', note: 'The VAE decoder turns the cleaned-up latent back into pixels. Every image you see goes through this step last.' },
+  ]}
+/>
+
+### The GAN, wherever speed and sharpness matter
+
+GANs are alive in two places too. The first is super-resolution, enlarging a small image while filling in the missing detail. GAN-based models like ESRGAN (2018) and Real-ESRGAN (2021) are still very common behind the “upscale” options in photo editors and diffusion interfaces. For this job, producing the result in one step is a big advantage, and sharpness is exactly what you want.
+
+The second is fast diffusion models. SDXL Turbo, released by Stability AI at the end of 2023, was trained with a method called *adversarial diffusion distillation*. A slow diffusion model acts as the teacher, and the student model learns to generate in a few steps while also being checked by a discriminator. The result is a model that generates an image in 1 to 4 steps. So the GAN idea gets reused to speed diffusion up.
+
+You’ll also meet the VAE idea again in the multimodal models of LL-G4. Some methods that turn images into tokens, such as VQ-VAE (2017), represent the latent with codes picked from a codebook instead of continuous numbers. That way an image can be broken into pieces that resemble the text tokens from LL-02.
+
+## 11. Try it yourself
+
+There are two experiments in this section. The first plays the real version of the game in Figure 4 and trains a one-dimensional GAN on a CPU in a few seconds. The second downloads a real VAE used with Stable Diffusion 1.x, squeezes one of your photos into a latent and expands it again.
+
+```python title="gan_1d.py"
+# pip install torch
+import torch
+import torch.nn as nn
+
+torch.manual_seed(0)
+
+def real(n):    # real data: numbers with mean 4 and standard deviation 1.25
+    return 4 + 1.25 * torch.randn(n, 1)
+
+def noise(n):   # the generator’s input: z ~ N(0, 1)
+    return torch.randn(n, 1)
+
+G = nn.Sequential(nn.Linear(1, 32), nn.ReLU(), nn.Linear(32, 1))
+D = nn.Sequential(nn.Linear(1, 32), nn.ReLU(), nn.Linear(32, 1))  # outputs a logit; the sigmoid lives in the loss
+optG = torch.optim.Adam(G.parameters(), lr=1e-3)
+optD = torch.optim.Adam(D.parameters(), lr=1e-3)
+bce = nn.BCEWithLogitsLoss()
+ones, zeros = torch.ones(256, 1), torch.zeros(256, 1)
+
+for step in range(4001):
+    # 1) Discriminator: say 1 for real, 0 for fake
+    x, fake = real(256), G(noise(256)).detach()
+    lossD = bce(D(x), ones) + bce(D(fake), zeros)
+    optD.zero_grad(); lossD.backward(); optD.step()
+
+    # 2) Generator: make the discriminator say 1 for fakes (non-saturating loss)
+    lossG = bce(D(G(noise(256))), ones)
+    optG.zero_grad(); lossG.backward(); optG.step()
+
+    if step % 500 == 0:
+        with torch.no_grad():
+            s = G(noise(10000))
+        print(f"step {step:4d} | mean {s.mean():5.2f} | std {s.std():4.2f} | lossD {lossD.item():.3f} | lossG {lossG.item():.3f}")
+```
+
+```python title="sd_vae.py"
+# pip install diffusers torch pillow numpy
+import numpy as np
+import torch
+from PIL import Image
+from diffusers import AutoencoderKL
+
+vae = AutoencoderKL.from_pretrained("stabilityai/sd-vae-ft-mse")  # a fine-tuned VAE for Stable Diffusion 1.x
+
+img = Image.open("photo.jpg").convert("RGB").resize((512, 512))   # your own photo
+x = torch.from_numpy(np.array(img)).float().permute(2, 0, 1)[None] / 127.5 - 1  # range [-1, 1]
+
+with torch.no_grad():
+    cloud = vae.encode(x).latent_dist           # the encoder’s cloud: μ and σ
+    print("input :", tuple(x.shape), "=", x.numel(), "numbers")
+    print("latent:", tuple(cloud.mean.shape), "=", cloud.mean.numel(), "numbers")
+    print("mean σ:", cloud.std.mean().item())
+    z = cloud.sample()                          # z = μ + σ·ε
+    y = vae.decode(z).sample
+
+out = ((y[0].permute(1, 2, 0).clamp(-1, 1) + 1) * 127.5).byte().numpy()
+Image.fromarray(out).save("reconstructed.png")
+```
+
+A few things to watch for when you run the code.
+
+In the first file, the mean of the generator’s numbers gets close to 4 within a few hundred steps, because finding where the real data lives is the easy part of the game. Look closely at the standard deviation, though. In my run, even though the mean settled around 4, the standard deviation kept swinging between 0.5 and 2.2, so the generator never quite pinned down how spread out the data is. That’s a small taste of the chase from section 7. You’ll also see lossD hovering around the 1.386 we computed in section 6. The numbers may differ a little depending on your machine and PyTorch version. I’d suggest lowering the learning rate to 1e-4 and watching what changes.
+
+The second file downloads a model of a few hundred MB on its first run. In the output you’ll see the 786,432-number input shrink to a 16,384-number latent, which is the 48× compression from section 10. Open `reconstructed.png` next to the original photo and look at small text and facial details. The overall picture stays almost identical, but you’ll notice small losses in the finest details. This compression is one of the reasons Stable Diffusion struggles with small text and faces in the distance.
+
+<Callout type="hata">
+A common mistake is judging GAN training by its loss curve. In an ordinary model a falling loss is a good sign, but in a GAN the two networks play against each other, so both losses keep going up and down and you can’t say “the loss dropped, so the model improved”. If the discriminator’s loss approaches zero, that’s a bad sign, because it means no gradient is reaching the generator anymore. That’s why GAN training calls for generating samples now and then and looking at them, and for metrics like FID that measure both the quality and the diversity of the samples.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why do you get meaningless images when you pick a random point in a plain autoencoder’s latent space and decode it?', a: 'Its loss only asks it to redraw the input, so the encoder places points in a few corners of the space with big gaps in between. The decoder never saw an example from those gaps, so it doesn’t know what to draw there.' },
+    { q: 'What does a VAE’s encoder output, and how is the z that goes to the decoder found?', a: 'Instead of a single point it outputs a cloud, described by μ for its center and σ for its spread. To get the z that goes to the decoder, you draw ε from a standard normal distribution and compute z = μ + σ·ε.' },
+    { q: 'What problem does the reparameterization trick solve?', a: 'Sampling directly from the cloud has no derivative, so the gradient can’t reach μ and σ. Moving the randomness into ε makes z an ordinary function of μ and σ, and backpropagation works.' },
+    { q: 'What would happen without the KL term in the VAE loss?', a: 'The encoder would push σ toward zero, turning clouds into points, and spread them far apart. We’d be back to the plain autoencoder’s latent space full of holes. The KL keeps clouds near the center and wide enough.' },
+    { q: 'What is the KL of a cloud with μ = 0 and σ = 1, and why?', a: 'The KL is 0. The formula gives ½ · (μ² + σ² − ln σ² − 1) = ½ · (0 + 1 − 0 − 1) = 0, because this cloud already is the standard normal distribution and doesn’t stray from it at all.' },
+    { q: 'If a GAN’s generator never sees the real data, how does it learn what to imitate?', a: 'It learns from the discriminator’s gradients. The direction in which the discriminator’s score increases tells the generator where to move its samples.' },
+    { q: 'At the theoretical equilibrium of GAN training, what does the discriminator do and what is its loss?', a: 'It gives every sample a score of 0.5, so it can’t tell real from fake. Written as the sum of two binary cross-entropies, its loss is 2 × ln 2 ≈ 1.386.' },
+    { q: 'What is mode collapse, and why does it happen?', a: 'Mode collapse is when the generator produces only one or a few of the data’s peaks and skips the rest. It happens because, from the point of view of the generator’s loss, finding one good answer is easier than balancing all the peaks, and when the discriminator chases it away, it simply runs to another peak.' },
+    { q: 'What does the VAE do in Stable Diffusion?', a: 'The encoder squeezes a 512×512×3 image into a 64×64×4 latent (48× fewer numbers), diffusion runs on that latent, and at the end the decoder turns the latent back into pixels.' },
+  ]}
+/>

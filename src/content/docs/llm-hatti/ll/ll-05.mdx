@@ -4,5 +4,451 @@ code: "LL-05"
 line: "ll"
 order: 5
 shortName: "Attention"
+subtitle: Bir kelimenin anlamı çevresindekilere bağlı. Token’lar birbirine nasıl bakıyor ve bunun bedeli ne?
+description: "Self-attention adım adım. Token’lar neden birbirine bakmalı, query/key/value ne demek, nokta çarpımı skorları, √d_k ile ölçekleme, softmax ve value’ların ağırlıklı toplamı küçük vektörlerle elle hesaplanıyor. Ardından causal mask, multi-head attention ve uzun context’i pahalı yapan n² maliyeti. Etkileşimli örneklerle."
 why: "Her token’ın diğerlerine ne kadar “baktığı”. Uzun context’in neden pahalı olduğunu burada görüyorsun."
+quip: "Her token herkese bakıyor. Faturanın büyüdüğü yer de tam burası."
+readingMinutes: 45
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: The Illustrated Transformer
+    source: Jay Alammar · blog
+    note: Self-attention’ın en çok okunan görsel anlatımı. “it” örneği ve query/key/value adımları bu istasyonun 1–3. bölümleriyle aynı yolu izliyor.
+    url: https://jalammar.github.io/illustrated-transformer/
+  - kind: VİDEO
+    title: "Attention in transformers, step-by-step | Deep Learning Chapter 6"
+    source: 3Blue1Brown · YouTube
+    note: Query, key ve value’yu animasyonlarla anlatıyor. 2. ve 3. bölümden sonra izlersen çok daha kolay oturuyor.
+    url: https://www.youtube.com/watch?v=eMlx5fFNoYc
+  - kind: KURS
+    title: How do Transformers work?
+    source: Hugging Face LLM Course · 1. bölüm
+    note: Attention katmanının ne işe yaradığını ve encoder ile decoder modellerin farkını kısa ve düz bir dille anlatıyor. 4. bölümle birlikte oku.
+    url: https://huggingface.co/learn/llm-course/chapter1/4
+  - kind: DOCS
+    title: Transformer Explainer
+    source: Georgia Tech Polo Club · tarayıcıda çalışan GPT-2
+    note: Gerçek bir GPT-2’nin içinde Q, K, V matrislerini, maskeyi ve softmax’ı kendi cümlenle izleyebiliyorsun. Bu istasyonu bitirince aç.
+    url: https://poloclub.github.io/transformer-explainer/
+  - kind: VİDEO
+    title: "Let’s build GPT: from scratch, in code, spelled out."
+    source: Andrej Karpathy · YouTube
+    note: Self-attention’ı, causal mask’i ve multi-head’i PyTorch’ta sıfırdan yazıyor. 7. bölümdeki kodu büyütmek istersen sıradaki adım bu.
+    url: https://www.youtube.com/watch?v=kCc8FmEb1nY
+papers:
+  - title: Attention Is All You Need
+    authors: Vaswani ve ark.
+    year: 2017
+    note: Transformer makalesi. Scaled dot-product attention ve multi-head attention 3.2. bölümde, iki sayfa.
+    url: https://arxiv.org/abs/1706.03762
+  - title: Neural Machine Translation by Jointly Learning to Align and Translate
+    authors: Bahdanau, Cho ve Bengio
+    year: 2014
+    note: Attention fikrinin çeviri modellerinde ilk kez kullanıldığı makale. Tarihsel.
+    url: https://arxiv.org/abs/1409.0473
+  - title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"
+    authors: Dao ve ark.
+    year: 2022
+    note: n×n skor matrisini belleğe hiç yazmadan, parça parça hesaplayan yöntem. 6. bölümle ilgili.
+    url: https://arxiv.org/abs/2205.14135
+  - title: "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints"
+    authors: Ainslie ve ark.
+    year: 2023
+    note: Birden fazla query head’in aynı key/value head’ini paylaşması. LL-15’teki KV cache’i küçültmenin yolu.
+    url: https://arxiv.org/abs/2305.13245
+  - title: Efficient Streaming Language Models with Attention Sinks
+    authors: Xiao ve ark.
+    year: 2023
+    note: Birçok head’in dikkatini ilk token’a yığdığını gösteren çalışma. 5. bölümdeki üçüncü head’in arkasındaki bulgu.
+    url: https://arxiv.org/abs/2309.17453
+sideNote: Bu istasyondaki attention ağırlıklarının çoğu temsili, yani fikri göstermek için elle seçtim. 3. bölümdeki el hesabı ise birebir doğru ve 7. bölümdeki kodla aynı sayıları kendin bulabiliyorsun.
+seeAlso: [LL-03, LL-04, LL-10, LL-15]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll05AttentionMap from '../../../../components/mdx/Ll05AttentionMap.astro';
+import Ll05QkvSteps from '../../../../components/mdx/Ll05QkvSteps.astro';
+import Ll05CausalMask from '../../../../components/mdx/Ll05CausalMask.astro';
+import Ll05CostGrowth from '../../../../components/mdx/Ll05CostGrowth.astro';
+
+LL-01’de bir cümlenin modelin içinden geçişini izlemiştik. LL-03’te her token’ın embedding tablosundan bir vektörle çıktığını gördük ve iki vektörün ne kadar benzediğini nokta çarpımıyla ölçmeyi öğrendik. Orada bir sorunu da açık bırakmıştık. Tablodan okunan vektör cümleye hiç bakmıyor, yani “o” kelimesi hangi cümlede geçerse geçsin tablodan aynı sayılarla çıkıyor. Bu istasyonda, token’ların birbirine bakarak bu sorunu nasıl çözdüğünü göreceğiz. Bu mekanizmanın adı *attention* ve transformer bloğunun (LL-04) iki ana parçasından biri. Diğeri feed-forward katmanı.
+
+Konuyu daha önce hiç duymadıysan endişelenme. LL-03’teki gibi her fikri önce gerçek bir örnek ve bir animasyonla göstereceğim, sonra aynı fikri düz bir dille anlatacağım. Formüller en sonda gelecek ve onları da elle, küçük sayılarla hesaplayacağız. İstasyonun sonunda iki soruya cevap verebiliyor olacaksın. Birincisi, model “Kedi süte uzandı çünkü o acıkmıştı” cümlesindeki “o”nun kediyi gösterdiğini nereden biliyor? İkincisi, bir modelin context window’unu iki katına çıkarmak neden attention hesabını dört katına çıkarıyor?
+
+## 1. Token’lar neden birbirine bakmalı?
+
+Şu iki cümleyi oku.
+
+- “Kedi süte uzandı çünkü o acıkmıştı.”
+- “Kedi süte uzanamadı çünkü o çok uzaktaydı.”
+
+İki cümlede de “o” kelimesi var, ama ilkinde kediyi, ikincisinde sütü gösteriyor. Sen bunu hiç düşünmeden anlıyorsun, çünkü acıkan şeyin bir canlı, uzakta duran şeyin ise süt olması gerektiğini biliyorsun. Model içinse durum daha zor. LL-03’te gördüğümüz gibi embedding tablosu “o” için her iki cümlede de aynı satırı okuyor ve o satırda kedinin ya da sütün izi yok. Model “o”yu doğru anlamak istiyorsa cümledeki diğer kelimelere bakmak ve onlardan bilgi toplamak zorunda.
+
+Attention tam olarak bu işi yapıyor. Cümledeki her token, diğer bütün token’lara bakıyor, her birine ne kadar dikkat edeceğine karar veriyor ve onlardan aldığı bilgiyi bu oranlarla kendi vektörüne katıyor. Token’ların aynı cümlenin içindeki diğer token’lara bakmasına *self-attention* deniyor. Bugünkü LLM’lerde kullanılan attention bu olduğu için bu istasyonda “attention” dediğimde hep self-attention’ı kastedeceğim.
+
+Aşağıdaki şekilde bir token’ın üzerine gel ya da ona dokun. Token şeridindeki renkler ve yüzdeler, seçtiğin token’ın dikkatini diğer token’lara nasıl dağıttığını gösteriyor. Alttaki matris aynı bilgiyi bütün token’lar için birden gösteriyor. Her satır bakan token’a, her sütun bakılan token’a karşılık geliyor ve renk koyulaştıkça dikkat artıyor. Üstteki sekmeyle iki cümle arasında geçiş yapıp “o”ya tıkladığında neyin değiştiğine bak.
+
+<Ll05AttentionMap
+  n={1}
+  label="“o” kimi gösteriyor?"
+  views={[
+    { name: 'CÜMLE A · O ACIKMIŞTI', tokens: ['Kedi', 'süte', 'uzandı', 'çünkü', 'o', 'acıkmıştı', '.'], focus: 4,
+      w: [[0.56,0.19,0.05,0.05,0.05,0.05,0.05],[0.13,0.36,0.35,0.04,0.04,0.04,0.04],[0.33,0.28,0.24,0.09,0.02,0.02,0.02],[0.04,0.04,0.3,0.4,0.14,0.04,0.04],[0.73,0.02,0.02,0.06,0.09,0.06,0.02],[0.4,0.02,0.02,0.02,0.32,0.16,0.06],[0.03,0.03,0.17,0.03,0.03,0.34,0.37]],
+      notes: { '4': 'Model “o”nun kimi gösterdiğini çözmek için onu kediyle eşleştirdi, çünkü bu cümlede acıkan şey kedi.', '5': 'Acıkan şey kedi olduğu için “acıkmıştı” da kediye ve kediyi gösteren “o”ya bakıyor.', '2': 'Bir fiil genellikle kimin ne yaptığını öğrenmek için özneye ve nesneye bakıyor.' } },
+    { name: 'CÜMLE B · O UZAKTAYDI', tokens: ['Kedi', 'süte', 'uzanamadı', 'çünkü', 'o', 'çok', 'uzaktaydı', '.'], focus: 4,
+      w: [[0.52,0.18,0.05,0.05,0.05,0.05,0.05,0.05],[0.13,0.33,0.34,0.04,0.04,0.04,0.04,0.04],[0.32,0.27,0.24,0.09,0.02,0.02,0.02,0.02],[0.04,0.04,0.29,0.37,0.14,0.04,0.04,0.04],[0.02,0.73,0.02,0.05,0.09,0.05,0.02,0.02],[0.05,0.05,0.05,0.05,0.16,0.43,0.16,0.05],[0.02,0.39,0.02,0.02,0.27,0.06,0.16,0.06],[0.03,0.03,0.17,0.03,0.03,0.03,0.32,0.36]],
+      notes: { '4': 'Aynı “o” bu cümlede süte bakıyor, çünkü uzakta olan şey süt. Tablodan aynı vektörle çıkan token, attention sayesinde iki cümlede iki farklı anlam kazanıyor.', '6': 'Uzakta olan şey süt olduğu için “uzaktaydı” da süte ve “o”ya bakıyor.' } },
+  ]}
+  text={{
+    pick: 'BİR TOKEN SEÇ · ÇUBUKLAR O TOKEN’IN DİKKATİNİ GÖSTERİYOR',
+    matrix: 'BÜTÜN AĞIRLIKLAR',
+    rows: '↓ SATIR: BAKAN TOKEN',
+    cols: '→ SÜTUN: BAKILAN TOKEN',
+    say: '“{tok}” dikkatinin en büyük kısmını “{a}” token’ına (%{pa}) veriyor, ikinci sırada “{b}” (%{pb}) var.',
+  }}
+  note="Ağırlıklar temsili, fikri göstermek için elle seçildi. Kelimeleri okunabilsin diye bütün olarak gösterdim; gerçek bir tokenizer “acıkmıştı” gibi kelimeleri birkaç token’a böler. Bu şekilde her token cümlenin tamamını görüyor, GPT tipi modellerdeki kısıtı 4. bölümde göreceğiz."
+/>
+
+Şekildeki her satırın toplamı 100 ediyor ve bu önemli bir ayrıntı. Her token’ın elinde dağıtabileceği sabit miktarda dikkat var ve bunu diğer token’lar arasında paylaştırıyor. A cümlesinde “o” dikkatinin %73’ünü kediye veriyor, B cümlesinde ise aynı oranı süte veriyor. Böylece tablodan birebir aynı vektörle çıkan “o” token’ı, attention katmanından geçtikten sonra iki cümlede iki farklı vektöre dönüşüyor. Birincisi kedinin bilgisini, ikincisi sütün bilgisini taşıyor.
+
+Türkçede bu örneğin ilginç bir tarafı da var. Günlük dilde zamiri çoğu zaman hiç söylemiyoruz ve “Kedi süte uzandı çünkü acıkmıştı” diyoruz. Bu durumda kimin acıktığı bilgisi fiilin içinde saklı kalıyor ve model “acıkmıştı” token’ından kediye doğru bir bağ kurmak zorunda. Şekilde “acıkmıştı”ya tıklarsan onun da kediye baktığını görebilirsin. Bu da attention’ın sadece zamirlerle ilgilenmediğini gösteriyor. Mekanizma, bir token’ın anlamını tamamlamak için ihtiyaç duyduğu her bilgiyi cümlenin içinde bulmaya yarıyor.
+
+Peki model hangi token’a ne kadar bakacağına nasıl karar veriyor? Bu ağırlıkları kimse elle yazmıyor. Bir sonraki bölümde bu kararın arkasındaki fikri, bir arama motoru benzetmesiyle kuracağız.
+
+## 2. Query, key ve value: bir arama motoru gibi
+
+Bir video sitesinde arama yaptığını düşün. Arama kutusuna “kedi videosu” yazıyorsun, bu senin sorgun. Sitedeki her videonun bir başlığı ve etiketleri var. Site sorgunu bu etiketlerle karşılaştırıyor ve en iyi eşleşen videoları öne çıkarıyor. Sonunda izlediğin şey ise videonun kendisi. Yani bu süreçte senin sorgun, her videonun etiketi ve her videonun içeriği olmak üzere üç ayrı şey rol oynuyor.
+
+Attention aynı üç rolü her token’a veriyor ve bunlara İngilizce adlarıyla *query*, *key* ve *value* diyoruz.
+
+- **Query (sorgu)**, token’ın sorduğu soru. “o” token’ı için bu soru kabaca “ben kimi gösteriyorum, burada canlı bir özne var mı?” gibi bir şey.
+- **Key (etiket)**, her token’ın kendini tanıtma biçimi. “Kedi” token’ının key’i kabaca “ben canlı bir özneyim” diyor.
+- **Value (içerik)**, bir token seçildiğinde karşı tarafa aktarılan bilgi. Key token’ı bulmaya, value ise bulunan token’dan bilgi taşımaya yarıyor.
+
+Bir token’ın query’si başka bir token’ın key’iyle ne kadar iyi eşleşiyorsa, o token’ın value’sundan o kadar çok bilgi alıyor. Benzetmenin bir noktada aksadığını da söylemem gerek. Video sitesi sana en iyi on sonucu listeliyor ve geri kalanları göstermiyor. Attention ise kimseyi tamamen dışarıda bırakmıyor. Bütün token’ların value’larını eşleşme oranına göre karıştırıyor, yani iyi eşleşenlerden çok, kötü eşleşenlerden az bilgi alıyor. Bu yüzden attention’a bazen “yumuşak arama” (soft lookup) da deniyor.
+
+Bu üç vektör nereden geliyor? Her token’ın elinde tek bir vektör var, o da embedding’den gelen (ve önceki bloklarda zenginleşmiş) vektörü. Model bu vektörü üç ayrı matrisle çarparak query, key ve value vektörlerini üretiyor:
+
+```text
+q = x · W_Q        (token’ın sorusu)
+k = x · W_K        (token’ın etiketi)
+v = x · W_V        (token’ın içeriği)
+```
+
+Buradaki `x` token’ın vektörü, `W_Q`, `W_K` ve `W_V` ise modelin eğitimle öğrendiği üç parametre matrisi. Aynı üç matris cümledeki bütün token’lara uygulanıyor. Yani “kedi” ile “o” aynı matrislerle çarpılıyor, ama vektörleri farklı olduğu için farklı soru, etiket ve içerik çıkıyor. Hangi sorunun sorulacağını ve hangi etiketin hangi soruya uyacağını kimse modele söylemiyor. Model, LL-01’de gördüğümüz eğitim sırasında bu matrisleri sıradaki token’ı daha iyi tahmin edecek şekilde kendisi ayarlıyor.
+
+Boyutlar hakkında bir fikir vermek için GPT-2’ye bakalım. GPT-2’nin en küçük modelinde her token’ın vektörü 768 sayıdan oluşuyor, query, key ve value vektörleri ise her biri 64 sayıdan oluşuyor. 64’ün nereden geldiğini 5. bölümde göreceğiz. Bu uzunluğa *head boyutu* deniyor ve formüllerde `d_k` diye yazılıyor.
+
+## 3. Elle bir attention hesabı
+
+Şimdi bütün mekanizmayı küçük sayılarla, elle hesaplayacağız. Örneğimizde üç token var: “kedi”, “süt” ve “o”. Vektörleri iki boyutlu seçtim ki her adımı kafadan takip edebilesin. Gerçek bir modelde bu vektörler eğitimle öğrenilen matrislerden çıkıyor, burada ise onları ben seçtim. “o”nun query’si `[2, 1]`, key’ler ve value’lar da şekilde yazıyor.
+
+Aşağıdaki şekilde İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp hesabı baştan sona izleyebilirsin. Her adımda ne yapıldığını şeklin altındaki açıklama anlatıyor ve hesap bittiğinde aynı adımları bir de yazıyla tekrar edeceğiz.
+
+<Ll05QkvSteps
+  n={2}
+  label="Q·K → ölçekle → softmax → V’lerin ağırlıklı toplamı"
+  q={[2, 1]}
+  qTok="o"
+  rows={[
+    { t: 'kedi', k: [2, 0], v: [1, 0] },
+    { t: 'süt', k: [0, 1], v: [0, 1] },
+    { t: 'o', k: [1, 1], v: [0.5, 0.5] },
+  ]}
+  text={{ query: 'BAKAN TOKEN VE QUERY’Sİ', key: 'KEY', value: 'VALUE', dot: '1 · q · k', scaled: '2 · ÷ √d_k', exp: '3a · e ÜSSÜ', weight: '3b · AĞIRLIK', mix: '4 · AĞIRLIK × VALUE', out: 'ÇIKTI · “o”NUN YENİ VEKTÖRÜ' }}
+  stages={[
+    'Üç token’ımız var: “kedi”, “süt” ve “o”. Model “o” token’ını güncellemek istiyor, bu yüzden “o”nun query vektörünü, yani sorusunu alıyoruz: q = [2, 1]. Her token’ın bir de key vektörü (etiketi) ve value vektörü (içeriği) var. Bu vektörlerin hepsi, token vektörlerinin W_Q, W_K ve W_V matrisleriyle çarpılmasından çıkıyor.',
+    'Önce sorunun her etikete ne kadar uyduğunu ölçüyoruz. Bunun için q’yu her key ile nokta çarpımına sokuyoruz, yani aynı sıradaki sayıları çarpıp topluyoruz. Kedi 4, süt 1, “o”nun kendisi 3 puan aldı. Puan ne kadar büyükse soru ile etiket o kadar iyi eşleşiyor.',
+    'Puanları head boyutunun kareköküne bölüyoruz. Bizim vektörlerimiz 2 sayıdan oluştuğu için √2 ≈ 1,41’e bölüyoruz. Bu örnekte küçük bir düzeltme gibi görünüyor, ama gerçek modellerde vektörler 64 ya da 128 sayıdan oluşuyor ve bu bölme olmadan puanlar çok büyüyor. Nedenini şeklin altında anlatıyorum.',
+    'Softmax puanları toplamı 1 olan ağırlıklara çeviriyor. Önce her puanın e üssünü alıyoruz, böylece bütün sayılar pozitif oluyor ve büyük puanlar daha da öne çıkıyor. Sonra her birini bunların toplamına, yani 27,29’a bölüyoruz. Sonuçta “o” dikkatinin %62’sini kediye, %31’ini kendisine, %7’sini süte veriyor.',
+    'Son adımda her token’ın value vektörünü kendi ağırlığıyla çarpıp topluyoruz. Kedinin içeriği %62 ağırlıkla karışıma giriyor, sütünki ise yalnızca %7 ağırlıkla. Ortaya çıkan vektör, “o”nun attention’dan sonraki yeni bilgisi.',
+    'Sonuç olan [0,77; 0,23] vektörü kedinin value’suna, yani [1, 0]’a çok yakın, sütün value’su olan [0, 1]’den ise uzak. Yani “o” token’ı artık kedinin bilgisini taşıyor. Model aynı hesabı cümledeki her token için ayrı ayrı ve hepsi için aynı anda yapıyor.',
+  ]}
+  note="Vektörleri ben seçtim, ama hesap birebir doğru. 7. bölümdeki kodla aynı sayıları kendin bulabilirsin."
+/>
+
+Şimdi aynı hesabı bir de yazıyla, adım adım yapalım.
+
+### 3.1. Skorlar: query ile key’lerin nokta çarpımı
+
+İlk adımda “o”nun sorusunu her token’ın etiketiyle karşılaştırıyoruz. LL-03’te gördüğümüz nokta çarpımı tam olarak bu işe yarıyor, çünkü iki vektör aynı yöne baktıkça çarpımları büyüyor. Aynı sıradaki sayıları çarpıp topluyoruz:
+
+```text
+q(o) · k(kedi) = 2·2 + 1·0 = 4
+q(o) · k(süt)  = 2·0 + 1·1 = 1
+q(o) · k(o)    = 2·1 + 1·1 = 3
+```
+
+Bu üç sayıya *attention skoru* deniyor. Kedinin skoru en yüksek, çünkü “o”nun sorusu ile kedinin etiketi en çok aynı yöne bakıyor. Token kendi key’ine de bir skor veriyor, yani bir token kendisine de bakabiliyor.
+
+### 3.2. Ölçekleme: neden √d_k’ya bölüyoruz?
+
+İkinci adımda her skoru head boyutunun kareköküne, yani `√d_k`’ya bölüyoruz. Bizim vektörlerimiz iki sayıdan oluştuğu için `d_k = 2` ve `√2 ≈ 1,41`:
+
+```text
+4 / 1,41 ≈ 2,83
+1 / 1,41 ≈ 0,71
+3 / 1,41 ≈ 2,12
+```
+
+Bu bölmenin neden gerekli olduğunu anlamak için vektörlerin daha uzun olduğunu düşün. Nokta çarpımı vektördeki her sayı çifti için bir çarpım ekliyor, bu yüzden vektör uzadıkça skorlar da büyüyor. Vektörlerdeki sayılar rastgele ve ortalama büyüklükteyse, 64 sayılık vektörlerin nokta çarpımları, tek bir sayı çiftinin çarpımına göre kabaca √64 = 8 kat daha geniş bir aralığa yayılıyor. Bizim skorlarımızın 8 katını, yani `[32, 8, 24]`’ü softmax’a verseydik şöyle bir sonuç çıkardı:
+
+```text
+softmax([4, 1, 3])    ≈ [0,71; 0,04; 0,26]
+softmax([32, 8, 24])  ≈ [0,9997; 0,0000; 0,0003]
+```
+
+İkinci satırda “o” bütün dikkatini tek bir token’a vermiş ve diğerlerini neredeyse tamamen görmezden geliyor. Bu iki açıdan kötü. Birincisi, token artık birden fazla kaynaktan bilgi toplayamıyor. İkincisi, softmax bu kadar uç bir noktadayken skorlardaki küçük değişiklikler sonucu neredeyse hiç etkilemiyor, yani gradient’ler sıfıra yaklaşıyor ve model eğitim sırasında bu ağırlıkları düzeltmeyi öğrenemiyor. Skorları `√d_k`’ya bölmek onları vektör boyutundan bağımsız, makul bir aralıkta tutuyor. “Attention Is All You Need” makalesindeki adıyla *scaled dot-product attention* tam olarak bu ölçeklemeden geliyor.
+
+### 3.3. Softmax: skorları ağırlıklara çevirmek
+
+Üçüncü adımda ölçeklenmiş skorları toplamı 1 olan ağırlıklara çeviriyoruz. LL-01’de modelin sıradaki token için olasılık hesaplarken kullandığı softmax burada da aynı işi yapıyor. Önce her sayının e üssünü alıyoruz, bu sayede negatif skorlar bile pozitif bir sayıya dönüşüyor ve büyük skorlar daha da öne çıkıyor. Sonra her birini toplama bölüyoruz:
+
+```text
+e^2,83 ≈ 16,92     e^0,71 ≈ 2,03     e^2,12 ≈ 8,34     toplam ≈ 27,29
+
+ağırlık(kedi) = 16,92 / 27,29 ≈ 0,62
+ağırlık(süt)  =  2,03 / 27,29 ≈ 0,07
+ağırlık(o)    =  8,34 / 27,29 ≈ 0,31
+```
+
+Bu ağırlıklar, 2. şekildeki çubukların gösterdiği yüzdeler. “o” dikkatinin %62’sini kediye, %31’ini kendisine, %7’sini süte veriyor.
+
+### 3.4. Value’ların ağırlıklı toplamı
+
+Son adımda her token’ın value vektörünü kendi ağırlığıyla çarpıp topluyoruz. Value’ları okunabilsin diye anlamlı seçtim. İlk sayıyı “canlı bir varlıkla ilgili bilgi”, ikinci sayıyı “içecekle ilgili bilgi” gibi düşünebilirsin. Kedinin value’su `[1, 0]`, sütünkü `[0, 1]`, “o”nunki ise henüz ne olduğu belli olmadığı için `[0,5; 0,5]`:
+
+```text
+çıktı(o) = 0,62 · [1, 0] + 0,07 · [0, 1] + 0,31 · [0,5; 0,5]
+         = [0,62; 0] + [0; 0,07] + [0,155; 0,155]
+         ≈ [0,77; 0,23]
+```
+
+Hesaba başlamadan önce “o”nun vektörü kararsız bir şekilde ortada duruyordu. Şimdi ise ilk sayısı 0,77’ye çıktı, yani “o” artık büyük ölçüde kedinin bilgisini taşıyor. Attention katmanının bir token için yaptığı işin tamamı bu dört adımdan ibaret. Bu çıktı, transformer bloğunda token’ın mevcut vektörüne ekleniyor ve token bir sonraki katmana biraz daha zengin bir vektörle geçiyor.
+
+### 3.5. Bütün token’lar aynı anda: matris formu
+
+Biz hesabı sadece “o” için yaptık, ama model aynı hesabı cümledeki her token için yapıyor. Bunu tek tek yapmak yerine bütün token’ların query’lerini alt alta dizip bir `Q` matrisi, key’lerini bir `K` matrisi, value’larını da bir `V` matrisi oluşturuyor. Böylece dört adımın hepsi tek bir formüle sığıyor:
+
+```text
+Attention(Q, K, V) = softmax( Q · Kᵀ / √d_k ) · V
+```
+
+Bu formül “Attention Is All You Need” makalesindeki formülün birebir aynısı. `Q · Kᵀ` çarpımı, her query’nin her key’le nokta çarpımını tek seferde hesaplıyor ve sonuç `n × n` boyutunda bir skor tablosu oluyor. Burada `n` cümledeki token sayısı. 1. şekildeki matris tam olarak bu tablonun softmax’tan geçmiş hali. Bu tablonun boyutunu aklında tut, çünkü 6. bölümde uzun context’in neden pahalı olduğunu anlatırken tekrar karşımıza çıkacak.
+
+<Steps
+  n={3}
+  caption="Scaled dot-product attention’ın dört adımı"
+  steps={[
+    { label: '1 · Skor', code: 'Q · Kᵀ', note: 'Her query her key’le nokta çarpımına giriyor ve sonuç n × n boyutunda bir tablo oluyor.' },
+    { label: '2 · Ölçekle', code: '÷ √d_k', note: 'Skorlar vektör uzunluğu yüzünden şişmesin diye küçültülüyor.' },
+    { label: '3 · Softmax', code: 'satır satır', note: 'Her satır toplamı 1 olan ağırlıklara dönüşüyor.' },
+    { label: '4 · Karıştır', code: '· V', note: 'Her token, value’ları bu ağırlıklarla karıştırıp yeni vektörünü alıyor.' },
+  ]}
+/>
+
+<PullQuote>Key token’ı bulmaya, value ise bulunan token’dan bilgi taşımaya yarıyor.</PullQuote>
+
+## 4. Causal mask: geleceğe bakmak yasak
+
+Şimdiye kadar her token’ın cümledeki bütün token’lara baktığını varsaydık. Cümlenin tamamını okuyup anlamaya çalışan BERT gibi modellerde durum gerçekten böyle. ChatGPT, Claude ve Llama gibi metin üreten modellerde ise önemli bir kısıt var. Bu modeller LL-01’de gördüğümüz gibi sıradaki token’ı tahmin etmek üzere eğitiliyor. Eğitim sırasında model bir cümlenin bütün pozisyonları için aynı anda tahmin yapıyor, yani “Kedi”den sonra ne geleceğini, “Kedi süt”ten sonra ne geleceğini ve bu şekilde her pozisyonu tek seferde hesaplıyor. Eğer bir token kendisinden sonra gelen token’lara bakabilseydi, tahmin etmesi gereken cevabı doğrudan görmüş olurdu. Bu da sınavda cevap anahtarına bakmak gibi bir şey ve böyle eğitilen bir model, cevap anahtarı olmadığında, yani gerçekten metin üretirken hiçbir işe yaramazdı.
+
+Bu yüzden metin üreten modellerde her token yalnızca kendisine ve kendisinden önce gelen token’lara bakabiliyor. Bunu sağlayan yönteme *causal mask* deniyor. Aşağıdaki şekilde maskenin skor tablosuna nasıl uygulandığını adım adım izleyebilirsin.
+
+<Ll05CausalMask
+  n={4}
+  label="Causal mask adım adım"
+  tokens={['Kedi', 'süt', 'içti', 'çünkü', 'acıkmıştı']}
+  scores={[[2, 1, 0, 1, 3], [2, 1, 0, 2, 1], [2, 3, 1, 0, 2], [1, 0, 3, 2, 1], [3, 1, 1, 1, 2]]}
+  text={{ rows: '↓ SATIR: BAKAN TOKEN', cols: '→ SÜTUN: BAKILAN TOKEN' }}
+  stages={[
+    'Bu tablo beş token’lık bir cümlenin ölçeklenmiş attention skorlarını gösteriyor. Her satır bakan token’a, her sütun bakılan token’a karşılık geliyor. Örneğin “içti” satırındaki 3, içti ile süt arasındaki skor. Şu anda her token, kendisinden sonra gelenler de dahil bütün token’lara bakabiliyor.',
+    'Mor hücreler sorunlu olanlar. Bunlar her token’ın kendisinden sonra gelen token’lara verdiği skorlar, yani köşegenin üstünde kalan üçgen. Model eğitimde “içti”den sonra ne geleceğini tahmin etmeyi öğreniyor ve “çünkü” ile “acıkmıştı”ya bakabilseydi cevabı kopya çekerek bulurdu.',
+    'Çözüm çok basit. Bu hücrelerin hepsine −∞ (eksi sonsuz) yazıyoruz. Diğer skorlar hiç değişmiyor, sadece gelecek hücreleri kapatılıyor. Köşegenin üstündeki bu üçgene causal mask deniyor.',
+    'Şimdi her satıra ayrı ayrı softmax uyguluyoruz ve hücrelerdeki sayılar artık yüzde. e üzeri −∞ sıfır olduğu için kapatılan hücreler tam olarak %0 ağırlık alıyor ve her satırın toplamı yine 100 ediyor. Örneğin “içti” dikkatinin %67’sini süte, %24’ünü kediye veriyor ve kendisinden sonrasını hiç görmüyor.',
+    'Satırlar sırayla yanıyor. Her token yalnızca kendisini ve solundakileri görüyor. İlk token “Kedi” sadece kendisine bakabiliyor, son token “acıkmıştı” ise cümlenin tamamını görüyor ve dikkatinin %56’sını kediye veriyor. Eğitimde bütün satırlar aynı anda hesaplanıyor ve her satır kendi tahminini kopya çekmeden yapıyor.',
+  ]}
+  note="Skorlar temsili, softmax ise şeklin içinde gerçekten hesaplanıyor. Kelimeleri bütün olarak gösterdim."
+/>
+
+Maskenin güzel tarafı, hesabın geri kalanını hiç değiştirmemesi. Model önce bütün `n × n` skor tablosunu her zamanki gibi hesaplıyor, sonra köşegenin üstüne −∞ yazıyor ve softmax’ı uyguluyor. Softmax’ın içinde `e^(−∞) = 0` olduğu için kapatılan hücreler otomatik olarak sıfır ağırlık alıyor ve geri kalan ağırlıklar yine toplamı 1 olacak şekilde dağılıyor. Kodda bu genellikle tek satırlık bir işlem ve 7. bölümde onu kendin yazacaksın.
+
+Bu kısıt, 1. bölümdeki zamir örneğine de yeni bir gözle bakmamızı gerektiriyor. Causal mask’li bir modelde “o” token’ı, kendisinden sonra gelen “acıkmıştı”yı göremiyor. Yani model “o”ya geldiği anda kimin kastedildiğinden henüz emin olamaz. Bu belirsizlik, cümlenin sonraki token’larında çözülüyor. “acıkmıştı” token’ı hem “o”ya hem de kediye bakabiliyor ve ikisini birbirine bağlayan bilgiyi kendi vektörüne topluyor. Model sıradaki token’ı tahmin ederken de bu son token’ların vektörlerini kullanıyor. Kısacası bilgi yine doğru yere ulaşıyor, sadece soldan sağa akarak ulaşıyor.
+
+Causal mask’in bir sonucu da LL-15’te göreceğin KV cache’in mümkün olması. Her token yalnızca geçmişe baktığı için, yeni bir token üretildiğinde eski token’ların key ve value vektörleri hiç değişmiyor. Model bu vektörleri bir kere hesaplayıp saklayabiliyor ve her yeni token için sadece yeni token’ın query, key ve value’sunu hesaplıyor.
+
+## 5. Multi-head attention: aynı cümleye birkaç gözle bakmak
+
+Şimdiye kadar her token’ın tek bir soru sorduğunu varsaydık. Oysa bir token’ın aynı anda bilmek isteyeceği birçok şey olabilir. “acıkmıştı” token’ı kimin acıktığını öğrenmek için özneye bakmak isteyebilir. Aynı anda hemen önündeki kelimeye bakıp cümlenin hangi noktasında olduğunu anlamak, ya da “çünkü”ye bakıp bir sebep cümlesinin içinde olduğunu fark etmek de isteyebilir. Tek bir attention hesabı her token için tek bir ağırlık dağılımı üretiyor ve bütün bu farklı ihtiyaçları aynı yüzdelere sığdırmak zorunda kalıyor.
+
+*Multi-head attention* bu sorunu, aynı hesabı birbirinden bağımsız birkaç kez yaparak çözüyor. Her birine *head* deniyor ve her head’in kendi `W_Q`, `W_K` ve `W_V` matrisleri var. Bu yüzden her head farklı bir soru sorup farklı bir şeye dikkat etmeyi öğrenebiliyor. Aşağıdaki şekilde aynı cümleye üç farklı head’in nasıl baktığını görebilirsin. Sekmeler arasında geçiş yap ve her head’de “o” ile “acıkmıştı”ya tıkla.
+
+<Ll05AttentionMap
+  n={5}
+  label="Üç head, üç farklı bakış"
+  views={[
+    { name: 'HEAD 1 · ÖNCEKİ TOKEN', tokens: ['Kedi', 'süte', 'uzandı', 'çünkü', 'o', 'acıkmıştı', '.'], causal: true, focus: 5,
+      desc: 'Bu head’deki her token neredeyse bütün dikkatini hemen solundaki token’a veriyor. Gerçek modellerde de bu türden “önceki token” head’leri sık bulunuyor ve kelime gruplarını bir arada tutmaya yarıyorlar.',
+      w: [[1,0,0,0,0,0,0],[0.87,0.13,0,0,0,0,0],[0.03,0.84,0.13,0,0,0,0],[0.03,0.03,0.82,0.12,0,0,0],[0.03,0.03,0.03,0.79,0.12,0,0],[0.03,0.03,0.03,0.03,0.76,0.12,0],[0.03,0.03,0.03,0.03,0.03,0.74,0.11]] },
+    { name: 'HEAD 2 · KİM KİMDİR', tokens: ['Kedi', 'süte', 'uzandı', 'çünkü', 'o', 'acıkmıştı', '.'], causal: true, focus: 4,
+      desc: 'Bu head zamiri ve fiili, gösterdikleri isme bağlıyor. 1. şekilde gördüğümüz davranış bu, ama burada causal mask olduğu için her token sadece soluna bakabiliyor.',
+      w: [[1,0,0,0,0,0,0],[0.13,0.87,0,0,0,0,0],[0.12,0.12,0.76,0,0,0,0],[0.1,0.1,0.1,0.7,0,0,0],[0.81,0.02,0.02,0.02,0.13,0,0],[0.49,0.02,0.02,0.02,0.32,0.13,0],[0.08,0.08,0.08,0.08,0.08,0.08,0.52]] },
+    { name: 'HEAD 3 · İLK TOKEN', tokens: ['Kedi', 'süte', 'uzandı', 'çünkü', 'o', 'acıkmıştı', '.'], causal: true, focus: 5,
+      desc: 'Bu head dikkatinin çoğunu ilk token’a yığıyor. İlk bakışta anlamsız görünüyor, ama gerçek modellerde çok yaygın bir davranış. Bir head’in o an bakacak işe yarar bir şeyi yoksa, ağırlıkların toplamı yine 1 olmak zorunda olduğu için dikkatini zararsız bir yere park ediyor. Araştırmacılar buna “attention sink” diyor.',
+      w: [[1,0,0,0,0,0,0],[0.89,0.11,0,0,0,0,0],[0.87,0.03,0.1,0,0,0,0],[0.84,0.03,0.03,0.1,0,0,0],[0.84,0.02,0.02,0.02,0.1,0,0],[0.82,0.02,0.02,0.02,0.02,0.1,0],[0.81,0.02,0.02,0.02,0.02,0.02,0.09]] },
+  ]}
+  text={{
+    pick: 'BİR TOKEN SEÇ · SOLUK OLANLAR GELECEKTE, GÖRÜNMÜYOR',
+    matrix: 'BU HEAD’İN AĞIRLIKLARI',
+    rows: '↓ SATIR: BAKAN TOKEN',
+    cols: '→ SÜTUN: BAKILAN TOKEN · TARALI HÜCRELER MASKELİ',
+    say: 'Bu head’de “{tok}” dikkatinin en büyük kısmını “{a}” token’ına (%{pa}) veriyor, ikinci sırada “{b}” (%{pb}) var.',
+    future: 'maskeli (gelecek)',
+  }}
+  note="Temsili. Gerçek head’ler bu kadar düzgün ve tek işli değil; çoğu birkaç şeyi karışık yapıyor ve bazılarının ne yaptığını söylemek zor."
+/>
+
+Her head kendi hesabını yaptıktan sonra elimizde her token için birkaç çıktı vektörü oluyor. Model bunları uç uca ekliyor (concat) ve sonucu bir matrisle daha, yani `W_O` ile çarparak tek bir vektöre dönüştürüyor. Bu son çarpım, farklı head’lerin topladığı bilgileri birbiriyle harmanlıyor.
+
+```text
+head_i = Attention(X·W_Q_i, X·W_K_i, X·W_V_i)
+MultiHead(X) = Concat(head_1, …, head_h) · W_O
+```
+
+Multi-head’in hesap açısından güzel bir özelliği var. Head sayısı arttıkça her head’in vektörü kısalıyor, bu yüzden toplam iş neredeyse hiç artmıyor. Orijinal transformer makalesinde token vektörü 512 sayıdan oluşuyor ve 8 head kullanılıyor, yani her head 512 / 8 = 64 boyutlu vektörlerle çalışıyor. 2. bölümde GPT-2 için söylediğim 64 de buradan geliyor. GPT-2’nin en küçük modelinde 768 boyutlu vektör 12 head’e bölünüyor ve 768 / 12 = 64 ediyor. Bu blok, modeldeki her katmanda tekrar ediyor. GPT-2’nin en küçük modelinde 12 katman ve her katmanda 12 head var, yani toplamda 144 ayrı attention hesabı yapılıyor. Llama 3 8B’de ise 32 katman ve her katmanda 32 query head’i var.
+
+Llama 3 8B’de bir ayrıntı daha var. Bu modelde 32 query head’i, 8 key/value head’ini paylaşıyor, yani dört query head’i aynı key ve value’ları kullanıyor. Bu yönteme *grouped-query attention* (GQA) deniyor. Bunun amacı saklanması gereken key ve value miktarını azaltmak ve LL-15’te KV cache’i anlatırken neden bu kadar önemli olduğunu göreceğiz.
+
+<Callout type="not">
+Head’lerin ne iş yaptığını kimse önceden belirlemiyor. Bütün head’ler eğitime rastgele matrislerle başlıyor ve her biri, sıradaki token’ı tahmin etmeye en çok katkı sağlayan bakış açısına doğru kendiliğinden kayıyor. Araştırmacılar eğitilmiş modellerde önceki token’a bakan, cümlenin öznesini takip eden ya da metinde daha önce geçen bir kalıbı tamamlayan head’ler buldu. Yine de bir head’e “zamir head’i” gibi tek bir etiket yapıştırmak çoğu zaman fazla basitleştirmek oluyor.
+</Callout>
+
+## 6. Bedeli: n² ve uzun context neden pahalı
+
+3.5. bölümde attention’ın `n × n` boyutunda bir skor tablosu ürettiğini söylemiştik. Bu, cümledeki her token’ın diğer her token’la bir kez karşılaştırılması demek. 5 token’lık bir cümlede bu 25 skor ediyor ve hiç sorun değil. Ama token sayısı arttıkça skor sayısı token sayısının karesiyle büyüyor. Token sayısını iki katına çıkarırsan her token’ın bakması gereken token sayısı da iki katına çıkıyor ve toplam iş dört katına çıkıyor. Matematikte bu büyüme `O(n²)` diye yazılıyor ve “karesel” diye okunuyor.
+
+Aşağıdaki şekilde context uzunluğunu kaydırıcıyla değiştirebilir ya da OYNAT’a basıp 1.024 token’dan 128K token’a kadar büyümesini izleyebilirsin. Mor kesikli çizgi, token sayısıyla doğrusal büyüyen bir maliyeti, turuncu çizgi ise attention skorlarının sayısını gösteriyor. İkisi de 1.024 token’daki değerine göre ölçülüyor.
+
+<Ll05CostGrowth
+  n={6}
+  label="Doğrusal büyüme ve karesel büyüme"
+  steps={[1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]}
+  mult={1024}
+  start={5}
+  text={{
+    slider: 'CONTEXT UZUNLUĞU (TOKEN)',
+    linear: 'n · token sayısıyla doğrusal büyüyen iş',
+    quad: 'n² · attention skorlarının sayısı',
+    xAxis: 'CONTEXT UZUNLUĞU →',
+    yAxis: '1.024 TOKEN’A GÖRE KAÇ KAT',
+    say: '{n} token’lık bir context, 1.024 token’ın {r} katı uzunluğunda. Ama tek bir head’in tek bir katmanda hesapladığı skor sayısı {r2} kat artıyor ve {n2} oluyor. Llama 3 8B’deki 32 katman ve katman başına 32 head ile çarpınca bu sayı {tot} ediyor.',
+  }}
+  note="Sadece attention skorlarının sayısı. Modelin feed-forward katmanları gibi diğer kısımları token sayısıyla doğrusal büyüyor; kısa context’lerde toplam maliyeti onlar belirliyor, karesel kısım context uzadıkça baskın hale geliyor."
+/>
+
+Grafikte mor çizginin turuncunun yanında neredeyse yerde süründüğünü görüyorsun. Context’i 1.024 token’dan 128K’ya, yani 131.072 token’a çıkardığında token sayısı 128 kat artıyor, ama skor sayısı 128² = 16.384 kat artıyor. Sayılarla söylemek gerekirse, 1.024 token için tek bir head’in tek bir katmanda hesapladığı skor sayısı 1.048.576, yani yaklaşık bir milyon. 131.072 token için ise bu sayı 17.179.869.184, yani yaklaşık 17,2 milyar.
+
+Bu skorların hepsini belleğe yazmak da ayrı bir sorun. 17,2 milyar sayıyı her biri 2 bayt tutan 16 bitlik formatta saklamak tek bir head ve tek bir katman için yaklaşık 34 GB demek. Bu yüzden bugünkü modeller *FlashAttention* gibi yöntemler kullanıyor. FlashAttention, skor tablosunu küçük parçalar halinde hesaplayıp softmax’ı ve value’larla çarpımı parça parça yapıyor, böylece tablonun tamamı hiçbir zaman belleğe yazılmıyor. Bellek sorununu büyük ölçüde çözüyor ve hesabı ciddi şekilde hızlandırıyor, ama yapılan çarpma sayısı yine `n²` ile büyümeye devam ediyor.
+
+Metin üretirken de durum benzer. LL-06’da göreceğimiz gibi model cevabını token token üretiyor ve her yeni token, kendisinden önceki bütün token’lara bakmak zorunda. Bu yüzden context uzadıkça her yeni token biraz daha pahalı hale geliyor ve 100.000 token’lık bir konuşmanın sonundaki token, başındaki token’dan çok daha fazla hesap gerektiriyor. LL-15’teki KV cache eski token’ların key ve value vektörlerini tekrar tekrar hesaplamamızı engelliyor, ama yeni token’ın query’sini bütün eski key’lerle karşılaştırma işini ortadan kaldırmıyor.
+
+Bu bölümdeki her şey LL-10’da konuşacağımız context window’un arkasındaki ana sebep. Modellerin neden sınırsız uzunlukta metin okuyamadığı, uzun context’in neden daha yavaş ve daha pahalı olduğu ve API fiyatlarının neden token sayısına göre belirlendiği sorularının cevabı büyük ölçüde bu karesel büyümeye dayanıyor. Uzun context’i ucuzlatmak için geliştirilen yöntemlerin çoğu, yani sadece yakındaki token’lara bakan *sliding window attention*, seyrek attention çeşitleri ya da GQA gibi fikirler, bu tablonun bir kısmını hesaplamamanın ya da saklamamanın yollarını arıyor.
+
+<KeyList
+  items={[
+    { k: 'n²', t: 'Hesap.', d: 'Her token her token’la karşılaştırılıyor. Context iki katına çıkınca attention skorları dört katına çıkıyor.' },
+    { k: 'BELLEK', t: 'Skor tablosu.', d: 'Tablonun tamamı saklansaydı n² ile büyürdü. FlashAttention tabloyu parça parça hesaplayıp hiç saklamıyor.' },
+    { k: 'KV', t: 'Üretim.', d: 'Her yeni token bütün eski token’lara bakıyor. KV cache eski key ve value’ları saklıyor (LL-15), context window bu bedelin sınırını çiziyor (LL-10).' },
+  ]}
+/>
+
+## 7. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki 3. bölümdeki el hesabını ve 4. bölümdeki causal mask’i yalnızca NumPy ile, yirmi satırda yazıyor. İkincisi gerçek bir GPT-2’nin içindeki attention ağırlıklarını açıp “it” token’ının nereye baktığını gösteriyor.
+
+```python title="attention_elle.py"
+# pip install numpy
+import numpy as np
+
+def softmax(x):
+    e = np.exp(x - x.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+def attention(Q, K, V, causal=False):
+    d_k = Q.shape[-1]
+    scores = Q @ K.T / np.sqrt(d_k)              # 1. nokta çarpımı, 2. ölçekleme
+    if causal:                                    # 4. bölüm: geleceği kapat
+        n = scores.shape[0]
+        gelecek = np.triu(np.ones((n, n), dtype=bool), k=1)
+        scores = np.where(gelecek, -np.inf, scores)
+    w = softmax(scores)                           # 3. softmax
+    return w @ V, w                               # 4. value’ların ağırlıklı toplamı
+
+# 3. bölümdeki el hesabı (sıra: kedi, süt, o)
+K = np.array([[2, 0], [0, 1], [1, 1]], dtype=float)
+V = np.array([[1, 0], [0, 1], [0.5, 0.5]])
+q_o = np.array([[2, 1]], dtype=float)
+cikti, w = attention(q_o, K, V)
+print(w.round(2), cikti.round(2))       # [[0.62 0.07 0.31]] [[0.77 0.23]]
+
+# Ölçekleme olmasaydı: 64 boyutta skorlar ~8 kat büyük olurdu
+print(softmax(np.array([32.0, 8.0, 24.0])).round(4))
+
+# 5 token, 4 boyut, rastgele vektörlerle causal attention
+rng = np.random.default_rng(0)
+X = rng.normal(size=(5, 4))
+W_Q, W_K, W_V = (rng.normal(size=(4, 4)) for _ in range(3))
+_, w = attention(X @ W_Q, X @ W_K, X @ W_V, causal=True)
+print(w.round(2))                       # köşegenin üstü hep 0
+```
+
+```python title="gpt2_attention.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2", attn_implementation="eager")
+
+metin = "The animal didn't cross the street because it was too tired"
+girdi = tok(metin, return_tensors="pt")
+with torch.no_grad():
+    cikti = model(**girdi, output_attentions=True)
+
+print(len(cikti.attentions), cikti.attentions[0].shape)   # 12 katman, [1, 12 head, n, n]
+
+tokenlar = tok.convert_ids_to_tokens(girdi["input_ids"][0])
+i = tokenlar.index("Ġit")                                  # Ġ = önündeki boşluk
+for katman in (0, 5, 11):
+    w = cikti.attentions[katman][0, :, i].mean(0)          # 12 head’in ortalaması
+    en_cok = w.topk(3)
+    print(katman, [(tokenlar[j], round(p.item(), 2)) for p, j in zip(en_cok.values, en_cok.indices)])
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyanın ilk satırında 3. bölümde elle bulduğumuz `[0.62 0.07 0.31]` ağırlıklarını ve `[0.77 0.23]` çıktısını görmelisin. İkinci satır, ölçekleme olmasaydı softmax’ın dikkati neredeyse tamamen tek bir token’a nasıl yığdığını gösteriyor. Son matriste ise köşegenin üstündeki bütün değerlerin sıfır olduğuna ve her satırın toplamının 1 ettiğine bak. Bu, causal mask’in tam olarak 4. şekildeki gibi çalıştığını gösteriyor.
+
+İkinci dosyada `attn_implementation="eager"` ayarı önemli. Yeni transformers sürümleri varsayılan olarak daha hızlı attention yöntemleri kullanabiliyor ve 6. bölümde anlattığım gibi bu yöntemler ağırlık tablosunu hiç oluşturmadığı için sana geri de veremiyor. Sonuçlara baktığında “it” token’ının dikkatinin büyük kısmını ilk token olan “The”a verdiğini görürsen şaşırma. Bu, 5. bölümde anlattığım attention sink davranışı. Bu yüzden birkaç katmana ve tek tek head’lere de bakmanı öneririm, çünkü 12 head’in ortalaması tek tek head’lerin yaptığı ilginç işleri silikleştirebiliyor. Örneğin `cikti.attentions[4][0, 3, i]` satırını yazdırırsan, 5. katmandaki (indeksi 4) 3 numaralı head’in “it” token’ının dikkatinin yaklaşık %85’ini “animal”a verdiğini görürsün.
+
+<Callout type="hata">
+Sık yapılan hata, attention ağırlıklarını modelin kararının açıklaması gibi okumak. “Model it’i animal’a bağladı, çünkü attention orada yüksek” demek cazip, ama bir token’a yüksek dikkat verilmesi, modelin cevabının o token yüzünden çıktığını kanıtlamıyor. Value vektörleri farklı büyüklükte olabiliyor, bilgi birçok katman ve head boyunca karışarak taşınıyor ve 5. bölümde gördüğümüz gibi bazı head’ler dikkatini anlamsız görünen yerlere park ediyor. 2019 tarihli “Attention is not Explanation” makalesi, aynı tahmini veren çok farklı attention dağılımları bulunabildiğini gösterdi. Attention haritaları modeli anlamak için iyi bir başlangıç noktası, ama tek başına bir açıklama sayılmaz.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Embedding tablosundan çıkan “o” vektörü neden iki farklı cümlede aynı, attention’dan sonra neden farklı?', a: 'Tablo cümleye bakmıyor, her token için aynı satırı okuyor. Attention’da ise “o” cümledeki diğer token’lara bakıp onların value’larını kendi vektörüne katıyor. Cümle farklı olunca baktığı token’lar ve aldığı bilgi de farklı oluyor.' },
+    { q: 'Query, key ve value’nun rollerini arama motoru benzetmesiyle açıkla.', a: 'Query token’ın sorusu (arama kutusuna yazdığın şey), key her token’ın etiketi (videonun başlığı ve etiketleri), value ise o token seçildiğinde aktarılan içerik (videonun kendisi). Query ile key eşleştikçe o token’ın value’sundan daha çok bilgi alınıyor.' },
+    { q: 'q = [1, 2], k₁ = [2, 0], k₂ = [0, 1] ise ölçeklemeden önceki skorlar ne olur? Hangisi daha çok dikkat alır?', a: 'q·k₁ = 1·2 + 2·0 = 2, q·k₂ = 1·0 + 2·1 = 2. Skorlar eşit, yani softmax’tan sonra iki token da %50 dikkat alır.' },
+    { q: 'Skorları neden √d_k’ya bölüyoruz?', a: 'Vektör uzadıkça nokta çarpımları büyüyor. Büyük skorlar softmax’ı uca itiyor ve bütün dikkat tek bir token’a yığılıyor. Bu durumda gradient’ler de sıfıra yaklaşıp eğitim zorlaşıyor. √d_k’ya bölmek skorları vektör boyutundan bağımsız, makul bir aralıkta tutuyor.' },
+    { q: 'Attention çıktısı tam olarak nedir?', a: 'Bütün token’ların value vektörlerinin, softmax’tan çıkan ağırlıklarla alınmış toplamı. Örneğimizde 0,62·[1, 0] + 0,07·[0, 1] + 0,31·[0,5; 0,5] ≈ [0,77; 0,23].' },
+    { q: 'Causal mask neden gerekli ve nasıl uygulanıyor?', a: 'Metin üreten modeller eğitimde her pozisyon için sıradaki token’ı tahmin ediyor. Bir token geleceği görebilseydi cevabı kopyalardı. Bu yüzden skor tablosunda köşegenin üstüne −∞ yazılıyor; softmax’tan sonra bu hücreler tam olarak 0 oluyor ve her token yalnızca kendisini ve solundakileri görüyor.' },
+    { q: 'Multi-head attention ne kazandırıyor ve toplam hesabı neden pek artırmıyor?', a: 'Her head kendi W_Q, W_K, W_V matrisleriyle farklı bir şeye dikkat etmeyi öğrenebiliyor, örneğin biri önceki token’a, biri öznelere. Head sayısı arttıkça her head’in vektörü kısalıyor (512 / 8 = 64), bu yüzden toplam iş aşağı yukarı aynı kalıyor.' },
+    { q: 'Context 4.096 token’dan 16.384 token’a çıkarsa attention skorlarının sayısı kaç katına çıkar?', a: 'Token sayısı 4 kat artıyor, skor sayısı n² ile büyüdüğü için 4² = 16 kat artıyor.' },
+    { q: 'FlashAttention n² sorununu tamamen çözüyor mu?', a: 'Hayır. Skor tablosunu parça parça hesaplayıp belleğe hiç yazmadığı için bellek sorununu büyük ölçüde çözüyor ve hesabı hızlandırıyor, ama yapılan karşılaştırma sayısı yine n² ile büyüyor.' },
+  ]}
+/>

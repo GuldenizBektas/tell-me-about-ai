@@ -1,0 +1,155 @@
+---
+// LL-19 · Düşünme bütçesi ↔ doğruluk, gecikme ve maliyet. Temsili veri (MDX'ten gelir).
+//   budgets: düşünme token'ı adımları (0 = düşünme kapalı). X ekseninde eşit aralıklı (her adım ~2 katı).
+//   series:  [{ name, acc: number[] }]  her bütçe adımı için doğruluk (%)
+//   speed:   saniyedeki output token'ı, price: 1 milyon output token'ın fiyatı ($), answer: görünen cevabın token'ı
+//   says:    her bütçe adımı için anlatım cümlesi
+//   text:    etiketler; latency/cost şablonlarında {v} kullanılır
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  budgets: number[];
+  series: { name: string; acc: number[] }[];
+  speed: number;
+  price: number;
+  answer: number;
+  says: string[];
+  text: { slider: string; off: string; xAxis: string; yAxis: string; acc: string; pctTpl: string; tokens: string; latency: string; latencyTpl: string; cost: string; costTpl: string; costPer: number };
+  note?: string;
+}
+const { n, label, budgets, series, speed, price, answer, says, text, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+const COLORS = ['#D9731F', '#6A3FA3', '#2C7A51'];
+const W = 560, H = 300, PL = 44, PR = 18, PT = 18, PB = 42;
+const X = (i: number) => PL + (i / (budgets.length - 1)) * (W - PL - PR);
+const Y = (v: number) => PT + (1 - v / 100) * (H - PT - PB);
+// 1.024 → 1K, 32.768 → 32K (ikili katlar; ondalık nokta/virgül karışıklığı olmasın)
+const tick = (b: number) => (b === 0 ? text.off : b >= 1024 ? `${Math.round(b / 1024)}K` : `${b}`);
+const data = JSON.stringify({ budgets, series, speed, price, answer, says, text });
+---
+
+<l19-budget-chart data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l19b-ctl">
+      <button type="button" data-play>{M.play}</button>
+    </div>
+    <div class="l19b-legend">
+      {series.map((s, i) => (<span><i style={`background:${COLORS[i]}`}></i>{s.name}</span>))}
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      {[0, 25, 50, 75, 100].map((v) => (<>
+        <line class="l19b-grid" x1={PL} x2={W - PR} y1={Y(v)} y2={Y(v)} />
+        <text class="l19b-tick" x={PL - 8} y={Y(v) + 4} text-anchor="end">{v}</text>
+      </>))}
+      {budgets.map((b, i) => (<text class="l19b-tick" x={X(i)} y={H - PB + 18} text-anchor={i === 0 ? 'start' : i === budgets.length - 1 ? 'end' : 'middle'}>{tick(b)}</text>))}
+      <line class="l19b-ax" x1={PL} y1={H - PB} x2={W - PR} y2={H - PB} />
+      <line class="l19b-ax" x1={PL} y1={PT} x2={PL} y2={H - PB} />
+      <text class="l19b-axl" x={W - PR} y={H - 4} text-anchor="end">{text.xAxis}</text>
+      <text class="l19b-axl" x={PL + 6} y={PT + 2}>{text.yAxis}</text>
+      <line class="l19b-marker" data-marker x1={X(0)} x2={X(0)} y1={PT} y2={H - PB} />
+      {series.map((s, si) => (
+        <g style={`--c:${COLORS[si]}`}>
+          <polyline class="l19b-line" points={s.acc.map((v, i) => `${X(i)},${Y(v)}`).join(' ')} />
+          {s.acc.map((v, i) => (<circle class="l19b-pt" data-s={si} data-i={i} cx={X(i)} cy={Y(v)} r="4" />))}
+        </g>
+      ))}
+    </svg>
+
+    <label class="l19b-slider">
+      <span class="l19b-k">{text.slider}</span>
+      <input type="range" min="0" max={budgets.length - 1} step="1" value="0" data-range />
+      <b data-budget></b>
+    </label>
+
+    <div class="l19b-read">
+      {series.map((s, si) => (
+        <div class="l19b-cell" style={`--c:${COLORS[si]}`}>
+          <span class="l19b-k">{text.acc} · {s.name}</span>
+          <b data-acc={si}></b>
+        </div>
+      ))}
+      <div class="l19b-cell"><span class="l19b-k">{text.tokens}</span><b data-tok></b></div>
+      <div class="l19b-cell"><span class="l19b-k">{text.latency}</span><b data-lat></b></div>
+      <div class="l19b-cell"><span class="l19b-k">{text.cost}</span><b data-cost></b></div>
+    </div>
+
+    <p class="l19b-cap" data-cap aria-live="polite"></p>
+    {note && <p class="l19b-note">{note}</p>}
+  </Figure>
+</l19-budget-chart>
+
+<script>
+  type D = { budgets: number[]; series: { name: string; acc: number[] }[]; speed: number; price: number; answer: number; says: string[]; text: Record<string, any> };
+  class L19BudgetChart extends HTMLElement {
+    timer = 0;
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const num = (v: number, dg = 0) => v.toLocaleString(lang, { maximumFractionDigits: dg, minimumFractionDigits: dg });
+      const range = this.querySelector<HTMLInputElement>('[data-range]')!;
+      const marker = this.querySelector<SVGLineElement>('[data-marker]')!;
+      const pts = [...this.querySelectorAll<SVGCircleElement>('.l19b-pt')];
+      const cap = this.querySelector('[data-cap]')!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        range.value = String(i);
+        const b = d.budgets[i];
+        const x = pts.find((p) => p.dataset.i === String(i))!.getAttribute('cx')!;
+        marker.setAttribute('x1', x); marker.setAttribute('x2', x);
+        pts.forEach((p) => p.classList.toggle('on', p.dataset.i === String(i)));
+        this.querySelector('[data-budget]')!.textContent = b === 0 ? d.text.off : `${num(b)}`;
+        d.series.forEach((s, si) => { this.querySelector(`[data-acc="${si}"]`)!.textContent = d.text.pctTpl.replace('{v}', num(s.acc[i])); });
+        const tokens = b + d.answer;
+        const secs = tokens / d.speed;
+        const cost = (tokens * d.text.costPer * d.price) / 1e6;
+        this.querySelector('[data-tok]')!.textContent = num(tokens);
+        this.querySelector('[data-lat]')!.textContent = d.text.latencyTpl.replace('{v}', num(secs, secs < 10 ? 1 : 0));
+        this.querySelector('[data-cost]')!.textContent = d.text.costTpl.replace('{v}', num(cost, 2));
+        cap.textContent = d.says[i] ?? '';
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      range.addEventListener('input', () => { stop(); show(Number(range.value)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        let i = 0;
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => { i++; if (i >= d.budgets.length) return stop(); show(i); }, 4200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('l19-budget-chart', L19BudgetChart);
+</script>
+
+<style>
+  .l19b-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--ink); color: var(--cream); cursor: pointer; }
+  .l19b-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .l19b-legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; }
+  .l19b-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l19b-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l19b-grid { stroke: var(--ink); stroke-opacity: 0.1; }
+  .l19b-ax { stroke: var(--ink); stroke-width: 2; }
+  .l19b-tick { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-2); }
+  .l19b-axl { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--ink); letter-spacing: 0.06em; }
+  .l19b-line { fill: none; stroke: var(--c); stroke-width: 3; stroke-linejoin: round; }
+  .l19b-pt { fill: var(--paper); stroke: var(--c); stroke-width: 2; transition: r 0.3s; }
+  :global(.l19b-pt.on) { fill: var(--c); r: 7; }
+  .l19b-marker { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 5 4; transition: x1 0.4s, x2 0.4s; }
+  .l19b-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+  .l19b-slider input { width: 100%; accent-color: var(--ll); }
+  .l19b-slider b { font-family: var(--font-mono); font-size: 14px; min-width: 64px; text-align: right; }
+  .l19b-read { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+  .l19b-cell { border: 2px solid var(--ink); background: var(--paper); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; border-top: 6px solid var(--c, var(--ink)); }
+  .l19b-cell b { font-family: var(--font-mono); font-size: 18px; }
+  .l19b-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l19b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l19b-slider { grid-template-columns: minmax(0, 1fr) auto; } .l19b-slider .l19b-k { grid-column: 1 / -1; } }
+</style>

@@ -1,0 +1,162 @@
+---
+// LL-G2 · Şekil: küçük bir piksel resme adım adım gürültü ekleme (ileri süreç) ve gürültüyü
+// adım adım temizleme (geri süreç). Kaydırıcı t = 0…1000, DDPM doğrusal takvimi (gerçek ᾱ_t).
+// Geri süreçteki "modelin tahmini" temsilidir. Bütün metinler props ile gelir.
+//   say: [{ t, f, r }]  t'den itibaren geçerli anlatım; f ileri, r geri yönde gösterilir.
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  ui: { fwd: string; rev: string; stop: string; t: string; signal: string; noise: string; xt: string; x0hat: string; eps: string };
+  say: { t: number; f: string; r: string }[];
+  note?: string;
+}
+const { n, label, ui, say, note } = Astro.props;
+const data = JSON.stringify({ say: [...say].sort((a, b) => a.t - b.t), stop: ui.stop });
+---
+
+<lg2-denoise data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="lg2d-ctl">
+      <button type="button" class="pxs" data-fwd>{ui.fwd}</button>
+      <button type="button" class="pxs go" data-rev>{ui.rev}</button>
+    </div>
+
+    <div class="lg2d-panels">
+      <div class="lg2d-p">
+        <canvas data-xt width="24" height="24"></canvas>
+        <span class="lg2d-k">{ui.xt} <b data-tlab>t = 0</b></span>
+      </div>
+      <div class="lg2d-p">
+        <canvas data-eps width="24" height="24"></canvas>
+        <span class="lg2d-k">{ui.eps}</span>
+      </div>
+      <div class="lg2d-p">
+        <canvas data-x0 width="24" height="24"></canvas>
+        <span class="lg2d-k">{ui.x0hat}</span>
+      </div>
+    </div>
+
+    <label class="lg2d-slider">
+      <span class="lg2d-k">{ui.t}</span>
+      <input type="range" min="0" max="1000" step="10" value="0" data-slider />
+      <output data-tout>0</output>
+    </label>
+
+    <div class="lg2d-meters">
+      <div><span class="lg2d-k">{ui.signal} · √ᾱ</span><span class="lg2d-bar"><i data-sig></i></span><code data-sigv></code></div>
+      <div><span class="lg2d-k">{ui.noise} · √(1−ᾱ)</span><span class="lg2d-bar nz"><i data-nz></i></span><code data-nzv></code></div>
+    </div>
+
+    <p class="lg2d-cap" data-cap aria-live="polite"></p>
+    {note && <p class="lg2d-note">{note}</p>}
+  </Figure>
+</lg2-denoise>
+
+<script>
+  import { baseImage, gaussian, alphaBarLinear, noisy, blur, meanImage, lerp, paint, fmt } from './Lg2Pixels';
+
+  class Lg2Denoise extends HTMLElement {
+    timer = 0;
+    connectedCallback() {
+      const { say, stop } = JSON.parse(this.dataset.demo!) as { say: { t: number; f: string; r: string }[]; stop: string };
+      const x0 = baseImage();
+      const eps = gaussian(x0.length, 11);
+      const ab = alphaBarLinear();
+      const soft = blur(x0, 4, 3);
+      const avg = meanImage(x0);
+      const cXt = this.querySelector<HTMLCanvasElement>('[data-xt]')!;
+      const cEps = this.querySelector<HTMLCanvasElement>('[data-eps]')!;
+      const cX0 = this.querySelector<HTMLCanvasElement>('[data-x0]')!;
+      const slider = this.querySelector<HTMLInputElement>('[data-slider]')!;
+      const tout = this.querySelector('[data-tout]')!;
+      const tlab = this.querySelector('[data-tlab]')!;
+      const sig = this.querySelector<HTMLElement>('[data-sig]')!;
+      const nz = this.querySelector<HTMLElement>('[data-nz]')!;
+      const sigv = this.querySelector('[data-sigv]')!;
+      const nzv = this.querySelector('[data-nzv]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const bF = this.querySelector<HTMLButtonElement>('[data-fwd]')!;
+      const bR = this.querySelector<HTMLButtonElement>('[data-rev]')!;
+      const labF = bF.textContent, labR = bR.textContent;
+      let mode: 'f' | 'r' = 'f';
+      const buf = new Float32Array(x0.length);
+      const guess = new Float32Array(x0.length);
+      const tmp = new Float32Array(x0.length);
+
+      paint(cEps, eps.map((v) => v * 0.5));
+
+      const draw = (t: number) => {
+        const a = ab[t];
+        paint(cXt, noisy(x0, eps, a, buf));
+        // modelin "temiz resim" tahmini (temsili): çok gürültüde ortalama renk, sonra bulanık, sonra keskin
+        const s = Math.sqrt(a);
+        lerp(avg, soft, Math.min(1, s / 0.25), tmp);
+        lerp(tmp, x0, Math.max(0, Math.min(1, (s - 0.2) / 0.75)), guess);
+        paint(cX0, guess);
+        const sp = Math.sqrt(a), np = Math.sqrt(1 - a);
+        sig.style.width = `${sp * 100}%`; nz.style.width = `${np * 100}%`;
+        sigv.textContent = fmt(sp, 3); nzv.textContent = fmt(np, 3);
+        tout.textContent = String(t); tlab.textContent = `t = ${t}`;
+        let idx = 0;
+        say.forEach((s2, i) => { if (s2.t <= t) idx = i; });
+        cap.textContent = mode === 'f' ? say[idx].f : say[idx].r;
+        const changed = idx !== lastIdx;
+        lastIdx = idx;
+        return changed;
+      };
+      let lastIdx = -1;
+      const halt = () => { clearTimeout(this.timer); this.timer = 0; bF.textContent = labF; bR.textContent = labR; };
+      const run = (m: 'f' | 'r') => {
+        if (this.timer) { const was = mode; halt(); if (was === m) return; }
+        mode = m;
+        let t = m === 'f' ? 0 : 1000;
+        (m === 'f' ? bF : bR).textContent = stop;
+        slider.value = String(t); draw(t);
+        // anlatım değiştiğinde bekle ki okumaya zaman kalsın
+        const tick = () => {
+          t += m === 'f' ? 10 : -10;
+          if (t < 0 || t > 1000) return halt();
+          slider.value = String(t);
+          const changed = draw(t);
+          this.timer = window.setTimeout(tick, changed ? 5000 : 70);
+        };
+        this.timer = window.setTimeout(tick, 4000);
+      };
+      bF.addEventListener('click', () => run('f'));
+      bR.addEventListener('click', () => run('r'));
+      slider.addEventListener('input', () => { halt(); draw(Number(slider.value)); });
+      draw(0);
+    }
+    disconnectedCallback() { clearTimeout(this.timer); }
+  }
+  customElements.define('lg2-denoise', Lg2Denoise);
+</script>
+
+<style>
+  .lg2d-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .lg2d-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .lg2d-ctl .go { background: var(--ink); color: var(--cream); }
+  .lg2d-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .lg2d-k b { color: var(--ll); }
+  .lg2d-panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .lg2d-p { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .lg2d-p canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; border: 2px solid var(--ink); display: block; background: var(--ink); }
+  .lg2d-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) 48px; gap: 10px; align-items: center; }
+  .lg2d-slider input { width: 100%; accent-color: var(--ll); }
+  .lg2d-slider output { font-family: var(--font-mono); font-size: 14px; font-weight: 700; text-align: right; }
+  .lg2d-meters { display: flex; flex-direction: column; gap: 8px; }
+  .lg2d-meters > div { display: grid; grid-template-columns: 170px minmax(0, 1fr) 56px; gap: 10px; align-items: center; }
+  .lg2d-bar { height: 14px; border: 2px solid var(--ink); background: var(--paper); display: block; }
+  .lg2d-bar i { display: block; height: 100%; background: var(--ll); }
+  .lg2d-bar.nz i { background: #6A3FA3; }
+  .lg2d-meters code { font-size: 13px; background: none; padding: 0; text-align: right; }
+  .lg2d-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .lg2d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .lg2d-panels { gap: 8px; }
+    .lg2d-meters > div { grid-template-columns: minmax(0, 1fr) 56px; }
+    .lg2d-meters .lg2d-k { grid-column: 1 / -1; }
+  }
+</style>

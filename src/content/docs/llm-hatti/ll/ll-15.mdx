@@ -4,5 +4,352 @@ code: "LL-15"
 line: "ll"
 order: 15
 shortName: "KV cache"
+subtitle: Model her yeni token’da bütün metni baştan mı okuyor? Okumuyor, çünkü daha önce hesapladığını bir kenara yazıyor.
+description: "KV cache nedir, üretim sırasında hangi hesabı tekrar etmekten kurtarıyor, prefill ve decode aşamaları nasıl ayrılıyor, cache GPU’da ne kadar yer kaplıyor (Llama 3 8B ile elle hesap), MQA ve GQA bu yeri nasıl küçültüyor, PagedAttention ne yapıyor ve API’lerdeki prompt caching neden ucuz. Etkileşimli örneklerle."
 why: "Uzun sohbetler neden hızlı kalabiliyor, prompt caching neden ucuz."
+quip: "Bir kere hesapla, sonra sadece oku."
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: "KV Caching Explained: Optimizing Transformer Inference Efficiency"
+    source: Hafedh Hichri · Hugging Face blog
+    note: KV cache fikrini kısa kodlarla ve cache’li/cache’siz karşılaştırmasıyla anlatıyor. Bu istasyonun 1–3. bölümleriyle birlikte oku.
+    url: https://huggingface.co/blog/not-lain/kv-caching
+  - kind: DOCS
+    title: Cache strategies
+    source: Hugging Face Transformers · docs
+    note: Transformers’taki cache sınıfları (DynamicCache, StaticCache, quantized ve offloaded cache) ve bir prefix’in cache’ini önceden doldurma örneği.
+    url: https://huggingface.co/docs/transformers/kv_cache
+  - kind: BLOG
+    title: "vLLM: Easy, Fast, and Cheap LLM Serving with PagedAttention"
+    source: vLLM ekibi · blog
+    note: PagedAttention’ın görsellerle anlatımı. 7. bölümden sonra oku.
+    url: https://vllm.ai/blog/2023-06-20-vllm
+  - kind: DOCS
+    title: Prompt caching
+    source: Anthropic · Claude API docs
+    note: cache_control ile cache noktası koymak, cache ömrü ve faturalandırma. 8. bölümle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+  - kind: DOCS
+    title: Prompt caching
+    source: OpenAI · API docs
+    note: OpenAI’da prompt caching’in nasıl devreye girdiği ve prefix eşleşmesinin kuralları.
+    url: https://platform.openai.com/docs/guides/prompt-caching
+papers:
+  - title: "Fast Transformer Decoding: One Write-Head is All You Need"
+    authors: Noam Shazeer
+    year: 2019
+    note: Multi-query attention (MQA). Bütün query head’lerinin tek bir K/V head’ini paylaşması fikri.
+    url: https://arxiv.org/abs/1911.02150
+  - title: "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints"
+    authors: Ainslie ve ark.
+    year: 2023
+    note: Grouped-query attention. MHA ile MQA arasındaki orta yol; Llama 3 dahil bugünkü açık modellerin çoğu bunu kullanıyor.
+    url: https://arxiv.org/abs/2305.13245
+  - title: Efficient Memory Management for Large Language Model Serving with PagedAttention
+    authors: Kwon ve ark.
+    year: 2023
+    note: vLLM makalesi (SOSP 2023). KV cache’i işletim sistemlerindeki sayfalı bellek gibi bloklara bölüyor.
+    url: https://arxiv.org/abs/2309.06180
+sideNote: Bu istasyondaki bellek hesaplarında 2’nin kuvvetlerine dayanan birimleri, yani KiB (1.024 bayt) ve GiB (1.024³ bayt) kullandım, çünkü KV cache boyutları bu birimlerle çok daha temiz çıkıyor. 1 GiB yaklaşık 1,074 GB ediyor. Bu yüzden 8 milyar parametrelik bir modelin 16 bitlik ağırlıkları, başka istasyonlarda gördüğün 16 GB ile aynı şey olarak burada yaklaşık 15 GiB görünüyor.
+seeAlso: [LL-05, LL-06, LL-10, LL-14, LL-16]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll15CacheRun from '../../../../components/mdx/Ll15CacheRun.astro';
+import Ll15MemCalc from '../../../../components/mdx/Ll15MemCalc.astro';
+import Ll15HeadShare from '../../../../components/mdx/Ll15HeadShare.astro';
+import Ll15Paged from '../../../../components/mdx/Ll15Paged.astro';
+import Ll15PrefixCache from '../../../../components/mdx/Ll15PrefixCache.astro';
+
+LL-06’da bir dil modelinin cevabı tek seferde yazmadığını, bir döngü içinde ürettiğini gördük. Model sıradaki token’ı tahmin ediyor, onu metnin sonuna ekliyor ve uzayan metni tekrar modele veriyor. LL-05’te ise bu döngünün her adımında çalışan attention mekanizmasını, yani her token’ın query, key ve value adında üç vektör ürettiğini ve kendinden önceki token’lara bu vektörlerle baktığını öğrendik. Bu istasyonda bu iki bilgiyi bir araya getireceğiz, çünkü ikisi yan yana konunca ortaya çok büyük bir israf çıkıyor ve KV cache tam olarak bu israfı ortadan kaldıran fikir.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, bir sohbet botu neden ilk kelimeyi yazmadan önce kısa bir süre bekliyor da sonraki kelimeleri akıcı bir hızla yazıyor? İkincisi, 128K token’lık bir context window neden GPU belleğini bu kadar çok tüketiyor ve bunu ölçen formül ne? Üçüncüsü, Anthropic ve OpenAI gibi sağlayıcılar “cache’ten okunan” input token’larını neden normal input’tan çok daha ucuza faturalandırıyor? Üç sorunun cevabı da aynı mekanizmaya dayanıyor.
+
+## 1. Kısa hatırlatma: attention’da K ve V
+
+KV cache’i anlamak için LL-05’ten tek bir fikri taze tutmamız yeterli. Attention katmanına giren her token, kendi vektöründen üç ayrı vektör üretiyor. Bunu yaparken üç farklı ağırlık matrisiyle çarpılıyor ve sonuçlara *query* (q), *key* (k) ve *value* (v) deniyor. Query’yi token’ın “ben neye bakmalıyım?” sorusu gibi düşünebilirsin. Key, her token’ın “bende şu tür bilgi var” diye üstüne astığı etiket, value ise o etiketin arkasındaki asıl içerik.
+
+“Kedim süt içmeyi” prompt’unu düşün. Model sıradaki token’ı tahmin ederken son token olan “içmeyi”nin query’sini alıyor ve bu query’yi bütün token’ların key’leriyle nokta çarpımı yaparak karşılaştırıyor. LL-03’te gördüğümüz gibi nokta çarpımı ne kadar büyükse iki vektör o kadar aynı yöne bakıyor. Bu skorlar softmax ile ağırlıklara çevriliyor ve value’lar bu ağırlıklarla toplanıyor. Kısaca yazmak gerekirse hesap şöyle:
+
+```text
+q, k, v  = x·W_Q,  x·W_K,  x·W_V          (her token için)
+skorlar  = q_son · [k_1, k_2, ..., k_n] / √d
+ağırlık  = softmax(skorlar)
+çıktı    = ağırlık_1·v_1 + ağırlık_2·v_2 + ... + ağırlık_n·v_n
+```
+
+Bu istasyonun bütün hikâyesi bir gözleme dayanıyor, o yüzden onu dikkatle okumanı istiyorum. GPT, Llama ya da Claude gibi metin üreten modellerde her token yalnızca kendinden önceki token’lara bakabiliyor. Bu kurala *causal mask* deniyor ve LL-05’te bunu attention matrisinin sağ üst üçgeninin kapatılması olarak görmüştük. Bunun önemli bir sonucu var. Metnin sonuna yeni bir token eklendiğinde, eski token’ların hiçbiri bu yeni token’a bakmıyor. Bu yüzden “Kedim” token’ının key ve value vektörleri, arkasından kaç token gelirse gelsin hiç değişmiyor. Birinci katmanda değişmediği için onun üstüne kurulan ikinci katmandaki vektörleri de değişmiyor ve bu durum bütün katmanlar boyunca böyle devam ediyor.
+
+## 2. Problem: her adımda aynı hesabı yeniden yapmak
+
+Şimdi LL-06’daki üretim döngüsünü bu gözlemle birlikte düşünelim. En basit haliyle döngü her adımda bütün metni modele baştan veriyor. Model “Kedim süt içmeyi” metnini işleyip “çok” token’ını üretiyor. Sonra “Kedim süt içmeyi çok” metnini baştan işleyip “sever” token’ını üretiyor. Bu ikinci adımda “Kedim”, “süt” ve “içmeyi” için hesaplanan key ve value vektörleri, birinci adımda hesaplananlarla birebir aynı. Yani model sonucunu zaten bildiği bir hesabı yeniden yapıyor ve bu durum her adımda tekrarlanıyor.
+
+Aşağıdaki animasyonda aynı cümlenin üretimini iki model üzerinden alt alta izleyebilirsin. Üstteki panelde cache kullanmayan bir model, alttaki panelde KV cache kullanan bir model var. Her hücre, tek bir katmanda bir token için hesaplanan key ya da value vektörünü gösteriyor. Mor hücreler o adımda ilk kez hesaplanan vektörler, turuncu hücreler boşuna yeniden hesaplananlar, lavanta hücreler ise cache’ten okunanlar. Panellerin üstündeki sayaç o ana kadar kaç token için K/V hesabı yapıldığını topluyor.
+
+<Ll15CacheRun
+  n={1}
+  label="Cache’siz ve cache’li üretim"
+  tokens={['Kedim', 'süt', 'içmeyi', 'çok', 'sever', '.']}
+  promptLen={3}
+  text={{ noCache: 'CACHE YOK', withCache: 'KV CACHE VAR', k: 'K', v: 'V', fresh: 'ilk kez hesaplandı', recomputed: 'yeniden hesaplandı (israf)', reused: 'cache’ten okundu', counter: 'token için K/V hesabı', q: 'Q', prompt: 'prompt token’ı', gen: 'modelin ürettiği token' }}
+  frames={[
+    { phase: 'idle', upto: 3, caption: 'Modele “Kedim süt içmeyi” diye üç token’lık bir prompt verdik. Henüz hiçbir hesap yapılmadığı için iki paneldeki K ve V hücreleri de boş. Sağdaki soluk token’lar modelin birazdan üreteceği kelimeler.' },
+    { phase: 'prefill', upto: 3, caption: 'İlk adımda model prompt’un üç token’ını aynı anda işliyor ve her biri için bir key ve bir value vektörü hesaplıyor. Bu ilk adıma prefill deniyor. İki model burada aynı işi yapıyor ve ikisi de 3 hesapla ilk tahminine, yani “çok” token’ına ulaşıyor. Alttaki model bu üç K/V çiftini bir kenara yazıyor.' },
+    { phase: 'decode', upto: 4, caption: '“çok” metne eklendi ve model sıradaki token’ı arıyor. Cache’siz model “Kedim süt içmeyi”nin key ve value’larını baştan hesaplıyor, oysa bunlar bir önceki adımdakilerle aynı. Cache’li model sadece “çok” için yeni bir K/V çifti hesaplıyor ve eskileri cache’ten okuyor. Q etiketi “çok”un query’sini gösteriyor; bu query dört key’in hepsine bakarak “sever” token’ını seçiyor.' },
+    { phase: 'decode', upto: 5, caption: '“sever” eklendi. Cache’siz model bu kez beş token için hesap yapıyor, üstelik bunların dördünü önceki adımlarda zaten hesaplamıştı. Toplamı 12’ye çıkıyor. Cache’li model yine tek bir hesap yapıyor ve toplamı 5’te kalıyor. Fark her adımda biraz daha açılıyor, çünkü cache’siz modelin her adımdaki işi metin uzadıkça büyüyor.' },
+    { phase: 'decode', upto: 6, caption: 'Son token olan nokta da eklendi. Cache’siz model bu adımda altı token için hesap yaptı ve toplam 18 oldu. Cache’li model ise 6’da kaldı, yani her token’ın K ve V’sini hayatı boyunca sadece bir kez hesapladı.' },
+    { phase: 'hold', caption: 'Cache’siz modelde n. adımın işi n token’lık olduğu için toplam iş 1 + 2 + ... + n gibi büyüyor, cache’li modelde ise her adım tek token’lık iş yapıyor. Üstelik bu çizim tek bir katmanı gösteriyor. Gerçek bir modelde aynı tasarruf 32 ya da 80 katmanın her birinde ayrı ayrı yaşanıyor.' },
+  ]}
+  note="Temsili: token’lar kelime düzeyinde sadeleştirildi. Gerçek bir modelde her hücre, o katmandaki her K/V head’i için 128 sayılık bir vektör."
+/>
+
+Animasyonda gördüğün farkı biraz büyütelim, çünkü küçük örnekte 18 ile 6 arasındaki fark masum görünüyor. Model 1.000 token’lık bir cevap yazıyorsa, cache’siz bir döngünün son adımında 1.000 token’ı, ondan önceki adımda 999 token’ı işlemesi gerekiyor ve toplam iş 1’den 1.000’e kadar sayıların toplamı kadar oluyor. Cache’li döngüde ise her token için yalnızca bir kez hesap yapılıyor.
+
+```text
+cache yok:  1 + 2 + 3 + ... + 1.000 = 1.000 × 1.001 / 2 = 500.500 token hesabı
+cache var:  1 + 1 + 1 + ... + 1     = 1.000 token hesabı
+```
+
+Yani bu örnekte cache’siz döngü yaklaşık 500 kat fazla iş yapıyor ve bu oran cevap uzadıkça büyümeye devam ediyor. Matematik diliyle söylersek cache’siz üretimin toplam maliyeti üretilen token sayısının karesiyle (n²), cache’li üretimin maliyeti ise doğrusal olarak (n) büyüyor. Burada bir ayrıntıyı da netleştirelim. Cache’siz döngü sadece K ve V’yi yeniden hesaplamıyor, eski token’ları modelin bütün katmanlarından, MLP’ler dahil, baştan geçiriyor. Cache sayesinde eski token’lar modelden bir daha hiç geçmiyor ve her adımda sadece yeni token işleniyor.
+
+## 3. KV cache tam olarak ne saklıyor?
+
+KV cache, her katmanda ve her token için hesaplanan key ve value vektörlerinin tutulduğu bir bellek alanı. Model yeni bir token işlediğinde o token’ın key ve value’sunu hesaplıyor, cache’in sonuna ekliyor ve attention hesabında cache’teki bütün key’leri ve value’ları kullanıyor. Kod olarak düşünürsen döngü kabaca şu şekilde çalışıyor:
+
+```text
+cache = boş                                  # her katman için ayrı bir K listesi ve V listesi
+prefill: prompt’un bütün token’larını işle, her katmanda K ve V’leri cache’e yaz
+döngü:
+    x = son üretilen token
+    her katmanda:
+        q, k, v = x’ten hesapla
+        cache[katman].K.ekle(k);  cache[katman].V.ekle(v)
+        çıktı = attention(q, cache[katman].K, cache[katman].V)
+    sıradaki token’ı seç, durma token’ı ise bitir
+```
+
+Burada neden sadece K ve V’nin saklandığını sorabilirsin. Query’ye ihtiyaç yok, çünkü eski bir token’ın query’si yalnızca o token işlenirken, yani onun kendi tahmin adımında kullanılıyordu. Yeni adımda soru soran tek token en son eklenen token ve onun query’si zaten o anda hesaplanıyor. Eski token’ların key’lerine ve value’larına ise her adımda yeniden ihtiyaç var, çünkü her yeni query bütün geçmişe bakıyor. Cache’in adının KV cache, yani key-value cache olmasının sebebi bu.
+
+<Callout type="not">
+Hugging Face Transformers’ta `model.generate()` KV cache’i varsayılan olarak kullanıyor. Kütüphanenin dokümantasyonuna göre varsayılan sınıf `DynamicCache` ve üretim ilerledikçe büyüyor. `use_cache=False` verirsen cache kapanıyor ve 2. bölümdeki israfı kendi bilgisayarında ölçebiliyorsun. 9. bölümdeki kod tam olarak bunu yapıyor.
+</Callout>
+
+## 4. Prefill ve decode: aynı modelin iki farklı hızı
+
+Cache, bir cevabın üretimini birbirinden çok farklı davranan iki aşamaya ayırıyor. İlk aşamada prompt’un bütün token’ları biliniyor, bu yüzden model hepsini tek bir ileri geçişte, paralel olarak işleyebiliyor. Bu aşamaya *prefill* deniyor ve prefill hem cache’i dolduruyor hem de ilk token’ı üretiyor. İkinci aşamada model her adımda yalnızca bir token üretebiliyor, çünkü bir sonraki token’ı bilmeden ondan sonrakine geçemiyor. Bu aşamaya da *decode* deniyor.
+
+<Steps
+  n={2}
+  caption="Bir cevabın iki aşaması"
+  steps={[
+    { label: '1 · Prefill', code: 'prompt → cache + ilk token', note: 'Prompt’un bütün token’ları birlikte işleniyor ve GPU’nun hesap gücü sonuna kadar kullanılıyor. Süresi prompt uzunluğuyla artıyor ve ilk token’ın gelme süresini (TTFT) belirliyor.' },
+    { label: '2 · Decode', code: 'son token + cache → yeni token', note: 'Her adımda tek token işleniyor. Hesap az, ama her adımda bütün model ağırlıkları ve bütün cache bellekten okunuyor. Hızı saniyedeki token sayısıyla ölçülüyor.' },
+    { label: '3 · Tekrar', code: 'durma token’ına kadar', note: 'Her yeni token cache’e bir satır ekliyor. Cache cevap boyunca büyüyor ve istek bitince boşaltılıyor.' },
+  ]}
+/>
+
+İstasyonun başındaki ilk soru burada cevaplanıyor. Bir sohbet botuna uzun bir doküman yapıştırdığında ilk kelimenin ekrana gelmesi biraz zaman alıyor, çünkü model önce bütün dokümanı prefill aşamasında işleyip cache’i dolduruyor. Sonraki kelimeler daha akıcı geliyor, çünkü her biri için sadece tek bir token’ın hesabı yapılıyor ve geçmiş cache’ten okunuyor. Bu iki süreye LL-16’da *time to first token* (TTFT) ve *saniyedeki token* adlarıyla tekrar döneceğiz.
+
+İki aşamanın darboğazları da birbirinden farklı. Prefill’de binlerce token aynı anda işlendiği için GPU’nun çarpma birimleri tam kapasite çalışıyor ve hız, GPU’nun ne kadar hesap yapabildiğine bağlı. Decode’da ise her adımda tek bir token için hesap yapılıyor, ama bu küçük hesap için modelin bütün ağırlıklarının ve bütün cache’in bellekten okunması gerekiyor. Bu yüzden decode’un hızı çoğunlukla hesap gücüne değil, bellekten ne kadar hızlı veri okunabildiğine (memory bandwidth) bağlı. Cache büyüdükçe her adımda okunacak veri de büyüyor. O halde sıradaki soru, bu cache’in gerçekte ne kadar yer kapladığı.
+
+## 5. Cache ne kadar yer kaplıyor?
+
+KV cache’in bir bedeli var, çünkü hesaptan kazandığımız zamanı bellekle ödüyoruz. Ne kadar bellek gerektiğini bulmak için cache’te nelerin tutulduğunu saymamız yeterli. Her token için, her katmanda, her K/V head’i için bir key ve bir value vektörü saklanıyor ve her vektör `head_dim` kadar sayıdan oluşuyor. Her sayının kaç bayt tuttuğu da kullanılan sayı biçimine bağlı. Bugün modeller çoğunlukla 16 bitlik sayılarla (fp16 ya da bf16) çalıştığı için bu değer 2 bayt. Hepsini çarptığımızda formül şu hale geliyor:
+
+```text
+token başına = 2 × katman × kv_head × head_dim × bayt
+toplam       = token başına × token × batch
+```
+
+Formülün başındaki 2, biri key biri value olmak üzere iki vektör sakladığımız için orada. Şimdi bu formülü gerçek bir modelle elle hesaplayalım. Llama 3 8B’nin yapılandırma dosyasında 32 katman, 8 K/V head ve 128’lik `head_dim` yazıyor.
+
+```text
+token başına = 2 × 32 × 8 × 128 × 2 bayt = 131.072 bayt = 128 KiB
+
+8.192 token   × 128 KiB = 1 GiB
+131.072 token × 128 KiB = 16 GiB      (tek bir 128K’lık sohbet)
+32 kullanıcı × 8.192 token × 128 KiB = 32 GiB
+```
+
+Bu sayıların ne anlama geldiğini görmek için onları modelin kendisiyle karşılaştıralım. Llama 3 8B’nin yaklaşık 8 milyar parametresi 16 bitlik sayılarla yaklaşık 15 GiB (ondalık birimle 16 GB) tutuyor. Cache ise 16 GiB, yani yaklaşık 17,2 GB. Demek ki 128K token’lık tek bir sohbetin cache’i, modelin bütün ağırlıklarından biraz daha fazla yer kaplıyor. İstasyonun başındaki ikinci sorunun cevabı da bu. Uzun context’i pahalı yapan şeylerden biri LL-05’te gördüğümüz attention hesabı, diğeri ise her token için tutulan bu cache.
+
+Aşağıdaki hesaplayıcıda formülü kendin deneyebilirsin. Bir model seç, token sayısını ve aynı anda hizmet verilen kullanıcı sayısını (batch) kaydırıcılarla değiştir. Formül satırı seçtiğin değerlerle her seferinde yeniden yazılıyor, alttaki çubuklar da cache’i modelin ağırlıklarıyla karşılaştırıyor.
+
+<Ll15MemCalc
+  n={3}
+  label="KV cache bellek hesaplayıcısı"
+  models={[
+    { name: 'Llama 3 8B', layers: 32, kvHeads: 8, headDim: 128, params: 8.03 },
+    { name: 'Llama 2 7B', layers: 32, kvHeads: 32, headDim: 128, params: 6.74 },
+    { name: 'Llama 3 70B', layers: 80, kvHeads: 8, headDim: 128, params: 70.6 },
+  ]}
+  text={{
+    model: 'MODEL', seq: 'TOKEN SAYISI', batch: 'BATCH (KULLANICI)', dtype: 'SAYI BİÇİMİ', d16: '16 BİT · 2 BAYT', d8: '8 BİT · 1 BAYT',
+    perToken: 'TOKEN BAŞINA', total: 'TOPLAM KV CACHE', cache: 'KV CACHE', weights: 'AĞIRLIKLAR (16 BİT)', tokens: 'token',
+    say: '{name} bu ayarlarda toplam {tok} token için {kv} cache tutuyor. Bu, modelin {w} tutan ağırlıklarının yaklaşık {ratio} kadarı, yani cache henüz ağırlıkların gölgesinde kalıyor.',
+    sayMore: '{name} bu ayarlarda toplam {tok} token için {kv} cache tutuyor ve bu, modelin {w} tutan ağırlıklarının {ratio} katı. Bu noktada GPU belleğini modelin kendisinden çok cache dolduruyor.',
+  }}
+  note="Yapılandırma değerleri modellerin Hugging Face’teki config dosyalarından. Ağırlıklar her zaman 16 bit olarak hesaplandı; 8 bit seçeneği sadece cache’i etkiliyor. GiB = 1.024³ bayt, KiB = 1.024 bayt."
+/>
+
+Hesaplayıcıda Llama 2 7B’yi seçersen ilginç bir şey göreceksin. Llama 2 7B, Llama 3 8B’den biraz küçük bir model, ama token başına cache’i 128 KiB yerine 512 KiB, yani dört kat büyük. İki modelin katman sayısı ve `head_dim` değeri aynı olduğu için bu farkı yaratan tek şey K/V head sayısı. Llama 2 7B’de 32 K/V head var, Llama 3 8B’de ise 8. Bir sonraki bölümde bu sayının neden düşürüldüğünü ve bunun nasıl mümkün olduğunu göreceğiz.
+
+<PullQuote>Bir kere hesapla, sonra sadece oku.</PullQuote>
+
+## 6. MQA ve GQA: head’ler K ve V’yi paylaşınca
+
+LL-05’te attention’ın tek bir kez değil, birçok *head* içinde paralel olarak çalıştığını görmüştük. Her head kendi query’sini, kendi key’ini ve kendi value’sunu üretiyor ve böylece farklı head’ler cümledeki farklı ilişkilere bakabiliyor. Orijinal transformer’daki bu düzene *multi-head attention* (MHA) deniyor ve bu düzende her query head’inin kendine ait bir K/V head’i bulunuyor. Cache’te her K/V head’i için ayrı vektör saklandığı için, MHA’da cache’in boyutu head sayısıyla doğru orantılı büyüyor.
+
+2019’da Noam Shazeer bunun yerine bütün query head’lerinin tek bir K/V head’ini paylaşmasını önerdi. Bu düzene *multi-query attention* (MQA) deniyor. Her head hâlâ kendi sorusunu soruyor, ama hepsi aynı key ve value listesine bakıyor. Böylece cache head sayısı kadar küçülüyor, ancak model kapasitesinin bir kısmını kaybettiği için kalite düşebiliyor. 2023’te Google’dan Ainslie ve arkadaşları ikisinin arasında bir yol önerdi. *Grouped-query attention* (GQA) adı verilen bu düzende query head’leri gruplara ayrılıyor ve her grup kendi K/V head’ini paylaşıyor. Aşağıdaki şekilde üç düzen arasında geçiş yaparak hangi query’nin hangi key ve value’yu okuduğunu izleyebilirsin.
+
+<Ll15HeadShare
+  n={4}
+  label="MHA, GQA ve MQA"
+  modes={[
+    { btn: 'MHA · 8 K/V', kv: 8, caption: 'Multi-head attention. Her query head’inin kendine ait bir K/V head’i var, bu yüzden 8 query head için 8 ayrı K/V çifti cache’e yazılıyor. Kalite açısından en esnek düzen bu, ama cache de en büyük haliyle duruyor. Llama 2 7B bu düzeni 32 head ile kullanıyor.' },
+    { btn: 'GQA · 2 K/V', kv: 2, caption: 'Grouped-query attention. Query head’leri dörtlü gruplara ayrıldı ve her grup tek bir K/V head’ini paylaşıyor, bu yüzden cache dört kat küçüldü. Llama 3 8B de tam bu oranı kullanıyor, çünkü 32 query head’ine karşılık 8 K/V head’i var ve her K/V head’ini 4 query head paylaşıyor.' },
+    { btn: 'MQA · 1 K/V', kv: 1, caption: 'Multi-query attention. Sekiz query head’inin hepsi aynı tek K/V head’ine bakıyor ve cache sekiz kat küçülüyor. Bellek açısından en tasarruflu düzen bu, ama bütün head’ler aynı key ve value’ları okumak zorunda kaldığı için kalite düşebiliyor.' },
+  ]}
+  text={{ q: 'QUERY HEAD’LERİ', kv: 'K/V HEAD’LERİ (CACHE’TE)', cache: 'CACHE BOYUTU', cacheOf: '{kv} / {q}' }}
+  note="Okunabilsin diye 8 query head çizdim. Gerçek modellerde bu sayı 32, 64 ya da daha fazla. OYNAT’a basarsan üç düzen sırayla gösteriliyor."
+/>
+
+GQA makalesinin bir katkısı daha var. Yazarlar MHA ile eğitilmiş hazır bir modeli, orijinal ön eğitim hesabının yaklaşık %5’i kadar ek eğitimle GQA’ya çevirebildiklerini gösterdi. Makaleye göre bu şekilde elde edilen GQA modelleri MHA’ya yakın kalite verirken MQA’ya yakın hızda çalışıyor. Bugün Llama 3, Mistral ve Qwen gibi açık modellerin çoğu GQA kullanıyor. Önceki bölümdeki hesaplayıcıda Llama 3 70B’nin 80 katmanına rağmen token başına cache’inin Llama 2 7B’den küçük çıkmasının sebebi de bu.
+
+Cache’i küçültmenin başka yolları da var ve bunları kısaca bilmekte fayda var. Birincisi, cache’teki sayıları 16 bit yerine 8 bit ya da daha düşük hassasiyette saklamak. Bunu hesaplayıcıdaki 8 BİT düğmesiyle deneyebilirsin; aslında LL-14’teki quantization fikrinin cache’e uygulanmış hali. İkincisi, bazı modellerin bazı katmanlarında her token’ın sadece son birkaç bin token’a bakmasına izin veren *sliding window attention*. Bu katmanlarda pencerenin dışında kalan eski token’ların cache’i atılabiliyor. Aşağıdaki liste bu yolları özetliyor.
+
+<KeyList
+  items={[
+    { k: 'GQA', t: 'Head’leri paylaştır.', d: 'Query head sayısı aynı kalırken K/V head sayısı azalıyor. Llama 3 8B’de bu sayede cache, MHA’ya göre 4 kat küçük.' },
+    { k: 'MQA', t: 'Tek K/V head.', d: 'Bütün query head’leri tek bir K/V head’ini paylaştığı için cache en küçük haline iniyor, ama kalite kaybı riski de en yüksek.' },
+    { k: 'FP8', t: 'Cache’i quantize et.', d: 'Her sayı 2 yerine 1 bayt, böylece cache yarıya iniyor. Karşılığında hassasiyetten küçük bir ödün veriliyor.' },
+    { k: 'SWA', t: 'Pencereyle sınırla.', d: 'Sliding window katmanlarında her token yalnızca son W token’a baktığı için sadece onların cache’i tutuluyor.' },
+  ]}
+/>
+
+## 7. PagedAttention: cache’i sayfalara bölmek
+
+Buraya kadar tek bir sohbetin cache’ini konuştuk. Oysa bir sunucu aynı anda onlarca kullanıcıya hizmet veriyor ve her kullanıcının cache’i farklı bir hızda büyüyor. Burada can sıkıcı bir sorun var, çünkü sunucu bir isteğin cevabının kaç token süreceğini önceden bilemiyor. Eski sistemler bu yüzden her istek için en kötü ihtimale göre, yani izin verilen en uzun cevap kadar, bellekte tek parça bir alan ayırıyordu. Cevap kısa kalınca ayrılan alanın büyük kısmı hiç kullanılmadan boşa gidiyordu. vLLM ekibinin blog yazısına göre o dönemin sistemleri KV cache belleğinin %60–80’ini bu tür parçalanma ve fazla rezervasyon yüzünden israf ediyordu.
+
+2023’te Berkeley’den Kwon ve arkadaşlarının yayımladığı vLLM makalesi bu sorunu işletim sistemlerinden ödünç alınan bir fikirle çözdü. İşletim sistemi bir programa belleği tek parça halinde vermiyor, küçük sayfalar halinde ve ihtiyaç oldukça veriyor. *PagedAttention* da KV cache’i sabit boyutlu bloklara bölüyor (örneğin her blokta 16 token) ve bir istek yeni bir bloğa ihtiyaç duyduğunda ona boştaki herhangi bir bloğu veriyor. Hangi isteğin hangi bloklarda durduğunu da bir blok tablosu tutuyor. Aşağıdaki animasyonda bu farkı 24 hücrelik oyuncak bir bellek üzerinde izleyebilirsin.
+
+<Ll15Paged
+  n={5}
+  label="Tek parça ayırma ve sayfalı ayırma"
+  names={{ a: 'İstek A', b: 'İstek B', c: 'İstek C', s: 'Ortak system prompt' }}
+  text={{ used: 'dolu', reserved: 'ayrılmış ama boş (israf)', free: 'boş', waste: 'BOŞA AYRILAN HÜCRE:' }}
+  frames={[
+    { block: 12, slots: 'aaaAAAAAAAAAbbBBBBBBBBBB', caption: 'Eski yöntemde sunucu A ve B isteklerinin her birine, en uzun ihtimale göre 12 hücrelik tek parça bir alan ayırdı. A şimdilik 3, B ise 2 token yazdı. Taralı hücreler ayrılmış ama boş duruyor ve bellek dolu göründüğü için C isteği kuyrukta bekliyor.' },
+    { block: 12, slots: 'aaaaaaAAAAAAbbbbbBBBBBBB', caption: 'A cevabını 6 token’da, B ise 5 token’da bitirdi. Ayrılan alanların yarısından fazlası hiç kullanılmadı, ama cevaplar bitene kadar başka bir istek o hücrelere dokunamadı. Sonuçta 24 hücrenin 13’ü boşa gitti.' },
+    { block: 4, paged: true, slots: 'aaaabbbbcccCaaAAbBBB....', caption: 'PagedAttention’da bellek 4 hücrelik bloklara bölünüyor ve her istek ihtiyaç duydukça yeni bir blok alıyor. A’nın blokları bellekte yan yana durmak zorunda değil, çünkü blok tablosu hangi bloğun kime ait olduğunu tutuyor. İsraf sadece her isteğin son bloğunda kalıyor ve C de artık yer bulabiliyor.' },
+    { block: 4, paged: true, slots: 'ssssssssaaAAbBBBcccC....', caption: 'Bloklar paylaşılabildiği için bir kazanç daha var. A ve B aynı system prompt’la başlıyorsa o kısmın blokları (mor) bir kez yazılıyor ve iki istek de aynı bloklara işaret ediyor. 8. bölümdeki prompt caching’in sunucu tarafında bu kadar ucuz olabilmesinin bir sebebi bu.' },
+  ]}
+  note="Temsili. Gerçek sistemlerde blok boyu genellikle 16 token civarında, bellek de binlerce bloktan oluşuyor. Bu yüzden son bloktaki israf toplamın içinde çok küçük kalıyor."
+/>
+
+Makalenin özetine göre vLLM, KV cache belleğindeki israfı neredeyse sıfıra indiriyor ve aynı gecikmede FasterTransformer ve Orca gibi o dönemin sistemlerine göre 2–4 kat daha fazla istek işleyebiliyor. Daha az israf, aynı GPU’ya daha fazla isteğin sığması anlamına geliyor, daha büyük bir batch da saniyede daha fazla token demek. Bugün yaygın sunucu yazılımlarının neredeyse hepsi KV cache’i benzer şekilde bloklar ya da sayfalar halinde yönetiyor.
+
+## 8. API’lerde prompt caching: cache’i istekler arasında saklamak
+
+Şimdiye kadar konuştuğumuz cache tek bir cevabın ömrü kadar yaşıyordu. Cevap bitince cache boşaltılıyor ve bir sonraki istek prefill’e sıfırdan başlıyor. Oysa gerçek uygulamalarda isteklerin büyük kısmı aynı şekilde başlıyor. Bir müşteri destek botu her istekte aynı 2.000 token’lık system prompt’u gönderiyor, bir kod asistanı her soruda aynı dosyaları context’e koyuyor ve bu ortak başlangıcın cache’i her seferinde yeniden hesaplanıyor.
+
+*Prompt caching* bu israfı ortadan kaldırıyor. Sağlayıcı bir isteğin başındaki ortak kısmın, yani *prefix*’in KV cache’ini cevap bittikten sonra da bir süre saklıyor. Aynı prefix’le başlayan yeni bir istek geldiğinde o kısmın prefill’i hiç yapılmıyor, cache doğrudan okunuyor ve sadece yeni kısım işleniyor. Aşağıdaki animasyonda aynı system prompt’la gelen dört isteği izleyebilirsin.
+
+<Ll15PrefixCache
+  n={6}
+  label="Ortak system prompt’un cache’i"
+  text={{ computed: 'HESAPLANDI (PREFILL)', reused: 'CACHE’TEN OKUNDU', tok: 'token' }}
+  frames={[
+    { caption: 'İlk istek geliyor. Sağlayıcının elinde bu system prompt’un cache’i henüz yok, bu yüzden 2.000 token’lık system prompt ve kullanıcının 12 token’lık sorusu baştan hesaplanıyor. Cevap bittikten sonra system prompt’un K/V’leri bir süre saklanıyor.',
+      rows: [{ label: 'İSTEK 1', segs: [{ t: 'System prompt: “Sen bir kargo şirketinin asistanısın…”', len: 2000, st: 'new' }, { t: '“Siparişim nerede?”', len: 12, st: 'new' }] }] },
+    { caption: 'İkinci istek aynı system prompt’la başlıyor. Prefix birebir aynı olduğu için o 2.000 token’ın K/V’leri cache’ten okunuyor ve prefill sadece yeni sorunun 15 token’ı için yapılıyor. Kullanıcı da ilk token’ı çok daha kısa sürede görüyor.',
+      rows: [
+        { label: 'İSTEK 1', segs: [{ t: 'System prompt', len: 2000, st: 'new' }, { t: '“Siparişim nerede?”', len: 12, st: 'new' }] },
+        { label: 'İSTEK 2', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“İade nasıl yapılır?”', len: 15, st: 'new' }] },
+      ] },
+    { caption: 'Üçüncü istekte de aynı şey oluyor. Üç istekte toplam 6.000 token’lık system prompt gönderildi, ama bunun sadece 2.000 token’ı hesaplandı. Sağlayıcının cache’ten okunan token’ları daha ucuza faturalandırmasının sebebi bu, çünkü o token’lar için GPU’da prefill hesabı yapılmadı.',
+      rows: [
+        { label: 'İSTEK 1', segs: [{ t: 'System prompt', len: 2000, st: 'new' }, { t: '“Siparişim nerede?”', len: 12, st: 'new' }] },
+        { label: 'İSTEK 2', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“İade nasıl yapılır?”', len: 15, st: 'new' }] },
+        { label: 'İSTEK 3', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“Kargo ücreti ne kadar?”', len: 14, st: 'new' }] },
+      ] },
+    { caption: 'Dördüncü istekte geliştirici system prompt’un en başına o anki saati ekledi. İlk token farklı olduğu için prefix eşleşmesi daha ilk token’da bozuldu ve 2.010 token’ın hepsi yeniden hesaplandı. Cache sadece birebir aynı başlangıçlarda işe yarıyor, çünkü 1. bölümde gördüğümüz gibi her token’ın K/V’si kendinden önceki bütün token’lara bağlı.',
+      rows: [
+        { label: 'İSTEK 1', segs: [{ t: 'System prompt', len: 2000, st: 'new' }, { t: '“Siparişim nerede?”', len: 12, st: 'new' }] },
+        { label: 'İSTEK 2', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“İade nasıl yapılır?”', len: 15, st: 'new' }] },
+        { label: 'İSTEK 3', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“Kargo ücreti ne kadar?”', len: 14, st: 'new' }] },
+        { label: 'İSTEK 4', segs: [{ t: '“Saat 14.32.” + system prompt', len: 2004, st: 'new' }, { t: '“Kargom gecikti”', len: 6, st: 'new' }] },
+      ] },
+  ]}
+  note="Token sayıları temsili. Gerçek API’lerde bir prefix’in cache’lenebilmesi için en az belli bir uzunlukta olması gerekiyor. Bu sınır sağlayıcıya ve modele göre değişiyor ve çoğunlukla 1.024 token ya da daha fazla."
+/>
+
+Son karedeki kural prompt caching’in en önemli kuralı ve neden böyle olduğunu 1. bölümden biliyoruz. Bir token’ın key ve value vektörleri, causal attention yüzünden kendinden önceki bütün token’lara bağlı. Başa tek bir token eklersen arkasından gelen bütün token’ların K/V’leri değişiyor ve cache’teki hiçbir satır artık geçerli olmuyor. Bu yüzden prompt caching yalnızca baştan itibaren birebir aynı olan kısımda çalışıyor.
+
+Sağlayıcılar bu mekanizmayı farklı şekillerde sunuyor. Anthropic’in Claude API’sinde istek içinde `cache_control` ile bir cache noktası işaretliyorsun ve o noktaya kadar olan kısım cache’leniyor. Dokümantasyona göre cache varsayılan olarak 5 dakika yaşıyor, her kullanıldığında bu süre yenileniyor ve ek ücretle 1 saatlik bir seçenek de bulunuyor. Cache’e yazmak normal input fiyatından biraz pahalı, cache’ten okumak ise normal input fiyatının küçük bir kesri. OpenAI’da prompt caching desteklenen modellerde varsayılan olarak devreye giriyor ve yine yalnızca birebir aynı prefix’lerde çalışıyor. Kesin oranlar, süreler ve minimum uzunluklar modele göre değişiyor ve zaman içinde güncelleniyor, bu yüzden bir uygulama tasarlamadan önce kaynaklar listesindeki dokümantasyon sayfalarına bakmanı öneririm.
+
+İndirimin kaynağı artık senin için sürpriz olmamalı. Cache’ten okunan token için sağlayıcı prefill hesabı yapmıyor, sadece daha önce sakladığı K/V’leri bellekten okuyor. Hesap yapılmadığı için hem maliyet düşüyor hem de ilk token daha erken geliyor. Uzun bir system prompt’u, araç (tool) tanımlarını ya da büyük bir dokümanı tekrar tekrar gönderen uygulamalarda bu fark faturaya ve gecikmeye çok net yansıyor.
+
+<Callout type="hata">
+Sık yapılan hata, prompt’un en başına her istekte değişen bir şey koymak. Tarih, saat, kullanıcının adı ya da rastgele bir istek kimliği system prompt’un ilk satırında durursa prefix her seferinde farklı oluyor ve cache hiç tutmuyor. Kural basit. Değişmeyen içerik öne, değişen içerik sona gidiyor. Araç tanımları, system prompt ve sabit dokümanlar başta dursun, kullanıcıya ya da o ana özgü bilgiler en sonda. Cache’in gerçekten tuttuğunu API’nin cevabındaki kullanım (usage) alanından kontrol edebilirsin. Anthropic’te bu alanların adı `cache_creation_input_tokens` ve `cache_read_input_tokens`.
+</Callout>
+
+## 9. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki hiç model indirmeden, sadece bir modelin yapılandırma dosyasını okuyarak 5. bölümdeki formülü hesaplıyor. İkincisi küçük bir modelle aynı metni cache’li ve cache’siz üretip süreleri karşılaştırıyor.
+
+```python title="kv_bellek.py"
+# pip install transformers
+from transformers import AutoConfig
+
+cfg = AutoConfig.from_pretrained("Qwen/Qwen2.5-0.5B")   # sadece config.json iner
+head_dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
+
+token_basina = 2 * cfg.num_hidden_layers * cfg.num_key_value_heads * head_dim * 2  # 16 bit = 2 bayt
+print("katman:", cfg.num_hidden_layers, "| query head:", cfg.num_attention_heads,
+      "| K/V head:", cfg.num_key_value_heads, "| head_dim:", head_dim)
+print(f"token başına: {token_basina:,} bayt")
+
+for n in [4_096, 32_768]:
+    print(f"{n:>6} token: {token_basina * n / 1024**3:.2f} GiB")
+```
+
+```python title="cache_hizi.py"
+# pip install transformers torch
+import time
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+girdi = tok("The cat sat on the mat and", return_tensors="pt")
+
+for cache in [True, False]:
+    t0 = time.perf_counter()
+    cikti = model.generate(**girdi, max_new_tokens=300, min_new_tokens=300, do_sample=False,
+                           use_cache=cache, pad_token_id=tok.eos_token_id)
+    sure = time.perf_counter() - t0
+    print(f"use_cache={cache}: {sure:.1f} sn, {300 / sure:.0f} token/sn")
+```
+
+İlk dosyada Qwen2.5-0.5B’nin yapılandırmasını okuyorsun. Bu modelde 24 katman, 14 query head ve sadece 2 K/V head var, yani model GQA kullanıyor ve her K/V head’ini 7 query head paylaşıyor. Hesap token başına 12.288 bayt, yani 12 KiB çıkmalı. İstersen model adını erişimin olan başka bir modelle değiştirip sonuçları hesaplayıcıyla karşılaştırabilirsin.
+
+İkinci dosyada iki üretim de aynı metni üretiyor, çünkü `do_sample=False` ile model her adımda en olası token’ı seçiyor ve cache sonucu değiştirmiyor, sadece hesabı kısaltıyor. Cache’siz çalıştırma bilgisayarına göre birkaç kat daha yavaş çıkacak. Sonra `max_new_tokens` ve `min_new_tokens` değerlerini 300’den 600’e çıkarıp tekrar dene. Cache’li sürenin kabaca iki katına çıktığını, cache’siz sürenin ise daha hızlı büyüdüğünü görmen gerekiyor, çünkü 2. bölümde gördüğümüz gibi biri doğrusal, diğeri kareyle büyüyor.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Üretim sırasında eski token’ların key ve value vektörleri neden değişmiyor?', a: 'Causal mask yüzünden her token sadece kendinden öncekilere bakıyor. Sona eklenen yeni token eski token’ların hesabına hiç girmediği için onların K ve V’leri her katmanda aynı kalıyor ve bir kez hesaplanıp saklanabiliyor.' },
+    { q: 'Neden query’ler de cache’lenmiyor?', a: 'Eski bir token’ın query’si sadece kendi tahmin adımında kullanılıyordu. Yeni adımda soru soran tek token en son eklenen token ve onun query’si o anda hesaplanıyor. Eski token’ların key’lerine ve value’larına ise her yeni query baktığı için onları saklamak gerekiyor.' },
+    { q: 'Cache olmadan 1.000 token üretmek, tek katmanda kabaca kaç token hesabı gerektirir? Cache ile?', a: 'Cache’siz her adım bütün metni yeniden işlediği için 1 + 2 + ... + 1.000 = 500.500 token hesabı. Cache’le her token bir kez işleniyor, yani 1.000.' },
+    { q: 'Prefill ile decode arasındaki fark ne ve hangisi ilk token’ın gelme süresini belirliyor?', a: 'Prefill prompt’un bütün token’larını paralel işleyip cache’i dolduruyor ve ilk token’ı üretiyor; TTFT’yi o belirliyor. Decode her adımda tek token işliyor, hızı çoğunlukla bellekten okuma hızına bağlı ve saniyedeki token ile ölçülüyor.' },
+    { q: 'Llama 3 8B’nin token başına KV cache’i neden 128 KiB?', a: '2 (K ve V) × 32 katman × 8 K/V head × 128 head_dim × 2 bayt = 131.072 bayt = 128 KiB. 128K token’lık bir sohbette bu 16 GiB ediyor, yani modelin ağırlıklarından (yaklaşık 15 GiB, yani 16 GB) biraz fazla.' },
+    { q: 'Llama 2 7B daha küçük bir model olduğu halde token başına cache’i neden Llama 3 8B’nin dört katı?', a: 'Llama 2 7B multi-head attention kullanıyor ve 32 K/V head’i var. Llama 3 8B ise GQA kullanıyor ve 8 K/V head’i var. Katman sayısı ve head_dim aynı olduğu için fark tamamen K/V head sayısından geliyor.' },
+    { q: 'PagedAttention hangi sorunu çözüyor?', a: 'Eski sistemler her isteğe en uzun ihtimale göre tek parça bellek ayırıyordu ve kullanılmayan kısım boşa gidiyordu. PagedAttention cache’i küçük bloklara bölüp ihtiyaç oldukça veriyor; israf son bloğa iniyor, aynı prefix’in blokları istekler arasında paylaşılabiliyor ve aynı GPU’ya daha fazla istek sığıyor.' },
+    { q: 'Cache’ten okunan input token’ları neden daha ucuz?', a: 'O token’lar için sağlayıcı prefill hesabı yapmıyor, daha önce sakladığı K/V’leri okuyor. Hesap yapılmadığı için maliyet düşüyor ve ilk token daha erken geliyor.' },
+    { q: 'System prompt’un ilk satırına o anki tarihi yazmak prompt caching’i neden bozar?', a: 'Cache sadece birebir aynı prefix’lerde çalışıyor. İlk token değişince arkasındaki bütün token’ların K/V’leri değişiyor, çünkü her biri kendinden önceki token’lara bağlı. Değişen bilgiyi prompt’un sonuna koymak gerekiyor.' },
+  ]}
+/>

@@ -1,0 +1,155 @@
+---
+// LL-20: Mini eval seti kurucu. Her satır bir golden örnek: soru, cevapta geçmesi gereken ifade(ler),
+// eski sürümün (v1) ve yeni sürümün (v2) cevabı. ÇALIŞTIR satırları tek tek kontrol eder,
+// her satırı bir cümleyle anlatır ve v1’de geçip v2’de kalan satırları regresyon olarak işaretler.
+// “Beklenen” hücreleri düzenlenebilir, yeni satır eklenebilir.
+//   text.say: {i} {e} {r1} {r2}   text.sum: {a} {b} {n}   text.reg: {list}
+import Figure from './Figure.astro';
+
+interface Row { q: string; expect: string; v1: string; v2: string }
+interface Props {
+  n?: number;
+  label?: string;
+  rows: Row[];
+  text: {
+    q: string; expect: string; v1: string; v2: string;
+    run: string; add: string; del: string; pass: string; fail: string;
+    hint: string; say: string; sum: string; reg: string; noReg: string; regTag: string;
+    addQ: string; addE: string; addV1: string; addV2: string;
+  };
+  note?: string;
+}
+const { n, label, rows, text, note } = Astro.props;
+const data = JSON.stringify({ rows, text });
+---
+
+<ll20-eval-builder data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l20b-ctl">
+      <button type="button" class="pxs go" data-run>{text.run}</button>
+    </div>
+    <div class="l20b-scroll">
+      <table class="l20b-t">
+        <colgroup><col style="width:24px" /><col style="width:19%" /><col style="width:21%" /><col /><col /><col style="width:30px" /></colgroup>
+        <thead><tr><th>#</th><th>{text.q}</th><th>{text.expect}</th><th>{text.v1}</th><th>{text.v2}</th><th></th></tr></thead>
+        <tbody data-body></tbody>
+      </table>
+    </div>
+    <form class="l20b-add" data-add>
+      <input name="q" placeholder={text.addQ} required />
+      <input name="e" placeholder={text.addE} required />
+      <input name="v1" placeholder={text.addV1} required />
+      <input name="v2" placeholder={text.addV2} required />
+      <button type="submit" class="pxs">{text.add}</button>
+    </form>
+    <p class="l20b-say" data-say aria-live="polite">{text.hint}</p>
+    <p class="l20b-sum" data-sum></p>
+    {note && <p class="l20b-note">{note}</p>}
+  </Figure>
+</ll20-eval-builder>
+
+<script>
+  type Row = { q: string; expect: string; v1: string; v2: string };
+  class Ll20EvalBuilder extends HTMLElement {
+    timers: number[] = [];
+    connectedCallback() {
+      const { rows: init, text } = JSON.parse(this.dataset.demo!) as { rows: Row[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const rows: Row[] = init.map((r) => ({ ...r }));
+      const body = this.querySelector<HTMLElement>('[data-body]')!;
+      const say = this.querySelector<HTMLElement>('[data-say]')!;
+      const sum = this.querySelector<HTMLElement>('[data-sum]')!;
+      const low = (s: string) => s.toLocaleLowerCase(lang);
+      const check = (out: string, exp: string) => exp.split(',').map((x) => low(x.trim())).filter(Boolean).every((k) => low(out).includes(k));
+      const fill = (t: string, m: Record<string, string | number>) => t.replace(/\{(\w+)\}/g, (_, k) => String(m[k] ?? `{${k}}`));
+      const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+      const clear = () => { this.timers.forEach(clearTimeout); this.timers = []; };
+      const draw = () => {
+        body.innerHTML = rows.map((r, i) => `<tr data-i="${i}"><td class="l20b-n">${i + 1}</td><td class="l20b-q" data-l="${esc(text.q)}">${esc(r.q)}</td>` +
+          `<td class="l20b-ec" data-l="${esc(text.expect)}"><textarea class="l20b-e" rows="2" aria-label="${esc(text.expect)} ${i + 1}">${esc(r.expect)}</textarea></td>` +
+          `<td class="l20b-o" data-c="1" data-l="${esc(text.v1)}">${esc(r.v1)}</td><td class="l20b-o" data-c="2" data-l="${esc(text.v2)}">${esc(r.v2)}</td>` +
+          `<td class="l20b-xc"><button type="button" class="l20b-x" aria-label="${esc(text.del)}" title="${esc(text.del)}">×</button></td></tr>`).join('');
+        body.querySelectorAll<HTMLTextAreaElement>('.l20b-e').forEach((inp, i) => inp.addEventListener('input', () => { rows[i].expect = inp.value; }));
+        body.querySelectorAll<HTMLButtonElement>('.l20b-x').forEach((b, i) => b.addEventListener('click', () => { clear(); rows.splice(i, 1); draw(); sum.textContent = ''; say.textContent = text.hint; }));
+      };
+      this.querySelector('[data-run]')!.addEventListener('click', () => {
+        clear();
+        draw();
+        sum.textContent = '';
+        let a = 0, b = 0;
+        const regs: number[] = [];
+        rows.forEach((r, i) => {
+          this.timers.push(window.setTimeout(() => {
+            const p1 = check(r.v1, r.expect), p2 = check(r.v2, r.expect);
+            if (p1) a++;
+            if (p2) b++;
+            const tr = body.querySelector(`tr[data-i="${i}"]`)!;
+            body.querySelectorAll('tr').forEach((x) => x.classList.remove('cur'));
+            tr.classList.add('cur');
+            tr.querySelector('[data-c="1"]')!.classList.add(p1 ? 'ok' : 'bad');
+            tr.querySelector('[data-c="2"]')!.classList.add(p2 ? 'ok' : 'bad');
+            let line = fill(text.say, { i: i + 1, e: r.expect, r1: p1 ? text.pass : text.fail, r2: p2 ? text.pass : text.fail });
+            if (p1 && !p2) { regs.push(i + 1); tr.classList.add('reg'); line += ' ' + text.regTag; }
+            say.textContent = line;
+            if (i === rows.length - 1) {
+              this.timers.push(window.setTimeout(() => {
+                tr.classList.remove('cur');
+                sum.textContent = fill(text.sum, { a, b, n: rows.length }) + ' ' + (regs.length ? fill(text.reg, { list: regs.join(', ') }) : text.noReg);
+              }, 900));
+            }
+          }, 300 + i * 1300));
+        });
+      });
+      this.querySelector<HTMLFormElement>('[data-add]')!.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        rows.push({ q: String(fd.get('q')), expect: String(fd.get('e')), v1: String(fd.get('v1')), v2: String(fd.get('v2')) });
+        (ev.target as HTMLFormElement).reset();
+        clear(); draw(); sum.textContent = '';
+      });
+      draw();
+    }
+    disconnectedCallback() { this.timers.forEach(clearTimeout); }
+  }
+  customElements.define('ll20-eval-builder', Ll20EvalBuilder);
+</script>
+
+<style>
+  .l20b-ctl button { border: 0; min-height: 36px; padding: 0 14px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--ink); color: var(--cream); cursor: pointer; }
+  .l20b-scroll { overflow-x: auto; border: 2px solid var(--ink); background: var(--paper); }
+  .l20b-t { width: 100%; min-width: 470px; table-layout: fixed; border-collapse: collapse; font-size: 12.5px; line-height: 1.45; margin: 0; }
+  .l20b-t th { text-align: left; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em; padding: 8px 6px; border-bottom: 2px solid var(--ink); background: var(--lavender); color: var(--ink); }
+  .l20b-t :global(td) { padding: 7px 6px; overflow-wrap: anywhere; border-bottom: 1px solid var(--rule); vertical-align: top; transition: background 0.4s; }
+  .l20b-t :global(td.l20b-n) { font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .l20b-t :global(.l20b-e) { width: 100%; min-width: 0; font-family: var(--font-mono); font-size: 11px; padding: 4px 4px; border: 2px solid var(--ink); background: var(--cream); color: var(--ink); resize: vertical; line-height: 1.35; }
+  .l20b-t :global(td.ok) { background: rgba(44, 122, 81, 0.22); }
+  .l20b-t :global(td.bad) { background: rgba(184, 50, 63, 0.22); }
+  .l20b-t :global(tr.cur td) { box-shadow: inset 0 2px 0 var(--ll), inset 0 -2px 0 var(--ll); }
+  .l20b-t :global(tr.reg td.l20b-n) { background: #B8323F; color: #FBF8F2; }
+  .l20b-t :global(.l20b-x) { border: 0; background: transparent; color: var(--ink-2); font-size: 18px; cursor: pointer; min-width: 24px; min-height: 32px; padding: 0; }
+  .l20b-add { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 6px; }
+  .l20b-add input { min-width: 0; font-size: 13px; padding: 6px 8px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); }
+  .l20b-add button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l20b-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; padding-left: 12px; border-left: 3px solid var(--ll); }
+  .l20b-sum { margin: 0; font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+  .l20b-sum:empty { display: none; }
+  .l20b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l20b-add { grid-template-columns: 1fr; } }
+  /* Dar ekranda tablo yerine satır kartları: v1 ve v2 yan yana, kaydırma gerekmeden görünsün. */
+  @media (max-width: 560px) {
+    .l20b-t { min-width: 0; display: block; }
+    .l20b-t colgroup, .l20b-t thead { display: none; }
+    .l20b-t :global(tbody) { display: block; }
+    .l20b-t :global(tr) { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: 'n x' 'q q' 'e e' 'a b'; border-bottom: 2px solid var(--ink); }
+    .l20b-t :global(tr:last-child) { border-bottom: 0; }
+    .l20b-t :global(td) { display: block; border-bottom: 0; }
+    .l20b-t :global(td.l20b-n) { grid-area: n; }
+    .l20b-t :global(td.l20b-xc) { grid-area: x; text-align: right; padding-top: 0; padding-bottom: 0; }
+    .l20b-t :global(td.l20b-q) { grid-area: q; font-weight: 600; }
+    .l20b-t :global(td.l20b-ec) { grid-area: e; }
+    .l20b-t :global(td[data-c="1"]) { grid-area: a; }
+    .l20b-t :global(td[data-c="2"]) { grid-area: b; border-left: 1px solid var(--rule); }
+    .l20b-t :global(td[data-l]::before) { content: attr(data-l); display: block; margin-bottom: 3px; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.05em; color: var(--ink-2); }
+    .l20b-t :global(td.l20b-q::before) { display: none; }
+  }
+</style>

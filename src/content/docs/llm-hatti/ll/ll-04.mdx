@@ -4,5 +4,451 @@ code: "LL-04"
 line: "ll"
 order: 4
 shortName: "Transformer"
+subtitle: Embedding’den olasılığa giden yolda hangi kutular var, her biri ne yapıyor ve parametreler nerede duruyor?
+description: "Decoder-only bir transformer’ı baştan sona, kutu kutu açıyoruz. Embedding ve pozisyon girişi, üst üste dizilmiş bloklar, her bloktaki attention ve MLP alt katmanları, residual stream, layer norm, LM head ve softmax. Encoder, decoder ve encoder-decoder ayrımı, GPT-2 ve Llama 3 8B’nin gerçek sayılarıyla elle parametre hesabı. Etkileşimli şekillerle."
 why: "Bugünkü bütün modellerin iskeleti. Kutuları tek tek tanıyınca geri kalan makaleler okunur hale geliyor."
+quip: "Her blok akıştaki vektöre sadece küçük bir not ekliyor."
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: The Illustrated Transformer
+    source: Jay Alammar · blog
+    note: Orijinal encoder-decoder transformer’ın en sevilen görsel anlatımı. Bu istasyonun 2. bölümüyle birlikte oku.
+    url: https://jalammar.github.io/illustrated-transformer/
+  - kind: BLOG
+    title: The Illustrated GPT-2
+    source: Jay Alammar · blog
+    note: Decoder-only bloğun içini, masked self-attention’ı ve MLP’yi GPT-2 üzerinden anlatıyor. 1., 5. ve 6. bölümlerden sonra oku.
+    url: https://jalammar.github.io/illustrated-gpt2/
+  - kind: KURS
+    title: How do Transformers work?
+    source: Hugging Face · LLM Course, 1. bölüm
+    note: Transformer’ın kısa tarihi ve encoder, decoder ayrımı. Devamındaki “Transformer Architectures” sayfası üç aileyi örnek modellerle karşılaştırıyor.
+    url: https://huggingface.co/learn/llm-course/chapter1/4
+  - kind: DOCS
+    title: Transformer Explainer
+    source: Georgia Tech Polo Club · etkileşimli araç
+    note: Tarayıcında gerçek bir GPT-2 small çalıştırıp her kutunun içini görebiliyorsun. Bu istasyonu bitirdikten sonra mutlaka bir tur at.
+    url: https://poloclub.github.io/transformer-explainer/
+  - kind: VİDEO
+    title: How might LLMs store facts
+    source: 3Blue1Brown · Deep Learning, 7. bölüm
+    note: MLP’nin bilgiyi nasıl tutuyor olabileceğini görsel olarak anlatıyor. 6. bölümle birlikte izle.
+    url: https://www.3blue1brown.com/lessons/mlp
+  - kind: VİDEO
+    title: "Let’s build GPT: from scratch, in code, spelled out"
+    source: Andrej Karpathy · YouTube
+    note: Bu istasyondaki kutuların hepsini sıfırdan PyTorch ile yazıyor. Uzun ama çok öğretici.
+    url: https://www.youtube.com/watch?v=kCc8FmEb1nY
+papers:
+  - title: Attention Is All You Need
+    authors: Vaswani ve ark.
+    year: 2017
+    note: Transformer’ı tanıtan makale. Şekil 1’deki mimari çizimi ve 3. bölüm bu istasyonun bütün kutularını kapsıyor.
+    url: https://arxiv.org/abs/1706.03762
+  - title: Deep Residual Learning for Image Recognition
+    authors: He ve ark.
+    year: 2015
+    note: Residual bağlantıyı (ResNet) tanıtan makale. Transformer’daki “x + f(x)” fikri buradan geliyor.
+    url: https://arxiv.org/abs/1512.03385
+  - title: "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+    authors: Devlin ve ark.
+    year: 2018
+    note: Encoder-only ailenin en bilinen üyesi.
+    url: https://arxiv.org/abs/1810.04805
+  - title: Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer
+    authors: Raffel ve ark.
+    year: 2019
+    note: T5. Her görevi “metin girer, metin çıkar” biçimine sokan encoder-decoder model.
+    url: https://arxiv.org/abs/1910.10683
+  - title: Transformer Feed-Forward Layers Are Key-Value Memories
+    authors: Geva ve ark.
+    year: 2021
+    note: MLP katmanlarını anahtar-değer belleği olarak okuyan çalışma. 6. bölümdeki şeklin dayanağı.
+    url: https://arxiv.org/abs/2012.14913
+  - title: A Mathematical Framework for Transformer Circuits
+    authors: Elhage ve ark. (Anthropic)
+    year: 2021
+    note: “Residual stream” bakış açısını yerleştiren yazı. İleri seviye, ama ilk bölümleri bu istasyondan sonra okunabilir.
+    url: https://transformer-circuits.pub/2021/framework/index.html
+sideNote: Bu istasyonda sayılar hep iki modelden geliyor. GPT-2 small (2019) küçük ve her yerde incelendiği için kutuları tanımak için ideal. Llama 3 8B (2024) ise bugünkü açık modellerin tipik bir örneği. İkisini yan yana koyunca beş yılda iskeletin ne kadar az değiştiğini görüyorsun.
+seeAlso: [LL-03, LL-05, LL-06]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Ll04Stack from '../../../../components/mdx/Ll04Stack.astro';
+import Ll04Families from '../../../../components/mdx/Ll04Families.astro';
+import Ll04Residual from '../../../../components/mdx/Ll04Residual.astro';
+import Ll04Memory from '../../../../components/mdx/Ll04Memory.astro';
+import Ll04Params from '../../../../components/mdx/Ll04Params.astro';
+
+LL-01’de bir cümleyi modelin içinden geçirirken ortadaki büyük kutuya “transformer blokları” demiş ve içini açmadan geçmiştik. LL-02’de metnin token’lara nasıl bölündüğünü, LL-03’te de bu token’ların embedding ve pozisyon bilgisiyle nasıl vektörlere dönüştüğünü gördük. Bu istasyonda o vektörlerin bundan sonra nereye gittiğini takip edeceğiz. Yani modelin iskeletini baştan sona, kutu kutu açacağız.
+
+Transformer ilk bakışta karmaşık görünüyor, çünkü makalelerdeki şemalarda bir sürü ok, kutu ve kısaltma var. İyi haber şu ki bu kutuların sayısı aslında çok az ve aynı birkaç kutu onlarca kez tekrar ediyor. Her kutuyu önce bir animasyonla ve gerçek sayılarla göstereceğim, sonra ne işe yaradığını düz bir dille anlatacağım. Formüller en sona kalacak.
+
+Bu istasyonun sonunda şu sorulara cevap verebiliyor olacaksın. Bir modelin `config.json` dosyasındaki `n_layer`, `n_embd`, `n_head` gibi sayılar neyi anlatıyor? Bir blokta hangi iki iş yapılıyor ve neden ikisi de var? “Residual stream” ne demek ve modelin derinleşebilmesi neden ona bağlı? 8 milyar parametrenin ne kadarı nerede duruyor? Ve son olarak, BERT, GPT ve T5 aynı mimariden geldiği halde neden bu kadar farklı işler yapıyor?
+
+## 1. Kuş bakışı: bir token vektörünün yolculuğu
+
+İşe bütün resmi bir kerede görerek başlayalım. Aşağıdaki şekil, bugünkü sohbet modellerinin neredeyse hepsinin kullandığı *decoder-only* transformer’ın şeması. Sayılar GPT-2 small’dan geliyor, yani 12 blok ve 768 boyutlu vektörler. Sağdaki küçük renkli şerit, takip ettiğimiz token’ın vektörünü temsil ediyor. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp vektörün kutular arasındaki yolculuğunu baştan sona izleyebilirsin. Her adımda vektörün o anki şekli ve olan bitenin açıklaması altta yazıyor.
+
+<Ll04Stack
+  n={1}
+  label="Decoder-only transformer, baştan sona"
+  tokens={['Kedi', ' mama', ' kabını']}
+  blocks={12}
+  text={{
+    tokens: 'TOKEN’LAR', emb: 'TOKEN EMBEDDING', pos: 'POZİSYON', block: 'BLOK', attn: 'ATTENTION', mlp: 'MLP',
+    norm: 'NORM', more: '9 blok daha, hepsi aynı yapıda', finalNorm: 'SON NORM', head: 'LM HEAD',
+    soft: 'SOFTMAX → OLASILIKLAR', stream: 'RESIDUAL STREAM', shape: 'ŞEKİL',
+  }}
+  probs={[{ t: ' devirdi', p: 0.38 }, { t: ' yaladı', p: 0.21 }, { t: ' kokladı', p: 0.12 }, { t: ' itti', p: 0.08 }]}
+  frames={[
+    { on: ['tok'], shape: '[3]', caption: 'Yolculuk, tokenizer’ın böldüğü token’larla başlıyor. Model “Kedi mama kabını” metninden sonra hangi token’ın geleceğini tahmin etmeye çalışacak. Bu aşamada her token sadece bir sıra numarası, yani elimizde 3 tane sayı var.' },
+    { on: ['emb'], shape: '[3, 768]', caption: 'LL-03’te gördüğümüz gibi her token id’si embedding tablosundan bir satır okuyor ve bu satıra token’ın pozisyonunu anlatan vektör ekleniyor. Artık her token 768 sayıdan oluşan bir vektör. Sağdaki şerit takip ettiğimiz “kabını” token’ının vektörü ve birazdan turuncu çizgiyle gösterilen residual stream’e girecek.' },
+    { on: ['b1a'], shape: '[3, 768] → [3, 768]', caption: 'Birinci bloğun ilk alt katmanı attention. Vektör önce bir normalizasyondan geçiyor, sonra her token kendinden önceki token’lara bakıp onlardan bilgi topluyor. “kabını” burada “mama” ile “Kedi”ye bakıyor. Toplanan bilgi ⊕ işaretiyle gösterildiği gibi akıştaki vektörün üzerine ekleniyor, yani vektörün yerine geçmiyor.' },
+    { on: ['b1m'], shape: '[3, 768] → [3, 768]', caption: 'İkinci alt katman MLP. Burada her token’ın vektörü tek başına, diğer token’lara bakmadan küçük bir sinir ağından geçiyor. Ağ vektörü önce 3.072 boyuta genişletiyor, sonra tekrar 768’e indiriyor. Sonuç yine akıştaki vektöre ekleniyor.' },
+    { on: ['b2a', 'b2m'], shape: '[3, 768] → [3, 768]', caption: 'İkinci blok birincinin tıpatıp aynısı, aynı iki alt katman ve aynı sıra. Tek fark, içindeki ağırlıkların farklı olması. Bu yüzden ikinci blok vektörden başka bilgiler okuyup başka düzenlemeler ekliyor. Şekle dikkat et, bloktan giren ve çıkan vektörün boyutu hiç değişmiyor.' },
+    { on: ['bNa', 'bNm'], shape: '[3, 768] → [3, 768]', caption: 'Aynı yapı toplam 12 kez tekrar ediyor ve 12. bloğun çıkışında “kabını” token’ının vektörü artık cümlenin tamamından topladığı bilgiyi taşıyor. Llama 3 8B’de bu blok sayısı 32, en büyük modellerde ise 100’ün üzerinde olabiliyor.' },
+    { on: ['ln'], shape: '[3, 768]', caption: 'Bloklardan çıkan vektörler son bir normalizasyondan geçiyor. Bu adım, birçok bloğun eklemeleriyle büyüyen sayıları tekrar düzenli bir ölçeğe getiriyor ki son katman sağlıklı skorlar üretebilsin.' },
+    { on: ['head'], shape: '[768] → [50.257]', caption: 'Sıradaki token’ı tahmin etmek için sadece son pozisyondaki vektörü kullanıyoruz. LM head bu vektörü sözlükteki 50.257 token’ın her biriyle karşılaştırıyor ve her biri için bir skor üretiyor. Bu skorlara logit deniyor.' },
+    { on: ['soft'], shape: '[50.257] → [50.257]', caption: 'Softmax bu 50.257 skoru, toplamı 1 eden olasılıklara çeviriyor. Model “devirdi” token’ına en yüksek olasılığı verdi. Bu olasılıklardan bir token seçip metne eklemek ve bütün yolu yeniden yürümek LL-06’nın konusu.' },
+  ]}
+  note="Olasılıklar ve token bölünmesi temsili. Şekiller ve boyutlar GPT-2 small’un gerçek değerleri. Bloklardan sadece 1., 2. ve 12. gösteriliyor."
+/>
+
+Şekilde gördüğün yolculuğu bir de yazıyla özetleyelim, çünkü istasyonun geri kalanında bu resmin parçalarını tek tek büyüteceğiz. Metin önce token’lara bölünüyor ve her token bir vektöre dönüşüyor. Bu vektörler daha sonra üst üste dizilmiş, aynı yapıdaki bloklardan sırayla geçiyor. Her blokta iki iş yapılıyor. İlk işte token’lar birbirine bakıp bilgi alışverişi yapıyor ve buna *attention* deniyor. İkinci işte ise her token kendi vektörü üzerinde tek başına bir hesap yapıyor ve buna *MLP* ya da *feed-forward* katmanı deniyor. Bloklardan çıkan son vektör, sözlükteki her token için bir skora ve oradan da olasılıklara çevriliyor.
+
+Bu resimde dikkat etmeni istediğim iki ayrıntı var. Birincisi, vektörün boyutu yolculuk boyunca hiç değişmiyor. GPT-2 small’da bir token’ın vektörü embedding’den çıktığında 768 sayıdan oluşuyor ve 12. bloktan çıktığında da hâlâ 768 sayıdan oluşuyor. Değişen tek şey bu sayıların içeriği. İkincisi, bloklar vektörü baştan yazmıyor, sadece onun üzerine bir şeyler ekliyor. Şekildeki ⊕ işaretleri ve turuncu çizgi bu eklemeyi gösteriyor. Bu fikrin adı *residual stream* ve 3. bölümde ona ayrıntılı olarak bakacağız.
+
+### Config dosyasındaki sayılar
+
+Hugging Face’ten indirdiğin her modelin yanında bir `config.json` dosyası geliyor ve bu dosyadaki sayıların çoğu az önce gördüğün şemanın ölçülerini anlatıyor. Aşağıdaki tabloda iki modelin bu sayılarını yan yana koydum. Alan adları modelden modele biraz değişiyor. GPT-2 `n_layer` derken Llama `num_hidden_layers` diyor, ama anlattıkları şey aynı.
+
+| Ne anlatıyor? | GPT-2 small | Llama 3 8B |
+|---|---|---|
+| Blok sayısı (`n_layer`, `num_hidden_layers`) | 12 | 32 |
+| Vektör boyutu, `d_model` (`n_embd`, `hidden_size`) | 768 | 4.096 |
+| Attention head sayısı (`n_head`, `num_attention_heads`) | 12 | 32 |
+| MLP’nin genişlediği boyut (GPT-2’de 4 × d, `intermediate_size`) | 3.072 | 14.336 |
+| Sözlük boyutu (`vocab_size`) | 50.257 | 128.256 |
+| En uzun context (`n_positions`, `max_position_embeddings`) | 1.024 | 8.192 |
+
+Bu tabloyu bir binaya benzetebilirsin. Blok sayısı binanın kaç katlı olduğunu, `d_model` ise her katın koridorunun ne kadar geniş olduğunu anlatıyor. Llama 3 8B, GPT-2 small’dan hem yaklaşık 3 kat daha yüksek, hem de koridorları 5 kattan fazla daha geniş bir bina. Ama iki binanın kat planı neredeyse aynı. İki model arasındaki küçük farkları ilerleyen bölümlerde tek tek göreceğiz.
+
+## 2. Üç aile: encoder, decoder ve ikisi birden
+
+Bugün “transformer” denince akla sohbet modelleri geliyor, ama mimari ilk olarak 2017’de çeviri yapmak için tasarlandı. Google’dan bir ekibin yayımladığı *Attention Is All You Need* makalesindeki model iki parçadan oluşuyordu. *Encoder* adı verilen ilk parça İngilizce cümleyi okuyup her kelime için zengin bir vektör üretiyordu. *Decoder* adı verilen ikinci parça ise bu vektörlere bakarak Almanca çeviriyi token token yazıyordu. Orijinal modelde 6 encoder ve 6 decoder bloğu vardı, vektör boyutu 512’ydi ve temel sürümün yaklaşık 65 milyon parametresi vardı.
+
+Sonraki iki yılda araştırmacılar bu iki parçanın ayrı ayrı da çok işe yaradığını fark etti ve bugün hâlâ kullandığımız üç aile ortaya çıktı. Aileleri birbirinden ayıran şey, her token’ın hangi token’lara bakmasına izin verildiği. Aşağıdaki şekilde üç sekmeye sırayla tıkla ve her ailenin “kim kime bakabilir” tablosunu karşılaştır. Satırdaki token bakan, sütundaki token ise bakılan token.
+
+<Ll04Families
+  n={2}
+  label="Üç transformer ailesi"
+  text={{
+    grid: 'KİM KİME BAKABİLİR (SATIR → SÜTUN)', enc: 'ENCODER', dec: 'DECODER',
+    cross: 'decoder, encoder’ın bütün çıktısına bakabiliyor (cross-attention)',
+    models: 'ÖRNEK MODELLER', task: 'TİPİK GÖREV',
+    legend: '✓ olan hücrede satırdaki token sütundaki token’a bakabiliyor. Boş hücreler maskelenmiş, yani o bakışa izin yok.',
+  }}
+  tabs={[
+    { name: 'ENCODER-ONLY', models: 'BERT, RoBERTa, birçok embedding modeli', mask: 'full', tokens: ['Kedi', '[MASK]', 'kabını', 'devirdi'],
+      task: 'Metni anlamak: sınıflandırma, boşluk doldurma, cümle embedding’i.',
+      say: 'Encoder’da her token cümlenin tamamına, yani hem öncesine hem sonrasına bakabiliyor ve bu yüzden tablonun bütün hücreleri dolu. BERT bu şekilde, cümlede gizlenmiş [MASK] token’ını iki taraftaki kelimelere bakarak tahmin etmeyi öğreniyor. Metni çok iyi anlıyor, ama soldan sağa yeni metin üretmek için tasarlanmamış. LL-03’te gördüğümüz cümle embedding modellerinin çoğu bu aileden geliyor.' },
+    { name: 'DECODER-ONLY', models: 'GPT-2, GPT-3, Llama, Qwen, Mistral', mask: 'causal', tokens: ['Kedi', 'mama', 'kabını', 'devirdi'],
+      task: 'Metin üretmek: sıradaki token’ı tahmin edip metni uzatmak.',
+      say: 'Decoder’da her token sadece kendisine ve kendinden önceki token’lara bakabiliyor, bu yüzden tablonun sağ üst yarısı boş. Buna causal mask deniyor. Model sıradaki token’ı tahmin etmeyi öğrenirken cevabı görmemeli ve maske tam olarak bunu sağlıyor. Bugünkü sohbet modellerinin neredeyse hepsi bu aileden ve bu istasyonun geri kalanında hep bu mimariyi konuşacağız.' },
+    { name: 'ENCODER-DECODER', models: 'Orijinal transformer, T5, BART', mask: 'encdec', tokens: ['That', 'is', 'good', '.'], outTokens: ['Das', 'ist', 'gut', '.'],
+      task: 'Bir metni başka bir metne çevirmek: çeviri, özetleme.',
+      say: 'Encoder giriş metnini iki yönlü okuyor, decoder ise çıkışı causal mask ile token token yazıyor. Decoder’ın her bloğunda ek bir attention katmanı daha var ve bu katman encoder’ın ürettiği bütün vektörlere bakıyor. Bu ek katmana cross-attention deniyor. T5 makalesindeki örnekte model “translate English to German: That is good.” girdisini alıp “Das ist gut.” çıktısını üretiyor.' },
+  ]}
+  note="Gerçek modellerde token’lar alt kelime parçaları ve tablolar yüzlerce ya da binlerce satırdan oluşuyor."
+/>
+
+Üç ailenin hepsi aynı yapı taşlarını kullanıyor. Hepsinde embedding, attention, MLP, residual bağlantı ve layer norm var. Aralarındaki fark, bu taşların nasıl bir araya getirildiği ve attention’da hangi bakışlara izin verildiği. Bugünkü büyük dil modellerinin neredeyse hepsi decoder-only, çünkü bu mimari çok basit bir eğitim hedefiyle, yani sıradaki token’ı tahmin etmeyle, internetteki metinlerden etiket gerektirmeden öğrenebiliyor. Üstelik ölçek büyüdükçe bu yöntemin beklenmedik derecede iyi çalıştığı görüldü. Bu yüzden istasyonun geri kalanında “transformer” dediğimde decoder-only modeli kastedeceğim.
+
+## 3. Residual stream: bilginin aktığı otoyol
+
+1. bölümdeki şemada blokların vektörü baştan yazmadığını, sadece üzerine bir şey eklediğini söylemiştim. Bu küçük ayrıntı transformer’ın en önemli fikirlerinden biri, o yüzden ona yavaşça bakalım.
+
+Her token’ın vektörünü bir otoyolda ilerleyen bir araba gibi düşünebilirsin. Bu otoyolun adı *residual stream*. Yol boyunca sırayla dizilmiş istasyonlar var ve her istasyon bir alt katman, yani bir attention ya da bir MLP. Araba bir istasyona geldiğinde istasyon arabanın içindekilere bakıyor, bir şeyler hesaplıyor ve hesapladığı küçük bir notu arabaya bırakıyor. Araba ise yoluna devam ediyor. İstasyon arabayı durdurup yerine yeni bir araba koymuyor, sadece mevcut olanın içine bir şey ekliyor. Aşağıdaki animasyonda 6 sayıdan oluşan oyuncak bir vektörün bu otoyoldaki ilerleyişini izleyebilirsin.
+
+<Ll04Residual
+  n={3}
+  label="Residual stream: her alt katman bir düzenleme ekliyor"
+  x0={[0.8, -0.4, 0.2, 1.0, -0.6, 0.3]}
+  text={{ before: 'AKIŞTAKİ VEKTÖR (x)', edit: 'ALT KATMANIN EKLEDİĞİ (Δ)', after: 'YENİ AKIŞ (x + Δ)', ledger: 'SON VEKTÖRÜN DÖKÜMÜ', total: 'son vektör', input: 'embedding + pozisyon' }}
+  steps={[
+    { station: 'GİRİŞ', caption: 'Otoyola giren ilk vektör, “kabını” token’ının embedding’i ile pozisyon vektörünün toplamı. Henüz cümlenin geri kalanından hiçbir şey bilmiyor, yani sadece “kabını” kelimesinin genel anlamını ve cümlenin kaçıncı token’ı olduğunu taşıyor.' },
+    { station: 'ATTN 1', delta: [0.1, 0.6, 0.0, -0.2, 0.3, 0.0], caption: 'Birinci bloğun attention katmanı akıştaki vektörü okuyor ve önceki token’lardan topladığı bilgiyi küçük bir düzenleme (Δ) olarak hesaplıyor, örneğin “bu bir mama kabı” bilgisini. Bu düzenleme vektöre ekleniyor ve sonuç yeni akış oluyor. Toplamayı kendin de kontrol edebilirsin, örneğin ikinci sayı −0,4 + 0,6 = +0,2.' },
+    { station: 'MLP 1', delta: [0.0, 0.2, 0.9, 0.1, 0.0, -0.4], caption: 'Sıradaki istasyon birinci bloğun MLP’si. MLP güncellenmiş akışı okuyor ve kendi ağırlıklarında sakladığı bilgiden bir düzenleme ekliyor, örneğin “mama kapları devrilebilen, içi dolu şeylerdir” gibi bir çağrışım. Bu düzenleme de akışa ekleniyor.' },
+    { station: 'ATTN 2', delta: [-0.3, 0.0, 0.1, 0.0, 0.7, 0.2], caption: 'İkinci bloğun attention’ı, ilk bloğun eklediği bilgileri de içeren akışı okuyor. Bu sefer cümlenin öznesine, yani “Kedi”ye bakıp “kabı bir hayvan itebilir” gibi bir bilgi ekliyor. Her istasyonun, kendinden önceki bütün istasyonların eklediklerini görebildiğine dikkat et.' },
+    { station: 'MLP 2', delta: [0.2, -0.1, 0.3, -0.5, 0.1, 0.9], caption: 'İkinci MLP sıradaki token için işe yarayacak bir düzenleme ekliyor, örneğin “burada bir geçmiş zaman fiili gelebilir”. Gerçek bir modelde bu yolculuk GPT-2 small’da 24, Llama 3 8B’de ise 64 istasyon boyunca sürüyor, çünkü her blokta iki istasyon var.' },
+    { station: 'ÇIKIŞ', ledger: true, caption: 'Yolun sonunda vektörü parçalarına ayırınca şunu görüyoruz. Son vektör, girişteki vektör ile yol boyunca eklenen bütün düzenlemelerin toplamı. Hiçbir istasyon bir öncekinin yazdığını silmedi, her biri sadece kendi notunu ekledi. Residual stream’i bu yüzden bütün katmanların ortak kullandığı bir not defteri gibi düşünebilirsin.' },
+  ]}
+  note="Sayılar ve tırnak içindeki yorumlar temsili. Gerçek vektörler 768 ya da 4.096 sayıdan oluşuyor ve tek tek sayılar böyle okunabilir anlamlar taşımıyor."
+/>
+
+Animasyonda gördüğün işlemi formülle yazmak çok kolay. Bir bloğun içinde olan her şey iki satırdan ibaret:
+
+```text
+x = x + Attention(Norm(x))
+x = x + MLP(Norm(x))
+```
+
+Burada `x` akıştaki vektör. Her satırda alt katman vektörün normalize edilmiş bir kopyasını okuyor, bir sonuç hesaplıyor ve bu sonuç `x`’in üzerine ekleniyor. Satırların başındaki `x = x + …` kısmına *residual bağlantı* ya da *skip connection* deniyor. Bu fikir transformer’dan önce, 2015’te görüntü tanıma için geliştirilen ResNet modellerinde ortaya çıktı.
+
+Peki bu kadar basit bir toplama neden bu kadar önemli? Bunun iki sebebi var. Birincisi eğitimle ilgili. LL-01’de modelin hatasını geriye doğru yayarak ağırlıkları güncellediğimizi söylemiştik. Residual bağlantı olmadan bu hata sinyali onlarca katmanın içinden tek tek geçmek zorunda kalıyor, her katmanda biraz bozuluyor ve ilk katmanlara vardığında neredeyse kayboluyor. Toplama işlemi ise sinyale katmanların yanından geçen dolaysız bir yol açıyor. Bu sayede 32, 80 ya da daha fazla bloklu modelleri eğitmek mümkün oluyor. İkinci sebep, her alt katmanın işini kolaylaştırması. Bir alt katman vektörü baştan üretmek zorunda olsaydı, kendinden öncekilerin bulduğu her şeyi de yeniden yazması gerekirdi. Toplama sayesinde her katman sadece eklemek istediği küçük değişikliği hesaplıyor ve eklemek istediği bir şey yoksa Δ’yı sıfıra yakın bırakabiliyor.
+
+Anthropic’in yorumlanabilirlik ekibinin 2021’de yayımladığı bir çalışma bu bakış açısını iyice yerleştirdi. O çalışmaya göre residual stream, katmanların birbirine mesaj bıraktığı ortak bir iletişim kanalı gibi davranıyor. Bir katmanın yazdığı bilgiyi çok sonraki bir katman okuyabiliyor. Bu bakış, modellerin içini incelemeye çalışan araştırmaların çoğunun çıkış noktası.
+
+<PullQuote>Her blok akıştaki vektöre sadece küçük bir not ekliyor.</PullQuote>
+
+## 4. Layer norm: sayıları hizaya sokmak
+
+Residual stream’in bir yan etkisi var. Her istasyon vektöre bir şey eklediği için, yol boyunca vektördeki sayılar büyüyebiliyor ya da bazı boyutlar diğerlerinden çok daha baskın hale gelebiliyor. Alt katmanlar ise belli bir ölçekteki sayılarla çalışmaya alışkın. Bu yüzden her alt katman vektörü okumadan önce onun normalize edilmiş bir kopyasını alıyor. Formüldeki `Norm(x)` bu adım.
+
+*Layer normalization*’ın (layer norm) ne yaptığını en iyi elle bir hesapla görebiliriz. Elimizde 4 sayıdan oluşan bir vektör olsun. Layer norm önce bu sayıların ortalamasını alıyor ve her sayıdan çıkarıyor. Sonra sayıların ortalamadan ne kadar saptığını ölçen standart sapmayı hesaplıyor ve her sayıyı ona bölüyor:
+
+```text
+x            = [2, 4, 6, 8]
+ortalama     = (2 + 4 + 6 + 8) / 4 = 5
+x − ortalama = [−3, −1, 1, 3]
+varyans      = (9 + 1 + 1 + 9) / 4 = 5
+std sapma    = √5 ≈ 2,24
+norm(x)      = [−3, −1, 1, 3] / 2,24 ≈ [−1,34, −0,45, 0,45, 1,34]
+```
+
+Sonuçta ortalaması 0, standart sapması 1 olan bir vektör elde ediyoruz. Şimdi aynı hesabı her sayısı 10 kat büyük olan `[20, 40, 60, 80]` vektörü için yaparsan, ortalama 50 ve standart sapma yaklaşık 22,4 çıkıyor ve sonuç yine `[−1,34, −0,45, 0,45, 1,34]` oluyor. Yani layer norm sayıların birbirine göre durumunu koruyor, ama ölçeğini sabitliyor. Akıştaki vektör ne kadar büyümüş olursa olsun, alt katman onu hep aynı ölçekte görüyor.
+
+Bu adımın sonunda öğrenilen iki parametre daha devreye giriyor. Normalize edilen vektör her boyut için ayrı bir `γ` (gamma) ile çarpılıyor ve ayrı bir `β` (beta) ile toplanıyor. Böylece model, gerekirse bazı boyutları yeniden büyütebiliyor. GPT-2 small’da her layer norm’da 768 tane `γ` ve 768 tane `β` var, yani toplam 1.536 parametre. Modelin 124 milyon parametresinin yanında bu çok küçük bir sayı.
+
+<Callout type="not">
+Layer norm’un yeri zamanla değişti. 2017 tarihli orijinal makalede normalizasyon alt katmanın çıkışında, toplamadan sonra yapılıyordu. GPT-2 ile birlikte normalizasyon alt katmanın girişine taşındı ve son bloğun ardından bir layer norm daha eklendi. Buna *pre-LN* deniyor ve derin modellerin eğitimini daha kararlı hale getirdiği için bugün neredeyse her yerde bu düzen kullanılıyor. Llama gibi yeni modeller ise layer norm yerine *RMSNorm* adlı daha basit bir sürüm kullanıyor. RMSNorm ortalamayı çıkarmıyor, vektörü sadece sayıların karelerinin ortalamasının kareköküne bölüyor. Örneğimizde bu değer √((4 + 16 + 36 + 64) / 4) = √30 ≈ 5,48 ve sonuç ≈ [0,37, 0,73, 1,10, 1,46] oluyor. Daha az hesap gerektiriyor ve pratikte aynı işi görüyor.
+</Callout>
+
+## 5. Attention alt katmanı: token’lar arası bilgi alışverişi
+
+Bir bloktaki iki alt katmandan ilki attention. LL-05’in tamamı bu konuya ayrıldığı için burada sadece ne işe yaradığını ve bloğun içinde nereye oturduğunu sezgi düzeyinde anlatacağım.
+
+LL-03’ün sonunda bir sorunla kalmıştık. Embedding tablosu cümleye bakmadığı için “yüz” token’ı “denizde yüz” ile “yüz yıl” cümlelerinde aynı vektörle başlıyordu. Bir token’ın içinde bulunduğu cümleye göre anlam kazanabilmesi için başka token’lardan bilgi alabilmesi gerekiyor ve attention tam olarak bunu yapıyor. Şu cümleye bak:
+
+> Kedi mama kabını devirdi, çünkü o çok acıkmıştı.
+
+Model “o” token’ına geldiğinde, onun kimi kastettiğini anlamak için önceki token’lara bakması gerekiyor. Attention, “o” token’ının vektörünü önceki her token’ın vektörüyle karşılaştırıyor ve her biri için bir ilgi puanı hesaplıyor. Bu karşılaştırma, LL-03’te gördüğümüz nokta çarpımı. Eğitilmiş bir modelde “Kedi” bu puanlardan büyük bir pay alıyor. Ardından attention, önceki token’lardan gelen bilgiyi bu puanlarla ağırlıklandırıp topluyor ve sonucu “o” token’ının akışına ekliyor. Bu adımdan sonra “o” token’ının vektörü “acıkan şey kedi” bilgisini de taşıyor.
+
+Bloğun içinde bu iş birkaç paralel kafa tarafından aynı anda yapılıyor. GPT-2 small’da her blokta 12 *attention head* var ve her biri vektörün 64 boyutluk bir dilimiyle çalışıyor. 12 × 64 = 768 olduğu için kafaların dilimleri yan yana konunca vektörün tamamını kaplıyor. Kafaların her biri farklı bir ilişkiye bakmayı öğrenebiliyor. Örneğin bir kafa zamirleri sahibine bağlarken, bir başkası bir önceki token’a, bir diğeri de cümlenin fiiline bakıyor olabilir. Kafaların sonuçları yan yana eklenip bir matristen geçiriliyor ve tek bir Δ olarak akışa ekleniyor.
+
+Decoder-only modelde attention’ın bir kuralı var. 2. bölümde gördüğümüz causal mask yüzünden her token sadece kendisine ve kendinden önceki token’lara bakabiliyor. Burada aklında tutman gereken önemli bir ayrıntı daha var. Bir modelin içinde token’lar arasında bilgi taşıyan tek yer attention, çünkü bloktaki diğer bütün işlemler her token için ayrı ayrı yapılıyor. Uzun bir context’in neden pahalı olduğu, query, key ve value vektörlerinin ne olduğu ve attention puanlarının nasıl hesaplandığı LL-05’in konusu.
+
+## 6. MLP alt katmanı: her token kendi başına düşünüyor
+
+Bloktaki ikinci alt katman MLP (multi-layer perceptron). Kaynaklarda buna *feed-forward network* ya da kısaca *FFN* dendiğini de göreceksin. Attention token’lar arasında bilgi taşırken, MLP her token’ın vektörünü tek başına, diğer token’lara hiç bakmadan işliyor. Yani cümlede 3 token varsa aynı MLP 3 kez, her token için ayrı ayrı çalışıyor.
+
+GPT-2 small’daki MLP’nin yaptığı iş üç adımdan oluşuyor:
+
+```text
+h   = x · W_in + b_in        768 sayı  → 3.072 sayı   (genişlet)
+h   = GELU(h)                negatifleri sıfıra yakın bir değere indir
+out = h · W_out + b_out      3.072 sayı → 768 sayı    (daralt)
+```
+
+Vektör önce 4 kat genişletiliyor, sonra bir aktivasyon fonksiyonundan geçiyor ve tekrar eski boyutuna daraltılıyor. Ortadaki GELU, sinir ağlarında sık kullanılan ReLU’nun yumuşatılmış bir hali. Pozitif sayıları kabaca olduğu gibi bırakıyor, negatif sayıları ise sıfıra yakın bir değere indiriyor. Bu doğrusal olmayan adım olmasaydı, art arda yapılan iki matris çarpımı tek bir matris çarpımına eşit olurdu ve MLP basit bir dönüşümden öteye geçemezdi.
+
+### MLP’yi bir anahtar-değer belleği olarak okumak
+
+Bu üç satırlık hesabın sezgisel bir yorumu var ve bence MLP’yi anlamanın en güzel yolu bu. 2021’de Mor Geva ve arkadaşlarının yayımladığı bir çalışma, MLP katmanlarının bir tür anahtar-değer belleği gibi davrandığını gösterdi. Bu yorumda `W_in` matrisinin her sütunu bir *anahtar*, `W_out` matrisinin her satırı ise bir *değer* oluyor. GPT-2 small’da her MLP’de 3.072 anahtar-değer çifti var.
+
+Anahtarlar, akıştaki vektörde belli bir kalıp arıyor. Vektör bir anahtarla örtüşüyorsa, yani nokta çarpımları büyükse, o anahtar “ateşleniyor” ve eşi olan değer vektörü çıktıya ekleniyor. Örtüşmüyorsa aktivasyon fonksiyonu o anahtarın katkısını sıfıra yakın bir değere indiriyor. Geva ve arkadaşları gerçek modellerde bazı anahtarların belli metin kalıplarında ateşlendiğini, değerlerin ise sıradaki token için belli kelimelerin olasılığını artırdığını buldu. Aşağıdaki oyuncak örnekte bunu 4 sayılık bir vektörle adım adım izleyebilirsin.
+
+<Ll04Memory
+  n={4}
+  label="MLP bir anahtar-değer belleği gibi"
+  feats={['başkent soruluyor', 'Türkiye bağlamı', 'yemek konusu', 'Fransa bağlamı']}
+  x={[0.9, 0.8, 0.0, 0.1]}
+  keys={[
+    { name: 'başkent kalıbı', k: [1, 0, 0, 0] },
+    { name: 'Türkiye kalıbı', k: [0, 1, 0, -0.5] },
+    { name: 'yemek kalıbı', k: [0, 0, 1, 0] },
+    { name: 'Fransa kalıbı', k: [0, -1, 0, 1] },
+  ]}
+  vocab={['Ankara', 'İstanbul', 'Paris', 'pilav']}
+  values={[[1, 0, 1, 0], [1, 1, 0, 0.5], [0, 0, 0, 1], [0, 0, 1, 0]]}
+  text={{ input: 'GİRİŞ: “TÜRKİYE’NİN BAŞKENTİ” METNİNDEKİ SON TOKEN’IN VEKTÖRÜ', keys: 'ANAHTARLAR', score: 'SKOR', act: 'ReLU', values: 'DEĞER × AKTİVASYON', out: 'MLP’NİN AKIŞA EKLEDİĞİ (SIRADAKİ TOKEN İÇİN İTİŞ)' }}
+  stages={[
+    'Model “Türkiye’nin başkenti” metnini okuyor ve son token’ın vektörü MLP’ye geliyor. Okunabilsin diye vektörü 4 sayıyla ve her sayıya bir ad vererek gösteriyorum. Vektör “bir başkent soruluyor” ve “konu Türkiye” bilgilerini güçlü, diğerlerini zayıf taşıyor.',
+    'MLP’nin her anahtarı vektörle nokta çarpımı yapıyor ve bir skor çıkıyor. Başkent kalıbının skoru 0,9, Türkiye kalıbınınki 1·0,8 + (−0,5)·0,1 = 0,75. Yemek kalıbı 0 alıyor, Fransa kalıbı ise −0,8 + 0,1 = −0,7 ile negatif çıkıyor, çünkü vektör Türkiye bağlamını taşıyor.',
+    'Aktivasyon fonksiyonu negatif skorları sıfırlıyor. Burada okunması kolay olsun diye ReLU kullandım, GPT-2’deki GELU da negatifleri sıfıra yakın bir değere indiriyor. Sonuçta yalnızca başkent ve Türkiye anahtarları ateşlendi, diğer ikisi sustu.',
+    'Her anahtarın bir değer vektörü var ve bu vektör aktivasyonla çarpılarak çıktıya ekleniyor. Başkent değeri Ankara ile Paris’i itiyor, Türkiye değeri ise Ankara ile İstanbul’u ve biraz da pilavı itiyor. Susan anahtarların değerleri çıktıya hiçbir şey eklemiyor.',
+    'Değerler toplanınca Ankara 1,65 ile açık ara öne geçiyor, çünkü iki ayrı anahtar onu birlikte destekledi. Paris sadece başkent anahtarından, İstanbul ve pilav ise sadece Türkiye anahtarından destek aldı. MLP bu itişi residual stream’e ekliyor ve sonraki katmanlar ile LM head bunu kullanıyor.',
+  ]}
+  note="Oyuncak örnek: gerçek bir MLP’de 4 değil 3.072 ya da 14.336 anahtar var, vektörün sayılarının adları yok ve değerler doğrudan kelimelere değil 768 ya da 4.096 boyutlu yönlere karşılık geliyor."
+/>
+
+Bu yorumun güzel tarafı, LL-01’de “modelin öğrendiği bilgilerin önemli bir kısmının MLP’lerde durduğu düşünülüyor” dediğimiz cümleyi somut hale getirmesi. Ankara’nın Türkiye’nin başkenti olduğu bilgisi ayrı bir veritabanında yazmıyor. Bu bilgi, eğitim sırasında belli anahtarların belli kalıplarda ateşlenmesi ve değerlerinin “Ankara” yönünü itmesi şeklinde ağırlıklara dağılmış durumda. Yine de bu bir yorum ve gerçek modeller bu kadar temiz değil. Tek bir anahtar genellikle birbiriyle ilgisiz birkaç kalıba birden tepki veriyor ve bilgiler birçok katmana yayılıyor. Kaynaklardaki 3Blue1Brown videosu bu konuyu çok iyi görselleştiriyor.
+
+### Llama’nın MLP’si: SwiGLU
+
+Llama 3 8B’nin MLP’si aynı fikrin biraz farklı bir hali. Vektör 4.096 boyuttan 14.336 boyuta genişletiliyor, ama bunun için iki ayrı matris kullanılıyor. Birinin çıktısı SiLU adlı bir aktivasyondan geçiyor ve diğerinin çıktısıyla eleman eleman çarpılıyor. Böylece bir kol bir kapı gibi çalışıp diğer koldan ne kadar bilginin geçeceğine karar veriyor. Bu yapıya *SwiGLU* deniyor ve sonuçta üç matris var:
+
+```text
+h   = SiLU(x · W_gate) ⊙ (x · W_up)     4.096 → 14.336
+out = h · W_down                         14.336 → 4.096
+```
+
+Bugünkü açık modellerin çoğu bu yapıyı kullanıyor. Yine de temel fikir aynı kalıyor. Vektör her token için ayrı ayrı genişletiliyor, doğrusal olmayan bir adımdan geçiyor ve tekrar daraltılıp akışa ekleniyor.
+
+## 7. Son durak: son norm, LM head ve softmax
+
+Son bloktan çıkan vektörler bir son normalizasyondan geçiyor ve ardından *LM head* (language modeling head) devreye giriyor. Sıradaki token’ı tahmin etmek için sadece son pozisyondaki vektör kullanılıyor, çünkü causal mask sayesinde metnin tamamını görebilen tek token o. LM head bu vektörü sözlükteki her token’ın vektörüyle nokta çarpımına sokuyor ve her token için bir skor, yani bir *logit* üretiyor. GPT-2’de bu, 768 sayıdan 50.257 sayı elde etmek demek. Matematiksel olarak bu tek bir matris çarpımı:
+
+```text
+logit = h · W_Uᵀ        [768] · [768 × 50.257] → [50.257]
+```
+
+GPT-2’de bu `W_U` matrisi için ayrı bir tablo yok. Model, girişteki embedding tablosunu burada tekrar kullanıyor. Buna *weight tying* deniyor ve arkasında güzel bir sezgi var. Bir token’ın girişteki vektörü onun “adresi” ise, çıkışta “son vektör hangi token’ın adresine daha yakın?” sorusu da aynı adreslerle sorulabilir. Llama 3 8B ise ayrı bir LM head matrisi kullanıyor. Bu matris 4.096 × 128.256 boyutunda, yani yaklaşık 525 milyon parametre ve 8. bölümdeki hesapta onu ayrıca göreceğiz.
+
+Logit’ler olasılık sayılmaz, çünkü negatif olabilirler ve toplamları 1 etmez. Onları olasılığa *softmax* çeviriyor. Softmax her logit’in üstelini alıyor ve hepsini bu üstellerin toplamına bölüyor. Üç token’lık küçük bir örnekle hesabı elle yapalım:
+
+```text
+logit’ler     = [2,0, 1,0, 0,1]
+e^logit       = [7,39, 2,72, 1,11]       toplam = 11,21
+olasılıklar   = [0,66, 0,24, 0,10]
+```
+
+En büyük logit en büyük olasılığı alıyor ve olasılıkların toplamı 1 ediyor. Modelin tek bir ileri geçişinin çıktısı tam olarak bu olasılık listesi. Bu listeden nasıl bir token seçildiği, seçilen token’ın metne eklenip bütün yolun nasıl yeniden yürüdüğü ve temperature gibi ayarların bu seçimi nasıl değiştirdiği LL-06’nın konusu.
+
+## 8. Parametreleri elle saymak
+
+LL-01’de bir transformer’ın parametre sayısını `12·d²` gibi kaba bir formülle tahmin etmiştik. Artık bütün kutuları tanıdığımız için aynı hesabı tam olarak yapabiliriz. Önce GPT-2 small’un tek bir bloğunu sayalım. Her matrisin satır sayısını sütun sayısıyla çarpıyoruz ve GPT-2’nin katmanlarında bias olduğu için her çıkış boyutu için bir sayı daha ekliyoruz:
+
+```text
+layer norm 1            768 γ + 768 β                 =     1.536
+attention: Q, K, V      768 × 2.304 + 2.304           = 1.771.776
+attention: çıkış        768 × 768 + 768               =   590.592
+layer norm 2            768 γ + 768 β                 =     1.536
+MLP: genişlet           768 × 3.072 + 3.072           = 2.362.368
+MLP: daralt             3.072 × 768 + 768             = 2.360.064
+                                                 blok = 7.087.872
+```
+
+Attention’daki 2.304, Q, K ve V matrislerinin yan yana konmuş halinden geliyor, yani 3 × 768. Şimdi bütün modeli toplayalım:
+
+```text
+token embedding         50.257 × 768                   =  38.597.376
+pozisyon embedding      1.024 × 768                    =     786.432
+12 blok                 12 × 7.087.872                 =  85.054.464
+son layer norm          768 + 768                      =       1.536
+LM head                 embedding tablosunu paylaşıyor =           0
+                                                toplam = 124.439.808
+```
+
+GPT-2 small’un bilinen “124 milyon” parametresi tam olarak bu sayı ve 9. bölümdeki kodla kendin doğrulayabilirsin. Aşağıdaki sayaçta aynı hesabı başka modeller için de görebilirsin. Bir model seç ve parametrelerin hangi kutularda toplandığına bak.
+
+<Ll04Params
+  n={5}
+  label="Parametre sayacı"
+  models={[
+    { name: 'GPT-2 small', arch: 'gpt2', L: 12, d: 768, heads: 12, ff: 3072, vocab: 50257, ctx: 1024 },
+    { name: 'GPT-2 XL', arch: 'gpt2', L: 48, d: 1600, heads: 25, ff: 6400, vocab: 50257, ctx: 1024 },
+    { name: 'Llama 3 8B', arch: 'llama', L: 32, d: 4096, heads: 32, kv: 8, ff: 14336, vocab: 128256, ctx: 8192 },
+    { name: 'Llama 3 70B', arch: 'llama', L: 80, d: 8192, heads: 64, kv: 8, ff: 28672, vocab: 128256, ctx: 8192 },
+  ]}
+  text={{
+    pick: 'MODEL SEÇ',
+    cfg: { L: 'BLOK', d: 'd_model', heads: 'HEAD', kv: 'KV HEAD', ff: 'MLP GENİŞLİĞİ', vocab: 'SÖZLÜK', ctx: 'CONTEXT' },
+    parts: { emb: 'Token embedding', pos: 'Pozisyon embedding', attn: 'Attention (bütün bloklar)', mlp: 'MLP (bütün bloklar)', norm: 'Norm katmanları', head: 'LM head' },
+    total: 'Toplam', tied: 'embedding’le ortak',
+    million: 'milyon', billion: 'milyar',
+    say: '{m} toplam {total} parametreye sahip. Bunun {mlp} kadarı MLP’lerde, {attn} kadarı attention katmanlarında, {emb} kadarı da embedding tablolarında ve LM head’de duruyor.',
+  }}
+  note="Hesap config’teki sayılardan yapılıyor. GPT-2’de katmanlarda bias var ve LM head embedding tablosunu paylaşıyor. Llama’da bias yok, pozisyon RoPE ile veriliyor (parametresiz) ve LM head ayrı bir matris."
+/>
+
+Sayaçta modelleri değiştirdikçe iki şey dikkatini çekecek. Birincisi, model büyüdükçe parametrelerin ağırlığı MLP’lere kayıyor. GPT-2 small’da embedding tabloları toplamın neredeyse üçte biriyken, Llama 3 70B’de parametrelerin yaklaşık %80’i MLP’lerde duruyor. Bunun sebebi, blokların parametrelerinin `d²` ile büyümesi, embedding tablosunun ise sadece `d` ile büyümesi.
+
+İkincisi, Llama 3 8B’nin attention katmanları beklediğinden küçük. Bunun sebebi *grouped-query attention* (GQA) denen bir tasarruf. Llama 3 8B’de 32 query head var, ama key ve value için sadece 8 head kullanılıyor ve her 4 query head aynı key ve value’yu paylaşıyor. Bu yüzden K ve V matrisleri 4.096 × 4.096 yerine 4.096 × 1.024 boyutunda. Llama 3 8B’nin bir bloğunu elle sayalım:
+
+```text
+attention: Q            4.096 × 4.096          =  16.777.216
+attention: K, V         2 × 4.096 × 1.024      =   8.388.608
+attention: çıkış        4.096 × 4.096          =  16.777.216
+MLP: gate, up, down     3 × 4.096 × 14.336     = 176.160.768
+2 RMSNorm               2 × 4.096              =       8.192
+                                          blok = 218.112.000
+```
+
+Bunu 32 blokla çarpıp üzerine embedding tablosunu (128.256 × 4.096 ≈ 525 milyon), ayrı LM head’i (yine ≈ 525 milyon) ve son norm’u eklediğinde 8.030.261.248 parametre buluyorsun. “8B” adı da buradan geliyor. Bloğun içinde MLP’nin attention’dan 4 kattan fazla büyük olduğuna dikkat et.
+
+<KeyList
+  items={[
+    { k: 'EMB', t: 'Embedding ve LM head.', d: 'Boyutu sözlük × d_model kadar. Küçük modellerde toplamın büyük bir kısmını oluşturuyor, büyük modellerde ise payı küçülüyor. Llama 3’ün 128.256 token’lık sözlüğü bu payı biraz artırıyor.' },
+    { k: 'ATT', t: 'Attention.', d: 'Her blokta Q, K, V ve çıkış matrislerinden oluşuyor. GQA kullanan modellerde K ve V matrisleri küçülüyor.' },
+    { k: 'MLP', t: 'Feed-forward.', d: 'Her blokta 2 ya da 3 büyük matristen oluşuyor ve büyük modellerde parametrelerin çoğu burada duruyor.' },
+    { k: 'NORM', t: 'Normalizasyon.', d: 'Her norm katmanında d_model ya da 2·d_model kadar sayı var, bu yüzden toplamın içinde ihmal edilecek kadar küçük kalıyor.' },
+  ]}
+/>
+
+## 9. Kendin dene
+
+Bu bölümdeki kod GPT-2 small’u indirip bu istasyonda konuştuğumuz her şeyi gerçek model üzerinde gösteriyor. Config’teki sayıları yazdırıyor, tek bir bloğun içini gösteriyor, parametreleri sayıyor ve bir cümleyi modelden geçirip her bloğun çıkışındaki vektörlerin şekline bakıyor.
+
+```python title="transformer_ici.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+cfg = model.config
+print(cfg.n_layer, cfg.n_embd, cfg.n_head, cfg.vocab_size, cfg.n_positions)
+
+print(model.transformer.h[0])       # tek bir blok: ln_1, attn, ln_2, mlp
+
+blok = sum(p.numel() for p in model.transformer.h[0].parameters())
+toplam = sum(p.numel() for p in model.parameters())
+print(f"bir blok: {blok:,}   toplam: {toplam:,}")
+print("LM head = embedding tablosu mu?", model.lm_head.weight is model.transformer.wte.weight)
+
+ids = tok("The capital of France is", return_tensors="pt")
+with torch.no_grad():
+    out = model(**ids, output_hidden_states=True)
+
+print(len(out.hidden_states))       # 13: embedding çıkışı + 12 blok
+for i, h in enumerate(out.hidden_states):
+    print(i, tuple(h.shape), round(h[0, -1].norm().item(), 1))
+
+olasiliklar = out.logits[0, -1].softmax(-1)
+for p, i in zip(*olasiliklar.topk(5)):
+    print(repr(tok.decode(i)), round(p.item(), 3))
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+Bir blok için 7,087,872, toplam için de 124,439,808 sayısını görmelisin. Bunlar 8. bölümde elle yaptığımız hesapla aynı sayılar. Toplamda LM head’in ayrıca sayılmamasının sebebi, bir sonraki satırda `True` olarak gördüğün weight tying. Bloğun çıktısında `ln_1`, `attn`, `ln_2` ve `mlp` adlı dört parça göreceksin ve bunlar 3. bölümdeki iki satırlık formülün ta kendisi. `attn` içinde `c_attn` adında 768’den 2.304’e giden bir katman var, yani Q, K ve V’nin yan yana konmuş hali.
+
+`hidden_states` listesini residual stream’in yol boyunca çekilmiş fotoğrafları gibi düşünebilirsin. Listenin ilk elemanı embedding ile pozisyonun toplamı, sonraki elemanlar da her bloğun çıkışı. Hepsinin şekli `(1, 5, 768)`, yani cümledeki 5 token’ın her biri için 768 sayı. Son sütundaki sayı, son token’ın vektörünün uzunluğu. Bloklar ilerledikçe bu sayının büyüdüğünü göreceksin. Bizim denememizde 5 civarında başlayıp 11. bloğun çıkışında 290’a yaklaştı, çünkü her blok akışa bir şey ekliyor. Son elemanda ise büyüme duruyor ve sayı biraz düşüyor. Bunun sebebi, Hugging Face’in GPT-2 uygulamasında son elemanın, 12. bloğun çıkışının son layer norm’dan geçmiş hali olması. Layer norm vektörü yeniden ölçeklediği için büyüme orada sıfırlanıyor.
+
+Son satırlarda modelin “The capital of France is” cümlesinden sonra en olası gördüğü 5 token yazıyor. Listede “ Paris” görmeyi bekleyebilirsin, ama GPT-2 küçük ve eski bir model olduğu için “ the” ya da “ a” gibi genel token’lar da üst sıralarda çıkabilir. Cümleyi değiştirip modelin tahminlerinin nasıl değiştiğine bakabilirsin.
+
+<Callout type="hata">
+Sık yapılan hata, blok sayısını modelin büyüklüğüyle aynı şey sanmak. Bir modelin büyüklüğü hem blok sayısından hem de `d_model`’den geliyor ve blokların parametreleri `d_model`’in karesiyle büyüdüğü için genişlik, derinlikten çok daha hızlı etki ediyor. Örneğin GPT-2 XL’in 48 bloğu var, Llama 3 8B’nin ise sadece 32. Buna rağmen Llama 3 8B yaklaşık 5 kat daha fazla parametreye sahip, çünkü vektörleri 1.600 yerine 4.096 boyutlu ve MLP’si çok daha geniş.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'GPT-2 small’da bir token’ın vektörü embedding’den çıktığında kaç sayıdan oluşuyor? 12. bloktan çıktığında?', a: 'İkisinde de 768. Bloklar vektörün boyutunu değiştirmiyor, sadece içeriğini değiştiriyor. Boyut ancak LM head’de 50.257’ye çıkıyor.' },
+    { q: 'Bir bloktaki iki alt katman hangileri ve aralarındaki temel fark ne?', a: 'Attention ve MLP. Attention token’lar arasında bilgi taşıyor, yani bir token diğer token’lara bakıyor. MLP ise her token’ın vektörünü tek başına, diğer token’lara bakmadan işliyor.' },
+    { q: '“x = x + Attention(Norm(x))” satırındaki “x +” kısmı neden önemli?', a: 'Bu residual bağlantı. Alt katman vektörü baştan yazmak yerine üzerine küçük bir düzenleme ekliyor. Eğitimde hata sinyaline katmanların yanından geçen dolaysız bir yol açtığı için derin modeller eğitilebiliyor ve önceki katmanların bulduğu bilgi korunuyor.' },
+    { q: '[1, 2, 3] ve [10, 20, 30] vektörleri layer norm’dan (γ = 1, β = 0) geçince ne olur?', a: 'İkisi de aynı sonuca, yaklaşık [−1,22, 0, 1,22] vektörüne dönüşür. Layer norm ortalamayı çıkarıp standart sapmaya böldüğü için sayıların birbirine göre durumunu koruyor ama ölçeği sabitliyor.' },
+    { q: 'BERT, GPT ve T5’i attention’da kimin kime bakabildiğine göre ayır.', a: 'BERT encoder-only, her token hem öncesine hem sonrasına bakabiliyor. GPT decoder-only, causal mask yüzünden her token sadece kendisine ve öncesine bakabiliyor. T5 encoder-decoder, encoder girişi iki yönlü okuyor, decoder çıktıyı causal yazıyor ve cross-attention ile encoder’ın çıktısına bakıyor.' },
+    { q: 'MLP’yi anahtar-değer belleği olarak okursak anahtarlar ve değerler neye karşılık geliyor?', a: 'Anahtarlar W_in’den geliyor ve akıştaki vektörde aranan kalıpları temsil ediyor. Değerler W_out’un satırları, yani bir anahtar ateşlendiğinde akışa eklenen vektörler. Ateşlenmeyen anahtarların değerleri aktivasyon fonksiyonu yüzünden çıktıya katkı vermiyor.' },
+    { q: 'GPT-2 small’un toplam parametre sayısında LM head neden 0 olarak sayılıyor?', a: 'Çünkü GPT-2 weight tying kullanıyor. LM head ayrı bir matris tutmuyor, girişteki 50.257 × 768’lik embedding tablosunu tekrar kullanıyor.' },
+    { q: 'Llama 3 8B’de bir bloğun parametrelerinin çoğu nerede ve K ile V matrisleri neden Q’dan küçük?', a: 'Çoğu MLP’de duruyor. Orada 4.096 × 14.336 boyutunda üç matris var ve bunlar yaklaşık 176 milyon parametre tutuyor, attention ise yaklaşık 42 milyonda kalıyor. K ve V küçük, çünkü grouped-query attention ile 32 query head’e karşılık sadece 8 key/value head var ve bu yüzden K ile V 4.096 × 1.024 boyutunda.' },
+    { q: 'Decoder-only bir modelde sıradaki token’ı tahmin etmek için neden sadece son pozisyondaki vektör kullanılıyor?', a: 'Causal mask yüzünden metnin tamamını görebilen tek token son token. Onun vektörü, bloklar boyunca önceki bütün token’lardan topladığı bilgiyi taşıyor.' },
+  ]}
+/>

@@ -4,5 +4,452 @@ code: "LL-05"
 line: "ll"
 order: 5
 shortName: "Attention"
+subtitle: A word’s meaning depends on the words around it. How do tokens look at each other, and what does it cost?
+description: "Self-attention step by step. Why tokens need to look at each other, what query/key/value mean, dot-product scores, scaling by √d_k, softmax and the weighted sum of values, all worked out by hand on tiny vectors. Then the causal mask, multi-head attention and the n² cost that makes long context expensive. With interactive examples."
 why: "How much each token “looks at” the others. This is where you see why long context is expensive."
+quip: "Every token looks at every other token. That’s also exactly where the bill grows."
+readingMinutes: 45
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: The Illustrated Transformer
+    source: Jay Alammar · blog
+    note: The most widely read visual explanation of self-attention. Its “it” example and query/key/value steps follow the same path as sections 1–3 of this station.
+    url: https://jalammar.github.io/illustrated-transformer/
+  - kind: VIDEO
+    title: "Attention in transformers, step-by-step | Deep Learning Chapter 6"
+    source: 3Blue1Brown · YouTube
+    note: Explains query, key and value with animations. It lands much more easily after sections 2 and 3.
+    url: https://www.youtube.com/watch?v=eMlx5fFNoYc
+  - kind: COURSE
+    title: How do Transformers work?
+    source: Hugging Face LLM Course · chapter 1
+    note: A short, plain explanation of what the attention layer does and how encoder and decoder models differ. Read it alongside section 4.
+    url: https://huggingface.co/learn/llm-course/chapter1/4
+  - kind: DOCS
+    title: Transformer Explainer
+    source: Georgia Tech Polo Club · GPT-2 running in your browser
+    note: Lets you watch the Q, K, V matrices, the mask and the softmax inside a real GPT-2 with your own sentence. Open it once you finish this station.
+    url: https://poloclub.github.io/transformer-explainer/
+  - kind: VIDEO
+    title: "Let’s build GPT: from scratch, in code, spelled out."
+    source: Andrej Karpathy · YouTube
+    note: Writes self-attention, the causal mask and multi-head attention from scratch in PyTorch. The natural next step if you want to grow the code in section 7.
+    url: https://www.youtube.com/watch?v=kCc8FmEb1nY
+papers:
+  - title: Attention Is All You Need
+    authors: Vaswani et al.
+    year: 2017
+    note: The transformer paper. Scaled dot-product attention and multi-head attention are in section 3.2, two pages.
+    url: https://arxiv.org/abs/1706.03762
+  - title: Neural Machine Translation by Jointly Learning to Align and Translate
+    authors: Bahdanau, Cho and Bengio
+    year: 2014
+    note: The paper where attention was first used in translation models. Historical.
+    url: https://arxiv.org/abs/1409.0473
+  - title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"
+    authors: Dao et al.
+    year: 2022
+    note: Computes attention tile by tile without ever writing the n×n score matrix to memory. Relevant to section 6.
+    url: https://arxiv.org/abs/2205.14135
+  - title: "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints"
+    authors: Ainslie et al.
+    year: 2023
+    note: Several query heads sharing one key/value head. The way to shrink the KV cache from LL-15.
+    url: https://arxiv.org/abs/2305.13245
+  - title: Efficient Streaming Language Models with Attention Sinks
+    authors: Xiao et al.
+    year: 2023
+    note: Shows that many heads pile their attention onto the first token. The finding behind the third head in section 5.
+    url: https://arxiv.org/abs/2309.17453
+sideNote: Most attention weights in this station are illustrative, meaning I picked them by hand to show the idea. The hand calculation in section 3, however, is exact, and you can reproduce the same numbers with the code in section 7.
+seeAlso: [LL-03, LL-04, LL-10, LL-15]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll05AttentionMap from '../../../../../components/mdx/Ll05AttentionMap.astro';
+import Ll05QkvSteps from '../../../../../components/mdx/Ll05QkvSteps.astro';
+import Ll05CausalMask from '../../../../../components/mdx/Ll05CausalMask.astro';
+import Ll05CostGrowth from '../../../../../components/mdx/Ll05CostGrowth.astro';
+
+In LL-01 we followed a sentence through the model. In LL-03 we saw that every token leaves the embedding table as a vector, and we learned to measure how similar two vectors are with the dot product. We also left a problem open there. The vector read from the table never looks at the sentence, so the word “it” comes out of the table with the same numbers no matter which sentence it appears in. In this station we’ll see how tokens solve that problem by looking at each other. The mechanism is called *attention*, and it’s one of the two main parts of a transformer block (LL-04). The other one is the feed-forward layer.
+
+If you’ve never heard of attention before, don’t worry. Just like in LL-03, I’ll show every idea first with a real example and an animation, and then explain it in plain words. The formulas come last, and we’ll work through them by hand with small numbers. By the end of this station you’ll be able to answer two questions. First, how does a model know that “it” in “The animal didn’t cross the street because it was too tired” refers to the animal? Second, why does doubling a model’s context window make the attention computation four times bigger?
+
+## 1. Why do tokens need to look at each other?
+
+Read these two sentences.
+
+- “The animal didn’t cross the street because it was too tired.”
+- “The animal didn’t cross the street because it was too wide.”
+
+Both sentences contain “it”, but in the first one it means the animal and in the second one it means the street. You understand this without thinking, because you know that something tired has to be a living thing and something wide has to be the street. For the model it’s harder. As we saw in LL-03, the embedding table reads the same row for “it” in both sentences, and that row carries no trace of the animal or the street. If the model wants to understand “it” correctly, it has to look at the other words in the sentence and collect information from them.
+
+That’s exactly what attention does. Every token in the sentence looks at all the other tokens, decides how much attention to pay to each one, and mixes the information it gets from them into its own vector in those proportions. When tokens look at other tokens in the same sentence, we call it *self-attention*. Since that’s the kind of attention today’s LLMs use, whenever I say “attention” in this station I mean self-attention.
+
+In the figure below, hover over a token or tap it. The colours and percentages on the token strip show how the selected token spreads its attention over the others. The matrix underneath shows the same information for every token at once. Each row is the token doing the looking, each column is the token being looked at, and darker colours mean more attention. Use the tabs to switch between the two sentences and see what changes when you click “it”.
+
+<Ll05AttentionMap
+  n={1}
+  label="What does “it” refer to?"
+  views={[
+    { name: 'SENTENCE A · IT WAS TIRED', tokens: ['The', 'animal', 'didn’t', 'cross', 'the', 'street', 'because', 'it', 'was', 'too', 'tired'], focus: 7,
+      w: [[0.48,0.16,0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.04],[0.26,0.38,0.12,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03],[0.03,0.12,0.38,0.26,0.03,0.03,0.03,0.03,0.03,0.03,0.03],[0.02,0.3,0.08,0.22,0.08,0.2,0.02,0.02,0.02,0.02,0.02],[0.04,0.04,0.04,0.14,0.4,0.14,0.04,0.04,0.04,0.04,0.04],[0.03,0.03,0.03,0.2,0.22,0.27,0.1,0.03,0.03,0.03,0.03],[0.03,0.03,0.03,0.17,0.03,0.12,0.38,0.12,0.03,0.03,0.03],[0.01,0.74,0.01,0.01,0.01,0.01,0.05,0.09,0.05,0.01,0.01],[0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.14,0.4,0.14,0.04],[0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.14,0.4,0.14],[0.02,0.37,0.02,0.02,0.02,0.02,0.02,0.27,0.02,0.06,0.16]],
+      notes: { '7': 'To work out what “it” refers to, the model matched it with the animal, because in this sentence the thing that was tired is the animal.', '10': 'Since the animal is the one that was tired, “tired” also looks at the animal and at “it”, which points to the animal.', '3': 'A verb usually looks at its subject and object to find out who did what to what.' } },
+    { name: 'SENTENCE B · IT WAS WIDE', tokens: ['The', 'animal', 'didn’t', 'cross', 'the', 'street', 'because', 'it', 'was', 'too', 'wide'], focus: 7,
+      w: [[0.48,0.16,0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.04],[0.26,0.38,0.12,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03],[0.03,0.12,0.38,0.26,0.03,0.03,0.03,0.03,0.03,0.03,0.03],[0.02,0.3,0.08,0.22,0.08,0.2,0.02,0.02,0.02,0.02,0.02],[0.04,0.04,0.04,0.14,0.4,0.14,0.04,0.04,0.04,0.04,0.04],[0.03,0.03,0.03,0.2,0.22,0.27,0.1,0.03,0.03,0.03,0.03],[0.03,0.03,0.03,0.17,0.03,0.12,0.38,0.12,0.03,0.03,0.03],[0.01,0.01,0.01,0.01,0.01,0.74,0.05,0.09,0.05,0.01,0.01],[0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.14,0.4,0.14,0.04],[0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.04,0.14,0.4,0.14],[0.02,0.02,0.02,0.02,0.02,0.37,0.02,0.27,0.02,0.06,0.16]],
+      notes: { '7': 'The same “it” now looks at the street, because the thing that was wide is the street. A token that left the table with one fixed vector picks up two different meanings in two sentences, thanks to attention.', '10': 'Since the street is what was wide, “wide” also looks at the street and at “it”.' } },
+  ]}
+  text={{
+    pick: 'PICK A TOKEN · THE BARS SHOW WHERE ITS ATTENTION GOES',
+    matrix: 'ALL WEIGHTS',
+    rows: '↓ ROW: TOKEN DOING THE LOOKING',
+    cols: '→ COLUMN: TOKEN BEING LOOKED AT',
+    say: '“{tok}” gives the largest share of its attention to “{a}” ({pa}%), followed by “{b}” ({pb}%).',
+  }}
+  note="The weights are illustrative, picked by hand to show the idea. I show whole words so they’re easy to read; a real tokenizer may split some words into several tokens. In this figure every token sees the whole sentence; section 4 covers the restriction in GPT-style models."
+/>
+
+Every row in the figure adds up to 100, and that’s an important detail. Each token has a fixed amount of attention to hand out, and it shares that amount among the other tokens. In sentence A, “it” gives 74% of its attention to the animal, and in sentence B it gives the same share to the street. So the “it” token, which left the table with exactly the same vector in both sentences, turns into two different vectors after the attention layer. The first one carries information about the animal, the second one about the street.
+
+Notice that the work isn’t limited to pronouns. Click “tired” and you’ll see it also looks back at the animal, because to understand “tired” properly the model needs to know who is tired. Attention is a general mechanism that lets each token find whatever information it needs from the rest of the sentence to complete its meaning, and pronoun resolution is just the most visible example.
+
+So how does the model decide how much to look at each token? Nobody writes these weights by hand. In the next section we’ll build the idea behind that decision using a search engine analogy.
+
+## 2. Query, key and value: like a search engine
+
+Imagine searching on a video site. You type “cat videos” into the search box, and that’s your query. Every video on the site has a title and some tags. The site compares your query with those tags and pushes the best matches to the top. In the end, though, what you watch is the video itself. So three separate things play a part here, namely your query, each video’s tags and each video’s content.
+
+Attention gives every token the same three roles, called *query*, *key* and *value*.
+
+- The **query** is the token’s question. For “it”, the question is roughly “what am I referring to, is there a living subject around here?”
+- The **key** is the way each token describes itself. The key of “animal” says roughly “I’m a living subject”.
+- The **value** is the information a token hands over once it’s picked. The key is for finding the token, and the value is for carrying information out of it.
+
+The better a token’s query matches another token’s key, the more information it takes from that token’s value. I should also say where the analogy breaks down. The video site shows you the top ten results and hides everything else. Attention never leaves anyone out completely. It blends the values of all tokens in proportion to how well they match, so it takes a lot from good matches and a little from poor ones. That’s why attention is sometimes called a “soft lookup”.
+
+Where do these three vectors come from? Each token has just one vector to start with, the one that came from the embedding (and got richer in earlier blocks). The model multiplies that vector by three separate matrices to produce the query, key and value vectors:
+
+```text
+q = x · W_Q        (the token’s question)
+k = x · W_K        (the token’s tags)
+v = x · W_V        (the token’s content)
+```
+
+Here `x` is the token’s vector, and `W_Q`, `W_K` and `W_V` are three parameter matrices the model learns in training. The same three matrices are applied to every token in the sentence. So “animal” and “it” are multiplied by the same matrices, but because their vectors are different, they end up with different questions, tags and content. Nobody tells the model which questions to ask or which tags should match which questions. During the training we saw in LL-01, the model tunes these matrices itself so that it gets better at predicting the next token.
+
+To give you a sense of the sizes, let’s look at GPT-2. In the smallest GPT-2 model each token’s vector has 768 numbers, while the query, key and value vectors have 64 numbers each. We’ll see where the 64 comes from in section 5. This length is called the *head dimension* and it’s written `d_k` in the formulas.
+
+## 3. An attention calculation by hand
+
+Now we’ll compute the whole mechanism by hand with small numbers. Our example has three tokens, “animal”, “street” and “it”. I made the vectors two-dimensional so you can follow every step in your head. In a real model these vectors come out of the learned matrices; here I picked them myself. The query of “it” is `[2, 1]`, and the keys and values are written in the figure.
+
+In the figure below you can step through with NEXT or press PLAY to watch the whole calculation. The caption under the figure explains what happens at each step, and once we’re done we’ll go through the same steps again in writing.
+
+<Ll05QkvSteps
+  n={2}
+  label="Q·K → scale → softmax → weighted sum of V"
+  q={[2, 1]}
+  qTok="it"
+  rows={[
+    { t: 'animal', k: [2, 0], v: [1, 0] },
+    { t: 'street', k: [0, 1], v: [0, 1] },
+    { t: 'it', k: [1, 1], v: [0.5, 0.5] },
+  ]}
+  text={{ query: 'THE LOOKING TOKEN AND ITS QUERY', key: 'KEY', value: 'VALUE', dot: '1 · q · k', scaled: '2 · ÷ √d_k', exp: '3a · EXPONENT', weight: '3b · WEIGHT', mix: '4 · WEIGHT × VALUE', out: 'OUTPUT · THE NEW VECTOR FOR “it”' }}
+  stages={[
+    'We have three tokens: “animal”, “street” and “it”. The model wants to update “it”, so we take its query vector, its question: q = [2, 1]. Every token also has a key vector (its tags) and a value vector (its content). All of these come from multiplying the token vectors by the W_Q, W_K and W_V matrices.',
+    'First we measure how well the question fits each set of tags. We take the dot product of q with each key, which means multiplying the numbers in the same position and adding them up. The animal scores 4, the street 1, and “it” itself 3. The bigger the score, the better the question matches the tags.',
+    'We divide the scores by the square root of the head dimension. Our vectors have 2 numbers, so we divide by √2 ≈ 1.41. In this example it looks like a small correction, but in real models the vectors have 64 or 128 numbers and without this division the scores get very large. I explain why below the figure.',
+    'Softmax turns the scores into weights that add up to 1. First we raise e to the power of each score, which makes every number positive and pushes the large scores further ahead. Then we divide each one by their total, 27.29. In the end “it” gives 62% of its attention to the animal, 31% to itself and 7% to the street.',
+    'In the last step we multiply each token’s value vector by its weight and add them up. The animal’s content enters the mix with a 62% weight, the street’s with only 7%. The resulting vector is the new information “it” holds after attention.',
+    'The result, [0.77, 0.23], is very close to the animal’s value [1, 0] and far from the street’s value [0, 1]. In other words, “it” now carries the animal’s information. The model does this same calculation separately for every token in the sentence, and it does all of them at once.',
+  ]}
+  note="I picked the vectors, but the arithmetic is exact. You can get the same numbers with the code in section 7."
+/>
+
+Now let’s do the same calculation again in writing, one step at a time.
+
+### 3.1. Scores: the dot product of the query with the keys
+
+In the first step we compare the question of “it” with each token’s tags. The dot product from LL-03 is exactly the right tool, because the more two vectors point in the same direction, the larger their product. We multiply the numbers in the same position and add them up:
+
+```text
+q(it) · k(animal) = 2·2 + 1·0 = 4
+q(it) · k(street) = 2·0 + 1·1 = 1
+q(it) · k(it)     = 2·1 + 1·1 = 3
+```
+
+These three numbers are called *attention scores*. The animal has the highest score, because the question of “it” and the tags of “animal” point most nearly in the same direction. A token also scores its own key, so a token can look at itself too.
+
+### 3.2. Scaling: why divide by √d_k?
+
+In the second step we divide each score by the square root of the head dimension, `√d_k`. Our vectors have two numbers, so `d_k = 2` and `√2 ≈ 1.41`:
+
+```text
+4 / 1.41 ≈ 2.83
+1 / 1.41 ≈ 0.71
+3 / 1.41 ≈ 2.12
+```
+
+To see why this division matters, imagine the vectors were longer. The dot product adds one product for every pair of numbers, so the longer the vectors, the larger the scores. If the numbers in the vectors are random and of ordinary size, the dot products of 64-number vectors spread over a range roughly √64 = 8 times wider than the product of a single pair. If we fed 8 times our scores, `[32, 8, 24]`, into softmax, we’d get this:
+
+```text
+softmax([4, 1, 3])    ≈ [0.71, 0.04, 0.26]
+softmax([32, 8, 24])  ≈ [0.9997, 0.0000, 0.0003]
+```
+
+In the second line, “it” has given all its attention to a single token and almost completely ignores the others. That’s bad for two reasons. First, the token can no longer gather information from more than one source. Second, when softmax is pushed this far to an extreme, small changes in the scores barely affect the result, so the gradients get close to zero and the model can’t learn to correct these weights during training. Dividing the scores by `√d_k` keeps them in a sensible range regardless of the vector size. That’s where the name from the “Attention Is All You Need” paper, *scaled dot-product attention*, comes from.
+
+### 3.3. Softmax: turning scores into weights
+
+In the third step we turn the scaled scores into weights that add up to 1. It’s the same softmax we saw in LL-01, where the model computed probabilities for the next token. First we raise e to the power of each number, which turns even negative scores into positive numbers and pushes the large scores further ahead. Then we divide each one by the total:
+
+```text
+e^2.83 ≈ 16.92     e^0.71 ≈ 2.03     e^2.12 ≈ 8.34     total ≈ 27.29
+
+weight(animal) = 16.92 / 27.29 ≈ 0.62
+weight(street) =  2.03 / 27.29 ≈ 0.07
+weight(it)     =  8.34 / 27.29 ≈ 0.31
+```
+
+These are the percentages the bars in figure 2 show. “it” gives 62% of its attention to the animal, 31% to itself and 7% to the street.
+
+### 3.4. The weighted sum of the values
+
+In the last step we multiply each token’s value vector by its weight and add them up. I chose the values to be readable. Think of the first number as “information about a living creature” and the second as “information about a place”. The animal’s value is `[1, 0]`, the street’s is `[0, 1]`, and since it isn’t clear yet what “it” is, its value is `[0.5, 0.5]`:
+
+```text
+output(it) = 0.62 · [1, 0] + 0.07 · [0, 1] + 0.31 · [0.5, 0.5]
+           = [0.62, 0] + [0, 0.07] + [0.155, 0.155]
+           ≈ [0.77, 0.23]
+```
+
+Before the calculation, the vector of “it” sat undecided in the middle. Now its first number has risen to 0.77, which means “it” mostly carries the animal’s information. That’s the whole job an attention layer does for one token, just these four steps. In the transformer block this output is added to the token’s current vector, and the token moves on to the next layer with a slightly richer vector.
+
+### 3.5. All tokens at once: the matrix form
+
+We did the calculation only for “it”, but the model does it for every token in the sentence. Instead of going one by one, it stacks all the queries into a matrix `Q`, all the keys into a matrix `K`, and all the values into a matrix `V`. That way all four steps fit into a single formula:
+
+```text
+Attention(Q, K, V) = softmax( Q · Kᵀ / √d_k ) · V
+```
+
+This is exactly the formula from the “Attention Is All You Need” paper. The product `Q · Kᵀ` computes the dot product of every query with every key in one go, and the result is an `n × n` table of scores, where `n` is the number of tokens in the sentence. The matrix in figure 1 is exactly this table after softmax. Keep its size in mind, because it comes back in section 6 when we talk about why long context is expensive.
+
+<Steps
+  n={3}
+  caption="The four steps of scaled dot-product attention"
+  steps={[
+    { label: '1 · Score', code: 'Q · Kᵀ', note: 'Every query takes a dot product with every key, and the result is an n × n table.' },
+    { label: '2 · Scale', code: '÷ √d_k', note: 'The scores are shrunk so they don’t blow up with the vector length.' },
+    { label: '3 · Softmax', code: 'row by row', note: 'Each row turns into weights that add up to 1.' },
+    { label: '4 · Mix', code: '· V', note: 'Each token blends the values with these weights and gets its new vector.' },
+  ]}
+/>
+
+<PullQuote>The key is for finding a token, and the value is for carrying information out of it.</PullQuote>
+
+## 4. The causal mask: no peeking at the future
+
+So far we’ve assumed that every token looks at every other token in the sentence. For models like BERT, which read a whole sentence to understand it, that’s really how it works. Text-generating models like ChatGPT, Claude and Llama have an important restriction, though. As we saw in LL-01, these models are trained to predict the next token. During training the model makes predictions for every position of a sentence at once, meaning it computes what comes after “The”, what comes after “The hungry”, and so on, all in one pass. If a token could look at the tokens after it, it would see the very answer it’s supposed to predict. That’s like looking at the answer key during an exam, and a model trained that way would be useless when there’s no answer key, which is exactly the situation when it actually generates text.
+
+So in text-generating models each token can only look at itself and the tokens before it. The technique that enforces this is called the *causal mask*. In the figure below you can follow step by step how the mask is applied to the score table.
+
+<Ll05CausalMask
+  n={4}
+  label="The causal mask, step by step"
+  tokens={['The', 'hungry', 'cat', 'drank', 'milk']}
+  scores={[[2, 1, 0, 1, 3], [1, 2, 0, 2, 1], [1, 3, 2, 0, 2], [1, 1, 3, 1, 2], [0, 0, 1, 3, 1]]}
+  text={{ rows: '↓ ROW: TOKEN DOING THE LOOKING', cols: '→ COLUMN: TOKEN BEING LOOKED AT' }}
+  stages={[
+    'This table shows the scaled attention scores for a five-token sentence. Each row is the token doing the looking and each column is the token being looked at. For example, the 3 in the “cat” row is the score between cat and hungry. Right now every token can look at all the tokens, including the ones that come after it.',
+    'The purple cells are the problem. They are the scores each token gives to tokens that come after it, the triangle above the diagonal. During training the model learns to predict what follows “cat”, and if it could look at “drank” and “milk” it would find the answer by copying.',
+    'The fix is simple. We write −∞ (minus infinity) into all of these cells. The other scores don’t change at all; only the future cells are closed off. This triangle above the diagonal is called the causal mask.',
+    'Now we apply softmax to each row separately, and the numbers in the cells are now percentages. Since e to the power of −∞ is zero, the masked cells get exactly 0% weight and every row still adds up to 100. For example, “cat” gives 67% of its attention to “hungry” and 24% to itself, and never sees what comes after it.',
+    'The rows light up one after another. Each token sees only itself and the tokens to its left. The first token “The” can only look at itself, while the last token “milk” sees the whole sentence and gives 73% of its attention to “drank”. In training all rows are computed at once, and each row makes its own prediction without cheating.',
+  ]}
+  note="The scores are illustrative; the softmax is actually computed inside the figure. I show whole words."
+/>
+
+The nice thing about the mask is that it leaves the rest of the calculation untouched. The model first computes the full `n × n` score table as usual, then writes −∞ above the diagonal and applies softmax. Since `e^(−∞) = 0` inside softmax, the masked cells automatically get zero weight, and the remaining weights still add up to 1. In code this is usually a single line, and you’ll write it yourself in section 7.
+
+This restriction also makes us look at the pronoun example from section 1 with fresh eyes. In a model with a causal mask, the token “it” can’t see “tired”, which comes after it. So when the model reaches “it”, it can’t yet be sure what is meant. That uncertainty gets resolved at later tokens in the sentence. The “tired” token can look at both “it” and “animal”, and it collects the information that ties them together into its own vector. When the model predicts the next token, it uses the vectors of these later tokens. In short, the information still reaches the right place, it just gets there by flowing from left to right.
+
+One consequence of the causal mask is that it makes the KV cache from LL-15 possible. Because each token only looks at the past, the key and value vectors of old tokens never change when a new token is generated. The model can compute them once, store them, and for each new token compute only that token’s query, key and value.
+
+## 5. Multi-head attention: looking at the same sentence with several eyes
+
+Up to now we’ve assumed each token asks a single question. But a token may want to know several things at once. The token “tired” may want to look at the subject to find out who is tired. At the same time it may want to look at the word right before it to know where it is in the sentence, or at “because” to notice that it’s inside a reason clause. A single attention calculation produces one weight distribution per token, so it has to squeeze all these different needs into the same percentages.
+
+*Multi-head attention* solves this by running the same calculation several times, independently. Each run is called a *head*, and each head has its own `W_Q`, `W_K` and `W_V` matrices. That’s why each head can learn to ask a different question and pay attention to something different. In the figure below you can see how three different heads look at the same sentence. Switch between the tabs and click “it” and “tired” in each head.
+
+<Ll05AttentionMap
+  n={5}
+  label="Three heads, three ways of looking"
+  views={[
+    { name: 'HEAD 1 · PREVIOUS TOKEN', tokens: ['The', 'animal', 'didn’t', 'cross', 'the', 'street', 'because', 'it', 'was', 'too', 'tired'], causal: true, focus: 10,
+      desc: 'In this head almost every token gives nearly all its attention to the token immediately to its left. Real models often have “previous token” heads like this, and they help keep word groups together.',
+      w: [[1,0,0,0,0,0,0,0,0,0,0],[0.87,0.13,0,0,0,0,0,0,0,0,0],[0.03,0.84,0.13,0,0,0,0,0,0,0,0],[0.03,0.03,0.82,0.12,0,0,0,0,0,0,0],[0.03,0.03,0.03,0.79,0.12,0,0,0,0,0,0],[0.03,0.03,0.03,0.03,0.76,0.12,0,0,0,0,0],[0.03,0.03,0.03,0.03,0.03,0.74,0.11,0,0,0,0],[0.03,0.03,0.03,0.03,0.03,0.03,0.71,0.11,0,0,0],[0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.68,0.11,0,0],[0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.66,0.1,0],[0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.63,0.1]] },
+    { name: 'HEAD 2 · WHO IS WHO', tokens: ['The', 'animal', 'didn’t', 'cross', 'the', 'street', 'because', 'it', 'was', 'too', 'tired'], causal: true, focus: 7,
+      desc: 'This head links the pronoun and the adjective to the noun they’re about. It’s the behaviour we saw in figure 1, except that here, with the causal mask, every token can only look to its left.',
+      w: [[1,0,0,0,0,0,0,0,0,0,0],[0.13,0.87,0,0,0,0,0,0,0,0,0],[0.12,0.12,0.76,0,0,0,0,0,0,0,0],[0.1,0.1,0.1,0.7,0,0,0,0,0,0,0],[0.09,0.09,0.09,0.09,0.64,0,0,0,0,0,0],[0.09,0.09,0.09,0.09,0.09,0.55,0,0,0,0,0],[0.08,0.08,0.08,0.08,0.08,0.08,0.52,0,0,0,0],[0.02,0.76,0.02,0.02,0.02,0.02,0.02,0.12,0,0,0],[0.07,0.07,0.07,0.07,0.07,0.07,0.07,0.07,0.44,0,0],[0.06,0.06,0.06,0.06,0.06,0.06,0.06,0.06,0.06,0.46,0],[0.02,0.43,0.02,0.02,0.02,0.02,0.02,0.29,0.02,0.02,0.12]] },
+    { name: 'HEAD 3 · FIRST TOKEN', tokens: ['The', 'animal', 'didn’t', 'cross', 'the', 'street', 'because', 'it', 'was', 'too', 'tired'], causal: true, focus: 10,
+      desc: 'This head piles most of its attention onto the first token. It looks pointless at first, but it’s very common in real models. When a head has nothing useful to look at, its weights still have to add up to 1, so it parks its attention somewhere harmless. Researchers call this an “attention sink”.',
+      w: [[1,0,0,0,0,0,0,0,0,0,0],[0.89,0.11,0,0,0,0,0,0,0,0,0],[0.87,0.03,0.1,0,0,0,0,0,0,0,0],[0.84,0.03,0.03,0.1,0,0,0,0,0,0,0],[0.84,0.02,0.02,0.02,0.1,0,0,0,0,0,0],[0.82,0.02,0.02,0.02,0.02,0.1,0,0,0,0,0],[0.81,0.02,0.02,0.02,0.02,0.02,0.09,0,0,0,0],[0.79,0.02,0.02,0.02,0.02,0.02,0.02,0.09,0,0,0],[0.77,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.09,0,0],[0.75,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.09,0],[0.73,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.09]] },
+  ]}
+  text={{
+    pick: 'PICK A TOKEN · FADED ONES ARE IN THE FUTURE AND STAY HIDDEN',
+    matrix: 'THIS HEAD’S WEIGHTS',
+    rows: '↓ ROW: TOKEN DOING THE LOOKING',
+    cols: '→ COLUMN: TOKEN BEING LOOKED AT · HATCHED CELLS ARE MASKED',
+    say: 'In this head, “{tok}” gives the largest share of its attention to “{a}” ({pa}%), followed by “{b}” ({pb}%).',
+    future: 'masked (future)',
+  }}
+  note="Illustrative. Real heads are rarely this tidy or single-minded; most do a mix of things, and for some it’s hard to say what they do at all."
+/>
+
+Once every head has done its calculation, we have several output vectors for each token. The model concatenates them and multiplies the result by one more matrix, `W_O`, to turn it into a single vector. That last multiplication blends together what the different heads have gathered.
+
+```text
+head_i = Attention(X·W_Q_i, X·W_K_i, X·W_V_i)
+MultiHead(X) = Concat(head_1, …, head_h) · W_O
+```
+
+Multi-head attention has a nice property in terms of compute. The more heads there are, the shorter each head’s vectors, so the total work barely grows. In the original transformer paper the token vector has 512 numbers and there are 8 heads, so each head works with vectors of 512 / 8 = 64 dimensions. That’s also where the 64 I mentioned for GPT-2 in section 2 comes from. In the smallest GPT-2 model the 768-dimensional vector is split across 12 heads, and 768 / 12 = 64. This block repeats in every layer of the model. The smallest GPT-2 has 12 layers with 12 heads each, so 144 separate attention calculations in total. Llama 3 8B has 32 layers with 32 query heads in each.
+
+Llama 3 8B has one more detail. In this model the 32 query heads share 8 key/value heads, so every four query heads use the same keys and values. This is called *grouped-query attention* (GQA). Its goal is to reduce the amount of keys and values that need to be stored, and we’ll see why that matters so much when we cover the KV cache in LL-15.
+
+<Callout type="not">
+Nobody decides in advance what each head will do. All heads start training with random matrices, and each one drifts on its own towards whatever way of looking helps most with predicting the next token. Researchers have found heads in trained models that look at the previous token, track the subject of a sentence, or complete a pattern that appeared earlier in the text. Still, sticking a single label like “the pronoun head” on a head is usually an oversimplification.
+</Callout>
+
+## 6. The price: n² and why long context is expensive
+
+In section 3.5 we said attention produces an `n × n` table of scores. That means every token in the sentence is compared with every other token once. For a 5-token sentence that’s 25 scores, which is no problem at all. But as the number of tokens grows, the number of scores grows with its square. Double the tokens and each token has twice as many tokens to look at, so the total work becomes four times larger. In maths this growth is written `O(n²)` and called “quadratic”.
+
+In the figure below you can change the context length with the slider, or press PLAY to watch it grow from 1,024 tokens to 128K tokens. The dashed purple line shows a cost that grows linearly with the number of tokens, and the orange line shows the number of attention scores. Both are measured relative to their value at 1,024 tokens.
+
+<Ll05CostGrowth
+  n={6}
+  label="Linear growth versus quadratic growth"
+  steps={[1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]}
+  mult={1024}
+  start={5}
+  text={{
+    slider: 'CONTEXT LENGTH (TOKENS)',
+    linear: 'n · work that grows linearly with tokens',
+    quad: 'n² · number of attention scores',
+    xAxis: 'CONTEXT LENGTH →',
+    yAxis: 'TIMES THE COST AT 1,024 TOKENS',
+    play: 'PLAY ▶',
+    say: 'A context of {n} tokens is {r} times as long as 1,024 tokens. But the number of scores a single head computes in a single layer grows {r2} times, to {n2}. Multiply by the 32 layers and 32 heads per layer in Llama 3 8B and you get {tot}.',
+  }}
+  note="Attention scores only. Other parts of the model, like the feed-forward layers, grow linearly with the number of tokens; they dominate the total cost for short contexts, and the quadratic part takes over as the context grows."
+/>
+
+In the chart the purple line practically crawls along the floor next to the orange one. Going from 1,024 tokens to 128K, that is 131,072 tokens, makes the number of tokens 128 times larger, but the number of scores 128² = 16,384 times larger. In concrete numbers, at 1,024 tokens a single head in a single layer computes 1,048,576 scores, roughly one million. At 131,072 tokens it’s 17,179,869,184, roughly 17.2 billion.
+
+Writing all those scores to memory is a separate problem. Storing 17.2 billion numbers in a 16-bit format at 2 bytes each comes to about 34 GB, for a single head in a single layer. That’s why today’s models use methods like *FlashAttention*. FlashAttention computes the score table in small tiles and does the softmax and the multiplication with the values tile by tile, so the full table is never written to memory. It largely solves the memory problem and makes the computation much faster, but the number of multiplications still grows with `n²`.
+
+Generation works in a similar way. As we’ll see in LL-06, the model produces its answer token by token, and every new token has to look at all the tokens before it. So as the context grows, each new token gets a little more expensive, and the token at the end of a 100,000-token conversation needs far more computation than the one at the beginning. The KV cache from LL-15 saves us from recomputing the keys and values of old tokens again and again, but it doesn’t remove the work of comparing the new token’s query with every old key.
+
+Everything in this section is the main reason behind the context window we’ll discuss in LL-10. Why models can’t read text of unlimited length, why long context is slower and more expensive, and why API prices depend on token counts all trace back largely to this quadratic growth. Most of the techniques for making long context cheaper, like *sliding window attention* that only looks at nearby tokens, various forms of sparse attention, or GQA, are ways of not computing or not storing part of this table.
+
+<KeyList
+  items={[
+    { k: 'n²', t: 'Compute.', d: 'Every token is compared with every token. Double the context and the attention scores quadruple.' },
+    { k: 'MEM', t: 'The score table.', d: 'Storing the whole table would grow with n². FlashAttention computes it tile by tile and never stores it.' },
+    { k: 'KV', t: 'Generation.', d: 'Every new token looks at all the old ones. The KV cache stores old keys and values (LL-15), and the context window sets the limit of this cost (LL-10).' },
+  ]}
+/>
+
+## 7. Try it yourself
+
+There are two small experiments in this section. The first writes the hand calculation from section 3 and the causal mask from section 4 in about twenty lines of plain NumPy. The second opens up the attention weights inside a real GPT-2 and shows where the token “it” looks.
+
+```python title="attention_by_hand.py"
+# pip install numpy
+import numpy as np
+
+def softmax(x):
+    e = np.exp(x - x.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+def attention(Q, K, V, causal=False):
+    d_k = Q.shape[-1]
+    scores = Q @ K.T / np.sqrt(d_k)              # 1. dot product, 2. scaling
+    if causal:                                    # section 4: hide the future
+        n = scores.shape[0]
+        future = np.triu(np.ones((n, n), dtype=bool), k=1)
+        scores = np.where(future, -np.inf, scores)
+    w = softmax(scores)                           # 3. softmax
+    return w @ V, w                               # 4. weighted sum of the values
+
+# The hand calculation from section 3 (order: animal, street, it)
+K = np.array([[2, 0], [0, 1], [1, 1]], dtype=float)
+V = np.array([[1, 0], [0, 1], [0.5, 0.5]])
+q_it = np.array([[2, 1]], dtype=float)
+out, w = attention(q_it, K, V)
+print(w.round(2), out.round(2))         # [[0.62 0.07 0.31]] [[0.77 0.23]]
+
+# Without scaling: with 64 dimensions the scores would be ~8x larger
+print(softmax(np.array([32.0, 8.0, 24.0])).round(4))
+
+# Causal attention on 5 tokens with random 4-dimensional vectors
+rng = np.random.default_rng(0)
+X = rng.normal(size=(5, 4))
+W_Q, W_K, W_V = (rng.normal(size=(4, 4)) for _ in range(3))
+_, w = attention(X @ W_Q, X @ W_K, X @ W_V, causal=True)
+print(w.round(2))                       # everything above the diagonal is 0
+```
+
+```python title="gpt2_attention.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2", attn_implementation="eager")
+
+text = "The animal didn't cross the street because it was too tired"
+inputs = tok(text, return_tensors="pt")
+with torch.no_grad():
+    out = model(**inputs, output_attentions=True)
+
+print(len(out.attentions), out.attentions[0].shape)   # 12 layers, [1, 12 heads, n, n]
+
+tokens = tok.convert_ids_to_tokens(inputs["input_ids"][0])
+i = tokens.index("Ġit")                                # Ġ = the space in front
+for layer in (0, 5, 11):
+    w = out.attentions[layer][0, :, i].mean(0)         # average over the 12 heads
+    top = w.topk(3)
+    print(layer, [(tokens[j], round(p.item(), 2)) for p, j in zip(top.values, top.indices)])
+```
+
+There are a few things to watch for when you run the code.
+
+On the first line of the first file you should see the weights `[0.62 0.07 0.31]` and the output `[0.77 0.23]` that we found by hand in section 3. The second line shows how, without scaling, softmax piles almost all the attention onto a single token. In the last matrix, check that every value above the diagonal is zero and that every row adds up to 1. That shows the causal mask working exactly as in figure 4.
+
+In the second file the `attn_implementation="eager"` setting matters. Newer versions of transformers may use faster attention implementations by default, and as I explained in section 6, those never build the weight table, so they can’t hand it back to you either. Don’t be surprised if you see “it” giving most of its attention to the first token, “The”. That’s the attention sink behaviour from section 5. That’s also why I suggest looking at several layers and at individual heads, because the average of 12 heads can blur the interesting things individual heads do. For example, if you print `out.attentions[4][0, 3, i]`, you’ll see that head 3 in the fifth layer (index 4) gives about 85% of the attention of “it” to “animal”.
+
+<Callout type="hata">
+A common mistake is to read attention weights as an explanation of the model’s decision. It’s tempting to say “the model linked it to animal because attention is high there”, but a token receiving a lot of attention doesn’t prove that the model’s answer came from that token. Value vectors can have very different sizes, information travels mixed across many layers and heads, and as we saw in section 5, some heads park their attention in places that look meaningless. The 2019 paper “Attention is not Explanation” showed that you can often find very different attention distributions that give the same prediction. Attention maps are a good starting point for understanding a model, but on their own they don’t count as an explanation.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why is the “it” vector from the embedding table the same in two different sentences, and why is it different after attention?', a: 'The table doesn’t look at the sentence; it reads the same row for each token. In attention, “it” looks at the other tokens in the sentence and mixes their values into its own vector. When the sentence changes, the tokens it looks at and the information it picks up change too.' },
+    { q: 'Explain the roles of query, key and value with the search engine analogy.', a: 'The query is the token’s question (what you type into the search box), the key is each token’s tags (a video’s title and tags), and the value is the content handed over when that token is picked (the video itself). The better a query matches a key, the more information is taken from that token’s value.' },
+    { q: 'If q = [1, 2], k₁ = [2, 0] and k₂ = [0, 1], what are the scores before scaling? Which token gets more attention?', a: 'q·k₁ = 1·2 + 2·0 = 2 and q·k₂ = 1·0 + 2·1 = 2. The scores are equal, so after softmax both tokens get 50% of the attention.' },
+    { q: 'Why do we divide the scores by √d_k?', a: 'Longer vectors produce larger dot products. Large scores push softmax to an extreme and pile all the attention onto one token. The gradients then get close to zero and training becomes hard. Dividing by √d_k keeps the scores in a sensible range regardless of the vector size.' },
+    { q: 'What exactly is the output of attention?', a: 'The sum of all tokens’ value vectors, weighted by the softmax weights. In our example 0.62·[1, 0] + 0.07·[0, 1] + 0.31·[0.5, 0.5] ≈ [0.77, 0.23].' },
+    { q: 'Why is the causal mask needed and how is it applied?', a: 'Text-generating models predict the next token for every position during training. If a token could see the future it would just copy the answer. So −∞ is written above the diagonal of the score table; after softmax those cells become exactly 0, and each token sees only itself and the tokens to its left.' },
+    { q: 'What does multi-head attention buy us, and why doesn’t it add much compute?', a: 'Each head can learn to pay attention to something different with its own W_Q, W_K and W_V, for example one to the previous token and another to subjects. More heads means shorter vectors per head (512 / 8 = 64), so the total work stays about the same.' },
+    { q: 'If the context grows from 4,096 to 16,384 tokens, how many times more attention scores are there?', a: 'The number of tokens grows 4 times, and since the number of scores grows with n², it grows 4² = 16 times.' },
+    { q: 'Does FlashAttention completely solve the n² problem?', a: 'No. Because it computes the score table tile by tile and never writes it to memory, it largely solves the memory problem and speeds things up, but the number of comparisons still grows with n².' },
+  ]}
+/>

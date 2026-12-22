@@ -5,4 +5,425 @@ line: "ll"
 order: 4
 shortName: "Multimodal"
 branch: "LL-G"
+subtitle: How does an LLM “see” a photo or “hear” a recording? The answer is, once again, tokens and vectors.
+description: "How images are cut into patches and turned into tokens (ViT), how many tokens an image costs, how images and text end up in the same space (CLIP), how vision-language models are built (LLaVA), how audio becomes a spectrogram and then tokens (Whisper), why video is so expensive, and where these models go wrong. With interactive examples."
+why: "Agents that read screenshots, RAG systems that pull tables out of PDFs and voice assistants all rest on one idea. You turn the image or the audio into tokens and the LLM you already know does the rest. Knowing how many tokens an image costs helps you understand both the bill and the limits."
+quip: "To the model, a photo is a 196-word sentence."
+readingMinutes: 40
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: Vision Language Models Explained
+    source: Merve Noyan, Edward Beeching · Hugging Face blog
+    note: A plain-language tour of how VLMs are put together (image encoder, projector, text decoder) and of LLaVA’s two-stage training. Read it alongside section 5.
+    url: https://huggingface.co/blog/vlms
+  - kind: COURSE
+    title: Hugging Face Computer Vision Course
+    source: Hugging Face · free course
+    note: Has separate units on the Vision Transformer, CLIP and multimodal models. A good way to go deeper after sections 2 and 4.
+    url: https://huggingface.co/learn/computer-vision-course
+  - kind: COURSE
+    title: Hugging Face Audio Course
+    source: Hugging Face · free course
+    note: Sampling rate, spectrograms, the mel scale and speech recognition with Whisper. The long version of section 6.
+    url: https://huggingface.co/learn/audio-course
+  - kind: DOCS
+    title: Vision · Claude API documentation
+    source: Anthropic · docs
+    note: The formula for how many tokens an image costs, plus the size limits. The numbers in section 3 come from here.
+    url: https://platform.claude.com/docs/en/build-with-claude/vision
+  - kind: REPO
+    title: openai/CLIP
+    source: OpenAI · GitHub
+    note: The original CLIP code and zero-shot classification examples.
+    url: https://github.com/openai/CLIP
+papers:
+  - title: "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale"
+    authors: Dosovitskiy et al.
+    year: 2020
+    note: The Vision Transformer (ViT). Shows that you can cut an image into 16 × 16 patches and feed it to a transformer like a sentence.
+    url: https://arxiv.org/abs/2010.11929
+  - title: Learning Transferable Visual Models From Natural Language Supervision
+    authors: Radford et al.
+    year: 2021
+    note: CLIP. Contrastive training on 400 million image-text pairs; the source for section 4.
+    url: https://arxiv.org/abs/2103.00020
+  - title: Visual Instruction Tuning
+    authors: Liu et al.
+    year: 2023
+    note: LLaVA. A CLIP vision encoder + a projector + Vicuna, trained on visual instruction data generated with GPT-4.
+    url: https://arxiv.org/abs/2304.08485
+  - title: Improved Baselines with Visual Instruction Tuning
+    authors: Liu et al.
+    year: 2023
+    note: LLaVA-1.5. Turns the projector into a two-layer MLP and uses a 336-pixel encoder, which gives 576 tokens per image.
+    url: https://arxiv.org/abs/2310.03744
+  - title: Robust Speech Recognition via Large-Scale Weak Supervision
+    authors: Radford et al.
+    year: 2022
+    note: Whisper. 680,000 hours of audio, log-Mel spectrograms, an encoder-decoder transformer.
+    url: https://arxiv.org/abs/2212.04356
+  - title: "Vision language models are blind"
+    authors: Rahmanzadehgervi et al.
+    year: 2024
+    note: On seven visual tasks that are trivial for people (crossing lines, overlapping circles, counting), strong VLMs average only around 58%. We come back to it in section 9.
+    url: https://arxiv.org/abs/2407.06581
+sideNote: In this station I use the word “token” loosely. A text token stands for a piece of the vocabulary, while an image token is a vector computed from a patch of the picture. Both enter the LLM in exactly the same form, as vectors.
+seeAlso: [LL-02, LL-03, LL-05, LL-G2]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Lg4PatchStory from '../../../../../components/mdx/Lg4PatchStory.astro';
+import Lg4TokenCost from '../../../../../components/mdx/Lg4TokenCost.astro';
+import Lg4ClipMatrix from '../../../../../components/mdx/Lg4ClipMatrix.astro';
+import Lg4VlmFlow from '../../../../../components/mdx/Lg4VlmFlow.astro';
+import Lg4AudioStory from '../../../../../components/mdx/Lg4AudioStory.astro';
+
+In LL-02 we saw text turn into tokens, and in LL-03 we saw tokens turn into vectors. In LL-05 we learned that the transformer processes that sequence of vectors with attention. All of those stations were about text, yet today you can send Claude a screenshot and ask “what does this error say?”, or hand Whisper a voice memo and get a transcript back. In this station we’ll open up how the model manages that. I’ll tell you up front that the answer is surprisingly familiar, because images, audio and video all end up as a sequence of vectors, and the transformer doesn’t much care whether that sequence came from text or from a photo.
+
+By the end of this station you’ll be able to answer these questions. How does a photo get into a model, and why does a 224 × 224 image come out as 196 tokens? How does a model know which photo the sentence “a sunset on the beach” belongs to? How do you give a chat model like Claude or GPT a pair of “eyes”? How does a sound wave become text, and why does video eat so many tokens? And finally, why do models that look this smart get it wrong when they count circles in a picture?
+
+## 1. Everything becomes a vector
+
+Let’s recall the flow from LL-01. Text is split into tokens, each token is turned into an embedding vector, position information is added to those vectors, and the sequence goes through the transformer blocks. There’s something worth noticing in that flow. Inside the transformer blocks there is no notion of a “word”, because the blocks simply take a sequence of fixed-length vectors and hand back a sequence of the same shape. When we covered attention in LL-05, everything was about vectors looking at each other.
+
+So when we want to give a model an image or an audio recording, all we have to do is turn it into a sequence of vectors of that same shape. For text, the tokenizer and the embedding table did that job. For images we use a method that cuts the picture into small squares, and for audio a method that cuts the sound into short slices of time. Models that can work with more than one kind of data (text, images, audio, video) are called *multimodal* models, and everything in this station is that one simple idea applied to different kinds of data.
+
+## 2. How does an image become tokens?
+
+In 2020 a team at Google published a paper whose title says it all: “An Image is Worth 16x16 Words”. The *Vision Transformer* (ViT) it introduced cuts an image into square pieces of 16 × 16 pixels and treats each piece like a token in a sentence. These pieces are called *patches*. In the animation below you can follow a single photo on this journey step by step. Use NEXT to go one step at a time, or press PLAY to watch it from start to finish.
+
+<Lg4PatchStory
+  n={1}
+  label="From a photo to a token sequence"
+  ui={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  text={{
+    img: 'IMAGE · 224 × 224 PIXELS',
+    grid: '14 × 14 = 196 PATCHES',
+    patch: 'PATCH #91 · CLOSE-UP',
+    patchNote: '16 × 16 pixels × 3 colors (R, G, B) = 768 numbers',
+    seq: 'PATCHES LINE UP LEFT TO RIGHT, TOP TO BOTTOM',
+    vec: 'EACH PATCH → ONE VECTOR, PLUS POSITION INFO',
+    pos: 'pos',
+    llm: 'THE SEQUENCE THAT GOES INTO THE MODEL',
+    imgChip: '196 image tokens',
+    prompt: [' What', '’s', ' in', ' the', ' picture', '?'],
+    answer: 'A sailboat on the sea.',
+    llmBox: 'LLM',
+  }}
+  stages={[
+    'We have a 224 × 224 pixel photo with the sea, the sun and a sailboat. To a computer this photo is a table of 224 × 224 × 3 = 150,528 numbers, because every pixel has three color values, one each for red, green and blue.',
+    'We draw a grid over the photo with lines every 16 pixels. Since 224 divided by 16 is 14, each side gets 14 patches, and in total we end up with 14 × 14 = 196 patches.',
+    'Let’s zoom in on one of them, patch number 91, where the sail is. This patch is made of 16 × 16 = 256 pixels, and since each pixel has 3 color values, the whole patch is a list of 768 numbers. The model flattens those numbers into one long list.',
+    'The patches are lined up the way you read a book, left to right and top to bottom. The two-dimensional picture has become a sequence of 196 items. It looks a lot like the token sequence from LL-02, the only difference being that each item is a piece of a picture instead of a piece of a word.',
+    'The 768 numbers of each patch are multiplied by a learned matrix, which turns them into a vector of the size the model works with. Then, just like in LL-03, each vector gets position information added to it, because the transformer has no built-in way of knowing which part of the picture a patch came from.',
+    'In the last step these 196 image tokens are placed in the same sequence as the text tokens you typed, and the whole thing goes to the language model. The model can now answer “What’s in the picture?” by using attention to look at the pieces of the image.',
+  ]}
+  note="The picture is illustrative, and so are the colored cells standing in for vectors. The patch count and the 768 calculation follow the real ViT-Base/16 settings."
+/>
+
+Let’s put what you just saw into words as well, because the rest of the station is built on this idea. For text, the tokenizer split a sentence into pieces. For images we do the same thing, except that instead of words we cut the picture into equal-sized squares. Each square is a list of numbers made of the color values of its pixels. That list is multiplied by a matrix to produce an embedding vector, just as a token id was turned into a vector in LL-03. Then position information is added and the sequence goes into the transformer.
+
+Let’s work the numbers out by hand once, because the number 196 will come up a lot:
+
+```text
+number of patches = (224 / 16) × (224 / 16) = 14 × 14 = 196
+size of a patch   = 16 × 16 pixels × 3 colors   = 768 numbers
+input vector      = patch (768 numbers) × E  +  position embedding
+```
+
+The `E` in the formula is a matrix learned during training. In ViT-Base, it maps the 768-number patch to a vector that is again 768 dimensions long. The two numbers matching is a coincidence, since 768 happens to be both the patch size and ViT-Base’s embedding size. For classification, ViT also adds a special token called `[CLS]` at the start of the sequence. That’s why, when you run ViT on Hugging Face, you’ll see 197 output vectors instead of 196. You can check this yourself with the code in section 10.
+
+There’s one important detail here. In LL-02 we saw that every text token has a number in the vocabulary. Image patches have no such vocabulary, because two patches are never exactly the same pixel for pixel. So image tokens aren’t looked up in a table, they’re computed straight from the pixels. In other words, when people say “image token” they really mean “a vector computed from a patch of the picture”.
+
+## 3. How many tokens does an image cost?
+
+The patch idea has a consequence that hits your wallet directly. The number of patches grows with the size of the image, and every patch takes up one token’s worth of space in the context window. If you double both sides of an image, the number of patches goes up four times, because both the number of rows and the number of columns double.
+
+Commercial models count the same way. According to Anthropic’s documentation, Claude processes images in patches of 28 × 28 pixels, and an image costs `⌈width / 28⌉ × ⌈height / 28⌉` tokens. With this formula a 1000 × 1000 pixel photo costs 36 × 36 = 1,296 tokens. In the calculator below you can change the image size and the patch size and watch the token count move.
+
+<Lg4TokenCost
+  n={2}
+  label="How many tokens is an image?"
+  presets={[
+    { w: 224, h: 224, t: '224 × 224 (ViT)' },
+    { w: 336, h: 336, t: '336 × 336 (LLaVA-1.5)' },
+    { w: 1000, h: 1000, t: '1000 × 1000' },
+    { w: 1456, h: 819, t: '1456 × 819 (downscaled 4K)' },
+  ]}
+  patches={[14, 16, 28, 32]}
+  start={{ w: 224, h: 224, p: 16 }}
+  text={{
+    width: 'WIDTH', height: 'HEIGHT', patch: 'PATCH SIZE', presets: 'PRESETS', tokens: 'IMAGE TOKENS',
+    say: 'A {w} × {h} pixel image cut into {p}-pixel patches gives {c} columns and {r} rows, so it costs {n} tokens.',
+    ratio: 'That’s about {x} times the 224 × 224 ViT image (196 tokens).',
+    same: 'That’s the same number we worked out by hand for the ViT image in section 2.',
+    big: 'Once images get this large, commercial models shrink them first and put a cap on the token count. On standard Claude models the cap is 1,568 tokens.',
+  }}
+  note="Formula: ⌈width / p⌉ × ⌈height / p⌉. Real models also downscale and cap; on standard Claude models the long edge is limited to 1,568 pixels and an image to 1,568 tokens."
+/>
+
+The downscaling rule matters, because it creates a limit. According to Anthropic’s documentation, standard-resolution Claude models shrink any image whose long edge exceeds 1,568 pixels or whose cost exceeds 1,568 tokens, keeping the aspect ratio. On Claude 4.7 and later models the limit goes up to 2,576 pixels and 4,784 tokens. The documentation gives an example: a 3840 × 2160 (4K) screenshot is shrunk to 1456 × 819 pixels on standard models and costs 1,560 tokens, which is exactly the last preset in the calculator. So when you send a 4K screenshot, the model doesn’t see it at the resolution you see it, and small print can become unreadable after the shrink. We’ll come back to the errors this causes in section 9. Google’s Gemini documentation takes a similar approach. An image with both sides at or under 384 pixels counts as 258 tokens, while larger images are cut into 768 × 768 tiles and each tile is charged 258 tokens.
+
+<Callout type="not">
+Some open models such as Qwen2-VL use 14-pixel patches but merge each group of 2 × 2 neighboring patches into a single token with a small network. Each token then really stands for a 28 × 28 pixel area, and the token count drops to a quarter. Cutting down the number of image tokens is one of the most active topics in multimodal models, because it drives both speed and cost.
+</Callout>
+
+## 4. Putting images and text in the same space: CLIP
+
+We’ve learned how to turn an image into a sequence of vectors, but there’s a big problem. The vectors a vision encoder produces and the text vectors of a language model live in completely different spaces. Remember the warning at the end of LL-03. We couldn’t compare embeddings from different models, because each model learns its own axes. For the vector of a cat photo to land near the vector of the word “cat”, we have to train both sides together.
+
+*CLIP* (Contrastive Language-Image Pre-training), published by OpenAI in 2021, does exactly that. CLIP has two separate encoders. One turns an image into a single vector, the other does the same for a piece of text, and both vectors have the same length. The model is trained on 400 million image-caption pairs collected from the internet, and it has a single job. Given a batch of photos and a batch of captions, it tries to work out which caption belongs to which photo. The matrix below has four photos and four captions. Each cell shows the cosine similarity between the vector of the photo in that row and the vector of the caption in that column. Click a photo or a caption to inspect it, then compare with the “BEFORE TRAINING” button.
+
+<Lg4ClipMatrix
+  n={3}
+  label="CLIP similarity matrix"
+  items={[
+    { icon: 'beach', name: 'photo 1', caption: 'a sunset on the beach' },
+    { icon: 'pizza', name: 'photo 2', caption: 'a sliced pizza' },
+    { icon: 'cat', name: 'photo 3', caption: 'a cat asleep on a sofa' },
+    { icon: 'car', name: 'photo 4', caption: 'a red car on the road' },
+  ]}
+  modes={[
+    { t: 'BEFORE TRAINING', scale: 14.3,
+      m: [[0.03, -0.02, 0.05, 0.01], [0.04, 0.0, -0.03, 0.02], [-0.01, 0.05, 0.02, 0.03], [0.02, 0.04, 0.01, -0.02]],
+      sayRow: 'Before training, the highest score for {a} is with the caption {b} ({cos}), but that’s pure chance. All the scores are close to zero, so even after the softmax the best match only gets {p}%. The model doesn’t yet know what goes with what.',
+      sayCol: 'Before training, the image that looks most like the caption {a} is {b} ({cos}), but the scores are almost equal and the ranking is chance. The best match only gets {p}%.' },
+    { t: 'AFTER TRAINING', scale: 100,
+      m: [[0.32, 0.12, 0.14, 0.15], [0.11, 0.34, 0.13, 0.1], [0.13, 0.12, 0.31, 0.14], [0.16, 0.1, 0.13, 0.3]],
+      sayRow: 'For {a}, the highest cosine similarity is with the caption {b} ({cos}). The gap looks small, but CLIP multiplies the scores by {s} before the softmax, so this match ends up with a probability of {p}%. The correct pair sits on the diagonal.',
+      sayCol: 'This time the direction is reversed. The image that best matches the caption {a} is {b} ({cos}). CLIP trains in both directions, so it learns to match images to captions and captions to images. After the softmax the probability is {p}%.' },
+  ]}
+  text={{ imgs: 'IMAGE', caps: 'CAPTION', hint: 'Click a photo (row) or a caption (column). Below you’ll see the softmax probabilities and a sentence explaining what’s going on.', probs: 'SOFTMAX PROBABILITIES (selected row or column)', scale: 'scale' }}
+  note="Illustrative values, but close to real CLIP: matching pairs have a cosine around 0.3, non-matching pairs between 0.1 and 0.2. The scale is the inverse of the learned temperature (1/0.07 ≈ 14.3 at the start, capped at 100)."
+/>
+
+The first thing to notice in the matrix is that the correct matches sit on the diagonal. Photo 1 goes with caption 1, photo 2 with caption 2, and after training the highest scores are exactly in those cells. CLIP’s training builds this matrix and asks the model to push the diagonal scores up and every other cell down. In real training a batch has 32,768 pairs instead of 4, so each step builds a 32,768 × 32,768 matrix and every photo has to pick its own caption out of 32,767 wrong ones. This is the *contrastive learning* we mentioned in LL-03 when we talked about sentence embedding models. You pull matching things together and push mismatched things apart.
+
+The second thing to notice is how small the real cosine values are. Even a matching pair only reaches about 0.3, just a little above the wrong pairs. That’s why CLIP multiplies the scores by a large number before the softmax. This number is the inverse of the temperature you’ll meet in LL-11, and CLIP learns it during training. By the end of training it has climbed to about 100, so the small gap between 0.32 and 0.15 turns into an almost certain decision after the softmax.
+
+Let’s do the calculation by hand once. The scores in photo 1’s row are 0.32, 0.12, 0.14 and 0.15. We first multiply each score by 100 and then apply the softmax:
+
+```text
+logits             = 100 × [0.32  0.12  0.14  0.15] = [32  12  14  15]
+P(correct caption) = e³² / (e³² + e¹² + e¹⁴ + e¹⁵)
+                   = 1 / (1 + e⁻²⁰ + e⁻¹⁸ + e⁻¹⁷) ≈ 0.99999994
+```
+
+The loss function is the same cross-entropy we saw in LL-06. You compute the cross-entropy of “which column is right?” for every row and of “which row is right?” for every column, and take the average of the two. Because the loss covers both directions, it’s called a *symmetric* contrastive loss.
+
+### Zero-shot classification
+
+What made CLIP famous was that it could handle classification tasks it had never been trained on, without any extra training. To find out whether a photo shows a cat, a dog or a car, you turn every label into a sentence such as “a photo of a cat” or “a photo of a dog”, compute the vectors of those sentences, and pick the one closest to the photo’s vector. In the paper, CLIP matched the accuracy of the original ResNet-50 on ImageNet (76.2%) without using any of ImageNet’s 1.28 million labeled training examples. This is called *zero-shot* classification, and you can try it yourself with the code in section 10.
+
+CLIP’s vision encoder now serves as the eyes of many multimodal models, and LLaVA, which you’ll meet in the next section, is one of them. The early versions of Stable Diffusion also use CLIP’s text encoder to steer the diffusion process you saw in LL-G2. So CLIP is a shared part of models on both the “seeing” side and the “drawing” side.
+
+<PullQuote>To the model, a photo is a 196-word sentence.</PullQuote>
+
+## 5. Giving an LLM eyes: vision-language models
+
+CLIP can match photos with captions, but it can’t write an answer when you ask it a question about a photo, because there’s no text-generating language model inside it. The models you use when you send a photo to Claude, GPT or Gemini and ask a question are called *vision-language models* (VLMs). As the Hugging Face post “Vision Language Models Explained” describes, most open VLMs are made of three parts, namely a vision encoder, a *projector* and a language model. In the animation below you can walk through this structure step by step using LLaVA, the 2023 model that popularized this design.
+
+<Lg4VlmFlow
+  n={4}
+  label="Inside a VLM (LLaVA-1.5)"
+  ui={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  text={{ frozen: 'FROZEN', train: 'TRAINING' }}
+  nodes={[
+    { k: 'img', t: 'Image', s: '336 × 336 pixels' },
+    { k: 'enc', t: 'Vision encoder', s: 'CLIP ViT-L/14, 576 vectors × 1,024' },
+    { k: 'proj', t: 'Projector', s: '2-layer MLP, 1,024 → 4,096' },
+    { k: 'seq', t: 'Token sequence', seq: { v: '576 image tokens', t: '+ text: “What dish is this?”' } },
+    { k: 'llm', t: 'LLM', s: 'Vicuna (Llama-based)' },
+    { k: 'out', t: 'Answer', s: '“It’s a margherita pizza.”' },
+  ]}
+  frames={[
+    { hl: [], caption: 'A VLM has three main parts: a vision encoder that turns the image into vectors, a projector that brings those vectors into a form the language model understands, and a language model that writes the answer. Let’s look at the boxes one by one.' },
+    { hl: ['img', 'enc'], caption: 'The photo first goes through CLIP’s vision encoder. In LLaVA-1.5 this encoder uses 14-pixel patches, so a 336-pixel image is cut into 24 × 24 = 576 patches. The encoder outputs a vector of 1,024 numbers for each patch.' },
+    { hl: ['proj'], caption: 'The encoder’s vectors have 1,024 dimensions, but the language model works with 4,096-dimensional vectors. The projector acts as a translator between the two worlds. A small two-layer network maps each image vector to a 4,096-dimensional vector, which moves the image patches into the language model’s embedding space.' },
+    { hl: ['seq'], caption: 'The 576 vectors coming out of the projector are placed in the same sequence as the tokens of your question. From the language model’s point of view, this is not much different from a long prompt that starts with 576 “words”.' },
+    { hl: ['llm', 'out'], caption: 'The language model processes the sequence with the attention from LL-05. While writing each token of the answer it can look both at the words of the question and at the image tokens, and it produces the answer token by token as in LL-06.' },
+    { hl: ['proj'], badges: { enc: 'frozen', proj: 'train', llm: 'frozen' }, caption: 'In the first stage of training, the encoder and the language model are frozen and only the projector is trained. The data is simple image-caption pairs, and the goal is to place the image vectors where the language model can make sense of them. This stage is called alignment.' },
+    { hl: ['proj', 'llm'], badges: { enc: 'frozen', proj: 'train', llm: 'train' }, caption: 'In the second stage the encoder stays frozen, but the projector and the language model are trained together. This time the data is made of instructions and answers such as “what’s happening in this picture?” or “how many plates are on the table?”. This step is the visual version of the instruction tuning in LL-08.' },
+  ]}
+  note="Numbers are for LLaVA-1.5 7B. The original LLaVA used a 224-pixel encoder, which gave 256 image tokens, and a projector made of a single linear layer."
+/>
+
+The nicest thing about this design is that you don’t have to train a model from scratch. CLIP already knows how to see, Vicuna already knows how to talk, and the small projector in between connects the two. The other contribution of the LLaVA paper was its training data. The team gave GPT-4 the captions and object boxes of images from the COCO dataset, as text only, and asked it to write conversations, detailed descriptions and reasoning questions about those images. That produced a visual instruction dataset of about 158 thousand examples.
+
+Let’s check the numbers by hand once more, because 576, like 196, will come up often:
+
+```text
+LLaVA-1.5:      336 / 14 = 24   →  24 × 24 = 576 image tokens
+original LLaVA: 224 / 14 = 16   →  16 × 16 = 256 image tokens
+projector:      1,024 (CLIP ViT-L) → 4,096 (7B language model)
+```
+
+This isn’t the only way to hand image tokens to a language model. Flamingo, introduced by DeepMind in 2022, didn’t add image tokens to the prompt. It inserted new *cross-attention* layers between the layers of a frozen language model, so that text tokens could look at the image features through those layers. Even so, most open models today prefer LLaVA’s route of adding image tokens straight into the sequence, because it’s simple and leaves the language model’s architecture untouched.
+
+## 6. Audio: from wave to spectrogram to tokens
+
+On the audio side we ask the same question. How do we turn a recording into a sequence of vectors? What a microphone records is a wave showing how air pressure changes over time. A computer measures that wave thousands of times per second and stores the measurements as numbers, which is called *sampling*. OpenAI’s speech recognition model Whisper converts all audio to 16,000 samples per second, so one second of audio is 16,000 numbers.
+
+Feeding those numbers straight into a model doesn’t work well, because a single number says almost nothing and the sequence is very long. Instead, the audio is cut into short slices of time, and for each slice we compute how strong each frequency is. The result is a heat map drawn over time and frequency, called a *spectrogram*. In the animation below you can follow a short recording like “Hello world” through Whisper.
+
+<Lg4AudioStory
+  n={5}
+  label="From a sound wave to text tokens (Whisper)"
+  ui={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  text={{
+    wave: 'SOUND WAVE · 16,000 SAMPLES PER SECOND',
+    window: '25 MS WINDOW, SLIDING IN 10 MS STEPS',
+    spec: 'LOG-MEL SPECTROGRAM',
+    time: 'time →',
+    freq: '↑ frequency (mel)',
+    facts: ['30 s × 16,000 = 480,000 numbers', '→ 3,000 frames × 80 mel channels', '= a table of 240,000 numbers'],
+    enc: 'ENCODER · 2 CONVOLUTIONS (THE SECOND WITH STRIDE 2) → 1,500 VECTORS',
+    dec: 'TOKENS PRODUCED BY THE DECODER',
+    tokens: ['<|startoftranscript|>', '<|en|>', '<|transcribe|>', '<|notimestamps|>', ' Hello', ' world', '.', '<|endoftext|>'],
+  }}
+  stages={[
+    'This is the sound wave the microphone recorded. Speech shows up as bursts of wiggles, while silent moments look like a flat line. Whisper turns all audio into 16,000 measurements per second, so even this short clip is tens of thousands of numbers.',
+    'Instead of looking at single numbers, the audio is examined through short windows. Each window is 25 milliseconds long, that is 400 samples, and it is shifted by 10 milliseconds (160 samples) each time. That gives 100 windows per second, and neighboring windows overlap a little.',
+    'For each window we compute how strong each frequency is and draw the result as a column. Put the columns side by side and you get a spectrogram. The frequencies are grouped into 80 channels on the mel scale, which is close to how the human ear perceives pitch, and we take the logarithm of the values. Bright areas are speech, dark areas are silence.',
+    'Whisper always processes audio in 30-second chunks and pads shorter recordings with silence. Thirty seconds at 100 windows per second gives 3,000 frames, and since each frame has 80 mel values, the result is an 80 × 3,000 table.',
+    'The encoder first passes the spectrogram through two convolution layers. The second one moves in steps of 2, so 3,000 frames become 1,500 vectors. These 1,500 vectors are the audio counterpart of the patch vectors in images, and they go through the transformer encoder blocks.',
+    'The decoder works like a language model. It looks at the encoder’s vectors through cross-attention and writes the text token by token. The special tokens at the start tell the model the language (English) and the task (transcription). What comes out are ordinary text tokens.',
+  ]}
+  note="The wave and spectrogram are illustrative, and the window is drawn larger so you can see it. The numbers are the settings from the Whisper paper (16 kHz, 25 ms window, 10 ms stride, 80 mel channels, 30 s). Whisper large-v3 uses 128 mel channels instead of 80."
+/>
+
+Let’s write the arithmetic out once more:
+
+```text
+window         = 25 ms × 16,000 samples/s = 400 samples
+stride         = 10 ms × 16,000 samples/s = 160 samples  → 100 frames per second
+30 s of audio  = 30 × 100 = 3,000 frames, each with 80 mel values
+encoder input  = 3,000 frames / 2 (convolution stride) = 1,500 vectors
+```
+
+Notice how much this table looks like an image. A spectrogram is a heat map with time on the horizontal axis and frequency on the vertical axis, and the model processes it much like a picture. In an image the patches stand for different places in the picture, and here the frames stand for different moments in the sound.
+
+Whisper is an encoder-decoder model, which puts it close to the original transformer layout you saw in LL-04. The encoder reads the audio and the decoder writes the text. According to the paper, the model was trained on 680,000 hours of audio and transcripts collected from the internet, and part of that data was in languages other than English. The special tokens you saw in the last step of the animation, such as `<|en|>` and `<|transcribe|>`, tell the same model which language to work in and which task to do (transcribe, or translate into English).
+
+Giving audio to a chat model works the same way. The audio goes through an encoder, becomes vectors, and those vectors are placed next to the text tokens. Gemini’s documentation counts audio at 32 tokens per second, which means a one-minute recording costs about 1,920 tokens.
+
+### The other direction: models that talk
+
+Generating speech from text (*text-to-speech*, TTS) uses the token idea too. Models such as VALL-E, introduced by Microsoft in 2023, first turn audio into discrete codes with a *neural codec*, in other words into numbers picked from a vocabulary. Because these numbers look a lot like text tokens, a language model can produce them one by one, as if it were predicting the next token. The generated codes are then turned back into a sound wave by the codec’s decoder. In short, on the audio side both reading and writing end up going through token sequences.
+
+## 7. Video: images over time
+
+A video is a run of images, usually with an audio track. So the most common way to give a model a video is to take frames at regular intervals, turn each frame into tokens like an image, and add the frames to the sequence in time order. The four steps below sum up the flow.
+
+<Steps
+  n={6}
+  caption="How a video becomes a token sequence"
+  steps={[
+    { label: '1 · Pick frames', code: '1 frame per second', note: 'Taking every frame of a video would be far too expensive, so frames are sampled at intervals.' },
+    { label: '2 · Patchify', code: 'frame → image tokens', note: 'Each frame is cut into patches and turned into vectors as in section 2.' },
+    { label: '3 · Add time', code: 'frame order', note: 'Which frame came first is given through positional encoding or through timestamps placed between frames.' },
+    { label: '4 · Add audio', code: 'audio → tokens', note: 'The video’s soundtrack is turned into tokens separately, as in section 6, and added to the sequence.' },
+  ]}
+/>
+
+The catch is that the token count grows very fast. Gemini’s documentation counts each second of video at roughly 100 to 300 tokens depending on the resolution setting, and one place on the page gives a figure of 263 tokens per second. At 263 tokens per second, a one-minute video costs 60 × 263 ≈ 15,780 tokens and an hour costs roughly 950 thousand. Even at the lowest setting of about 100 tokens per second, an hour of video still takes 360 thousand tokens. That’s why video models either sample frames sparsely or shrink the number of tokens per frame. Taking one frame per second has a price, too. A quick movement that happens between two frames can slip past the model completely.
+
+## 8. The generation side and any-to-any models
+
+So far we’ve only looked at the “understanding” side, meaning models that take an image or audio and produce text. The reverse, generating an image from text, is multimodal work too. The diffusion models you saw in LL-G2 do most of that today. A diffusion model starts from noise and produces an image step by step, and the process is steered by the vectors of a text encoder. In the early versions of Stable Diffusion, that encoder was the text side of the CLIP you saw in section 4.
+
+There’s also a second way to generate images. If an image is turned into discrete tokens, the way audio is with a codec, a language model can produce those tokens one by one just like text tokens. Meta’s Chameleon, published in 2024, took this route. It turns a 512 × 512 image into 1,024 tokens picked from an image vocabulary of 8,192 entries, mixes text and image tokens in the same sequence, and uses a single transformer to both read and write them. This approach is called *early fusion*. OpenAI described GPT-4o, introduced in 2024, as a single model trained end to end across text, audio and vision. Models like these are loosely called *any-to-any* models. The list below puts the approaches from this station side by side.
+
+<KeyList
+  items={[
+    { k: 'ALIGN', t: 'Shared space (CLIP).', d: 'Two separate encoders place images and text in the same space. Used for search, classification and as the “eyes” of other models; it doesn’t generate text by itself.' },
+    { k: 'ADPT', t: 'Encoder + projector + LLM (LLaVA).', d: 'A ready-made vision encoder and a ready-made language model are connected by a small projector. Most open VLMs are built this way.' },
+    { k: 'AUDIO', t: 'Audio encoder + text decoder (Whisper).', d: 'The spectrogram goes through the encoder, and the decoder writes the text using cross-attention.' },
+    { k: 'EARLY', t: 'Early fusion (Chameleon).', d: 'Images are also turned into discrete tokens, and one transformer both reads and generates text and image tokens in the same sequence.' },
+    { k: 'GEN', t: 'Diffusion (LL-G2).', d: 'The image is generated starting from noise, in steps steered by text vectors.' },
+  ]}
+/>
+
+## 9. Limits: what does the model get wrong?
+
+These models can describe a photo surprisingly well, yet they fail consistently at some very simple tasks. Most of these failures follow directly from the mechanism we’ve described so far, so knowing the reasons helps you understand what you can safely ask a model.
+
+**Counting.** The answer to “how many people are in this picture?” is often wrong once there are more than a handful. One reason is that the model doesn’t see the picture as individual objects. It sees it as the patches from section 2, and one object can be split across several patches while two small objects can fit inside one. Another commonly cited reason is the training data. Encoders like CLIP mostly see captions such as “a group of people” during training, so they never really have to learn to tell exact numbers apart.
+
+**Small text and OCR.** In section 3 we saw that large images get shrunk. After shrinking, a thin font can be reduced to a few pixels and the model starts guessing letters. Instead of saying it can’t read the text, the model may make up something plausible, which is the visual version of the hallucinations in LL-12. If you want a small part of a table read, cropping that part and sending it on its own usually helps a lot.
+
+**Spatial relations.** Questions such as “is the glass to the left or right of the plate?” or “do these two lines cross?” are also weak spots. The 2024 paper “Vision language models are blind” showed that on seven tasks that are trivial for people (whether two circles overlap, how many times lines cross, how many squares are nested inside each other, and so on), current VLMs only reached around 58% accuracy on average. One interesting finding of the paper is that the needed information is often present in the vision encoder’s vectors, but the language model fails to turn it into a correct answer.
+
+<Callout type="hata">
+A common mistake is to assume a VLM sees the image the way you do. The model sees a shrunk image cut into patches, and when it isn’t sure it keeps writing a fluent, confident answer anyway. If you need an exact value such as an invoice total, a table cell or a head count, crop the relevant area, send it at high resolution if you can, and check the answer against the source. The same rule applies when agents work with screenshots.
+</Callout>
+
+## 10. Try it yourself
+
+There are three small experiments in this section. The first shows that ViT really turns a photo into 197 vectors. The second does zero-shot classification with CLIP and reads the scale number from section 4 out of the model. The third looks at the size of the spectrogram table Whisper prepares for audio. The first two use the photo of two cats lying on a sofa that shows up all over the Hugging Face documentation.
+
+```python title="image_tokens.py"
+# pip install transformers torch pillow requests
+import requests, torch
+from PIL import Image
+from transformers import AutoImageProcessor, ViTModel, CLIPModel, CLIPProcessor
+
+url = "http://images.cocodataset.org/val2017/000000039769.jpg"   # two cats on a sofa
+image = Image.open(requests.get(url, stream=True).raw)
+
+# 1) ViT: 224 × 224 → 14 × 14 = 196 patches + [CLS]
+proc = AutoImageProcessor.from_pretrained("google/vit-base-patch16-224-in21k")
+vit = ViTModel.from_pretrained("google/vit-base-patch16-224-in21k")
+inputs = proc(images=image, return_tensors="pt")
+print(inputs["pixel_values"].shape)          # expect: [1, 3, 224, 224]
+with torch.no_grad():
+    out = vit(**inputs)
+print(out.last_hidden_state.shape)           # expect: [1, 197, 768]
+
+# 2) CLIP: zero-shot classification
+clip = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
+cproc = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+labels = ["a photo of a dog", "a photo of a car", "a photo of a cat", "a photo of two cats on a couch"]
+cin = cproc(text=labels, images=image, return_tensors="pt", padding=True)
+with torch.no_grad():
+    cout = clip(**cin)
+probs = cout.logits_per_image.softmax(dim=1)[0]
+for label, p in zip(labels, probs):
+    print(f"{p:.3f}  {label}")
+print("scale:", clip.logit_scale.exp().item())  # the “around 100” number from section 4
+```
+
+```python title="whisper_spectrogram.py"
+# pip install transformers numpy
+import numpy as np
+from transformers import WhisperFeatureExtractor
+
+fe = WhisperFeatureExtractor.from_pretrained("openai/whisper-small")
+audio = np.zeros(16000 * 5, dtype=np.float32)   # 5 seconds of silence at 16 kHz
+feats = fe(audio, sampling_rate=16000, return_tensors="np")
+print(feats.input_features.shape)               # expect: (1, 80, 3000)
+```
+
+There are a few things to watch for when you run the code.
+
+In the first experiment, the 197 in the middle of the output is the 196 patches plus the `[CLS]` token, and the final 768 is ViT-Base’s embedding size. The CLIP model we use works with 32-pixel patches, so it cuts the same photo into only 7 × 7 = 49 patches. Looking at the labels, you can expect “a photo of two cats on a couch” to score higher than “a photo of a cat”, because it describes the scene more completely. The scale should come out very close to 100. Try rewriting the labels in another language and the results will get noticeably worse, because the original CLIP was trained on English captions.
+
+In the second file you’ll see that the table has 3,000 frames even though the audio is only 5 seconds long. That’s because Whisper pads every input to 30 seconds. The 80 is the number of mel channels. If you try `openai/whisper-large-v3`, you’ll see that number become 128.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'How many tokens does a 224 × 224 image make with 16 × 16 patches? How many numbers are in each patch?', a: '224 / 16 = 14, so 14 × 14 = 196 patches. Each patch is 16 × 16 pixels × 3 colors = 768 numbers. ViT also adds a [CLS] token at the start, so the output has 197 vectors.' },
+    { q: 'Do image tokens have a vocabulary like text tokens do?', a: 'Not in models like ViT and LLaVA. Two image patches are never exactly the same pixel for pixel, so patches aren’t looked up in a table; the pixels are multiplied by a learned matrix to get a vector. Early fusion models like Chameleon additionally map the image onto a discrete vocabulary.' },
+    { q: 'What happens to the token count if you double both sides of an image? How many tokens is a 1000 × 1000 image on Claude?', a: 'Both the rows and the columns double, so the token count goes up about four times. With Claude’s formula, ⌈1000/28⌉ × ⌈1000/28⌉ = 36 × 36 = 1,296 tokens.' },
+    { q: 'Where do the correct matches sit in CLIP’s similarity matrix, and what does training do to the matrix?', a: 'On the diagonal. Training pushes the diagonal (correct pair) scores up and all other cells down. Cross-entropy is computed over the rows and over the columns and the two are averaged (a symmetric contrastive loss).' },
+    { q: 'In CLIP, a matching pair has a cosine of 0.32 and the others are around 0.15. How does such a small gap become an almost certain decision?', a: 'Before the softmax, the scores are multiplied by a learned scale (the inverse of the temperature, about 100 by the end of training). The resulting gap between logits of 32 and 15 gives the correct match almost 100% probability after the softmax.' },
+    { q: 'What does the projector do in a LLaVA-style VLM, and why is it the only part trained in the first stage?', a: 'It maps the vision encoder’s vectors (e.g. 1,024 dimensions) into the language model’s embedding space (e.g. 4,096 dimensions). In the first stage the encoder and the LLM already know their jobs; only the translator in between needs to align the two spaces, so the other two are frozen.' },
+    { q: 'Why does LLaVA-1.5 use 576 tokens per image?', a: 'Its CLIP ViT-L/14 encoder cuts a 336-pixel image into 14-pixel patches. 336 / 14 = 24, and 24 × 24 = 576.' },
+    { q: 'How many vectors does Whisper hand to its encoder blocks for 30 seconds of audio? Work it out step by step.', a: 'A 25 ms window sliding in 10 ms steps gives 100 frames per second, so 3,000 frames for 30 seconds (each with 80 mel values). The second convolution has a stride of 2, so 3,000 / 2 = 1,500 vectors.' },
+    { q: 'A VLM misread a small printed total on an invoice. Based on the mechanism, give a likely cause and a fix.', a: 'The image may have been shrunk to fit the token limit, leaving the text only a few pixels tall, and when the model isn’t sure it still writes a fluent guess. Crop the relevant area, send it at high resolution, and check the result against the source.' },
+  ]}
+/>

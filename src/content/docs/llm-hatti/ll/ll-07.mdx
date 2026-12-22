@@ -4,6 +4,391 @@ code: "LL-07"
 line: "ll"
 order: 7
 shortName: "Pre-training"
+subtitle: Model internetin büyük bir kısmını okudu. Neyi öğrendi, neyi öğrenemedi ve bilgisi neden bir tarihte donup kaldı?
+description: "Foundation model ve base model nedir, pre-training verisi nereden geliyor (Common Crawl, FineWeb, kod, kitaplar), veri nasıl temizleniyor (filtreleme, MinHash ile kopya ayıklama), 15 trilyon token ne kadar büyük, ölçekleme yasaları (Kaplan, Chinchilla) ve bilgi kesim tarihi. Etkileşimli örneklerle."
 why: "Model internetten neyi öğrendi, neyi öğrenmedi? Bilgi kesim tarihinin ne demek olduğu burada. Generative AI şubesi bu istasyondan ayrılıyor."
+quip: "Base model her şeyi okumuş ama kimse ona cevap vermeyi öğretmemiş."
 branchesHere: true
+readingMinutes: 40
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: VİDEO
+    title: "[1hr Talk] Intro to Large Language Models"
+    source: Andrej Karpathy · YouTube
+    note: Pre-training’i “interneti sıkıştırmak” benzetmesiyle anlatıyor. İlk 20 dakikası bu istasyonun 1. ve 6. bölümleriyle birlikte izlenebilir.
+    url: https://www.youtube.com/watch?v=zjkBMFhNj_g
+  - kind: VİDEO
+    title: Deep Dive into LLMs like ChatGPT
+    source: Andrej Karpathy · YouTube
+    note: Üç buçuk saatlik derin dalış. Başındaki pre-training kısmı FineWeb verisi üzerinden ilerliyor ve bir base model ile oynayarak bitiyor.
+    url: https://www.youtube.com/watch?v=7xTGNNLPyMI
+  - kind: BLOG
+    title: "FineWeb: decanting the web for the finest text data at scale"
+    source: Hugging Face · blog (Space)
+    note: Common Crawl’dan 15 trilyon token’lık bir veri setinin nasıl çıkarıldığını adım adım anlatıyor. 3. bölümdeki huninin kaynağı bu yazı.
+    url: https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1
+  - kind: DOCS
+    title: FineWeb veri seti kartı
+    source: Hugging Face · dataset
+    note: Veri setinin sütunları, örnek alt kümeler (sample-10BT) ve tarayıcıda gezilebilen önizleme. Kendin dene bölümündeki kod buradan okuyor.
+    url: https://huggingface.co/datasets/HuggingFaceFW/fineweb
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown ve ark.
+    year: 2020
+    note: GPT-3 makalesi. Eğitim verisi karışımı Tablo 2.2’de; 2. bölümdeki tablo oradan.
+    url: https://arxiv.org/abs/2005.14165
+  - title: Scaling Laws for Neural Language Models
+    authors: Kaplan ve ark.
+    year: 2020
+    note: Loss’un model boyutu, veri ve hesaplamayla öngörülebilir biçimde düştüğünü gösteren ilk büyük çalışma.
+    url: https://arxiv.org/abs/2001.08361
+  - title: Training Compute-Optimal Large Language Models
+    authors: Hoffmann ve ark.
+    year: 2022
+    note: Chinchilla makalesi. Parametre başına yaklaşık 20 token kuralı buradan çıktı.
+    url: https://arxiv.org/abs/2203.15556
+  - title: "Chinchilla Scaling: A replication attempt"
+    authors: Besiroglu ve ark.
+    year: 2024
+    note: Chinchilla formülünün katsayılarını yeniden tahmin ediyor. Şekil 3’teki eğriler bu katsayılarla çiziliyor.
+    url: https://arxiv.org/abs/2404.10102
+  - title: "The FineWeb Datasets: Decanting the Web for the Finest Text Data at Scale"
+    authors: Penedo ve ark.
+    year: 2024
+    note: FineWeb ve FineWeb-Edu’nun makalesi. Her filtrenin etkisini küçük modeller eğiterek ölçüyor.
+    url: https://arxiv.org/abs/2406.17557
+  - title: The Llama 3 Herd of Models
+    authors: Llama Team, Meta
+    year: 2024
+    note: Veri temizleme, veri karışımı ve ölçekleme kararlarını açıkça anlatan nadir büyük model raporlarından biri.
+    url: https://arxiv.org/abs/2407.21783
+  - title: "Dated Data: Tracing Knowledge Cutoffs in Large Language Models"
+    authors: Cheng ve ark.
+    year: 2024
+    note: Modelin “etkili” bilgi kesim tarihinin açıklanan tarihten neden farklı çıkabildiğini inceliyor.
+    url: https://arxiv.org/abs/2403.12958
+sideNote: Bu istasyonda “foundation model”, “base model” ve “pre-trained model” ifadeleri birbirine çok yakın anlamlarda geçiyor. Foundation model daha geniş bir kavram ve üstüne başka şeyler kurulabilen her büyük modeli kapsıyor; base model ise pre-training’den yeni çıkmış, henüz sohbet etmeyi öğrenmemiş hali anlatıyor.
+seeAlso: [LL-01, LL-06, LL-08, LL-12, LL-G1]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll07Funnel from '../../../../components/mdx/Ll07Funnel.astro';
+import Ll07Scaling from '../../../../components/mdx/Ll07Scaling.astro';
+import Ll07BaseVsChat from '../../../../components/mdx/Ll07BaseVsChat.astro';
+import Ll07Cutoff from '../../../../components/mdx/Ll07Cutoff.astro';
+
+Şimdiye kadarki istasyonlarda modelin içine baktık. LL-01’de bir LLM’in sıradaki token’ı tahmin eden bir fonksiyon olduğunu ve bu fonksiyonun milyarlarca kez düzeltilerek eğitildiğini gördük. LL-02’de metnin token’lara bölündüğünü, LL-03’te token’ların anlam taşıyan vektörlere çevrildiğini, LL-04 ve LL-05’te bu vektörlerin transformer bloklarında birbirine bakarak nasıl değiştiğini, LL-06’da da üretimin “tahmin et, ekle, tekrar et” döngüsünden ibaret olduğunu konuştuk. Ama hep bir soruyu sonraya bıraktık. Model bu tahminleri yapmayı neyi okuyarak öğrendi?
+
+Bu istasyonda kameranın yönünü çeviriyoruz ve modelin kendisinden çok, onu besleyen veriye ve eğitimin ölçeğine bakıyoruz. Konuyu hiç bilmiyorsan endişelenme, çünkü her fikri önce gerçek bir örnekle ve bir animasyonla göstereceğim, sonra düz bir dille anlatacağım. Sayılar ve formüller fikir oturduktan sonra gelecek.
+
+Bu istasyonun sonunda şu sorulara cevap verebiliyor olacaksın. Bir modelin eğitildiği “internet” tam olarak ne ve modele girmeden önce nasıl temizleniyor? 15 trilyon token ne kadar büyük bir sayı ve bir modeli eğitmek ne kadar hesap gerektiriyor? Pre-training’den çıkan model neden sorularına cevap vermek yerine metni devam ettiriyor? Ve modelin “Bilgim şu tarihe kadar” demesi tam olarak ne anlama geliyor?
+
+## 1. Foundation model nedir?
+
+Bir LLM’in hayatı birkaç aşamadan oluşuyor ve bunlardan açık ara en pahalısı ilki. Bu ilk aşamaya *pre-training* (ön eğitim) deniyor. Pre-training’de model, internetten toplanmış devasa bir metin yığını üzerinde LL-01’de gördüğümüz tek bir görevle eğitiliyor, yani her pozisyonda sıradaki token’ı tahmin etmeye çalışıyor. Bu aşamadan çıkan modele *base model* ya da *pre-trained model* deniyor. Sohbet eden asistanlar bu modelin üstüne iki ince katman daha eklenerek yapılıyor ve bu katmanları LL-08 ile LL-09’da göreceğiz.
+
+<Steps
+  n={1}
+  caption="Bir sohbet modelinin üç aşaması"
+  steps={[
+    { label: '1 · Pre-training', code: 'trilyonlarca token\nham internet metni', note: 'Sıradaki token’ı tahmin ederek dili, bilgiyi ve kalıpları öğreniyor. Hesaplamanın neredeyse tamamı burada harcanıyor ve bu istasyonun konusu da bu aşama.' },
+    { label: '2 · Instruction tuning', code: 'on binlerce\nsoru–cevap örneği', note: 'Aynı hedefle, ama özenle yazılmış talimat ve cevap örnekleriyle eğitiliyor. Model metni devam ettirmek yerine cevap vermeyi öğreniyor (LL-08).' },
+    { label: '3 · Tercih eğitimi', code: 'insan tercihleri\nRLHF · DPO', note: 'Model, insanların daha iyi bulduğu cevaplara doğru itiliyor ve böylece daha yardımcı, daha güvenli ve daha tutarlı hale geliyor (LL-09).' },
+  ]}
+/>
+
+*Foundation model* terimi 2021’de Stanford’daki bir araştırma grubunun yazdığı uzun bir raporla yaygınlaştı. Raporun fikri basitti. Çok geniş bir veriyle bir kez eğitilen büyük bir model, daha sonra çok farklı işlerin üstüne kurulduğu bir temel (foundation) gibi davranıyor. Aynı base model’den bir sohbet asistanı, bir kod asistanı, bir tıp asistanı ya da bir sınıflandırıcı üretilebiliyor ve her biri için sıfırdan eğitim yapmak gerekmiyor. Bir binanın temelini bir kez döküp üstüne farklı katlar çıkmak gibi düşünebilirsin. Temel en pahalı ve en yavaş kısım, katlar ise ona kıyasla hızlı ve ucuz.
+
+Andrej Karpathy “Intro to Large Language Models” konuşmasında pre-training’i çok akılda kalıcı bir benzetmeyle anlatıyor ve ben de bu istasyon boyunca onu kullanacağım. Llama 2 70B’nin eğitiminde yaklaşık 10 TB metin, 6.000 GPU’da yaklaşık 12 gün boyunca işleniyor ve sonunda 140 GB’lık bir parametre dosyası çıkıyor. Yani 10 TB’lık metin, yaklaşık 70 kat küçük bir dosyaya sıkıştırılıyor. Bu sıkıştırma bir zip dosyası gibi kayıpsız olamıyor, çünkü 140 GB’a 10 TB’ın her harfi sığmaz. Model metni kelimesi kelimesine saklamak yerine metnin genel kalıplarını, dilin kurallarını ve sık tekrarlanan bilgileri saklıyor. Bu yüzden pre-training’i “interneti kayıplı bir şekilde sıkıştırmak” olarak düşünebilirsin ve bu benzetme, istasyonun sonunda modelin neyi bilip neyi bilemediğini anlamamıza çok yardım edecek.
+
+## 2. Veri nereden geliyor?
+
+“Model internetle eğitildi” cümlesini çok duyuyoruz ama bu internetin somut bir adresi var. Açık veri setlerinin ve büyük laboratuvarların web verisinin önemli bir kısmı *Common Crawl* adlı kâr amacı gütmeyen bir projeden geliyor. Common Crawl 2007’den beri interneti düzenli olarak tarıyor ve her taramada milyarlarca web sayfasının ham HTML’ini herkesin indirebileceği şekilde yayımlıyor. Her taramanın adı yılı ve haftayı taşıyor, örneğin `CC-MAIN-2024-10` 2024’ün 10. haftası civarında yapılan taramayı gösteriyor. Bu taramalara *snapshot* (anlık görüntü) deniyor.
+
+Web metni çok büyük ama tek başına yetmiyor, çünkü belli türden metinler webde az bulunuyor ya da kalitesi düşük oluyor. Bu yüzden pre-training verisi genellikle birkaç kaynağın karışımı. Kod (GitHub’daki açık depolar), kitaplar, Wikipedia, bilimsel makaleler (arXiv), matematik içerikleri ve forum tartışmaları bu karışımın tipik parçaları. Karışımın oranları da en az veri kadar önemli bir karar. GPT-3 makalesi bu karışımı açıkça yayımlamıştı ve aşağıdaki tablo oradan geliyor:
+
+| Kaynak | Token sayısı | Eğitimdeki ağırlığı | Kaç kez okundu |
+|---|---|---|---|
+| Common Crawl (filtrelenmiş) | 410 milyar | %60 | 0,44 |
+| WebText2 | 19 milyar | %22 | 2,9 |
+| Books1 | 12 milyar | %8 | 1,9 |
+| Books2 | 55 milyar | %8 | 0,43 |
+| Wikipedia | 3 milyar | %3 | 3,4 |
+
+Tabloda ilginç bir ayrıntı var. Common Crawl verinin açık ara en büyük parçası olmasına rağmen eğitim sırasında yarısından azı görülmüş (0,44), Wikipedia ise üç kereden fazla okunmuş (3,4). Bunun sebebi kalite. GPT-3’ü eğitenler Wikipedia ve özenle seçilmiş metinleri daha değerli buldukları için bu kaynaklara, boyutlarından çok daha büyük bir ağırlık vermişler. Yani pre-training verisi rastgele bir yığın gibi görünse de içinde “hangi kaynaktan ne kadar okunacak” şeklinde bilinçli seçimler var.
+
+Bugünkü modellerde veri çok daha büyük ve karışım çok daha dikkatli ayarlanıyor. Meta, Llama 3’ün 15 trilyondan fazla token’la eğitildiğini ve son karışımın kabaca %50 genel bilgi, %25 matematik ve akıl yürütme, %17 kod ve %8 çok dilli metinden oluştuğunu açıkladı. Bu son oranın Türkçe okuyan biri için önemli bir sonucu var. İngilizce dışındaki bütün diller o %8’lik dilimi paylaşıyor ve bu yüzden modellerin Türkçesi, aynı modelin İngilizcesinden çoğu zaman belirgin şekilde zayıf kalıyor.
+
+## 3. İnterneti temizlemek
+
+Ham bir Common Crawl taramasını açıp rastgele sayfalara bakarsan, işe yarar bir metinle karşılaşmadan önce çok sayıda menüyle, çerez uyarısıyla, spam sayfasıyla, makine çevirisi saçmalıklarıyla ve aynı haberin yüzlerce kopyasıyla karşılaşırsın. Modelin bu yığını olduğu gibi okuması iki açıdan zararlı oluyor. Birincisi, model neyi okursa onu taklit etmeyi öğreniyor ve çöp okuyan model çöp üretmeye başlıyor. İkincisi, eğitim çok pahalı olduğu için her işe yaramaz token aslında boşa harcanmış GPU saati anlamına geliyor. Bu yüzden ham tarama, modele girmeden önce uzun bir temizleme hattından geçiyor.
+
+Hugging Face 2024’te bu hattın her adımını açıkça anlatan *FineWeb* adlı bir veri seti yayımladı. FineWeb, 96 Common Crawl snapshot’ından çıkarılmış 15 trilyon token’lık bir İngilizce web veri seti ve yazarlar her filtrenin etkisini küçük modeller eğiterek tek tek ölçtü. Aşağıdaki animasyonda FineWeb’in hattını adım adım izleyebilirsin. Üstteki huni her aşamada geriye ne kadar veri kaldığını, alttaki küçük kareler ise tek tek dokümanları gösteriyor. Her adımda hangi dokümanların elendiğine dikkat et.
+
+<Ll07Funnel
+  n={2}
+  label="Ham taramadan eğitim verisine"
+  kinds={[
+    { k: 'url', name: 'yasaklı site', c: '#B8323F' },
+    { k: 'lang', name: 'İngilizce değil', c: '#C9A227' },
+    { k: 'low', name: 'düşük kalite', c: '#8A8A8A' },
+    { k: 'dup', name: 'kopya', c: '#2A5BA8' },
+    { k: 'c4', name: 'kod artığı, kısa satır', c: '#2C7A51' },
+    { k: 'good', name: 'kalan', c: '#D9731F' },
+    { k: 'edu', name: 'eğitici', c: '#6A3FA3' },
+  ]}
+  docs={['lang','good','low','lang','dup','url','lang','good','c4','lang','low','dup','lang','good','lang','edu','dup','low','lang','url','good','lang','dup','low','c4','lang','good','dup','lang','low','good','lang','dup','url','low','lang','c4','good','dup','low']}
+  text={{ docs: 'HER KARE BİR DOKÜMAN (TEMSİLİ)', kept: 'KALAN: {k} / {n}' }}
+  stages={[
+    { name: 'Ham tarama', amount: 'ham HTML', w: 100, caption: 'Her şey Common Crawl’ın 96 snapshot’ındaki milyarlarca web sayfasının ham HTML’iyle başlıyor. Alttaki her kare bir sayfa ve renkleri, sonraki adımlarda hangi sebeple eleneceklerini gösteriyor. Şimdilik hepsi yerinde.' },
+    { name: 'URL filtresi', amount: '', w: 93, drop: ['url'], caption: 'İlk eleme en ucuzu, çünkü sayfayı açmaya bile gerek yok. Yetişkin içerikli siteler bir engel listesine bakılarak, yani sadece adreslerinden tanınarak atılıyor. Kırmızı kareler bu yüzden düştü.' },
+    { name: 'Metin çıkarma', amount: '', w: 84, caption: 'Kalan sayfalardan asıl metin çıkarılıyor. FineWeb bunun için trafilatura adlı bir kütüphane kullanıyor ve menüleri, reklamları, alt bilgileri ayıklayıp sadece sayfanın gövdesini bırakıyor. Burada doküman elenmiyor, ama her doküman ciddi biçimde kısalıyor.' },
+    { name: 'Dil ve kalite filtreleri', amount: '≈36T token', w: 72, drop: ['lang', 'low'], caption: 'fastText adlı küçük bir sınıflandırıcı her sayfanın dilini tahmin ediyor ve İngilizce olma puanı 0,65’in altında kalanlar atılıyor. Ardından tekrar eden satırlar, anlamsız kelime listeleri ya da çok kısa metinler gibi düşük kaliteyi ele veren kurallar uygulanıyor. Sarı ve gri kareler burada düştü ve geriye yaklaşık 36 trilyon token kaldı.' },
+    { name: 'MinHash ile kopya ayıklama', amount: '≈20T token', w: 40, drop: ['dup'], caption: 'Aynı haber yüzlerce sitede, aynı şablon binlerce sayfada tekrar ediyor. MinHash, birbirine yaklaşık %75 ve üzeri benzeyen dokümanları bulup her kümeden sadece birini bırakıyor. Mavi kareler kopyaydı. Bu adımdan sonra 36 trilyon token yaklaşık 20 trilyona indi.' },
+    { name: 'C4 ve özel filtreler, kişisel veri', amount: '15T token', w: 30, drop: ['c4'], caption: 'Son olarak “lorem ipsum”, JavaScript artığı ya da satırlarının çoğu noktalama işaretiyle bitmeyen sayfaları yakalayan ek kurallar uygulanıyor. E-posta ve IP adresleri de anonimleştiriliyor. Sonuç, FineWeb’in 15 trilyon token’ı.' },
+    { name: 'FineWeb-Edu (ek adım)', amount: '1,3T token', w: 3, drop: ['good'], caption: 'Bir adım daha ileri gidilebilir. FineWeb-Edu için Llama-3-70B-Instruct, rastgele seçilmiş yaklaşık 460 bin sayfayı ne kadar eğitici olduklarına göre 0 ile 5 arasında puanladı ve bu puanlarla küçük bir sınıflandırıcı eğitildi. Sınıflandırıcı bütün FineWeb’e uygulandı ve puanı 3 ve üzeri olan sayfalar tutulunca geriye 1,3 trilyon token kaldı. Veri azaldı, ama bilgi ve akıl yürütme testlerindeki sonuçlar belirgin şekilde iyileşti.' },
+  ]}
+  note="Token sayıları FineWeb makalesinden (GPT-2 tokenizer’ıyla sayılmış). İlk üç çubuğun genişliği ve karelerin dağılımı temsili; sonraki çubuklar token sayılarıyla orantılı."
+/>
+
+Animasyonda ilk dikkat çeken şey, verinin ne kadar büyük kısmının elendiği. Ham taramadan sonunda 15 trilyon token çıkıyor, ama bu yolculukta sayfaların büyük çoğunluğu dökülüyor. İkinci dikkat çeken şey, en büyük düşüşlerden birinin kopya ayıklamada yaşanması. İnternet sandığımızdan çok daha tekrarlı bir yer, çünkü haberler kopyalanıyor, ürün açıklamaları yüzlerce sitede aynen kullanılıyor ve şablon sayfalar milyonlarca kez çoğaltılıyor.
+
+### Kopyalar neden bu kadar önemli?
+
+Bir metni modele bir kez göstermekle yüz kez göstermek arasında büyük fark var. Aynı metni tekrar tekrar gören model onu ezberlemeye başlıyor ve bu iki soruna yol açıyor. Birincisi, eğitim bütçesinin bir kısmı aynı şeyi yeniden okumaya harcanıyor. İkincisi, model ezberlediği metni kelimesi kelimesine geri üretebiliyor ve bu da telif hakkı ya da kişisel veri açısından istenmeyen bir durum.
+
+Tıpatıp aynı iki dokümanı bulmak kolay, çünkü her dokümanın bir özetini (hash) çıkarıp aynı özete sahip olanları bulman yetiyor. Zor olan, sadece tarihi ya da birkaç kelimesi değişmiş *neredeyse aynı* dokümanları bulmak. Bunun için önce iki dokümanın ne kadar benzediğini ölçen bir sayıya ihtiyacımız var. Yaygın yöntem, her dokümanı ardışık kelime gruplarına (*n-gram*) bölüp iki dokümanın kaç grubu paylaştığına bakmak. Bu ölçüye *Jaccard benzerliği* deniyor ve elle hesaplaması çok kolay. İki kısa cümleyi üçerli kelime gruplarına bölelim:
+
+```text
+A: "kedi süt içti ve uyudu"
+   gruplar: {kedi süt içti, süt içti ve, içti ve uyudu}                  → 3 grup
+
+B: "kedi süt içti ve sonra uyudu"
+   gruplar: {kedi süt içti, süt içti ve, içti ve sonra, ve sonra uyudu}  → 4 grup
+
+ortak gruplar (kesişim)       = {kedi süt içti, süt içti ve}             → 2
+tüm farklı gruplar (birleşim) = 3 + 4 − 2                                → 5
+
+Jaccard(A, B) = kesişim / birleşim = 2 / 5 = 0,4
+```
+
+Tek bir kelime eklemek benzerliği 0,4’e düşürdü, çünkü cümleler çok kısa. Uzun bir haber metninde sadece tarih değiştiğinde ise grupların neredeyse hepsi ortak kalıyor ve benzerlik 0,9’un üstüne çıkıyor. FineWeb’de beşerli kelime grupları kullanılıyor ve benzerliği yaklaşık 0,75’in üstünde olan dokümanlar aynı kümeye konuluyor.
+
+Burada bir sorun var. Milyarlarca dokümanı ikişer ikişer karşılaştırmak, sayısı milyarların karesi kadar olan bir işlem demek ve bunu hiçbir bilgisayar makul bir sürede bitiremez. *MinHash* bu sorunu akıllıca bir hileyle çözüyor. Her dokümanın kelime gruplarını rastgele bir hash fonksiyonundan geçirip çıkan en küçük değeri not ediyorsun. Matematiksel olarak, iki dokümanın bu en küçük değerinin aynı çıkma olasılığı tam olarak Jaccard benzerliklerine eşit. FineWeb bu işlemi 112 farklı hash fonksiyonuyla tekrarlıyor ve her dokümanı 112 sayılık kısa bir imzaya çeviriyor. Benzer dokümanların imzaları da benzer olduğu için, onları bulmak için bütün çiftleri karşılaştırmak gerekmiyor, sadece imzaları kısmen eşleşenlere bakmak yetiyor.
+
+<Callout type="not">
+FineWeb ekibi ilginç bir şey keşfetti. Bütün snapshot’ları birlikte, yani küresel olarak ayıkladıklarında en eski taramaların %90’a varan kısmı silindi ve bu daha temiz görünen veriyle eğitilen modeller daha iyi sonuç vermedi. Eski taramalarda geriye kalan dokümanlar, başka hiçbir yerde tekrarlanmadıkları için kalmıştı ve çoğu zaman daha düşük kaliteliydi. Bu yüzden son hatta kopya ayıklama her snapshot’ın kendi içinde yapılıyor. Kısacası veri temizlemede sezgi yetmiyor ve her kararın etkisini deneyerek ölçmek gerekiyor.
+</Callout>
+
+## 4. 15 trilyon token ne kadar büyük?
+
+Llama 3’ün 15 trilyon token’la eğitildiğini söyledik ama bu sayı kafada bir şeye karşılık gelmiyor. Bunu biraz somutlaştıralım. İngilizcede bir token ortalama 0,75 kelimeye karşılık geliyor, yani 15 trilyon token yaklaşık 11 trilyon kelime ediyor. Bir insanın dakikada 250 kelime okuduğunu ve her gün 8 saat hiç ara vermeden okuduğunu düşünelim:
+
+```text
+günde okunan kelime = 250 kelime/dk × 60 dk × 8 saat = 120.000 kelime
+gereken gün        = 11.250.000.000.000 / 120.000 ≈ 94 milyon gün
+gereken yıl        ≈ 94.000.000 / 365 ≈ 257.000 yıl
+```
+
+Yani bir insan, Llama 3’ün pre-training’de okuduğu metni bitirmek için yaklaşık 257 bin yıl boyunca her gün 8 saat okumak zorunda kalırdı. Bu, Homo sapiens’in yeryüzündeki tarihine yakın bir süre.
+
+Bu kadar metnin işlenmesi de doğal olarak çok büyük bir hesap gerektiriyor. LL-01’de bunun için kullanışlı bir kestirme görmüştük. `N` parametreli bir modeli `D` token’la eğitmek kabaca `6 · N · D` kayan noktalı işlem (FLOP) tutuyor. Bu formülü Llama 3’ün en büyük modeline uygulayalım:
+
+```text
+N = 405 milyar parametre,  D = 15,6 trilyon token
+
+6 × 405×10⁹ × 15,6×10¹² ≈ 3,8×10²⁵ FLOP
+```
+
+Meta’nın raporunda verdiği sayı da tam olarak 3,8×10²⁵ FLOP. Bu sayının ne kadar büyük olduğunu anlamak için şöyle düşünebilirsin. Saniyede bir milyar işlem yapan bir bilgisayar bu hesabı yaklaşık 1,2 milyar yılda bitirirdi. Meta bunu on binlerce H100 GPU’yu aylarca birlikte çalıştırarak yaptı ve aynı ailenin en küçük modeli olan 8B için bile model kartında 1,3 milyon H100 GPU saati yazıyor. Pre-training’in sadece birkaç büyük şirketin yapabildiği bir iş olmasının sebebi bu.
+
+## 5. Ölçekleme yasaları: büyüklük ile veri arasındaki denge
+
+Bu kadar pahalı bir eğitime başlamadan önce önemli bir soruya cevap vermen gerekiyor. Elindeki hesaplama bütçesi belli. Bu bütçeyle büyük bir modeli az veriyle mi eğitmelisin, yoksa küçük bir modeli çok veriyle mi? `6 · N · D` formülü bu iki seçeneğin aynı maliyete sahip olabileceğini gösteriyor, çünkü `N`’i iki katına çıkarıp `D`’yi yarıya indirdiğinde maliyet değişmiyor. Ama sonunda ortaya çıkan modeller aynı kalitede olmuyor.
+
+2020’de OpenAI’dan Kaplan ve arkadaşları, loss’un model boyutu, veri miktarı ve hesaplama arttıkça şaşırtıcı derecede düzenli bir şekilde düştüğünü gösterdi. Bu düşüş bir *üs yasası* (power law) izliyor, yani logaritmik eksenlerde çizildiğinde neredeyse düz bir çizgi oluyor. Bunun pratikteki anlamı çok büyük, çünkü küçük modellerle yapılan ucuz deneylerden, çok daha büyük bir modelin loss’unu eğitmeden önce tahmin edebiliyorsun. Kaplan’ın çalışması bütçe arttığında paranın çoğunu model boyutuna harcamayı öneriyordu. O dönemin modelleri de bu çizgideydi ve örneğin GPT-3, 175 milyar parametresine rağmen sadece 300 milyar token’la eğitildi.
+
+2022’de DeepMind’dan Hoffmann ve arkadaşları bu soruyu çok daha sistemli bir şekilde yeniden sordu. 70 milyondan 16 milyarın üstüne kadar 400’den fazla model eğittiler ve sabit bir bütçe için en iyi sonucu veren boyut ile veri miktarını aradılar. Vardıkları sonuç, model boyutu ile veri miktarının aynı oranda büyütülmesi gerektiğiydi ve bu da kabaca parametre başına 20 token eden bir kurala dönüştü. Bunu kanıtlamak için Gopher (280 milyar parametre, 300 milyar token) ile aynı bütçeyi kullanan ama dört kat küçük bir model eğittiler. *Chinchilla* adlı bu model 70 milyar parametreye sahipti, 1,4 trilyon token’la eğitildi ve neredeyse bütün testlerde Gopher’ı, GPT-3’ü ve kendisinden çok daha büyük başka modelleri geçti.
+
+Aşağıdaki grafik bu fikri kendin denemen için. Yatay eksende model boyutu, dikey eksende eğitimden sonra beklenen loss var. Turuncu eğri, kaydırıcıyla seçtiğin bütçeyle eğitilebilecek bütün modelleri gösteriyor. Eğrinin solunda küçük modeller çok veriyle, sağında büyük modeller az veriyle eğitiliyor. Turuncu nokta, o bütçe için loss’un en düşük olduğu yer. Soluk mor eğriler ise 10²⁰’den 10²⁵ FLOP’a kadar başka bütçeleri gösteriyor. Önce kaydırıcıyı oynat, sonra gerçek modellerin düğmelerine bas.
+
+<Ll07Scaling
+  n={3}
+  label="Sabit bütçeyle model boyutu seçmek"
+  text={{
+    x: 'MODEL BOYUTU (PARAMETRE) →', y: '↓ BEKLENEN LOSS',
+    budget: 'HESAPLAMA BÜTÇESİ', nopt: 'EN İYİ BOYUT', dopt: 'EN İYİ VERİ', ratio: 'TOKEN / PARAMETRE', loss: 'BEKLENEN LOSS',
+    free: 'SERBEST',
+    say: 'Bütçe {C} FLOP. Bu bütçeyle en düşük loss’u yaklaşık {Nopt} parametreli bir modeli {Dopt} token’la eğiterek alıyorsun, bu da parametre başına yaklaşık {ropt} token ediyor. Daha büyük bir model seçersen eğride sağa kayıyorsun ve veri yetmiyor. Daha küçük bir model seçersen sola kayıyorsun ve modelin kapasitesi yetmiyor.',
+  }}
+  presets={[
+    { btn: 'GPT-3', name: 'GPT-3', N: 175e9, D: 300e9, say: 'GPT-3, {N} parametreyle {D} token’la eğitildi, yani parametre başına sadece {r} token. Mor kare eğrinin sağ tarafında duruyor, yani bu bütçe için model gereğinden büyük ve verisi gereğinden az. Aynı bütçeyle {Nopt} parametreli bir model {Dopt} token’la eğitilseydi beklenen loss {lp} yerine {lo} olurdu.' },
+    { btn: 'CHINCHILLA', name: 'Chinchilla', N: 70e9, D: 1.4e12, say: 'Chinchilla, {N} parametre ve {D} token’la eğitildi, yani parametre başına {r} token. Mor kare turuncu noktanın neredeyse üstünde duruyor, çünkü bu model tam olarak bu kuralı göstermek için tasarlandı. Bütçesi Gopher’la neredeyse aynı, ama dört kat küçük olmasına rağmen daha iyi sonuç verdi.' },
+    { btn: 'LLAMA 3 8B', name: 'Llama 3 8B', N: 8e9, D: 15e12, say: 'Llama 3 8B, {N} parametreyle {D} token’la eğitildi, yani parametre başına yaklaşık {r} token. Mor kare eğrinin çok solunda. Sadece eğitim bütçesine bakarsan bu bir israf, çünkü aynı bütçeyle {Nopt} parametreli bir model daha düşük bir loss’a ulaşırdı. Ama 8B’lik bir modeli çalıştırmak çok daha ucuz olduğu için bilerek böyle eğitildi.' },
+    { btn: 'LLAMA 3 405B', name: 'Llama 3 405B', N: 405e9, D: 15.6e12, say: 'Llama 3 405B, {N} parametreyle {D} token’la eğitildi, yani parametre başına yaklaşık {r} token. Meta kendi ölçekleme deneylerine dayanarak bu bütçe için en uygun boyutun yaklaşık 400 milyar parametre olduğunu hesapladı ve model boyutunu buna göre seçti. Bu grafikteki katsayılar en iyi noktayı biraz daha büyük bir modele koyuyor, ama eğri bu bölgede o kadar düz ki iki nokta arasındaki loss farkı yok denecek kadar küçük.' },
+  ]}
+  note="Eğriler, Chinchilla makalesindeki L(N, D) = E + A/N^α + B/D^β formülünün Besiroglu ve ark. (2024) tarafından yeniden tahmin edilen katsayılarıyla çizildi (E = 1,82; A = 482; B = 2085; α = 0,348; β = 0,366). Loss değerleri Chinchilla’nın eğitim verisine göre; farklı veri ve tokenizer’la eğitilmiş modellerin gerçek loss’larıyla doğrudan karşılaştırılamaz."
+/>
+
+Grafikteki formülü bir de yazıyla açalım, çünkü ilk bakışta karmaşık görünse de her parçasının basit bir anlamı var:
+
+```text
+L(N, D) = E + A / N^α + B / D^β
+```
+
+Formülde üç terim var. `E`, ne kadar büyük model ve ne kadar çok veri kullanırsan kullan altına inemeyeceğin taban loss. Dilin kendisinde bir belirsizlik olduğu için, yani bir cümlenin devamı hiçbir zaman tek bir şekilde belirlenmediği için bu taban sıfır olamıyor. İkinci terim `A / N^α` modelin küçük olmasından gelen cezayı gösteriyor ve `N` büyüdükçe küçülüyor. Üçüncü terim `B / D^β` ise verinin az olmasından gelen cezayı gösteriyor ve `D` büyüdükçe küçülüyor. Bütçe sabit olduğunda `D = C / (6N)` olduğu için birini büyütmek diğerini küçültüyor ve iki ceza arasında bir denge noktası çıkıyor. Grafikteki turuncu nokta tam olarak bu denge noktası.
+
+Bir sayıyla deneyelim. Chinchilla’nın bütçesi kabaca `6 × 70×10⁹ × 1,4×10¹² ≈ 5,9×10²³` FLOP. Aynı bütçeyi 280 milyar parametreli bir modele verirsen, model başına düşen veri `5,9×10²³ / (6 × 280×10⁹) ≈ 350 milyar` token’a iniyor. Formüle koyduğunda model terimi küçülüyor ama veri terimi ondan daha hızlı büyüyor ve toplam loss yükseliyor. Gopher’ın başına gelen tam olarak buydu.
+
+### Neden bugünkü modeller 20 token kuralına uymuyor?
+
+Llama 3 8B düğmesine bastıysan bir tuhaflık fark etmişsindir. Parametre başına yaklaşık 1.875 token, Chinchilla kuralının neredeyse yüz katı. Bunun mantıklı bir sebebi var. Chinchilla kuralı sadece “bu eğitim bütçesiyle en iyi modeli nasıl elde ederim?” sorusunu cevaplıyor. Gerçek hayatta ise model bir kez eğitiliyor, ama milyonlarca kullanıcıya milyarlarca kez cevap veriyor ve her cevabın maliyeti modelin boyutuyla orantılı. Küçük bir modeli kuralın önerdiğinden çok daha uzun eğitmek eğitimi pahalılaştırıyor ama sonrasındaki her kullanımı ucuzlatıyor. Bu yüzden bugün özellikle küçük modeller bilerek parametre başına binlerce token’la eğitiliyor ve buna bazen *overtraining* deniyor. LL-18’deki küçük dil modellerinin bu kadar iyi olmasının sırrı da büyük ölçüde bu.
+
+<PullQuote>Base model her şeyi okumuş ama kimse ona cevap vermeyi öğretmemiş.</PullQuote>
+
+## 6. Base model ne öğreniyor, ne öğrenmiyor?
+
+Pre-training bittiğinde elimizde ne var? Modelin tek görevi sıradaki token’ı tahmin etmekti, ama bu görevi trilyonlarca token üzerinde iyi yapabilmek için çok şey öğrenmesi gerekti. “Türkiye’nin başkenti” ifadesinden sonra “Ankara” kelimesini tahmin edebilmek için coğrafya bilmesi, bir Python fonksiyonunun sonraki satırını tahmin edebilmek için programlama bilmesi, bir polisiye romanın son sayfasında katilin adını tahmin edebilmek için hikâyeyi takip edebilmesi gerekiyor. Yani sıradaki token’ı tahmin etmek basit bir görev gibi görünse de onu iyi yapabilmek dünyayı epey anlamayı gerektiriyor.
+
+Base model böylece dilbilgisini, çok sayıda dilde yazmayı, gerçek dünya bilgilerini, kod yazmayı ve basit akıl yürütme kalıplarını öğreniyor. Ama bazı şeyleri öğrenmiyor ve bunların en önemlisi, kendisine yazılan metni bir *soru* olarak görmemesi. Base model için her prompt, internetten koparılmış bir doküman parçası ve onun tek işi o dokümanın en olası devamını yazmak. Aşağıdaki şekilde aynı prompt’ları bir base model ile aynı modelin sohbet için eğitilmiş haline verdiğimizi düşünelim. Sekmelerden birini seç ve iki modelin nasıl farklı davrandığını izle.
+
+<Ll07BaseVsChat
+  n={4}
+  label="Aynı prompt, iki model"
+  text={{ prompt: 'PROMPT', base: 'BASE MODEL', chat: 'CHAT MODEL', baseSub: 'sadece pre-training · gri kısım senin yazdığın', chatSub: 'pre-training + instruction tuning + RLHF', replay: 'TEKRAR ▶', wait: 'İki model aynı anda yazıyor…' }}
+  cases={[
+    { tab: 'SORU', prompt: 'Türkiye’nin başkenti neresidir?',
+      base: '\nA) İstanbul\nB) Ankara\nC) İzmir\nD) Bursa\n\n2. Türkiye’nin en uzun nehri hangisidir?\nA) Fırat\nB) Kızılırmak',
+      chat: 'Türkiye’nin başkenti Ankara. Ankara, 13 Ekim 1923’ten beri başkent.',
+      say: 'Base model soruyu cevaplamadı, onu bir test sayfasının ilk sorusu gibi okudu ve şıkları, ardından da ikinci soruyu yazdı. Eğitim verisinde bu tür sorular çoğunlukla sınav ve test sayfalarında geçtiği için en olası devam bu. Chat model ise aynı metni bir kullanıcının sorusu olarak okuyup doğrudan cevap verdi.' },
+    { tab: 'TALİMAT', prompt: 'Kedim için kısa bir şiir yazar mısın?',
+      base: ' Doğum günü için bir karta yazacağım, çok uzun olmasın. Şimdiden teşekkürler!\n\n3 cevap\n\nŞiir sitelerine bakmanı öneririm, orada kediler hakkında çok güzel örnekler var.',
+      chat: 'Pencerede bir gölge,\nkuyruğu bir soru işareti.\nSabah olunca ilk o uyanır,\nbenden önce kahvaltı eder.',
+      say: 'Base model bu cümleyi bir forumda yardım isteyen birinin mesajı gibi gördü ve mesajı devam ettirdi, hatta altına başka birinin cevabını da yazdı. İnternette “bana şunu yazar mısın?” cümlesinden sonra çoğu zaman şiirin kendisi gelmiyor, mesajın geri kalanı geliyor. Chat model ise talimatı yerine getirdi.' },
+    { tab: 'KOD', prompt: 'Python’da bir listeyi nasıl ters çeviririm?',
+      base: '\n\nSoruldu 9 yıl önce · 1,2 milyon kez görüntülendi\n\nElimde [1, 2, 3] gibi bir liste var ve bunu [3, 2, 1] yapmak istiyorum. reverse() denedim ama None döndürüyor. Neyi yanlış yapıyorum?\n\npython  list',
+      chat: 'İki kolay yolu var:\n\nters = sayilar[::-1]   # yeni bir liste döner\nsayilar.reverse()      # listeyi yerinde çevirir\n\nreverse() None döndürdüğü için sonucunu bir değişkene atama.',
+      say: 'Base model bu başlığı bir soru-cevap sitesindeki sayfanın başı gibi gördü ve sayfanın geri kalanını, yani görüntülenme sayısını, sorunun ayrıntısını ve etiketleri yazdı. Model cevabı biliyor olabilir, ama bu metinden sonra en olası devam bu. Chat model aynı bilgiyi bir cevap biçiminde verdi.' },
+    { tab: 'FEW-SHOT', prompt: 'İngilizce → Türkçe\ncat → kedi\nhouse → ev\nbook →',
+      base: ' kitap\nwater → su\nchair → sandalye\nwindow → pencere',
+      chat: '“Book” Türkçede “kitap” demek.',
+      say: 'Bu sefer base model de doğru cevabı verdi, çünkü prompt’u, doğal devamı cevap olan bir doküman gibi kurduk. Yine de durmadı ve listeyi devam ettirdi. GPT-3 döneminde modellerle tam olarak böyle konuşuluyordu ve bu yönteme few-shot prompting deniyor. PR hattında ayrıntılı göreceğiz.' },
+  ]}
+  note="Temsili: çıktılar, base ve chat modellerin tipik davranışını göstermek için yazıldı. Gerçek bir base model her seferinde farklı ama benzer türde bir devam üretir. 9. bölümdeki kodla kendin görebilirsin."
+/>
+
+Şekildeki bütün örneklerde aynı şey oluyor. Base model, prompt’un internette hangi tür bir sayfanın içinde duruyor olabileceğini tahmin ediyor ve o sayfayı devam ettiriyor. Bir soru bir test sayfasında, bir talimat bir forum mesajında, bir kod sorusu da bir soru-cevap sitesinde duruyor olabilir. Bu yüzden base model’in bir sorunun cevabını bilmesi ile o cevabı söylemesi iki farklı şey. Bilgi modelin içinde var, ama onu dışarı çıkarmak için prompt’u doğal devamı cevap olacak şekilde kurman gerekiyor. Son örnekteki few-shot prompt tam olarak bunu yapıyor.
+
+Base model’in öğrenmediği başka şeyler de var. Bir şeyi bilmediğinde “bilmiyorum” demeyi öğrenmiyor, çünkü internetteki metinlerin çok azı “bilmiyorum” diye bitiyor ve model her zaman bir devam yazmayı tercih ediyor. Zararlı bir isteği reddetmeyi de öğrenmiyor, çünkü internette ne varsa onu taklit ediyor. Bu davranışların hepsi sonraki aşamalarda, yani instruction tuning (LL-08) ve tercih eğitiminde (LL-09) ekleniyor. Bilgi ise neredeyse tamamen pre-training’den geliyor ve sonraki aşamalar o bilgiyi artırmaktan çok, nasıl sunulacağını belirliyor.
+
+Karpathy’nin sıkıştırma benzetmesine dönersek, modelin neyi iyi hatırladığı da daha anlaşılır oluyor. İnternette binlerce kez tekrarlanan bir bilgi, örneğin Türkiye’nin başkenti, parametrelere sağlam bir şekilde işleniyor. Sadece bir iki sayfada geçen bir bilgi, örneğin küçük bir şehirdeki bir kafenin açılış yılı, kayıplı sıkıştırmada kayboluyor ya da bulanıklaşıyor. Bu bulanık bilgiyi sorduğunda model yine akıcı ve kendinden emin bir cevap yazıyor, ama cevap yanlış olabiliyor. Halüsinasyonların (LL-12) önemli bir kaynağı tam olarak bu.
+
+<KeyList
+  items={[
+    { k: 'ÖĞRENİR', t: 'Dil ve dünya bilgisi.', d: 'Model dilbilgisini, birçok dilde yazmayı, sık geçen gerçekleri, kod yazmayı ve yaygın akıl yürütme kalıplarını öğreniyor. Bunların hepsi sıradaki token’ı iyi tahmin edebilmenin yan ürünü.' },
+    { k: 'BULANIK', t: 'Nadir bilgiler.', d: 'Veride az geçen bilgiler kayıplı sıkıştırmada bulanıklaşıyor. Model yine de akıcı bir cevap yazıyor ve bu da halüsinasyona kapı açıyor (LL-12).' },
+    { k: 'ÖĞRENMEZ', t: 'Sohbet ve sınırlar.', d: 'Soruya cevap vermeyi, talimata uymayı, “bilmiyorum” demeyi ve zararlı bir isteği reddetmeyi pre-training’de öğrenmiyor. Bunlar LL-08 ve LL-09’daki aşamalarda ekleniyor.' },
+    { k: 'GÖREMEZ', t: 'Kesim tarihinden sonrası.', d: 'Veri toplandıktan sonra olan hiçbir şey modelin içinde yok. Bir sonraki bölümün konusu bu.' },
+  ]}
+/>
+
+## 7. Bilgi kesim tarihi
+
+Pre-training verisi bir noktada toplanmayı bırakıyor. Veri ekibi son snapshot’ları alıyor, temizleme hattından geçiriyor ve model eğitilmeye başlıyor. Bu son tarihe *knowledge cutoff*, yani bilgi kesim tarihi deniyor. Model bu tarihten sonra dünyada olan hiçbir şeyi bilmiyor, çünkü o olaylar hakkında tek bir token bile okumadı. Aşağıdaki animasyonda bunu gerçek bir model, Llama 3 8B üzerinden izleyebilirsin. Meta’nın model kartına göre bu modelin bilgi kesim tarihi Mart 2023, yayın tarihi ise 18 Nisan 2024.
+
+<Ll07Cutoff
+  n={5}
+  label="Bilgi kesim tarihi: Llama 3 8B"
+  start={[2022, 1]}
+  months={48}
+  text={{ data: 'MODELİN OKUDUĞU VERİ', today: 'BUGÜN' }}
+  frames={[
+    { data: 14, caption: 'İnternette her gün yeni metin yazılıyor ve veri ekibi bu metinleri Common Crawl gibi kaynaklardan topluyor. Turuncu bant, modelin eğitimde okuyacağı metinlerin hangi döneme ait olduğunu gösteriyor.' },
+    { data: 14, marks: [{ at: 14, t: 'kesim · Mart 2023', c: 'll' }], caption: 'Bir noktada toplama duruyor. Llama 3 8B için bu nokta Mart 2023. Bu tarihten sonra yazılan hiçbir metin modelin eğitim verisinde yer almıyor ve bu yüzden kesik çizginin sağı boş kalıyor.' },
+    { data: 14, marks: [{ at: 14, t: 'kesim · Mart 2023', c: 'll' }, { at: 27, t: 'yayın · Nisan 2024', c: 'pu' }], gap: [14, 27, '13 ay'], caption: 'Sonra veri temizleniyor, model eğitiliyor, test ediliyor ve güvenlik değerlendirmelerinden geçiyor. Llama 3 8B yayımlandığı gün, bilgisi zaten 13 ay eskiydi.' },
+    { data: 14, marks: [{ at: 14, t: 'kesim · Mart 2023', c: 'll' }, { at: 27, t: 'yayın · Nisan 2024', c: 'pu' }], gap: [14, 39, '25 ay'], today: 39, caption: 'İnsanlar modeli yayından sonra da aylarca, hatta yıllarca kullanıyor. Bir yıl sonra aradaki fark 25 aya çıkıyor. Bu sürede çıkan bir kütüphane sürümünü, yapılan bir seçimi ya da yayımlanan yeni bir modeli sorarsan model bunları bilemiyor ve yine de akıcı bir cevap yazmaya çalışabiliyor.' },
+    { data: 14, density: true, marks: [{ at: 14, t: 'kesim · Mart 2023', c: 'll' }], caption: 'Bir incelik daha var. İnternet bir olay hakkında yıllarca yazmaya devam ediyor, yani kesim tarihinden hemen önceki aylar hakkında henüz çok az metin yazılmış oluyor. Bandın ucunun soluk olmasının sebebi bu. Model son aylar hakkında az şey okuduğu için kendi kesim tarihini olduğundan daha erken sanabiliyor.' },
+    { data: 23, marks: [{ at: 14, t: '8B · Mart 2023', c: 'll' }, { at: 23, t: '70B · Aralık 2023', c: 'll' }, { at: 27, t: 'yayın · Nisan 2024', c: 'pu' }], caption: 'Aynı aileden, aynı gün yayımlanan modellerin bile kesim tarihleri farklı olabiliyor. Llama 3 70B’nin model kartında kesim tarihi Aralık 2023 olarak geçiyor. Bu yüzden bir modelin neyi bildiğini merak ettiğinde, kullandığın modelin kendi kartına bakmalısın.' },
+  ]}
+  note="Kesim ve yayın tarihleri Meta’nın Llama 3 model kartından. Bandın ucundaki incelme temsili."
+/>
+
+Animasyonun beşinci adımındaki inceliği biraz açalım, çünkü şaşırtıcı bir sonucu var. Bir olay olduğu gün internette onun hakkında birkaç haber çıkıyor, ama sonraki aylarda ve yıllarda o olay hakkında analizler, Wikipedia maddeleri, forum tartışmaları ve blog yazıları yazılmaya devam ediyor. Kesim tarihinden bir ay önce olan bir olay hakkında model sadece o ilk birkaç haberi görmüş oluyor. 2024’te yayımlanan bir çalışma, modellerin “etkili” bilgi kesim tarihinin açıklanan tarihten çoğu zaman farklı, genellikle daha eski çıktığını gösterdi. Sebeplerden biri, yeni Common Crawl taramalarının da içinde çok sayıda eski sayfa barındırması.
+
+Bu bilgiyle günlük kullanımda iki şeye dikkat etmeni öneririm. Birincisi, bir modele güncel bir şey sorduğunda cevabın kesim tarihinden önceki dünyaya göre yazıldığını unutma. Özellikle kütüphane sürümleri ve API’ler hızlı değiştiği için, model sana artık var olmayan bir fonksiyonu kendinden emin bir şekilde önerebilir. İkincisi, modele “bilgin hangi tarihe kadar?” diye sorduğunda aldığın cevaba da tam güvenme, çünkü model bunu sadece okuduğu metinlerden tahmin ediyor. Güncel bilgiye ihtiyacın varsa yapılacak şey, o bilgiyi modelin context’ine koymak. RAG hattı (RG) ve internette arama yapan agent’lar (AG) tam olarak bunu yapıyor.
+
+<Callout type="hata">
+Sık yapılan bir hata, modelin konuşma sırasında, eski konuşmalarından ya da kullanıcılardan sürekli öğrendiğini düşünmek. Pre-training bittiğinde modelin parametreleri donuyor. Sohbet sırasında söylediğin bir şeyi model o konuşmanın context’i içinde hatırlıyor, ama bu bilgi parametrelere yazılmıyor ve yeni bir konuşmada kayboluyor. Modelin bilgisinin güncellenmesi için yeniden eğitilmesi ya da en azından fine-tune edilmesi (LL-13) gerekiyor. Bazı ürünlerdeki “hafıza” özelliği de aslında eski bilgileri context’e geri koyan ayrı bir sistem.
+</Callout>
+
+## 8. Buradan ayrılan şube: Generative AI
+
+Bu istasyon LLM hattında bir aktarma noktası, çünkü pre-training fikri sadece metne özgü bir fikir sayılmaz. Çok büyük, etiketsiz bir veri yığınından genel bir model eğitmek ve sonra onu farklı işlere uyarlamak, görsel, ses ve video üreten modellerin de temelinde yatıyor. Görsel üreten bir diffusion modeli milyarlarca görsel ve açıklama çifti üzerinde ön eğitimden geçiyor. Bir multimodal model ise metni ve görseli aynı uzayda temsil etmeyi öğreniyor.
+
+<Callout type="not" label="ŞUBE · LL-G">
+Generative AI şubesi bu istasyondan ayrılıyor. Şubede metin dışında da üretebilen modellere bakıyoruz. LL-G1’de üretken ve ayırt edici modellerin farkını, LL-G2’de diffusion modellerini, LL-G3’te GAN ve VAE’yi, LL-G4’te de metni, görseli, sesi ve videoyu birlikte işleyen multimodal modelleri göreceğiz. Şube ana hattı bitirmek için şart sayılmıyor, ama görsel üreten araçların arkasında ne olduğunu merak ediyorsan buradan sapabilirsin. Ana hat LL-08 ile, yani base model’i bir asistana çeviren instruction tuning ile devam ediyor.
+</Callout>
+
+## 9. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki FineWeb’in içinden birkaç gerçek doküman çekip temizleme hattından çıkan verinin neye benzediğini gösteriyor. İkincisi ise aynı soruyu Hugging Face’in SmolLM2-135M modelinin base ve instruct sürümlerine soruyor ve Şekil 4’teki farkı kendi gözünle görmeni sağlıyor. İki model de çok küçük (135 milyon parametre), yani dizüstü bilgisayarında GPU olmadan çalışıyor.
+
+```python title="fineweb_bak.py"
+# pip install datasets
+from datasets import load_dataset
+
+# streaming=True: 10 milyar token'lık örneğin tamamını indirmeden satır satır oku
+fw = load_dataset("HuggingFaceFW/fineweb", name="sample-10BT", split="train", streaming=True)
+
+for i, doc in enumerate(fw):
+    print(doc["dump"], "|", doc["url"])
+    print("token:", doc["token_count"], "| İngilizce puanı:", round(doc["language_score"], 2))
+    print(doc["text"][:300].replace("\n", " "), "...\n")
+    if i == 4:
+        break
+```
+
+```python title="base_ve_chat.py"
+# pip install transformers torch
+from transformers import pipeline
+
+base = pipeline("text-generation", model="HuggingFaceTB/SmolLM2-135M")
+chat = pipeline("text-generation", model="HuggingFaceTB/SmolLM2-135M-Instruct")
+
+soru = "What is the capital of France?"
+
+# Base model: düz metin alıyor ve devam ettiriyor
+print("BASE:", base(soru, max_new_tokens=40, do_sample=False)[0]["generated_text"])
+
+# Chat model: mesaj listesi alıyor, chat şablonu otomatik uygulanıyor
+cevap = chat([{"role": "user", "content": soru}], max_new_tokens=40, do_sample=False)
+print("CHAT:", cevap[0]["generated_text"][-1]["content"])
+
+# Few-shot: base model'den cevabı, prompt'u doğru kurarak çıkar
+few = "English → French\ncat → chat\nhouse → maison\nbook →"
+print("FEW-SHOT:", base(few, max_new_tokens=8, do_sample=False)[0]["generated_text"])
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada `dump` sütunu, dokümanın hangi Common Crawl snapshot’ından geldiğini gösteriyor. `language_score` değerlerinin hiçbirinin 0,65’in altında olmadığını göreceksin, çünkü 3. bölümdeki dil filtresi tam olarak bu eşiği kullanıyor. Metinlerde menü ya da reklam artığı da arayabilirsin. Trafilatura çoğunu temizlemiş olsa da arada kaçanlar mutlaka çıkacak.
+
+İkinci dosyada soruyu İngilizce sorduk, çünkü SmolLM2 ağırlıklı olarak İngilizce veriyle eğitildi. Base model cevabı yazsa bile orada durmayacak. Bizim denememizde Paris’i söyledikten sonra soruyu yeniden yazdı ve aynı soru-cevap kalıbını, bir SSS sayfasını doldurur gibi tekrar tekrar sürdürdü. Chat model ise tek bir cevap cümlesi yazıp durdu. İki modelin mimarisi ve pre-training’i aynı, aradaki fark sonradan eklenen instruction tuning ve tercih eğitimi. Son satırda ise base model’in, prompt’u doğru kurduğunda aynı bilgiyi verebildiğini göreceksin. Sonra `soru` değişkenini Türkçe bir soruyla değiştirip modelin Türkçesinin İngilizcesinden ne kadar zayıf olduğuna bak ve 2. bölümdeki veri karışımı oranlarını hatırla.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Base model ile chat model arasındaki fark nedir?', a: 'Base model sadece pre-training’den geçmiş ve metni devam ettiriyor. Chat model, aynı base model’in instruction tuning ve tercih eğitimiyle (RLHF, DPO) soruya cevap verecek şekilde ayarlanmış hali. Bilginin neredeyse tamamı pre-training’den geliyor.' },
+    { q: 'Base model’e “Türkiye’nin başkenti neresidir?” yazınca neden şıklar ya da yeni sorular üretebiliyor?', a: 'Çünkü onun için bu metin bir soru sayılmıyor, bir doküman parçası. İnternette bu tür sorular çoğunlukla test sayfalarında geçiyor, bu yüzden en olası devam şıklar ve bir sonraki soru.' },
+    { q: 'GPT-3’ün eğitiminde Wikipedia 3,4 kez, Common Crawl ise 0,44 kez okundu. Neden?', a: 'Sebebi kalite. Eğitenler Wikipedia ve seçilmiş metinleri daha değerli bulduğu için onlara boyutlarından çok daha büyük bir ağırlık verdi. Karışım oranları bilinçli bir tasarım kararı.' },
+    { q: 'Kopya dokümanları ayıklamak neden önemli?', a: 'Aynı metni tekrar tekrar görmek eğitim bütçesini boşa harcıyor ve modelin metni ezberleyip kelimesi kelimesine geri üretmesine yol açıyor.' },
+    { q: '“kedi süt içti ve uyudu” ile “kedi süt içti ve sonra uyudu” için üçerli kelime gruplarıyla Jaccard benzerliği kaç?', a: 'A’da 3, B’de 4 grup var ve ortak grup sayısı 2. Birleşim 3 + 4 − 2 = 5. Jaccard = 2/5 = 0,4.' },
+    { q: '8 milyar parametreli bir modeli 15 trilyon token’la eğitmek kaç FLOP tutar?', a: '6 × 8×10⁹ × 15×10¹² = 7,2×10²³ FLOP. Bu da parametre başına 1.875 token ediyor.' },
+    { q: 'Chinchilla kuralı neyi söylüyor ve bugünkü küçük modeller neden ona uymuyor?', a: 'Sabit bir eğitim bütçesiyle en düşük loss için model boyutu ve veri aynı oranda büyümeli, bu da yaklaşık parametre başına 20 token ediyor. Ama model bir kez eğitilip milyarlarca kez çalıştırıldığı için, küçük bir modeli çok daha fazla veriyle eğitmek toplamda daha ucuz. Bu yüzden küçük modeller bilerek “fazla” eğitiliyor.' },
+    { q: 'Ölçekleme formülündeki E terimi neden sıfır olamaz?', a: 'Dilin kendisinde belirsizlik var. Bir metnin devamı hiçbir zaman tek bir şekilde belirlenmediği için, sonsuz büyük bir model ve sonsuz veriyle bile loss bir tabanın altına inemiyor.' },
+    { q: 'Bir model kendi kesim tarihini neden olduğundan erken sanabilir?', a: 'İnternet bir olay hakkında yıllarca yazmaya devam ediyor. Kesim tarihinden hemen önceki aylar hakkında henüz çok az metin yazılmış olduğu için model o dönemi çok az görüyor.' },
+  ]}
+/>

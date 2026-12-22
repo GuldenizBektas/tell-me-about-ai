@@ -1,0 +1,184 @@
+---
+// LL-14 · Bir sayının fp32 / fp16 / bf16 olarak bellekte nasıl durduğu.
+// Biçim ve sayı seçilir; işaret / üs / mantis bitleri renkli kutularla, saklanan değer ve yuvarlama hatası altta.
+//   formats: { key, name, e (üs bit sayısı), m (mantis bit sayısı), desc (anlatım) }
+//   presets: hazır sayılar
+//   text.say: '{v}', '{fmt}', '{stored}', '{err}', '{rel}' yer tutucuları
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Fmt { key: string; name: string; e: number; m: number; desc: string }
+interface Props {
+  n?: number;
+  label?: string;
+  formats: Fmt[];
+  presets: number[];
+  text: {
+    format: string; number: string; custom: string;
+    sign: string; exponent: string; mantissa: string;
+    stored: string; error: string; bits: string;
+    say: string; inf: string; zero: string; exact: string;
+  };
+  note?: string;
+}
+const { n, label, formats, presets, text, note } = Astro.props;
+const { lang } = i18n(Astro.url);
+const plabel = (p: number) => p.toLocaleString(lang, { maximumSignificantDigits: 12 });
+const data = JSON.stringify({ formats, text });
+---
+
+<ll14-bit-layout data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="bl-pick">
+      <span class="bl-k">{text.format}</span>
+      <div class="bl-btns" data-fmts>
+        {formats.map((f, i) => (<button type="button" class="pxs" data-f={i}>{f.name}</button>))}
+      </div>
+    </div>
+    <div class="bl-pick">
+      <span class="bl-k">{text.number}</span>
+      <div class="bl-btns" data-nums>
+        {presets.map((p) => (<button type="button" class="pxs" data-v={p}>{plabel(p)}</button>))}
+        <label class="bl-in"><span class="bl-sr">{text.custom}</span><input type="number" step="any" data-input aria-label={text.custom} /></label>
+      </div>
+    </div>
+
+    <div class="bl-bits" data-bits aria-hidden="true"></div>
+    <div class="bl-legend">
+      <span><i class="s"></i>{text.sign} <b data-ns></b></span>
+      <span><i class="e"></i>{text.exponent} <b data-ne></b></span>
+      <span><i class="m"></i>{text.mantissa} <b data-nm></b></span>
+    </div>
+
+    <div class="bl-out">
+      <div><span class="bl-k">{text.stored}</span><code data-stored></code></div>
+      <div><span class="bl-k">{text.error}</span><code data-err></code></div>
+      <div><span class="bl-k">{text.bits}</span><code data-total></code></div>
+    </div>
+    <p class="bl-cap" data-cap aria-live="polite"></p>
+    {note && <p class="bl-note">{note}</p>}
+  </Figure>
+</ll14-bit-layout>
+
+<script>
+  type Fmt = { key: string; name: string; e: number; m: number; desc: string };
+  const roundEven = (x: number) => {
+    const r = Math.round(x);
+    return Math.abs(x % 1) === 0.5 ? 2 * Math.round(x / 2) : r;
+  };
+  // IEEE benzeri genel kodlayıcı: E üs biti, M mantis biti, en yakına yuvarlama (eşitlikte çifte).
+  function encode(v: number, E: number, M: number) {
+    const bias = (1 << (E - 1)) - 1;
+    const s = v < 0 || Object.is(v, -0) ? 1 : 0;
+    const a = Math.abs(v);
+    const top = (1 << E) - 1;
+    if (!isFinite(a)) return { s, e: top, m: 0 };
+    if (a === 0) return { s, e: 0, m: 0 };
+    let ex = Math.floor(Math.log2(a));
+    if (2 ** ex > a) ex--;
+    if (2 ** (ex + 1) <= a) ex++;
+    if (ex < 1 - bias) {
+      const m = roundEven(a / 2 ** (1 - bias - M));
+      if (m >= 2 ** M) return { s, e: 1, m: 0 };
+      return { s, e: 0, m };
+    }
+    let m = roundEven((a / 2 ** ex - 1) * 2 ** M);
+    if (m >= 2 ** M) { m = 0; ex++; }
+    if (ex > bias) return { s, e: top, m: 0 };
+    return { s, e: ex + bias, m };
+  }
+  function decode(c: { s: number; e: number; m: number }, E: number, M: number) {
+    const bias = (1 << (E - 1)) - 1;
+    const sg = c.s ? -1 : 1;
+    if (c.e === (1 << E) - 1) return sg * Infinity;
+    if (c.e === 0) return sg * c.m * 2 ** (1 - bias - M);
+    return sg * (1 + c.m / 2 ** M) * 2 ** (c.e - bias);
+  }
+  const bitsOf = (x: number, w: number) => Array.from({ length: w }, (_, i) => (x >> (w - 1 - i)) & 1);
+  const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
+
+  class Ll14BitLayout extends HTMLElement {
+    f = 0;
+    v = 0.1;
+    connectedCallback() {
+      const { formats, text } = JSON.parse(this.dataset.demo!) as { formats: Fmt[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const sup: Record<string, string> = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
+      const num = (x: number, sig = 8) => {
+        if (!isFinite(x)) return x > 0 ? '∞' : '−∞';
+        if (x === 0) return '0';
+        const a = Math.abs(x);
+        if (a >= 1e-4 && a < 1e7) return x.toLocaleString(lang, { maximumSignificantDigits: sig });
+        const [mant, ex] = x.toExponential(Math.min(sig, 6) - 1).split('e');
+        const m = Number(mant).toLocaleString(lang, { maximumSignificantDigits: Math.min(sig, 6) });
+        return `${m} × 10${String(Number(ex)).split('').map((c) => sup[c] ?? c).join('')}`;
+      };
+      const fbtn = [...this.querySelectorAll<HTMLButtonElement>('[data-f]')];
+      const vbtn = [...this.querySelectorAll<HTMLButtonElement>('[data-v]')];
+      const input = this.querySelector<HTMLInputElement>('[data-input]')!;
+      const bitsBox = this.querySelector('[data-bits]')!;
+      const q = (s: string) => this.querySelector(s)!;
+
+      const render = () => {
+        const F = formats[this.f];
+        const c = encode(this.v, F.e, F.m);
+        const stored = decode(c, F.e, F.m);
+        const bits = [c.s, ...bitsOf(c.e, F.e), ...bitsOf(c.m, F.m)];
+        bitsBox.innerHTML = bits
+          .map((b, i) => `<i class="${i === 0 ? 's' : i <= F.e ? 'e' : 'm'}">${b}</i>`)
+          .join('');
+        bitsBox.setAttribute('style', `--cols:${bits.length}`);
+        q('[data-ns]').textContent = '1';
+        q('[data-ne]').textContent = String(F.e);
+        q('[data-nm]').textContent = String(F.m);
+        q('[data-total]').textContent = `${bits.length} = 1 + ${F.e} + ${F.m}`;
+        const err = Math.abs(this.v - stored);
+        const rel = this.v !== 0 ? (err / Math.abs(this.v)) * 100 : 0;
+        q('[data-stored]').textContent = num(stored, 10);
+        q('[data-err]').textContent = isFinite(err) ? (err === 0 ? '0' : `${num(err, 3)} (%${num(rel, 2)})`) : '∞';
+        let say: string;
+        const vars = { v: num(this.v, 10), fmt: F.name, stored: num(stored, 10), err: num(err, 3), rel: num(rel, 2) };
+        if (!isFinite(stored) && isFinite(this.v)) say = fill(text.inf, vars);
+        else if (stored === 0 && this.v !== 0) say = fill(text.zero, vars);
+        else if (err === 0) say = fill(text.exact, vars);
+        else say = fill(text.say, vars);
+        q('[data-cap]').textContent = `${F.desc} ${say}`;
+        fbtn.forEach((b, i) => b.classList.toggle('on', i === this.f));
+        vbtn.forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === this.v));
+      };
+      fbtn.forEach((b) => b.addEventListener('click', () => { this.f = Number(b.dataset.f); render(); }));
+      vbtn.forEach((b) => b.addEventListener('click', () => { this.v = Number(b.dataset.v); input.value = ''; render(); }));
+      input.addEventListener('input', () => { const x = parseFloat(input.value); if (!Number.isNaN(x)) { this.v = x; render(); } });
+      render();
+    }
+  }
+  customElements.define('ll14-bit-layout', Ll14BitLayout);
+</script>
+
+<style>
+  .bl-pick { display: flex; flex-direction: column; gap: 8px; }
+  .bl-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .bl-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .bl-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .bl-btns :global(button.on) { background: var(--ink); color: var(--cream); }
+  .bl-in input { width: 130px; min-height: 36px; padding: 0 10px; font-family: var(--font-mono); font-size: 13px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); }
+  .bl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .bl-bits { display: grid; grid-template-columns: repeat(var(--cols, 32), minmax(0, 1fr)); gap: 2px; }
+  .bl-bits :global(i) { font-style: normal; font-family: var(--font-mono); font-size: 12px; font-weight: 700; text-align: center; padding: 8px 0; border: 1px solid var(--ink); color: var(--ink); min-width: 0; }
+  .bl-bits :global(i.s), .bl-legend i.s { background: #6A3FA3; color: var(--paper); }
+  .bl-bits :global(i.e), .bl-legend i.e { background: var(--ll); }
+  .bl-bits :global(i.m), .bl-legend i.m { background: var(--lavender); }
+  .bl-legend { display: flex; flex-wrap: wrap; gap: 16px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .bl-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .bl-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .bl-out { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .bl-out div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .bl-out code { font-size: 15px; font-weight: 700; background: none; padding: 0; overflow-wrap: anywhere; }
+  .bl-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .bl-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .bl-bits { grid-template-columns: repeat(16, minmax(0, 1fr)); }
+    .bl-bits :global(i) { font-size: 11px; padding: 6px 0; }
+    .bl-out { grid-template-columns: 1fr; }
+  }
+</style>

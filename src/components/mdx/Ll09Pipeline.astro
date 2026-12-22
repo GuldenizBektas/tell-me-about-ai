@@ -1,0 +1,172 @@
+---
+// LL-09: SFT → reward model → PPO hattını kare kare anlatan animasyon.
+//   stages: üç aşama kutusu ({ k: kısa kod, t: ad, d: tek satır açıklama })
+//   frames: her kare için { stage: aktif aşama (-1: hiçbiri), caption: anlatım, title?: kart başlığı, items?: kart satırları }
+//     items: { k: 'q' | 'a' | 'ok' | 'no' | 'score' | 'kl' | 'sum' | 'note', t: metin, v?: sayı (score/kl çubuğu, −3…3) }
+//   text: { kinds: { q, a, ok, no }, prev?, play?, next? }  Bütün görünen metin MDX'ten gelir.
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Item { k: 'q' | 'a' | 'ok' | 'no' | 'score' | 'kl' | 'sum' | 'note'; t: string; v?: number }
+interface Frame { stage: number; caption: string; title?: string; items?: Item[] }
+interface Props {
+  n?: number;
+  label?: string;
+  stages: { k: string; t: string; d: string }[];
+  frames: Frame[];
+  text: { kinds: Record<string, string>; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, stages, frames, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ frames, kinds: text.kinds });
+---
+
+<ll09-pipeline data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l9p-ctl">
+      <button type="button" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="go" data-next>{text.next ?? M.next}</button>
+    </div>
+    <div class="l9p-stages">
+      {stages.map((s, i) => (
+        <>
+          {i > 0 && <span class="l9p-arrow" aria-hidden="true">→</span>}
+          <div class="l9p-stage" data-stage={i}>
+            <span class="l9p-k">{s.k}</span>
+            <b>{s.t}</b>
+            <span class="l9p-d">{s.d}</span>
+          </div>
+        </>
+      ))}
+    </div>
+    <div class="l9p-card" data-card>
+      <div class="l9p-title" data-title></div>
+      <div class="l9p-items" data-items></div>
+    </div>
+    <div class="l9p-foot">
+      <span class="l9p-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l9p-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l9p-note">{note}</p>}
+  </Figure>
+</ll09-pipeline>
+
+<script>
+  type Item = { k: string; t: string; v?: number };
+  type Frame = { stage: number; caption: string; title?: string; items?: Item[] };
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  class Ll09Pipeline extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, kinds } = JSON.parse(this.dataset.demo!) as { frames: Frame[]; kinds: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+      const stageEls = [...this.querySelectorAll<HTMLElement>('.l9p-stage')];
+      const items = this.querySelector('[data-items]')!;
+      const title = this.querySelector('[data-title]')!;
+      const card = this.querySelector<HTMLElement>('[data-card]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+
+      const row = (it: Item, j: number) => {
+        const d = `style="animation-delay:${0.15 + j * 0.35}s"`;
+        if (it.k === 'score' || it.k === 'kl') {
+          const v = it.v ?? 0;
+          const w = Math.min(50, (Math.abs(v) / 3) * 50);
+          const left = v >= 0 ? 50 : 50 - w;
+          return `<div class="l9p-row l9p-bar ${it.k}" ${d}><span class="l9p-bl">${esc(it.t)}</span><span class="l9p-track"><i style="left:${left}%;width:${w}%"></i><em></em></span><b>${fmt(v)}</b></div>`;
+        }
+        if (it.k === 'sum' || it.k === 'note') return `<div class="l9p-row ${it.k}" ${d}>${esc(it.t)}</div>`;
+        return `<div class="l9p-row l9p-msg ${it.k}" ${d}><span class="l9p-tag">${esc(kinds[it.k] ?? '')}</span><span>${esc(it.t)}</span></div>`;
+      };
+
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        stageEls.forEach((el, j) => {
+          el.classList.toggle('on', j === f.stage);
+          el.classList.toggle('done', f.stage >= 0 && j < f.stage);
+        });
+        title.textContent = f.title ?? '';
+        items.innerHTML = (f.items ?? []).map(row).join('');
+        card.classList.toggle('empty', !f.items?.length && !f.title);
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 7000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll09-pipeline', Ll09Pipeline);
+</script>
+
+<style>
+  .l9p-ctl { display: flex; gap: 6px; }
+  .l9p-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l9p-ctl .go { background: var(--ink); color: var(--cream); }
+  .l9p-stages { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: stretch; gap: 8px; }
+  .l9p-arrow { align-self: center; font-family: var(--font-mono); font-weight: 700; font-size: 18px; }
+  .l9p-stage { border: 2px solid var(--ink); background: var(--paper); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; transition: background 0.4s, opacity 0.4s, transform 0.4s; opacity: 0.55; }
+  .l9p-stage b { font-size: 15px; line-height: 1.25; }
+  .l9p-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; }
+  .l9p-d { font-size: 13px; line-height: 1.4; color: var(--ink-2); }
+  .l9p-stage.on { opacity: 1; background: var(--ll); color: #fff; transform: translateY(-3px); box-shadow: 4px 4px 0 var(--ink); }
+  .l9p-stage.on .l9p-d { color: #fff; }
+  .l9p-stage.done { opacity: 1; }
+  .l9p-stage.done .l9p-k::after { content: ' ✓'; color: #2C7A51; }
+  .l9p-card { border: 2px solid var(--ink); background: var(--paper); padding: 14px 16px; min-height: 150px; display: flex; flex-direction: column; gap: 10px; }
+  .l9p-card.empty { display: none; }
+  .l9p-title { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; }
+  .l9p-items { display: flex; flex-direction: column; gap: 8px; }
+  .l9p-items :global(.l9p-row) { animation: l9p-in 0.5s both; font-size: 15px; line-height: 1.5; }
+  .l9p-items :global(.l9p-msg) { display: flex; gap: 10px; align-items: baseline; }
+  .l9p-items :global(.l9p-tag) { flex: none; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; padding: 2px 6px; border: 2px solid var(--ink); }
+  .l9p-items :global(.ok .l9p-tag) { background: #2C7A51; color: #fff; border-color: #2C7A51; }
+  .l9p-items :global(.no .l9p-tag) { background: #B8323F; color: #fff; border-color: #B8323F; }
+  .l9p-items :global(.q .l9p-tag) { background: var(--lavender); color: var(--ink); }
+  .l9p-items :global(.l9p-bar) { display: grid; grid-template-columns: minmax(90px, 34%) 1fr 56px; gap: 10px; align-items: center; font-family: var(--font-mono); font-size: 12px; }
+  .l9p-items :global(.l9p-bar b) { text-align: right; }
+  .l9p-items :global(.l9p-track) { position: relative; height: 14px; border: 2px solid var(--ink); }
+  .l9p-items :global(.l9p-track i) { position: absolute; top: 0; bottom: 0; background: var(--ll); animation: l9p-grow 0.8s both; transform-origin: left; }
+  .l9p-items :global(.kl .l9p-track i) { background: #6A3FA3; }
+  .l9p-items :global(.l9p-track em) { position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 2px solid var(--ink); }
+  .l9p-items :global(.sum) { font-family: var(--font-mono); font-size: 13px; font-weight: 700; border-top: 2px dashed var(--ink); padding-top: 8px; }
+  .l9p-items :global(.note) { font-family: var(--font-mono); font-size: 12px; color: #6A3FA3; }
+  @keyframes l9p-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes l9p-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  .l9p-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l9p-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l9p-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l9p-dots :global(i.on) { background: var(--ll); }
+  .l9p-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l9p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .l9p-d { display: none; }
+    .l9p-stage { padding: 8px; }
+    .l9p-stage b { font-size: 13px; }
+    .l9p-stages { gap: 4px; }
+    .l9p-items :global(.l9p-msg) { flex-direction: column; gap: 4px; }
+    .l9p-items :global(.l9p-bar) { grid-template-columns: 1fr 48px; }
+    .l9p-items :global(.l9p-bl) { grid-column: 1 / -1; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l9p-items :global(*) { animation: none !important; } .l9p-stage { transition: none; } }
+  @media (max-width: 560px) { .l9p-foot { flex-direction: column; gap: 8px; } }
+</style>

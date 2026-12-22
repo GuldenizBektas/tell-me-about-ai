@@ -1,0 +1,150 @@
+---
+// LL-09: KL "tasması". β kaydırıcısıyla KL cezalı hedefin en iyi politikası hesaplanır:
+//   π*(y) ∝ π_ref(y) · exp(r(y) / β)
+// cands: [{ t: cevap, ref: SFT olasılığı, r: reward model puanı, hack?: true }]
+// text: { prompt, beta, ref, policy, reward, kl, exp, post, dog, say: [[KL üst sınırı, cümle], ...] }
+//   say cümlelerinde {beta} {kl} {er} {hack} yer tutucuları kullanılabilir.
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  cands: { t: string; ref: number; r: number; hack?: boolean }[];
+  beta?: number;
+  text: {
+    prompt: string; beta: string; ref: string; policy: string; reward: string; kl: string; exp: string;
+    post: string; dog: string; say: [number, string][];
+  };
+  note?: string;
+}
+const { n, label, cands, beta = 2, text, note } = Astro.props;
+const data = JSON.stringify({ cands, text });
+// Kaydırıcı log ölçekli: β = 10^(s/100), s ∈ [−100, 100] → β ∈ [0,1, 10]
+const s0 = Math.round(Math.log10(beta) * 100);
+---
+
+<ll09-leash data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l9l-prompt">{text.prompt}</div>
+    <label class="l9l-slider">
+      <span>{text.beta} <b data-beta></b></span>
+      <input type="range" min="-100" max="100" step="1" value={s0} data-s />
+    </label>
+    <svg class="l9l-svg" viewBox="0 0 560 110" role="img" aria-label={label}>
+      <line x1="20" y1="92" x2="540" y2="92" class="l9l-ground" />
+      <rect x="34" y="34" width="16" height="58" class="l9l-post" />
+      <text x="42" y="24" text-anchor="middle" class="l9l-lab">{text.post}</text>
+      <path data-rope class="l9l-rope" d="" />
+      <g data-dog>
+        <circle r="13" cy="72" class="l9l-dog" />
+        <text y="48" text-anchor="middle" class="l9l-lab" data-doglab>{text.dog}</text>
+      </g>
+      <text x="540" y="108" text-anchor="end" class="l9l-axis">KL →</text>
+    </svg>
+    <div class="l9l-rows">
+      <div class="l9l-legend"><span><i class="ref"></i>{text.ref}</span><span><i class="pol"></i>{text.policy}</span><span>{text.reward}</span></div>
+      {cands.map((c) => (
+        <div class={`l9l-row${c.hack ? ' hack' : ''}`}>
+          <span class="l9l-t">{c.t}</span>
+          <span class="l9l-bars">
+            <span class="l9l-b ref" style={`width:${c.ref * 100}%`}></span>
+            <span class="l9l-b pol" data-pol></span>
+          </span>
+          <span class="l9l-num"><b data-pp></b><small data-r>{c.r}</small></span>
+        </div>
+      ))}
+    </div>
+    <div class="l9l-stats">
+      <span>{text.kl} <b data-kl></b></span>
+      <span>{text.exp} <b data-er></b></span>
+    </div>
+    <p class="l9l-cap" data-cap aria-live="polite"></p>
+    {note && <p class="l9l-note">{note}</p>}
+  </Figure>
+</ll09-leash>
+
+<script>
+  type C = { t: string; ref: number; r: number; hack?: boolean };
+  class Ll09Leash extends HTMLElement {
+    connectedCallback() {
+      const { cands, text } = JSON.parse(this.dataset.demo!) as { cands: C[]; text: any };
+      const lang = document.documentElement.lang || 'tr';
+      const f = (v: number, d = 2) => v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+      const pc = (v: number) => (lang.startsWith('en') ? `${Math.round(v * 100)}%` : `%${Math.round(v * 100)}`);
+      const s = this.querySelector<HTMLInputElement>('[data-s]')!;
+      const pols = [...this.querySelectorAll<HTMLElement>('[data-pol]')];
+      const pps = [...this.querySelectorAll<HTMLElement>('[data-pp]')];
+      this.querySelectorAll<HTMLElement>('[data-r]').forEach((el, i) => (el.textContent = `r = ${f(cands[i].r, 1)}`));
+      const rope = this.querySelector<SVGPathElement>('[data-rope]')!;
+      const dog = this.querySelector<SVGGElement>('[data-dog]')!;
+      const update = () => {
+        const beta = Math.pow(10, Number(s.value) / 100);
+        const w = cands.map((c) => c.ref * Math.exp(c.r / beta));
+        const Z = w.reduce((a, b) => a + b, 0);
+        const pi = w.map((x) => x / Z);
+        const kl = pi.reduce((a, p, i) => a + (p > 0 ? p * Math.log(p / cands[i].ref) : 0), 0);
+        const er = pi.reduce((a, p, i) => a + p * cands[i].r, 0);
+        const hack = pi.reduce((a, p, i) => a + (cands[i].hack ? p : 0), 0);
+        pols.forEach((el, i) => (el.style.width = `${pi[i] * 100}%`));
+        pps.forEach((el, i) => (el.textContent = pc(pi[i])));
+        this.querySelector('[data-beta]')!.textContent = f(beta, beta < 1 ? 2 : 1);
+        this.querySelector('[data-kl]')!.textContent = f(kl);
+        this.querySelector('[data-er]')!.textContent = f(er);
+        // Tasma: KL büyüdükçe köpek direkten uzaklaşıyor, ip geriliyor.
+        const maxKL = Math.log(1 / Math.min(...cands.map((c) => c.ref)));
+        const x = 90 + Math.min(1, Math.sqrt(kl / maxKL)) * 420;
+        dog.setAttribute('transform', `translate(${x},0)`);
+        const sag = Math.max(0, 40 - (x - 90) / 9);
+        rope.setAttribute('d', `M50,40 Q${(50 + x) / 2},${60 + sag} ${x - 10},66`);
+        rope.classList.toggle('taut', kl > 0.5);
+        const line = (text.say as [number, string][]).find(([m]) => kl <= m) ?? text.say[text.say.length - 1];
+        this.querySelector('[data-cap]')!.textContent = line[1]
+          .replaceAll('{beta}', f(beta, beta < 1 ? 2 : 1)).replaceAll('{kl}', f(kl))
+          .replaceAll('{er}', f(er)).replaceAll('{hack}', pc(hack));
+      };
+      s.addEventListener('input', update);
+      update();
+    }
+  }
+  customElements.define('ll09-leash', Ll09Leash);
+</script>
+
+<style>
+  .l9l-prompt { font-weight: 700; font-size: 16px; }
+  .l9l-slider { display: flex; flex-direction: column; gap: 6px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; }
+  .l9l-slider b { color: var(--ll); }
+  .l9l-slider input { width: 100%; accent-color: var(--ll); }
+  .l9l-svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l9l-ground { stroke: var(--ink); stroke-width: 2; }
+  .l9l-post { fill: var(--ink); }
+  .l9l-dog { fill: var(--ll); stroke: var(--ink); stroke-width: 2; }
+  .l9l-rope { fill: none; stroke: #6A3FA3; stroke-width: 3; stroke-dasharray: 6 4; transition: d 0.3s; }
+  .l9l-rope.taut { stroke: #B8323F; stroke-dasharray: none; }
+  .l9l-lab { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: var(--ink); }
+  .l9l-axis { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-2); }
+  g[data-dog] { transition: transform 0.3s; }
+  .l9l-rows { display: flex; flex-direction: column; gap: 10px; }
+  .l9l-legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .l9l-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l9l-legend i { width: 14px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l9l-legend i.ref { background: var(--lavender); }
+  .l9l-legend i.pol { background: var(--ll); }
+  .l9l-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 64px; gap: 10px; align-items: center; }
+  .l9l-row.hack .l9l-t { color: #B8323F; }
+  .l9l-t { font-size: 14px; line-height: 1.4; }
+  .l9l-bars { display: flex; flex-direction: column; gap: 3px; }
+  .l9l-b { display: block; height: 9px; border: 1.5px solid var(--ink); min-width: 2px; box-sizing: border-box; }
+  .l9l-b.ref { background: var(--lavender); }
+  .l9l-b.pol { background: var(--ll); transition: width 0.3s; }
+  .l9l-num { display: flex; flex-direction: column; align-items: flex-end; font-family: var(--font-mono); font-size: 12px; }
+  .l9l-num small { color: var(--ink-2); font-size: 11px; }
+  .l9l-stats { display: flex; flex-wrap: wrap; gap: 8px 18px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; border-top: 2px dashed var(--ink); padding-top: 8px; }
+  .l9l-stats b { color: var(--ll); }
+  .l9l-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l9l-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .l9l-row { grid-template-columns: 1fr 56px; }
+    .l9l-t { grid-column: 1 / -1; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l9l-b.pol, g[data-dog], .l9l-rope { transition: none; } }
+</style>

@@ -1,0 +1,155 @@
+---
+// LL-08 · Aynı prompt, iki model: solda base model (belge tamamlayıcı), sağda SFT’den geçmiş asistan.
+// Kare kare ilerler; her karede iki tarafta ne kadar metin yazıldığı (0–1 oranı) ve anlatım verilir.
+//   base / sft: { title, sub, out }  out: modelin ürettiği metin (yazılarak görünür)
+//   sft.pre / sft.post: prompt’un önüne ve arkasına eklenen chat template parçaları (tpl: true olan karelerde görünür)
+//   sft.stop: cevabın sonundaki bitiş token’ı (sft oranı 1 olunca görünür)
+//   frames: [{ caption, base, sft, tpl?, focus? }]  focus: 'base' | 'sft'
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Side { title: string; sub: string; out: string }
+interface Props {
+  n?: number;
+  label?: string;
+  prompt: string;
+  base: Side;
+  sft: Side & { pre: string; post: string; stop: string };
+  frames: { caption: string; base: number; sft: number; tpl?: boolean; focus?: 'base' | 'sft' }[];
+  text?: { prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, prompt, base, sft, frames, text = {}, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ frames, baseOut: base.out, sftOut: sft.out });
+---
+
+<ll08-before-after data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l8ba-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="l8ba-cols">
+      <div class="l8ba-col" data-side="base">
+        <div class="l8ba-head"><b>{base.title}</b><span>{base.sub}</span></div>
+        <p class="l8ba-doc"><span class="l8ba-prompt">{prompt}</span><span class="l8ba-out" data-out></span><i class="l8ba-caret" aria-hidden="true"></i></p>
+      </div>
+      <div class="l8ba-col" data-side="sft">
+        <div class="l8ba-head"><b>{sft.title}</b><span>{sft.sub}</span></div>
+        <p class="l8ba-doc"><span class="l8ba-tpl" data-tpl>{sft.pre}</span><span class="l8ba-prompt">{prompt}</span><span class="l8ba-tpl" data-tpl>{sft.post}</span><span class="l8ba-out" data-out></span><span class="l8ba-tpl l8ba-stop" data-stop>{sft.stop}</span><i class="l8ba-caret" aria-hidden="true"></i></p>
+      </div>
+    </div>
+
+    <div class="l8ba-foot">
+      <span class="l8ba-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l8ba-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l8ba-note">{note}</p>}
+  </Figure>
+</ll08-before-after>
+
+<script>
+  type Frame = { caption: string; base: number; sft: number; tpl?: boolean; focus?: string };
+  class Ll08BeforeAfter extends HTMLElement {
+    i = 0;
+    timer = 0;
+    typer = 0;
+    cur = { base: 0, sft: 0 };
+    connectedCallback() {
+      const d: { frames: Frame[]; baseOut: string; sftOut: string } = JSON.parse(this.dataset.demo!);
+      const cols = {
+        base: this.querySelector<HTMLElement>('[data-side="base"]')!,
+        sft: this.querySelector<HTMLElement>('[data-side="sft"]')!,
+      };
+      const outs = { base: cols.base.querySelector<HTMLElement>('[data-out]')!, sft: cols.sft.querySelector<HTMLElement>('[data-out]')! };
+      const full = { base: d.baseOut, sft: d.sftOut };
+      const tpls = [...this.querySelectorAll<HTMLElement>('[data-tpl]')];
+      const stopTok = this.querySelector<HTMLElement>('[data-stop]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const render = () => {
+        (['base', 'sft'] as const).forEach((s) => (outs[s].textContent = full[s].slice(0, this.cur[s])));
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const f = d.frames[i];
+        const target = { base: Math.round(f.base * full.base.length), sft: Math.round(f.sft * full.sft.length) };
+        tpls.forEach((t) => t.classList.toggle('on', !!f.tpl));
+        cols.base.classList.toggle('focus', f.focus === 'base');
+        cols.sft.classList.toggle('focus', f.focus === 'sft');
+        cols.base.classList.toggle('dim', f.focus === 'sft');
+        cols.sft.classList.toggle('dim', f.focus === 'base');
+        stopTok.classList.remove('on');
+        cap.textContent = f.caption;
+        dots.forEach((el, j) => el.classList.toggle('on', j === i));
+        clearInterval(this.typer);
+        (['base', 'sft'] as const).forEach((s) => { if (this.cur[s] > target[s]) this.cur[s] = target[s]; });
+        const done = () => { stopTok.classList.toggle('on', f.sft >= 1); };
+        if (reduce) { this.cur = target; render(); done(); return; }
+        this.typer = window.setInterval(() => {
+          let busy = false;
+          (['base', 'sft'] as const).forEach((s) => {
+            if (this.cur[s] < target[s]) { this.cur[s] = Math.min(target[s], this.cur[s] + 2); busy = true; }
+          });
+          render();
+          if (!busy) { clearInterval(this.typer); done(); }
+        }, 28);
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(d.frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        this.cur = { base: 0, sft: 0 };
+        render();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= d.frames.length - 1 ? stop() : show(this.i + 1)), 5200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); clearInterval(this.typer); }
+  }
+  customElements.define('ll08-before-after', Ll08BeforeAfter);
+</script>
+
+<style>
+  .l8ba-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l8ba-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l8ba-ctl .go { background: var(--ink); color: var(--cream, var(--paper)); }
+  .l8ba-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .l8ba-col { border: 2px solid var(--ink); background: var(--paper); display: flex; flex-direction: column; transition: opacity 0.4s, box-shadow 0.4s; }
+  :global(ll08-before-after .l8ba-col.focus) { box-shadow: 0 0 0 3px var(--ll); }
+  :global(ll08-before-after .l8ba-col.dim) { opacity: 0.55; }
+  .l8ba-head { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-bottom: 2px solid var(--ink); background: var(--lavender); color: var(--ink); }
+  .l8ba-head b { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.1em; }
+  .l8ba-head span { font-family: var(--font-mono); font-size: 11px; opacity: 0.8; }
+  .l8ba-doc { margin: 0; padding: 12px; font-family: var(--font-mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 15em; }
+  .l8ba-prompt { font-weight: 700; background: rgba(217, 115, 31, 0.16); }
+  .l8ba-out { color: var(--ink); }
+  .l8ba-tpl { display: none; color: #6A3FA3; font-weight: 700; font-size: 11.5px; }
+  :global(:root[data-theme='dark'] ll08-before-after .l8ba-tpl) { color: #b9a0e0; }
+  :global(ll08-before-after .l8ba-tpl.on) { display: inline; }
+  :global(ll08-before-after .l8ba-stop:not(.on)) { display: none !important; }
+  .l8ba-caret { display: inline-block; width: 7px; height: 1.05em; vertical-align: text-bottom; background: var(--ll); margin-left: 1px; animation: l8ba-blink 1s steps(1) infinite; }
+  @keyframes l8ba-blink { 50% { opacity: 0; } }
+  .l8ba-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l8ba-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l8ba-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l8ba-dots :global(i.on) { background: var(--ll); }
+  .l8ba-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l8ba-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l8ba-cols { grid-template-columns: minmax(0, 1fr); }
+    .l8ba-doc { min-height: 0; font-size: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l8ba-caret { animation: none; } }
+  @media (max-width: 560px) { .l8ba-foot { flex-direction: column; gap: 8px; } }
+</style>

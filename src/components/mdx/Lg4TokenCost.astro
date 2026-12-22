@@ -1,0 +1,114 @@
+---
+// LL-G4 · Bir görsel kaç token? Genişlik, yükseklik ve parça boyutunu seç; ızgarayı ve token sayısını gör.
+//   tokens = ⌈genişlik / p⌉ × ⌈yükseklik / p⌉
+//   presets: hazır boyutlar; patches: seçilebilir parça boyutları
+//   text.say: {w} {h} {p} {c} {r} {n} {x} yer tutucuları; text.ratio: {x} (224×224 / 16 px’e göre kaç kat); text.same: tam 196 token olduğunda
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  presets: { w: number; h: number; t: string }[];
+  patches: number[];
+  start?: { w: number; h: number; p: number };
+  text: { width: string; height: string; patch: string; presets: string; tokens: string; say: string; ratio?: string; same?: string; big: string };
+  note?: string;
+}
+const { n, label, presets, patches, start = { w: 224, h: 224, p: 16 }, text, note } = Astro.props;
+const data = JSON.stringify({ text, start });
+---
+
+<lg4-token-cost data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="lg4c-row">
+      <span class="lg4c-k">{text.presets}</span>
+      <div class="lg4c-btns">
+        {presets.map((p) => (<button type="button" data-w={p.w} data-h={p.h}>{p.t}</button>))}
+      </div>
+    </div>
+    <div class="lg4c-row">
+      <span class="lg4c-k">{text.patch}</span>
+      <div class="lg4c-btns">
+        {patches.map((p) => (<button type="button" data-p={p}>{p} px</button>))}
+      </div>
+    </div>
+    <div class="lg4c-sliders">
+      <label><span class="lg4c-k">{text.width} <b data-wv></b></span><input type="range" min="64" max="2048" step="16" data-ws /></label>
+      <label><span class="lg4c-k">{text.height} <b data-hv></b></span><input type="range" min="64" max="2048" step="16" data-hs /></label>
+    </div>
+    <div class="lg4c-stage">
+      <div class="lg4c-canvas" data-canvas></div>
+      <div class="lg4c-out">
+        <span class="lg4c-k">{text.tokens}</span>
+        <span class="lg4c-n" data-n></span>
+        <code class="lg4c-f" data-f></code>
+      </div>
+    </div>
+    <p class="lg4c-say" data-say aria-live="polite"></p>
+    {note && <p class="lg4c-note">{note}</p>}
+  </Figure>
+</lg4-token-cost>
+
+<script>
+  class Lg4TokenCost extends HTMLElement {
+    connectedCallback() {
+      const { text, start } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const f0 = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 1 });
+      let w = start.w, h = start.h, p = start.p;
+      const ws = this.querySelector<HTMLInputElement>('[data-ws]')!, hs = this.querySelector<HTMLInputElement>('[data-hs]')!;
+      const canvas = this.querySelector<HTMLElement>('[data-canvas]')!;
+      const render = () => {
+        ws.value = String(w); hs.value = String(h);
+        this.querySelector('[data-wv]')!.textContent = `${w} px`;
+        this.querySelector('[data-hv]')!.textContent = `${h} px`;
+        const c = Math.ceil(w / p), r = Math.ceil(h / p), nn = c * r;
+        const box = 260, s = box / Math.max(w, h);
+        const cw = w * s, ch = h * s, cell = p * s;
+        canvas.style.width = `${cw}px`;
+        canvas.style.height = `${ch}px`;
+        canvas.style.backgroundSize = `${cell}px ${cell}px`;
+        canvas.classList.toggle('dense', cell < 3);
+        this.querySelector('[data-n]')!.textContent = nn.toLocaleString(lang);
+        this.querySelector('[data-f]')!.textContent = `⌈${w}/${p}⌉ × ⌈${h}/${p}⌉ = ${c} × ${r}`;
+        const x = nn / 196;
+        let say: string = text.say
+          .replace('{w}', String(w)).replace('{h}', String(h)).replace('{p}', String(p))
+          .replace('{c}', String(c)).replace('{r}', String(r)).replace('{n}', nn.toLocaleString(lang)).replace('{x}', f0(x));
+        if (nn === 196 && text.same) say += ' ' + text.same;
+        else if (text.ratio) say += ' ' + text.ratio.replace('{x}', f0(x));
+        if (nn > 1500) say += ' ' + text.big;
+        this.querySelector('[data-say]')!.textContent = say;
+        this.querySelectorAll<HTMLButtonElement>('[data-p]').forEach((b) => b.classList.toggle('on', Number(b.dataset.p) === p));
+        this.querySelectorAll<HTMLButtonElement>('[data-w]').forEach((b) => b.classList.toggle('on', Number(b.dataset.w) === w && Number(b.dataset.h) === h));
+      };
+      this.querySelectorAll<HTMLButtonElement>('[data-w]').forEach((b) => b.addEventListener('click', () => { w = Number(b.dataset.w); h = Number(b.dataset.h); render(); }));
+      this.querySelectorAll<HTMLButtonElement>('[data-p]').forEach((b) => b.addEventListener('click', () => { p = Number(b.dataset.p); render(); }));
+      ws.addEventListener('input', () => { w = Number(ws.value); render(); });
+      hs.addEventListener('input', () => { h = Number(hs.value); render(); });
+      render();
+    }
+  }
+  customElements.define('lg4-token-cost', Lg4TokenCost);
+</script>
+
+<style>
+  .lg4c-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .lg4c-k b { color: var(--ink); }
+  .lg4c-row { display: flex; flex-direction: column; gap: 6px; }
+  .lg4c-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lg4c-btns button { border: 2px solid var(--ink); min-height: 34px; padding: 0 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  :global(.lg4c-btns button.on) { background: var(--ink) !important; color: var(--cream) !important; }
+  .lg4c-sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .lg4c-sliders label { display: flex; flex-direction: column; gap: 6px; }
+  .lg4c-sliders input { width: 100%; accent-color: #D9731F; }
+  .lg4c-stage { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; min-height: 270px; }
+  .lg4c-canvas { border: 2px solid var(--ink); background-color: #CBE7F3; background-image: linear-gradient(to right, rgba(42, 111, 168, 0.75) 1px, transparent 1px), linear-gradient(to bottom, rgba(42, 111, 168, 0.75) 1px, transparent 1px); transition: width 0.3s, height 0.3s; }
+  :global(.lg4c-canvas.dense) { background-image: none !important; background-color: #8DB9D8 !important; }
+  .lg4c-out { display: flex; flex-direction: column; gap: 6px; }
+  .lg4c-n { font-family: var(--font-mono); font-size: 40px; font-weight: 700; color: var(--ll); line-height: 1; }
+  .lg4c-f { font-size: 13px; background: none; padding: 0; }
+  .lg4c-say { margin: 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 14px; min-height: 4.8em; }
+  .lg4c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) { .lg4c-sliders { grid-template-columns: 1fr; } }
+</style>

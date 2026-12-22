@@ -1,0 +1,182 @@
+---
+// LL-07 · Bilgi kesim tarihi zaman çizelgesi. Kare kare ilerler, her karede anlatım var.
+// Zaman ekseni ay cinsinden: start = [yıl, ay], months = toplam ay sayısı.
+//   frames: { caption, data?: ay (veri bandı buraya kadar dolu), density?: true (bandın ucunda incelme),
+//             marks?: [{ at: ay, t: etiket, c?: 'll'|'pu'|'ink' }], gap?: [ay, ay, etiket], today?: ay }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Mark { at: number; t: string; c?: 'll' | 'pu' | 'ink' }
+interface Frame { caption: string; data?: number; density?: boolean; marks?: Mark[]; gap?: [number, number, string]; today?: number }
+interface Props {
+  n?: number;
+  label?: string;
+  start: [number, number];
+  months: number;
+  text: { data: string; today: string };
+  frames: Frame[];
+  note?: string;
+}
+const { n, label, start, months, text, frames, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ frames, months, text });
+const years: { at: number; y: number }[] = [];
+for (let m = 0; m <= months; m++) if ((start[1] - 1 + m) % 12 === 0) years.push({ at: m, y: start[0] + Math.floor((start[1] - 1 + m) / 12) });
+const W = 600, H = 214, P = 24;
+const X = (m: number) => P + (m / months) * (W - 2 * P);
+---
+
+<air-ll07-cutoff data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l7c-ctl">
+      <button type="button" data-prev>{M.prev}</button>
+      <button type="button" data-play>{M.play}</button>
+      <button type="button" class="go" data-next>{M.next}</button>
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <defs>
+        <linearGradient id="l7c-fade" x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stop-color="#D9731F" stop-opacity="0.85" />
+          <stop offset="0.72" stop-color="#D9731F" stop-opacity="0.75" />
+          <stop offset="1" stop-color="#D9731F" stop-opacity="0.12" />
+        </linearGradient>
+      </defs>
+      <text class="l7c-k" x={P} y="32">{text.data}</text>
+      <rect class="l7c-track" x={P} y="44" width={W - 2 * P} height="34" />
+      <rect class="l7c-band" data-band x={P} y="44" width="0" height="34" />
+      <line class="l7c-axis" x1={P} y1="120" x2={W - P} y2="120" />
+      {years.map((y) => (<>
+        <line class="l7c-tick" x1={X(y.at)} y1="114" x2={X(y.at)} y2="126" />
+        <text class="l7c-yr" x={X(y.at)} y="142" text-anchor="middle">{y.y}</text>
+      </>))}
+      <g data-gap></g>
+      <g data-marks></g>
+      <g class="l7c-today" data-today style="opacity:0">
+        <line x1="0" y1="36" x2="0" y2="128" />
+        <text x="0" y="204" text-anchor="middle">{text.today}</text>
+      </g>
+    </svg>
+    <div class="l7c-foot">
+      <span class="l7c-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l7c-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l7c-note">{note}</p>}
+  </Figure>
+</air-ll07-cutoff>
+
+<script>
+  type Mark = { at: number; t: string; c?: string };
+  type Fr = { caption: string; data?: number; density?: boolean; marks?: Mark[]; gap?: [number, number, string]; today?: number };
+  const W = 600, P = 24;
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag: string, attrs: Record<string, string | number>, txt?: string) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  };
+  const COL: Record<string, string> = { ll: '#D9731F', pu: '#6A3FA3', ink: 'var(--ink)' };
+
+  class AirLl07Cutoff extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, months } = JSON.parse(this.dataset.demo!) as { frames: Fr[]; months: number };
+      const X = (m: number) => P + (m / months) * (W - 2 * P);
+      const band = this.querySelector<SVGRectElement>('[data-band]')!;
+      const gapG = this.querySelector('[data-gap]')!, marksG = this.querySelector('[data-marks]')!;
+      const today = this.querySelector<SVGGElement>('[data-today]')!;
+      // Dar ekranda SVG küçülüyor: yazıları büyüt, etiket satırlarını aç, viewBox'ı uzat.
+      const narrow = this.getBoundingClientRect().width > 0 && this.getBoundingClientRect().width < 520;
+      const rowY0 = narrow ? 178 : 166, rowDy = narrow ? 32 : 19;
+      if (narrow) {
+        this.classList.add('l7c-narrow');
+        this.querySelector('svg')!.setAttribute('viewBox', `0 0 ${W} ${rowY0 + 2 * rowDy + 12}`);
+        today.querySelector('text')!.setAttribute('y', String(rowY0 + 2 * rowDy));
+        const yrs = [...this.querySelectorAll('.l7c-yr')];
+        yrs[0]?.setAttribute('text-anchor', 'start');
+        yrs[yrs.length - 1]?.setAttribute('text-anchor', 'end');
+      }
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const dm = f.data ?? 0;
+        band.setAttribute('width', String(Math.max(0, X(dm) - P)));
+        band.setAttribute('fill', f.density ? 'url(#l7c-fade)' : '#D9731F');
+        band.style.opacity = dm ? '1' : '0';
+        gapG.innerHTML = '';
+        if (f.gap) {
+          const [a, b, t] = f.gap;
+          gapG.appendChild(el('rect', { x: X(a), y: 92, width: X(b) - X(a), height: 16, class: 'l7c-gap' }));
+          gapG.appendChild(el('text', { x: (X(a) + X(b)) / 2, y: 104, class: 'l7c-gapt', 'text-anchor': 'middle' }, t));
+        }
+        marksG.innerHTML = '';
+        (f.marks ?? []).forEach((m, j) => {
+          const x = X(m.at), c = COL[m.c ?? 'ink'];
+          const edge = narrow ? 150 : 90;
+          const anchor = x < edge ? 'start' : x > W - edge ? 'end' : 'middle';
+          marksG.appendChild(el('line', { x1: x, y1: 40, x2: x, y2: 128, stroke: c, class: 'l7c-mk' }));
+          marksG.appendChild(el('circle', { cx: x, cy: 120, r: 6, fill: c, class: 'l7c-dot' }));
+          marksG.appendChild(el('text', { x, y: rowY0 + j * rowDy, fill: c, class: 'l7c-mt', 'text-anchor': anchor }, m.t));
+        });
+        if (f.today !== undefined) {
+          today.style.opacity = '1';
+          today.style.transform = `translateX(${X(f.today)}px)`;
+        } else today.style.opacity = '0';
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => { if (this.i >= frames.length - 1) return stop(); show(this.i + 1); }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll07-cutoff', AirLl07Cutoff);
+</script>
+
+<style>
+  .l7c-ctl { display: flex; gap: 6px; }
+  .l7c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l7c-ctl .go { background: var(--ink); color: var(--cream); }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l7c-k { font-family: var(--font-mono); font-size: 14px; font-weight: 700; letter-spacing: 0.1em; fill: var(--ink); }
+  .l7c-track { fill: none; stroke: var(--ink); stroke-width: 2; stroke-dasharray: 5 4; }
+  .l7c-band { transition: width 1s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.5s; }
+  .l7c-axis { stroke: var(--ink); stroke-width: 2; }
+  .l7c-tick { stroke: var(--ink); stroke-width: 2; }
+  .l7c-yr { font-family: var(--font-mono); font-size: 15px; font-weight: 700; fill: var(--ink); }
+  :global(.l7c-mk) { stroke-width: 2; stroke-dasharray: 4 3; animation: l7c-in 0.5s both; }
+  :global(.l7c-dot) { stroke: var(--ink); stroke-width: 2; animation: l7c-in 0.5s both; }
+  :global(.l7c-mt) { font-family: var(--font-mono); font-size: 15px; font-weight: 700; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; animation: l7c-in 0.5s 0.2s both; }
+  :global(.l7c-gap) { fill: #6A3FA3; fill-opacity: 0.18; stroke: #6A3FA3; stroke-width: 1.5; animation: l7c-in 0.6s 0.3s both; }
+  :global(.l7c-gapt) { font-family: var(--font-mono); font-size: 14px; font-weight: 700; fill: #6A3FA3; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; animation: l7c-in 0.6s 0.4s both; }
+  .l7c-today { transition: transform 1.1s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.4s; }
+  .l7c-today line { stroke: #B8323F; stroke-width: 3; }
+  .l7c-today text { font-family: var(--font-mono); font-size: 15px; font-weight: 700; fill: #B8323F; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  @keyframes l7c-in { from { opacity: 0; } to { opacity: 1; } }
+  .l7c-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l7c-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l7c-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l7c-dots :global(i.on) { background: var(--ll); }
+  .l7c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l7c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l7c-foot { flex-direction: column; gap: 8px; } }
+  @media (prefers-reduced-motion: reduce) { .l7c-band, .l7c-today { transition: none; } }
+  :global(.l7c-narrow) .l7c-k { font-size: 24px; }
+  :global(.l7c-narrow) .l7c-yr { font-size: 26px; }
+  :global(.l7c-narrow) .l7c-today text { font-size: 26px; }
+  :global(.l7c-narrow .l7c-mt) { font-size: 26px; stroke-width: 6px; }
+  :global(.l7c-narrow .l7c-gapt) { font-size: 24px; stroke-width: 6px; }
+</style>

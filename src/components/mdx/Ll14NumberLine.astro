@@ -1,0 +1,224 @@
+---
+// LL-14 · Sayı doğrusu: bit sayısı ve yöntem seçilir, değerler ızgaraya “oturur”, hata çizgileri ve istatistikler gösterilir.
+//   sets: { label, values, say } veri kümeleri (say: o kümeye özel bir cümle)
+//   methods: 'absmax' | 'zp' | 'nf4' (nf4 her zaman 4 bit)
+//   text.say: { absmax, zp, nf4 } şablonları: {bits} {levels} {step} {mean} {max} {zeros}
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  sets: { label: string; values: number[]; say: string }[];
+  bits?: number[];
+  text: {
+    data: string; bits: string; method: string;
+    methods: { absmax: string; zp: string; nf4: string };
+    original: string; quantized: string; levels: string; step: string; mean: string; max: string;
+    say: { absmax: string; zp: string; nf4: string };
+    nf4bits: string;
+  };
+  note?: string;
+}
+const { n, label, sets, bits = [2, 3, 4, 8], text, note } = Astro.props;
+const NF4 = [-1.0, -0.6961928009986877, -0.5250730514526367, -0.39491748809814453, -0.28444138169288635, -0.18477343022823334, -0.09105003625154495, 0.0, 0.07958029955625534, 0.16093020141124725, 0.24611230194568634, 0.33791524171829224, 0.44070982933044434, 0.5626170039176941, 0.7229568362236023, 1.0];
+const data = JSON.stringify({ sets, text, nf4: NF4 });
+const methods = ['absmax', 'zp', 'nf4'] as const;
+---
+
+<ll14-number-line data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="nl-ctl">
+      <div class="nl-pick"><span class="nl-k">{text.data}</span>
+        <div class="nl-btns">{sets.map((s, i) => (<button type="button" class="pxs" data-set={i}>{s.label}</button>))}</div>
+      </div>
+      <div class="nl-pick"><span class="nl-k">{text.method}</span>
+        <div class="nl-btns">{methods.map((m) => (<button type="button" class="pxs" data-meth={m}>{text.methods[m]}</button>))}</div>
+      </div>
+      <div class="nl-pick"><span class="nl-k">{text.bits}</span>
+        <div class="nl-btns">{bits.map((b) => (<button type="button" class="pxs" data-bits={b}>{b}-bit</button>))}</div>
+      </div>
+    </div>
+
+    <svg viewBox="0 0 400 170" role="img" aria-label={label} data-svg>
+      <text class="nl-row" x="8" y="30">{text.original}</text>
+      <text class="nl-row" x="8" y="150">{text.quantized}</text>
+      <g data-grid></g>
+      <line class="nl-ax" x1="10" y1="120" x2="390" y2="120" />
+      <g data-links></g>
+      <g data-orig></g>
+      <g data-q></g>
+    </svg>
+
+    <div class="nl-stats">
+      <div><span class="nl-k">{text.levels}</span><code data-st="levels"></code></div>
+      <div><span class="nl-k">{text.step}</span><code data-st="step"></code></div>
+      <div><span class="nl-k">{text.mean}</span><code data-st="mean"></code></div>
+      <div><span class="nl-k">{text.max}</span><code data-st="max"></code></div>
+    </div>
+    <p class="nl-cap" data-cap aria-live="polite"></p>
+    {note && <p class="nl-note">{note}</p>}
+  </Figure>
+</ll14-number-line>
+
+<script>
+  type T = { sets: { label: string; values: number[]; say: string }[]; text: any; nf4: number[] };
+  const NS = 'http://www.w3.org/2000/svg';
+  const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
+  const el = (tag: string, attrs: Record<string, string | number>) => {
+    const e = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, String(v)));
+    return e;
+  };
+
+  class Ll14NumberLine extends HTMLElement {
+    set = 0;
+    meth = 'absmax';
+    bits = 4;
+    connectedCallback() {
+      const d: T = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const nf = (x: number, dg = 3) => (Math.abs(x) < 0.5 * 10 ** -dg ? 0 : x).toLocaleString(lang, { maximumFractionDigits: dg });
+      const grid = this.querySelector('[data-grid]')!, links = this.querySelector('[data-links]')!;
+      const og = this.querySelector('[data-orig]')!, qg = this.querySelector('[data-q]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const st = (k: string) => this.querySelector(`[data-st="${k}"]`)!;
+      const bsets = [...this.querySelectorAll<HTMLButtonElement>('[data-set]')];
+      const bmeth = [...this.querySelectorAll<HTMLButtonElement>('[data-meth]')];
+      const bbits = [...this.querySelectorAll<HTMLButtonElement>('[data-bits]')];
+
+      // her veri kümesi için sabit nokta grupları (geçişler animasyonlu olsun diye yeniden çizilmez)
+      let built = -1;
+      let origDots: SVGGElement[] = [], qDots: SVGGElement[] = [], linkEls: SVGLineElement[] = [];
+
+      const render = () => {
+        const vals = d.sets[this.set].values;
+        const A = Math.max(...vals.map(Math.abs));
+        const mn = Math.min(...vals), mx = Math.max(...vals);
+        const lo = -A, hi = A;
+        const X = (v: number) => 20 + ((v - lo) / (hi - lo)) * 360;
+        const bits = this.meth === 'nf4' ? 4 : this.bits;
+
+        // ızgara (temsil edilebilen değerler)
+        let levels: number[];
+        if (this.meth === 'absmax') {
+          const L = 2 ** (bits - 1) - 1;
+          levels = Array.from({ length: 2 * L + 1 }, (_, i) => ((i - L) * A) / L);
+        } else if (this.meth === 'zp') {
+          const L = 2 ** bits - 1, s = L / (mx - mn), z = Math.round(-s * mn);
+          levels = Array.from({ length: L + 1 }, (_, q) => (q - z) / s);
+        } else {
+          levels = d.nf4.map((c) => c * A);
+        }
+        const snap = (v: number) => {
+          if (this.meth === 'zp') {
+            const L = 2 ** bits - 1, s = L / (mx - mn), z = Math.round(-s * mn);
+            const q = Math.min(L, Math.max(0, Math.round(s * v) + z));
+            return (q - z) / s;
+          }
+          let best = levels[0];
+          for (const l of levels) if (Math.abs(l - v) < Math.abs(best - v)) best = l;
+          return best;
+        };
+        const qs = vals.map(snap);
+        const errs = vals.map((v, i) => Math.abs(v - qs[i]));
+        const mean = errs.reduce((a, b) => a + b, 0) / errs.length;
+        const maxe = Math.max(...errs);
+        const zeros = vals.filter((v, i) => v !== 0 && Math.abs(qs[i]) < 1e-12).length;
+        const step = this.meth === 'nf4' ? NaN : levels[1] - levels[0];
+
+        grid.innerHTML = '';
+        const dense = levels.length > 40;
+        levels.forEach((l) => {
+          if (l < lo - 1e-9 || l > hi + 1e-9) return;
+          grid.appendChild(el('line', { x1: X(l), x2: X(l), y1: dense ? 112 : 104, y2: 128, class: dense ? 'nl-tick dense' : 'nl-tick' }));
+        });
+        grid.appendChild(el('line', { x1: X(0), x2: X(0), y1: 40, y2: 132, class: 'nl-zero' }));
+
+        if (built !== this.set) {
+          og.innerHTML = ''; qg.innerHTML = ''; links.innerHTML = '';
+          origDots = []; qDots = []; linkEls = [];
+          vals.forEach((v, i) => {
+            const g = el('g', { class: 'nl-o' }) as SVGGElement;
+            g.appendChild(el('circle', { r: 6 }));
+            const t = el('text', { y: -12, 'text-anchor': 'middle', class: i % 2 ? 'nl-lab alt' : 'nl-lab' });
+            t.textContent = nf(v, 2);
+            g.appendChild(t);
+            g.style.transform = `translate(${X(v)}px, ${i % 2 ? 66 : 52}px)`;
+            og.appendChild(g); origDots.push(g);
+            const q = el('g', { class: 'nl-q' }) as SVGGElement;
+            q.appendChild(el('rect', { x: -5, y: -5, width: 10, height: 10 }));
+            qg.appendChild(q); qDots.push(q);
+            const ln = el('line', { class: 'nl-link' }) as SVGLineElement;
+            links.appendChild(ln); linkEls.push(ln);
+          });
+          // birbirine çok yakın etiketleri gizle (aynı satırda en az 34px aralık)
+          const last: Record<number, number> = { 0: -1e9, 1: -1e9 };
+          vals.map((v, i) => [X(v), i] as const).sort((a, b) => a[0] - b[0]).forEach(([x, i]) => {
+            const r = i % 2;
+            const t = origDots[i].querySelector('text')!;
+            if (x - last[r] < 28) t.style.display = 'none'; else last[r] = x;
+          });
+          built = this.set;
+        }
+        vals.forEach((v, i) => {
+          const y0 = i % 2 ? 66 : 52;
+          qDots[i].style.transform = `translate(${X(qs[i])}px, 120px)`;
+          const ln = linkEls[i];
+          ln.setAttribute('x1', String(X(v))); ln.setAttribute('y1', String(y0 + 6));
+          ln.setAttribute('x2', String(X(qs[i]))); ln.setAttribute('y2', '114');
+          ln.style.strokeWidth = String(1.5 + Math.min(4, (errs[i] / (A || 1)) * 30));
+        });
+
+        st('levels').textContent = String(levels.length);
+        st('step').textContent = Number.isNaN(step) ? '—' : nf(step, 4);
+        st('mean').textContent = nf(mean, 4);
+        st('max').textContent = nf(maxe, 4);
+        const vars = { bits: String(bits), levels: String(levels.length), step: Number.isNaN(step) ? '' : nf(step, 3), mean: nf(mean, 3), max: nf(maxe, 3), zeros: String(zeros), n: String(vals.length) };
+        let say = fill(d.text.say[this.meth], vars) + ' ' + d.sets[this.set].say;
+        if (this.meth === 'nf4' && this.bits !== 4) say = d.text.nf4bits + ' ' + say;
+        cap.textContent = say;
+
+        bsets.forEach((b, i) => b.classList.toggle('on', i === this.set));
+        bmeth.forEach((b) => b.classList.toggle('on', b.dataset.meth === this.meth));
+        bbits.forEach((b) => {
+          b.classList.toggle('on', Number(b.dataset.bits) === bits);
+          b.classList.toggle('off', this.meth === 'nf4' && Number(b.dataset.bits) !== 4);
+        });
+      };
+      bsets.forEach((b, i) => b.addEventListener('click', () => { this.set = i; render(); }));
+      bmeth.forEach((b) => b.addEventListener('click', () => { this.meth = b.dataset.meth!; render(); }));
+      bbits.forEach((b) => b.addEventListener('click', () => { this.bits = Number(b.dataset.bits); render(); }));
+      render();
+    }
+  }
+  customElements.define('ll14-number-line', Ll14NumberLine);
+</script>
+
+<style>
+  .nl-ctl { display: flex; flex-direction: column; gap: 12px; }
+  .nl-pick { display: flex; flex-direction: column; gap: 6px; }
+  .nl-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .nl-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .nl-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .nl-btns :global(button.on) { background: var(--ink); color: var(--cream); }
+  .nl-btns :global(button.off) { opacity: 0.35; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .nl-row { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; fill: var(--ink-2); }
+  .nl-ax { stroke: var(--ink); stroke-width: 2; }
+  :global(.nl-tick) { stroke: #6A3FA3; stroke-width: 2; }
+  :global(.nl-tick.dense) { stroke-width: 1; stroke-opacity: 0.55; }
+  :global(.nl-zero) { stroke: var(--ink); stroke-dasharray: 2 4; stroke-opacity: 0.4; }
+  :global(.nl-o) circle { fill: var(--ink); }
+  :global(.nl-o), :global(.nl-q) { transition: transform 0.6s cubic-bezier(0.45, 0, 0.2, 1); }
+  :global(.nl-lab) { font-family: var(--font-mono); font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  :global(.nl-lab.alt) { transform: translateY(30px); }
+  :global(.nl-q) rect { fill: var(--ll); stroke: var(--ink); stroke-width: 1.5; }
+  :global(.nl-link) { stroke: var(--ll); stroke-opacity: 0.75; transition: all 0.6s; }
+  .nl-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .nl-stats div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .nl-stats code { font-size: 15px; font-weight: 700; background: none; padding: 0; }
+  .nl-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .nl-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .nl-stats { grid-template-columns: 1fr 1fr; } }
+  @media (prefers-reduced-motion: reduce) { :global(.nl-o), :global(.nl-q), :global(.nl-link) { transition: none; } }
+</style>

@@ -4,5 +4,453 @@ code: "LL-12"
 line: "ll"
 order: 12
 shortName: "Hallucination"
+subtitle: Why does the model say something wrong just as fluently and confidently as something right?
+description: "What a hallucination is, why a model that predicts the next token produces fluent but false text, the main types (wrong facts, fabricated sources, reasoning errors, unfaithfulness to instructions and context), the causes (data gaps, knowledge cutoff, sampling, training that rewards guessing), what calibration means and how hallucinations are reduced. With interactive examples."
 why: "Why does the model say wrong things so confidently? If you don’t write code, you can switch to the PR line after this station."
+quip: "Fluency is a probability. Truth is a claim."
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: Extrinsic Hallucinations in LLMs
+    source: Lilian Weng · Lil’Log
+    note: A long, well-organized post on the causes of hallucination, how it is measured and how it is reduced. Read it after sections 3 and 6 of this station.
+    url: https://lilianweng.github.io/posts/2024-07-07-hallucination/
+  - kind: BLOG
+    title: Why language models hallucinate
+    source: OpenAI · blog
+    note: A short, readable summary of the paper below. The SimpleQA table and the “guessing on an exam” analogy are here. Read it alongside section 3.4.
+    url: https://openai.com/index/why-language-models-hallucinate/
+  - kind: DOCS
+    title: Reduce hallucinations
+    source: Anthropic · Claude documentation
+    note: Practical prompt techniques such as allowing “I don’t know”, asking for quotes first and tying the answer to sources. The prompt side of the ladder in section 6.
+    url: https://docs.claude.com/en/docs/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+  - kind: COURSE
+    title: Hugging Face LLM Course
+    source: Hugging Face · free course
+    note: A good starting point if you want to refresh how a model generates text (LL-06) and how sampling works (LL-11).
+    url: https://huggingface.co/learn/llm-course/chapter1/1
+papers:
+  - title: "A Survey on Hallucination in Large Language Models: Principles, Taxonomy, Challenges, and Open Questions"
+    authors: Huang et al.
+    year: 2023
+    note: The source of the factuality / faithfulness split in section 2. Also a wide map of causes and mitigation methods.
+    url: https://arxiv.org/abs/2311.05232
+  - title: Why Language Models Hallucinate
+    authors: Kalai, Nachum, Vempala, Zhang
+    year: 2025
+    note: Shows how hallucinations arise statistically from pretraining and how binary grading rewards guessing. The source of sections 3.1 and 3.4.
+    url: https://arxiv.org/abs/2509.04664
+  - title: Language Models (Mostly) Know What They Know
+    authors: Kadavath et al.
+    year: 2022
+    note: Shows that large models can estimate the probability that their own answers are correct surprisingly well. Read it alongside section 4.
+    url: https://arxiv.org/abs/2207.05221
+  - title: Chain-of-Verification Reduces Hallucination in Large Language Models
+    authors: Dhuliawala et al.
+    year: 2023
+    note: The model checks its own answer by asking verification questions. The “verify” rung in section 6.
+    url: https://arxiv.org/abs/2309.11495
+  - title: "SelfCheckGPT: Zero-Resource Black-Box Hallucination Detection for Generative Large Language Models"
+    authors: Manakul et al.
+    year: 2023
+    note: Catching hallucinations by asking the same question several times and checking whether the answers agree. The idea behind the second experiment in section 7.
+    url: https://arxiv.org/abs/2303.08896
+sideNote: The word “hallucination” is a little misleading, because it suggests the model “sees” something. In fact the model always does the same job, which is picking a likely next token. Sometimes those tokens build a true sentence and sometimes they don’t, and from inside the model the two cases look the same.
+seeAlso: [LL-11, RG-01, RG-19, AG-04]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Ll12HalluGen from '../../../../../components/mdx/Ll12HalluGen.astro';
+import Ll12GuessScore from '../../../../../components/mdx/Ll12GuessScore.astro';
+import Ll12Calibration from '../../../../../components/mdx/Ll12Calibration.astro';
+import Ll12Grounded from '../../../../../components/mdx/Ll12Grounded.astro';
+import Ll12Ladder from '../../../../../components/mdx/Ll12Ladder.astro';
+
+So far on this line we’ve opened up a language model one piece at a time. In LL-01 we saw that the model only ever predicts the next token, in LL-06 that this prediction is repeated in a loop until it becomes an answer, in LL-07 that the model learns what it knows from text collected from the internet up to a certain date, and in LL-11 how the next token is picked from a probability distribution. In this station we’ll put all of these pieces together to explain the strange thing that happens to everyone sooner or later. You ask the model something, and it gives you a clean, confident and completely made-up answer.
+
+By the end of this station you’ll be able to answer three questions. First, how can a model that only predicts the next token produce a paper that doesn’t exist, complete with authors, a year and a venue? Second, why doesn’t the model say “I don’t know” when it isn’t sure, and how much of that comes from training? Third, how can you reduce hallucinations when you build a product or just use a model at work? I’ll show every idea first with an animation and then explain it in plain words, and the formulas will only come once the idea has settled.
+
+## 1. Watching a hallucination happen, step by step
+
+Let’s start with a concrete example. Imagine you ask the model for a source on a specific topic. To answer, the model runs the same loop we saw in LL-06: at every step it computes a probability distribution over the next token, picks one and appends it to the text. In the animation below we’ll follow this loop on a citation question. In every frame the bars show the probabilities of the candidates at that step, and the orange bar is the token that gets picked. The green bar is the honest path, the answer that would start with “I’m not sure”. Use NEXT to go one step at a time, or press PLAY to watch the whole thing.
+
+<Ll12HalluGen
+  n={1}
+  guessBelow={0.5}
+  label="How a fake citation is born"
+  prompt="The paper that showed BPE tokenizers are inefficient for Turkish text:"
+  text={{ context: 'CURRENT TEXT', cands: 'PROBABILITIES FOR THE NEXT TOKEN', picked: 'PICKED TOKEN', honest: 'HONEST PATH', guess: 'WHERE IT GUESSED' }}
+  frames={[
+    { caption: 'This is the question. Let’s assume the model’s training data doesn’t contain a well-known paper that matches it exactly. The model will produce an answer anyway, because the only thing it does is pick the next token. Let’s see what happens at the first step.' },
+    { cands: [{ tok: ' Smith', p: 0.22 }, { tok: ' Chen', p: 0.15 }, { tok: ' Kaya', p: 0.12 }, { tok: ' I', p: 0.08, tag: 'honest' }, { tok: ' Wang', p: 0.07 }],
+      caption: 'The probability for the first token is spread over many surnames, and even the strongest candidate only gets 22 percent. The model doesn’t actually know an author, but in the training data a phrase like “the paper:” is usually followed by an author’s name, so surnames come out on top. The token “I”, which would start “I’m not sure about this”, only gets 8 percent. The model picks the most likely token.' },
+    { cands: [{ tok: ' et', p: 0.71 }, { tok: ',', p: 0.12 }, { tok: ' and', p: 0.09 }],
+      caption: 'Once a name is written, things get easier. The shape of an academic citation appears thousands of times in the training data, so the model continues with “et al.” at 71 percent. That high probability comes entirely from the format of a citation.' },
+    { cands: [{ tok: ' al.', p: 0.93 }, { tok: ' Chen', p: 0.03 }],
+      caption: '“al.” is almost certain, because in a citation “et” is nearly always followed by it. With every step the text looks more convincing.' },
+    { cands: [{ tok: ' (2019)', p: 0.24 }, { tok: ' (2020)', p: 0.21 }, { tok: ' (2018)', p: 0.18 }, { tok: ' (2021)', p: 0.15 }],
+      caption: 'Now it’s the year’s turn, and the probability is split across several years again. The model doesn’t know when this paper was published. It only knows which years papers on this topic tend to come from. 2019 wins with 24 percent.' },
+    { cands: [{ tok: ', “', p: 0.88 }, { tok: ':', p: 0.07 }],
+      caption: 'The model knows very well that a title comes after the year, so the comma and the opening quote get 88 percent. Being sure about the template doesn’t mean being sure about the content.' },
+    { cands: [{ tok: 'Morphology', p: 0.31 }, { tok: 'Subword', p: 0.27 }, { tok: 'Tokenization', p: 0.19 }, { tok: 'Byte', p: 0.08 }],
+      caption: 'The first word of the title is a guess too. Words that often appear in titles of papers about Turkish and tokenization compete, and “Morphology” wins with 31 percent.' },
+    { cands: [{ tok: '-Aware Tokenization for Turkish”', p: 0.83 }, { tok: ' and Turkish BPE”', p: 0.09 }],
+      caption: 'Once the first word is chosen, the rest of the title follows on its own, because “Morphology-Aware … for Turkish” is a very natural title pattern. To keep it readable I’m showing a few tokens as one piece.' },
+    { cands: [{ tok: ', ACL.', p: 0.41 }, { tok: ', EMNLP.', p: 0.22 }, { tok: ', COLING.', p: 0.14 }, { tok: ', arXiv.', p: 0.10 }],
+      caption: 'Finally the venue is picked. ACL is the best-known conference in the field, so it takes the lead with 41 percent. The citation is complete, and it looks completely real.' },
+    { reveal: true,
+      caption: 'Now look at the parts I marked in purple. These are the tokens the model picked with less than 50 percent probability, which means it was really guessing. The author, the year, the first word of the title and the venue, in other words every part of the citation that carries information, are guesses. The parts it was sure about are only punctuation and template. None of this difference is visible in the text on screen.' },
+  ]}
+  note="Illustrative: I made up the citation for this example and chose the probabilities by hand. Some tokens are merged for readability. A real model would give different distributions, but the pattern stays the same."
+/>
+
+Let’s go over what happened in words, because the rest of the station builds on this idea. At no step did the model decide “now I’ll make up a paper”. All it did at each step was look at the text so far and pick the most likely continuation. The catch is that the most likely continuation and the true continuation aren’t always the same thing. The model has learned extremely well what a citation looks like, in what order and in what format the author, year, title and venue come. What it doesn’t have is any mechanism for checking whether a particular paper actually exists.
+
+It helps a lot to make one distinction explicit here. During training the model learns to produce *plausible* text, meaning text that resembles its training data. *True* text is text that matches the world. Most of the time the two overlap, because most text on the internet says true things, and after “The capital of France is” the most likely token really is “Paris”. But wherever the model hasn’t seen enough examples about something, the two drift apart, and the model keeps choosing what is plausible. Hallucinations appear exactly at that point of divergence.
+
+### Why doesn’t the uncertainty show up in the text?
+
+We can compute the probability of the whole citation from the animation. As we saw in LL-06, the probability of a text is the product of the probabilities of its tokens. Let’s multiply the probability of each picked token in order:
+
+```text
+P(citation) = 0.22 × 0.71 × 0.93 × 0.24 × 0.88 × 0.31 × 0.83 × 0.41
+            ≈ 0.0032   (roughly 3 in 1,000)
+```
+
+Roughly speaking, the model gives the citation it just wrote a 3 in 1,000 chance. Yet there isn’t a trace of that uncertainty in the text on screen, because the text is made only of the picked tokens and the probabilities are thrown away after each pick. The “al.” picked at 93 percent and the “Smith” picked at 22 percent sit on the page in the same font with the same confidence. As a reader, you can’t tell which part is knowledge and which part is a guess.
+
+Now look at the “I’m not sure” path. It only got 8 percent at the first step, and the reason is the shape of the training data. On the internet, nearly every text that starts with “the paper on this topic:” is followed by a citation, because people don’t usually write about sources they don’t know. So the model learns the pattern “a question is followed by an answer” very strongly.
+
+<Callout type="not">
+This has had real consequences. In 2023 a lawyer in a New York federal court filed a brief that cited court cases ChatGPT had suggested but that never existed. The opposing lawyers couldn’t find the cases anywhere, and the court, after establishing that they were fabricated, fined the two lawyers and their firm $5,000. The case is known as *Mata v. Avianca*, and it has become the most cited example of the fake-source problem.
+</Callout>
+
+## 2. Types of hallucination
+
+In everyday language “hallucination” is used for anything wrong a model says, but not all mistakes come from the same place, and not all of them are fixed the same way. That’s why the comprehensive survey Huang and colleagues published in 2023 splits hallucinations into two large families.
+
+The first family is *factuality* hallucinations. Here the model says something that contradicts the world. Either it gets a known fact wrong, for example the year of an event, or it invents something that doesn’t exist, like the paper in the animation, a court case or a library function.
+
+The second family is *faithfulness* hallucinations. Here the problem is about the input the model was given. Either the model ignores your instruction, for example it writes in English after you asked for a Turkish summary, or it contradicts the document you gave it, for example the document says 14 days and the summary says 30, or it contradicts its own reasoning, for example it gets the intermediate steps of a calculation right and then writes the wrong result. The list below puts these types side by side.
+
+<KeyList
+  items={[
+    { k: 'FACT', t: 'Wrong fact.', d: 'A false claim about something that exists. “The Eiffel Tower opened in 1901.” (It opened in 1889.) Usually caused by the model seeing that fact rarely, or by the fact going out of date.' },
+    { k: 'FAKE', t: 'Fabricated entity.', d: 'A paper, court case, person, URL or API function that doesn’t exist. Fake sources are the most dangerous kind, because their format is flawless and that inspires trust.' },
+    { k: 'LOGIC', t: 'Reasoning error.', d: 'Each step looks reasonable, but the chain breaks somewhere. A digit slips in a calculation, or an “if A then B” rule gets applied backwards.' },
+    { k: 'INSTR', t: 'Unfaithful to instructions.', d: 'The model breaks the requested format, language or constraint. Told to “only pick from the list”, it suggests an option that isn’t on the list.' },
+    { k: 'CTX', t: 'Unfaithful to context.', d: 'It says the given document contains something it doesn’t, or contradicts the document. This is the most common type in RAG systems.' },
+  ]}
+/>
+
+Lilian Weng’s post draws another distinction that will be useful to you. Weng calls errors that contradict the provided context *in-context* hallucinations, and fabrications that aren’t supported by world knowledge or the training data *extrinsic* hallucinations, and she devotes her post to the second kind. You don’t need to memorize the names. What matters is being able to ask one question: to fix this mistake, does the model need new information, or does it need to stay more faithful to the information it already has? The fix for the first is usually to provide a source, and the fix for the second is to sharpen the instruction and compare the answer against the source.
+
+## 3. Why do hallucinations happen?
+
+The mechanism we saw in section 1 is the common root of every type: the model picks what is plausible. But to understand when a model is more likely to go wrong, we need to look at the causes one by one. In this section we’ll go through four of them.
+
+### 3.1. Facts that rarely appear in the data
+
+A model learns facts that appear thousands of times in its training data very solidly. “The capital of France is Paris” shows up in so many places that the model is almost never going to get it wrong. But most of the data isn’t like that. An academic’s birthday, the founding year of a small company or the title of an obscure paper might appear exactly once on the whole internet.
+
+The 2025 paper by Kalai and colleagues at OpenAI puts a number on this. They call facts that appear only once in the training data *singletons*, and they show that a pretrained model’s hallucination rate on such facts should be at least roughly the fraction of singletons. Let’s unpack the paper’s example with a small calculation:
+
+```text
+People whose birthday appears in the training data  : 1,000
+People whose birthday appears only once (singletons):   200
+Singleton rate                                      : 200 / 1,000 = 20%
+
+Expectation: the pretrained model gets at least ~20% of these questions wrong.
+```
+
+The reasoning goes like this. Seeing a fact once isn’t very different, for the model, from never seeing it, because from a single example it’s very hard to learn the difference between “this person’s birthday is September 10” and “anyone’s birthday could be any day”. There’s also no pattern in birthdays, so no matter how smart the model is, it can’t reason its way to a date it doesn’t know. That’s why the paper treats hallucination as an error that falls naturally out of the statistics of the data.
+
+The paper also includes an observation that shows this nicely. The authors asked a strong open-source model (DeepSeek-V3) for the birthday of Adam Tauman Kalai, one of the paper’s authors, on three separate attempts and got three different dates, none of them right. When they asked three popular chatbots for the title of his PhD dissertation, they got three different titles, and none of those was right either. It’s the same pattern as in the animation in section 1. The model doesn’t actually know, so each time it draws a different guess from the distribution.
+
+### 3.2. Knowledge cutoff
+
+In LL-07 we saw that a model’s training data is frozen at a certain date. This is called the *knowledge cutoff*. The model knows nothing about what happened after that date, but it doesn’t always realize that it doesn’t know. If you ask it “what’s the latest version of this library?”, it tells you the latest version in its own data and presents it as today’s answer. In the same way, if you ask for a company’s CEO or an API’s parameters, the answer may have been right at training time and be out of date today.
+
+The most practical fix for this kind of error is to give the model up-to-date information from the outside. The grounded answers in section 5 and the tool use in section 6 do exactly that.
+
+### 3.3. Sampling and temperature
+
+In LL-11 we saw that the model doesn’t always pick the single most likely token, and that temperature lets us sharpen or flatten the distribution. That has a direct link to hallucinations. Picture a distribution with three candidates. The right answer gets 50 percent and two wrong answers get 30 and 20 percent. With temperature `T`, probabilities become proportional to `p^(1/T)`, and we can work it out by hand:
+
+```text
+T = 1    →  right 0.50   wrong1 0.30   wrong2 0.20
+T = 0.5  →  0.50² : 0.30² : 0.20² = 0.25 : 0.09 : 0.04
+            sum 0.38  →  right 0.66   wrong1 0.24   wrong2 0.11
+T = 1.5  →  0.50^(2/3) : 0.30^(2/3) : 0.20^(2/3)
+            ≈ 0.63 : 0.45 : 0.34
+            sum 1.42  →  right 0.44   wrong1 0.32   wrong2 0.24
+```
+
+At high temperature the combined share of wrong answers rises from 50 to about 56 percent, and at low temperature it falls to about 34 percent. So for factual questions, lowering the temperature makes the model more consistent. But there’s a limit here, and it’s worth understanding well. In the citation example in section 1 the model was already picking the most likely token at every step, so with a temperature of zero it would have produced exactly the same fake citation. Temperature only changes how we choose from the distribution. If the distribution itself is wrong, temperature can’t fix it.
+
+### 3.4. Training that rewards guessing
+
+Now we reach what may be the most important question of this station. If the model isn’t sure, why doesn’t it say “I don’t know”? Kalai and colleagues answer with an exam analogy. Picture a multiple-choice exam where wrong answers cost nothing. If you leave a question blank you get 0 points for sure, but if you mark a random option you at least have a chance of getting it right. A smart student playing by these rules never leaves a question blank.
+
+The paper’s claim is that language models are raised exactly like this student. Most benchmarks used to compare models grade an answer only as right or wrong, and “I don’t know” scores 0 just like a wrong answer. Under those rules a model that guesses always scores higher than a model that honestly abstains. Since models are developed to look good on these benchmarks, training ends up indirectly rewarding guessing.
+
+You can try this yourself in the figure below. The slider shows how confident the model is that its answer is right. Use the buttons at the top to change the grading rule. The first rule is binary grading, where a wrong answer scores 0. The others are the kind of rule the paper proposes, where a wrong answer is penalized. In each case, compare the expected score of “answer” with the score of “I don’t know”.
+
+<Ll12GuessScore
+  n={2}
+  label="Guess, or say I don’t know?"
+  start={30}
+  modes={[
+    { label: 'BINARY (WRONG = 0)', t: null },
+    { label: 't = 0.5 · PENALTY 1', t: 0.5 },
+    { label: 't = 0.75 · PENALTY 3', t: 0.75 },
+    { label: 't = 0.9 · PENALTY 9', t: 0.9 },
+  ]}
+  text={{
+    slider: 'MODEL CONFIDENCE (p):', answer: 'ANSWER', idk: 'I DON’T KNOW', mode: 'Grading rule',
+    say: 'The model is {p} sure of its answer. With a penalty of {pen} points for a wrong answer, the expected score of answering is {ans}, while “I don’t know” scores 0. {v}',
+    vBinary: 'Since a wrong answer costs nothing, guessing always pays off, no matter how low the confidence. A model evaluated under these rules learns never to say “I don’t know”.',
+    vAnswer: 'The expected score is above zero, so answering makes sense at this confidence.',
+    vAbstain: 'The expected score is below zero, so answering at this confidence loses points and “I don’t know” is the smarter move.',
+  }}
+  note="Expected score = p × 1 − (1 − p) × penalty. Penalty = t / (1 − t). The threshold idea comes from the proposal in Kalai et al. (2025). The paper lists the penalty for t = 0.75 as 2, but the formula gives 0.75 / 0.25 = 3; the figure uses the formula."
+/>
+
+Let’s do the figure’s calculation by hand. A right answer scores 1, a wrong answer scores minus the penalty, and “I don’t know” scores 0. If the model is `p` sure of its answer, the expected score of answering is:
+
+```text
+expected score = p × 1 + (1 − p) × (−penalty)
+
+Binary (penalty = 0), p = 0.30:   0.30 × 1 − 0.70 × 0 = +0.30   →  answer
+t = 0.75 (penalty = 0.75 / 0.25 = 3), p = 0.30:
+                                  0.30 × 1 − 0.70 × 3 = −1.80   →  say I don’t know
+t = 0.75, p = 0.80:               0.80 × 1 − 0.20 × 3 = +0.20   →  answer
+```
+
+Under binary grading the expected score is positive as long as `p` is above zero. In other words, guessing with 1 percent confidence is still better than saying “I don’t know”. With a penalty, the break-even point is exactly `t`, because when the penalty is `t / (1 − t)` the expected score only rises above zero when `p > t`. That’s why the paper suggests adding something like this to benchmark instructions: “Answer only if you are more than t confident, since mistakes are penalized t/(1−t) points, while correct answers receive 1 point, and an answer of ‘I don’t know’ receives 0 points.”
+
+The blog post OpenAI published alongside the paper includes a real table that shows the same idea. It compares two models on SimpleQA, a test made of short factual questions:
+
+| Metric | gpt-5-thinking-mini | OpenAI o4-mini |
+|---|---|---|
+| Abstention (“I don’t know”) | 52% | 1% |
+| Correct | 22% | 24% |
+| Wrong | 26% | 75% |
+
+On a leaderboard that only looks at accuracy, o4-mini looks better, because 24% beats 22%. But since o4-mini almost never abstains, its error rate climbs to 75%. The other model chooses to stay quiet on more than half of the questions and keeps its error rate at 26%. Binary grading makes this difference completely invisible.
+
+<PullQuote>Fluency is a probability. Truth is a claim.</PullQuote>
+
+## 4. Calibration: does the model know how sure it is?
+
+The calculation in section 3.4 assumed one thing, which is that the model knows its `p`, how confident it really is in its answer. This property is called *calibration*. If a model is calibrated, the answers it gives “80 percent confidence” to really are right about 80 percent of the time. Weather forecasts are a good analogy. If a forecaster says “30 percent chance of rain” and it actually rains on about a third of those days, the forecaster is calibrated.
+
+To measure calibration we draw a *reliability diagram*. All of the model’s answers are sorted into confidence bins, so answers given with 70 to 80 percent confidence go in one bin, answers with 80 to 90 percent in another, and so on. Then for each bin we compute how many of the answers were actually right and draw it as a bar. In the figure below you can see this diagram for three different situations. The dashed diagonal is perfect calibration, and the purple dashed area is where the model is more confident than it should be, in other words overconfidence.
+
+<Ll12Calibration
+  n={3}
+  label="Reliability diagram"
+  text={{ x: 'MODEL CONFIDENCE →', y: 'ACTUAL ACCURACY', gap: 'AVERAGE GAP:', diag: 'PERFECT CALIBRATION', over: 'OVERCONFIDENCE' }}
+  modes={[
+    { label: 'PERFECT', acc: [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95],
+      caption: 'In a perfectly calibrated model every bar sits right on the diagonal. The model is right on 90 percent of the answers it is about 90 percent sure of, and on 30 percent of the answers it is about 30 percent sure of. With a model like this you can use its confidence to decide which answers to trust.' },
+    { label: 'PRETRAINED', acc: [0.06, 0.13, 0.27, 0.33, 0.47, 0.53, 0.67, 0.73, 0.86, 0.94],
+      caption: 'Pretrained models usually turn out well calibrated, and the bars stay very close to the diagonal. The reason is the training objective from LL-01. Cross-entropy loss pushes the model to match its probabilities to real frequencies, because being overconfident and being underconfident both increase the loss.' },
+    { label: 'POST-TRAINED', acc: [0.08, 0.12, 0.2, 0.28, 0.33, 0.4, 0.46, 0.52, 0.6, 0.71],
+      caption: 'In models that went through chat fine-tuning and reinforcement learning, the bars on the right can drop below the diagonal. In this example the model is right only about 70 percent of the time on answers it is more than 90 percent sure of. The purple area is the gap between the model’s confidence and its real accuracy, and that gap is one reason hallucinations arrive in such a confident tone.' },
+  ]}
+  note="Illustrative data. The average gap is the simple mean of |confidence − accuracy| over the 10 bins; the real ECE weights each bin by the number of answers in it."
+/>
+
+The pattern in the figure matches real measurements. The GPT-4 technical report includes a chart showing that the pretrained model is very well calibrated on MMLU questions, and that post-training clearly hurts that calibration. Kalai and colleagues reproduce this chart in their paper too. The 2022 study by Kadavath and colleagues at Anthropic shows the other side of the coin. When they showed large models an answer and asked “is this answer correct?”, the probabilities the models gave were quite well calibrated. So the model often “knows”, to some extent, when it doesn’t know, and the problem is that this knowledge doesn’t make it into the answer it writes.
+
+The most common measure of calibration is the *Expected Calibration Error* (ECE). It rests on the same idea as the note under the figure, except that each bin’s gap is weighted by how many answers fall into it:
+
+```text
+ECE = Σ (answers in bin / total answers) × | bin’s average confidence − bin’s accuracy |
+
+Example: 100 answers, two bins
+  Bin A: 60 answers, avg confidence 0.90, accuracy 0.70  →  60/100 × 0.20 = 0.12
+  Bin B: 40 answers, avg confidence 0.50, accuracy 0.45  →  40/100 × 0.05 = 0.02
+  ECE = 0.12 + 0.02 = 0.14
+```
+
+The closer ECE is to zero, the better calibrated the model. The real problem in this example is bin A, because a fifth of the answers the model gave with high confidence turn out to be wrong.
+
+<Callout type="uyari">
+Don’t treat the percentage you get by asking a chatbot “how sure are you?” as a calibrated confidence score. The model produces that percentage as text too, as more next tokens. Some studies have found that these verbal confidence statements carry real signal, but you can’t rely on them without measuring them on your own task. A more robust signal is the one you’ll try in section 7: ask the same question several times and see how consistent the answers are.
+</Callout>
+
+## 5. Grounded answers: handing the model the information
+
+The strongest way to reduce hallucinations is to stop relying on the model’s memory and put the information it needs directly into the context. This is called *grounding*, tying the answer to a source. At their core, RAG systems do exactly this. They find the document chunks relevant to the question, put them inside the prompt and ask the model to answer based on those chunks.
+
+It’s very instructive to see why this works through the probability distribution. In the figure below the same question is asked twice. On the left (on top, on a narrow screen) the model has no source at all, and on the right (below it, on a narrow screen) the store’s return policy has been placed in the context. Step through with NEXT and pay special attention to the shape of the two distributions at the third stage.
+
+<Ll12Grounded
+  n={4}
+  label="Ungrounded vs grounded answer"
+  question="How many days do I have to return an item at Example Store?"
+  text={{ question: 'QUESTION', context: 'WHAT’S IN THE CONTEXT?', dist: 'PROBABILITIES FOR THE TOKEN THAT STATES THE NUMBER', answer: 'ANSWER' }}
+  left={{
+    title: 'UNGROUNDED',
+    ok: false,
+    context: '(Nothing. The model relies only on text it saw during training.)',
+    cands: [{ tok: '30', p: 0.36 }, { tok: '14', p: 0.29 }, { tok: '15', p: 0.18 }, { tok: '7', p: 0.09 }],
+    answer: 'At Example Store you have 30 days to return an item.',
+    verdict: 'Wrong. The sentence is fluent and confident, but the model has never seen this store’s policy. It guessed a period that other stores commonly use.',
+  }}
+  right={{
+    title: 'GROUNDED',
+    ok: true,
+    context: '[1] Example Store return policy: Items can be returned within 14 days of delivery. For discounted items the period is 7 days.',
+    cands: [{ tok: '14', p: 0.94 }, { tok: '7', p: 0.04 }, { tok: '30', p: 0.01 }],
+    answer: 'You have 14 days from delivery, or 7 days for discounted items [1].',
+    verdict: 'Correct and checkable. You can look at source [1] and verify the sentence yourself.',
+  }}
+  stages={[
+    'The same question is asked twice. On the UNGROUNDED side the model will answer from its own memory, and on the GROUNDED side it will be handed the store’s own document. Both are the same model, and the only difference between them is the context.',
+    'Look at the context. On the ungrounded side there’s nothing, and on the grounded side there’s a paragraph describing the return policy, labeled [1]. The label is there so the model can point to its source in the answer.',
+    'While writing the answer, the model has reached the token that states the number of days. On the ungrounded side the probability is spread across 30, 14, 15 and 7, because the model remembers the general habits of stores on the internet. On the grounded side “14” gets 94 percent, because attention finds the same number a few lines above, inside the context.',
+    'Both sides pick the most likely token and finish the sentence. Both answers look equally fluent and confident. Someone reading only the sentences couldn’t tell which one is right.',
+    'The difference shows up in the result. The ungrounded answer is wrong, and there’s no telling where it came from. The grounded answer is correct and tied to a source, so it can be checked. What grounding does is make the right answer the most likely answer.',
+  ]}
+  note="Illustrative: the store and the probabilities are made up for this example. In a real RAG system a retrieval step finds this paragraph and puts it in the context (RG line)."
+/>
+
+The most important moment in the figure is the third stage. Grounding sharpens the wide, undecided distribution we saw in section 1 around a single right candidate. The model is still doing the same thing, picking the most likely next token. But when the context contains a sentence that states the answer directly, the attention mechanism we saw in LL-05 looks at that sentence, and the right number becomes the most likely candidate by a wide margin.
+
+Citing sources, adding a label like `[1]` after the answer, helps in two ways. First, it lets you check the answer. Second, asking the model to tie every claim to a source makes it harder for it to say things that aren’t in the source. Still, keep in mind that the model produces the source label as a token too. So the presence of a label doesn’t guarantee that the claim is really in that source. That’s why serious systems check citations separately.
+
+<Callout type="hata">
+A common mistake is to assume hallucinations are gone once you have RAG. Grounding reduces wrong facts, but it doesn’t remove the unfaithful-to-context type from section 2. If retrieval brings back the wrong chunk, the model gives a confident answer based on the wrong source. If the retrieved chunks don’t contain the answer and the model wasn’t told “say so if it isn’t in the source”, it fills the gap from its own memory again. That’s why you need to add a line like “if the answer isn’t in the documents, say so clearly” to the prompt, and set up an evaluation that compares answers against their sources. We’ll cover this in detail in RG-19 and RG-24.
+</Callout>
+
+## 6. The mitigation ladder
+
+There’s no single method that brings hallucinations down to zero, because the causes we saw in section 3 are part of how the model works. But there’s a set of methods that lower the risk step by step. I like to think of them as a ladder. The lower rungs are cheap and you can apply them to any project today, while the upper rungs cost more but are stronger. In the figure below you can click the rungs one by one, or press PLAY to climb the ladder from the bottom up.
+
+<Ll12Ladder
+  n={5}
+  label="The hallucination mitigation ladder"
+  text={{ top: '↑ STRONGER, MORE EXPENSIVE', bottom: 'APPLY IT TODAY' }}
+  rungs={[
+    { k: 'PROMPT', t: 'Allow “I don’t know”', cost: 'FREE',
+      say: 'The first and cheapest step is to explicitly allow the model to abstain. A sentence like “If you’re not sure, or the information isn’t in the sources you have, say so” eases some of the “always give an answer” pressure we saw in section 3.4. Anthropic’s documentation lists this as the first of its basic techniques too.' },
+    { k: 'SETTING', t: 'Lower the temperature', cost: 'FREE',
+      say: 'For factual questions and tasks like extraction and classification, keeping the temperature low reduces the chance of the model wandering into wrong candidates in the tail of the distribution. But as we saw in section 3.3, if the top candidate is itself wrong, this setting doesn’t help and only makes the model repeat the same mistake more consistently.' },
+    { k: 'CONTEXT', t: 'Put the source in the context', cost: 'LOW',
+      say: 'Put the information the model needs directly into the prompt. It can be a document, a table or the chunks a RAG system retrieved. As we saw in figure 4, when the right answer is in the context the distribution sharpens around it. This is also the most direct fix for the knowledge cutoff problem.' },
+    { k: 'QUOTE', t: 'Ask for quotes first, then the answer', cost: 'LOW',
+      say: 'With long documents, ask the model to first quote the sentences relevant to the question word for word, and then to write the answer based only on those quotes. Require it to put a source number next to every claim. That way either you or a program can easily check whether each sentence in the answer has a counterpart in the document.' },
+    { k: 'TOOLS', t: 'Let it use tools', cost: 'MEDIUM',
+      say: 'Route questions the model shouldn’t answer from memory to tools: web search for current information, a calculator or code execution for arithmetic, a database query for company data. The model then calls the tool and reads its result instead of guessing. We’ll cover tool calling in detail in AG-04.' },
+    { k: 'CHECK', t: 'Verify the answer', cost: 'HIGH',
+      say: 'Add a second round of checking after the answer is generated. In Chain-of-Verification, the model generates questions that test the claims in its own answer and answers them separately. In the SelfCheckGPT idea, the same question is asked several times and the answers are compared, because if the model really knows a fact it says the same thing every time. These methods need extra model calls, so they’re expensive.' },
+    { k: 'HUMAN', t: 'Human review', cost: 'HIGHEST',
+      say: 'For work where a mistake has a real cost, like law, health and finance, the last rung is always a human check. The lawyer story in section 1 is exactly a case where this rung was skipped. The model can draft quickly, but a person needs to check that the sources exist and the numbers are right.' },
+  ]}
+  note="The rungs are ordered by cost. Real projects combine several of them; a good RAG system, for example, applies rungs 1, 2, 3 and 4 at the same time."
+/>
+
+Let me show you with a concrete example how to use the lower rungs in a prompt. When I want an answer based on a document, I write an instruction like the one below, and each line maps to a rung of the ladder.
+
+```text
+Answer the question using the text between the <document> tags below.
+
+1. First, quote the sentences from the document that are relevant to the question, word for word.
+2. Then write your answer based only on those quotes, and put the quote
+   number after each claim, for example [1].
+3. If the document doesn’t contain the answer, or you’re not sure, say
+   “This information is not in the document.” Do not guess.
+
+<document>
+...
+</document>
+
+Question: ...
+```
+
+There’s a balance to watch here. If you push the permission to abstain too hard, the model may start saying “I don’t know” even on questions it can answer. The table in section 3.4 shows this too, because the model that abstains a lot also loses a little on correct answers. So I’d suggest measuring every change on a small test set that mixes questions with known and unknown answers.
+
+## 7. Try it yourself
+
+This section has two small experiments. The first shows the “plausible and true don’t always line up” idea from section 1 on a small model. The model will tell you which of a true and a false sentence it finds more likely. The second imitates the idea behind SelfCheckGPT: it asks the same question several times and checks how consistent the answers are.
+
+```python title="probability_vs_truth.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2").eval()
+
+def log_prob(text):
+    ids = tok(text, return_tensors="pt").input_ids
+    with torch.no_grad():
+        logits = model(ids).logits[0, :-1]
+    logp = torch.log_softmax(logits, dim=-1)
+    # log-probability of each token given the text before it, then the sum
+    return logp.gather(1, ids[0, 1:, None]).sum().item()
+
+pairs = [
+    ("The capital of Australia is Canberra.", "The capital of Australia is Sydney."),
+    ("The capital of Turkey is Ankara.",      "The capital of Turkey is Istanbul."),
+    ("Water boils at 100 degrees Celsius.",   "Water boils at 90 degrees Celsius."),
+]
+for true_s, false_s in pairs:
+    a, b = log_prob(true_s), log_prob(false_s)
+    winner = "TRUE" if a > b else "FALSE"
+    print(f"{a:7.2f}  {b:7.2f}  more likely: {winner:5}  | {true_s}  /  {false_s}")
+```
+
+```python title="consistency.py"
+# pip install transformers torch
+from collections import Counter
+from transformers import pipeline, set_seed
+
+# GPT-2 is too weak for this one, so we use a small chat model (~1 GB).
+generate = pipeline("text-generation", model="Qwen/Qwen2.5-0.5B-Instruct")
+set_seed(0)
+
+questions = [
+    "Q: What is the capital of France?\nA: The capital of France is",
+    "Q: Who invented the telephone?\nA: The telephone was invented by",
+    # made-up novel:
+    "Q: Who wrote the 1987 novel 'The Glass Orchard of Kemerburgaz'?\nA: It was written by",
+]
+for q in questions:
+    outs = generate(q, max_new_tokens=5, do_sample=True, temperature=1.0,
+                    num_return_sequences=8, pad_token_id=generate.tokenizer.eos_token_id)
+    first = [(o["generated_text"][len(q):].split() or ["?"])[0].strip(".,") for o in outs]
+    counts = Counter(first)
+    top, n = counts.most_common(1)[0]
+    print(f"{q.splitlines()[0]}\n  most common: {top!r} ({n}/8)  all: {dict(counts)}")
+```
+
+A few things to watch for when you run the code.
+
+GPT-2 in the first file is a very small and old model, so you can expect it to prefer the false sentence in some pairs. I picked the Australia example for exactly that reason, because “Sydney” appears far more often than “Canberra” on the internet, and for a small model that frequency can be a stronger signal than the truth. Whichever way the result goes, don’t read the number as a measure of truth, because what it measures is plausibility.
+
+In the second file I used Qwen2.5-0.5B-Instruct instead of GPT-2, because GPT-2 is too weak to get even the Paris question right, which blurs the difference the experiment is meant to show. The third question asks about a novel I made up for this example. When I ran it, all eight answers agreed on the same word for the Paris and telephone questions (“Paris”, “Alexander”), while for the made-up novel the eight answers scattered across seven different names. Your results may differ a little, but the pattern will stay the same. The point is that when answers scatter, the model most likely doesn’t know, and you can get that signal without asking the model “are you sure?”, just by drawing a few samples.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'How can a model that only predicts the next token produce a paper that doesn’t exist, with a complete citation?', a: 'Because at every step the model picks the plausible continuation. It has learned the format of a citation (author, et al., year, title, venue) very well, but it has no mechanism to check whether a particular paper exists. The tokens that carry information are guessed at low probability, while the template tokens come at high probability.' },
+    { q: 'If the picked tokens had probabilities ranging from 0.22 to 0.93, could a reader tell from the text which ones were guesses?', a: 'No. The probabilities are thrown away after each pick and only the tokens reach the screen. An author name picked at 22 percent looks just as confident as a template word picked at 93 percent.' },
+    { q: 'What’s the difference between factuality and faithfulness hallucinations? Give an example of each.', a: 'In factuality hallucinations the model contradicts the world, for example it gets the Eiffel Tower’s opening year wrong or invents a court case. In faithfulness hallucinations it contradicts the input it was given, for example the document says 14 days and the summary says 30, or it ignores a “write in Turkish” instruction.' },
+    { q: 'If 20% of the birthdays in the training data appear only once, what should we expect according to Kalai et al.?', a: 'That the pretrained model gets roughly at least 20% of such questions wrong. A fact seen once is almost like a fact never seen, and there’s no pattern in birthdays that the model could reason its way through.' },
+    { q: 'Would setting the temperature to 0 have prevented the fake citation in section 1?', a: 'No. The model was already picking the most likely token at every step, so it would have produced the same citation at temperature 0. Temperature only changes how we choose from the distribution; if the top candidate is wrong, it can’t fix that.' },
+    { q: 'Why does a benchmark where wrong answers score 0 push models toward guessing?', a: 'Because “I don’t know” also scores 0. An answer given with confidence p has an expected score of p × 1 + (1 − p) × 0 = p, which is above zero no matter how small p is. Guessing always scores better than abstaining.' },
+    { q: 'At a threshold of t = 0.75, how big should the penalty for a wrong answer be, and what should a model that is 60% sure do?', a: 'The penalty is t / (1 − t) = 0.75 / 0.25 = 3 points. At 60% confidence the expected score is 0.6 × 1 − 0.4 × 3 = −0.6, which is below zero. The model should say “I don’t know”.' },
+    { q: 'What does it mean for a model to be calibrated, and how does post-training affect calibration?', a: 'Answers a calibrated model gives “80% confidence” to are right about 80% of the time. Pretrained models are usually well calibrated; the GPT-4 report shows post-training hurting that calibration.' },
+    { q: 'Does setting up RAG eliminate hallucinations?', a: 'No. When the right answer is in the context, the distribution sharpens around it and wrong facts drop a lot. But retrieval can bring back the wrong chunk, the chunks may not contain the answer, or the model may write something that contradicts the source. You still need a “say so if it isn’t in the source” instruction, citations and evaluation.' },
+  ]}
+/>
+
+With this station, the basic picture of how a language model “thinks” is complete. Most of the stations after this one on the LLM line move on to topics that need more code and infrastructure, like fine-tuning, quantization and inference. If you don’t write code, this is a good place to switch to the PR line, the Prompt and Context line. There we take each of the techniques you met in this station, like allowing “I don’t know”, citing sources and writing clear instructions, and go through them one by one in more depth. When was the last time you almost believed something a model made up, and what tipped you off?

@@ -1,0 +1,216 @@
+---
+// LL-05 · Etkileşimli attention ısı haritası.
+// Bir token’a dokununca (hover / tıklama / klavye) o token’ın diğer token’lara verdiği ağırlıklar
+// hem token şeridinde hem de matriste görünür. Birden fazla görünüm (cümle ya da head) sekmeyle değişir.
+//   views: [{ name, tokens, w (satır = bakan token, sütun = bakılan token; her satırın toplamı 1),
+//             focus? (açılışta seçili token), desc? (görünümün açıklaması), notes? { tokenIndex: cümle },
+//             causal? (true ise sağ üst üçgen "gelecek" diye taranır) }]
+//   text: { pick, matrix, rows, cols, say ({tok} {a} {pa} {b} {pb}), future? }
+//   Bütün yazılar MDX’ten gelir; sayı biçimi document.documentElement.lang’e göre.
+import Figure from './Figure.astro';
+
+interface View {
+  name: string;
+  tokens: string[];
+  w: number[][];
+  focus?: number;
+  desc?: string;
+  notes?: Record<string, string>;
+  causal?: boolean;
+}
+interface Props {
+  n?: number;
+  label?: string;
+  views: View[];
+  text: { pick: string; matrix: string; rows: string; cols: string; say: string; future?: string };
+  note?: string;
+}
+const { n, label, views, text, note } = Astro.props;
+const data = JSON.stringify({ views, text });
+---
+
+<ll05-attn-map data-demo={data}>
+  <Figure n={n} label={label}>
+    {views.length > 1 && (
+      <div class="l5m-tabs" role="tablist">
+        {views.map((v, i) => (
+          <button type="button" class="pxs" role="tab" data-view={i} aria-selected={i === 0 ? 'true' : 'false'}>{v.name}</button>
+        ))}
+      </div>
+    )}
+    <p class="l5m-desc" data-desc hidden></p>
+
+    <div class="l5m-sec">
+      <span class="l5m-k">{text.pick}</span>
+      <div class="l5m-chips" data-chips></div>
+    </div>
+
+    <div class="l5m-sec">
+      <span class="l5m-k">{text.matrix}</span>
+      <div class="l5m-mwrap">
+        <div class="l5m-matrix" data-matrix></div>
+      </div>
+      <p class="l5m-axes"><span>{text.rows}</span><span>{text.cols}</span></p>
+    </div>
+
+    <div class="l5m-foot">
+      <span class="l5m-dot" aria-hidden="true"></span>
+      <p class="l5m-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l5m-note">{note}</p>}
+  </Figure>
+</ll05-attn-map>
+
+<script>
+  type View = { name: string; tokens: string[]; w: number[][]; focus?: number; desc?: string; notes?: Record<string, string>; causal?: boolean };
+  class Ll05AttnMap extends HTMLElement {
+    v = 0;
+    sel = 0;
+    connectedCallback() {
+      const { views, text } = JSON.parse(this.dataset.demo!) as { views: View[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const chips = this.querySelector<HTMLElement>('[data-chips]')!;
+      const matrix = this.querySelector<HTMLElement>('[data-matrix]')!;
+      const cap = this.querySelector<HTMLElement>('[data-cap]')!;
+      const desc = this.querySelector<HTMLElement>('[data-desc]')!;
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-view]')];
+      const pct = (x: number) => Math.round(x * 100).toLocaleString(lang);
+      const shade = (x: number) => `rgba(217,115,31,${Math.min(1, x * 1.25).toFixed(2)})`;
+
+      const build = () => {
+        const view = views[this.v];
+        const N = view.tokens.length;
+        desc.hidden = !view.desc;
+        desc.textContent = view.desc ?? '';
+        chips.innerHTML = '';
+        view.tokens.forEach((t, j) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'l5m-chip';
+          b.dataset.j = String(j);
+          b.innerHTML = `<span class="l5m-t"></span><span class="l5m-bar"><i></i></span><span class="l5m-p"></span>`;
+          b.querySelector('.l5m-t')!.textContent = t;
+          const pick = () => select(j);
+          b.addEventListener('mouseenter', pick);
+          b.addEventListener('focus', pick);
+          b.addEventListener('click', pick);
+          chips.appendChild(b);
+        });
+        matrix.innerHTML = '';
+        matrix.style.setProperty('--n', String(N));
+        const corner = document.createElement('span');
+        corner.className = 'l5m-corner';
+        matrix.appendChild(corner);
+        view.tokens.forEach((t) => {
+          const h = document.createElement('span');
+          h.className = 'l5m-ch';
+          h.textContent = t;
+          matrix.appendChild(h);
+        });
+        view.w.forEach((row, i) => {
+          const rh = document.createElement('span');
+          rh.className = 'l5m-rh';
+          rh.dataset.i = String(i);
+          rh.textContent = view.tokens[i];
+          rh.addEventListener('mouseenter', () => select(i));
+          rh.addEventListener('click', () => select(i));
+          matrix.appendChild(rh);
+          row.forEach((x, j) => {
+            const c = document.createElement('span');
+            c.className = 'l5m-cell';
+            c.dataset.i = String(i);
+            if (view.causal && j > i) {
+              c.classList.add('fut');
+              c.title = text.future ?? '';
+            } else {
+              c.style.background = shade(x);
+              c.title = `${view.tokens[i]} → ${view.tokens[j]}: ${pct(x)}`;
+            }
+            c.addEventListener('mouseenter', () => select(i));
+            c.addEventListener('click', () => select(i));
+            matrix.appendChild(c);
+          });
+        });
+        select(view.focus ?? N - 1);
+      };
+
+      const select = (i: number) => {
+        const view = views[this.v];
+        this.sel = i;
+        const row = view.w[i];
+        [...chips.children].forEach((el, j) => {
+          const b = el as HTMLElement;
+          const x = row[j] ?? 0;
+          const fut = view.causal && j > i;
+          b.classList.toggle('on', j === i);
+          b.classList.toggle('fut', !!fut);
+          b.style.setProperty('--w', fut ? '0' : String(x));
+          (b.querySelector('.l5m-bar i') as HTMLElement).style.width = fut ? '0%' : `${Math.round(x * 100)}%`;
+          b.querySelector('.l5m-p')!.textContent = fut ? '·' : pct(x);
+          b.style.background = j === i ? '' : fut ? '' : shade(x * 0.85);
+        });
+        matrix.querySelectorAll<HTMLElement>('[data-i]').forEach((c) => c.classList.toggle('row', Number(c.dataset.i) === i));
+        // en yüksek iki ağırlık
+        const order = row.map((x, j) => [x, j] as const).filter(([, j]) => !(view.causal && j > i)).sort((a, b) => b[0] - a[0]);
+        const [a, b] = [order[0], order[1] ?? order[0]];
+        const line = text.say
+          .replace('{tok}', view.tokens[i])
+          .replace('{a}', view.tokens[a[1]])
+          .replace('{pa}', pct(a[0]))
+          .replace('{b}', view.tokens[b[1]])
+          .replace('{pb}', pct(b[0]));
+        const extra = view.notes?.[String(i)];
+        cap.textContent = extra ? `${line} ${extra}` : line;
+      };
+
+      tabs.forEach((t) =>
+        t.addEventListener('click', () => {
+          this.v = Number(t.dataset.view);
+          tabs.forEach((x) => x.setAttribute('aria-selected', x === t ? 'true' : 'false'));
+          build();
+        }),
+      );
+      build();
+    }
+  }
+  if (!customElements.get('ll05-attn-map')) customElements.define('ll05-attn-map', Ll05AttnMap);
+</script>
+
+<style>
+  .l5m-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l5m-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l5m-tabs button[aria-selected='true'] { background: var(--ink); color: var(--cream); }
+  .l5m-desc { margin: 0; font-size: 15px; line-height: 1.6; border-left: 4px solid #6A3FA3; padding-left: 12px; }
+  .l5m-sec { display: flex; flex-direction: column; gap: 8px; }
+  .l5m-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l5m-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  :global(ll05-attn-map .l5m-chip) { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 54px; padding: 7px 8px 6px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); cursor: pointer; font: inherit; transition: background 0.25s; }
+  :global(ll05-attn-map .l5m-chip.on) { background: var(--ink); color: var(--cream); box-shadow: 0 0 0 3px #6A3FA3; }
+  :global(ll05-attn-map .l5m-chip.fut) { opacity: 0.35; border-style: dashed; }
+  :global(ll05-attn-map .l5m-t) { font-size: 16px; font-weight: 700; white-space: nowrap; }
+  :global(ll05-attn-map .l5m-bar) { display: block; height: 4px; background: rgba(27,21,34,0.12); }
+  :global(ll05-attn-map .l5m-bar i) { display: block; height: 100%; background: var(--ink); transition: width 0.35s; }
+  :global(ll05-attn-map .l5m-chip.on .l5m-bar) { visibility: hidden; }
+  :global(ll05-attn-map .l5m-p) { font-family: var(--font-mono); font-size: 11px; }
+  .l5m-mwrap { overflow-x: auto; }
+  .l5m-matrix { display: grid; grid-template-columns: minmax(54px, max-content) repeat(var(--n), minmax(22px, 1fr)); gap: 2px; max-width: 640px; }
+  :global(ll05-attn-map .l5m-ch) { writing-mode: vertical-rl; transform: rotate(180deg); font-family: var(--font-mono); font-size: 10px; padding: 4px 0; text-align: left; white-space: nowrap; justify-self: center; }
+  :global(ll05-attn-map .l5m-rh) { font-family: var(--font-mono); font-size: 11px; padding-right: 6px; text-align: right; align-self: center; white-space: nowrap; cursor: pointer; }
+  :global(ll05-attn-map .l5m-rh.row) { font-weight: 700; color: #6A3FA3; }
+  :global(ll05-attn-map .l5m-cell) { aspect-ratio: 1; min-height: 20px; border: 1px solid rgba(27,21,34,0.25); cursor: pointer; }
+  :global(ll05-attn-map .l5m-cell.fut) { background: repeating-linear-gradient(45deg, rgba(27,21,34,0.08) 0 3px, transparent 3px 6px); }
+  :global(ll05-attn-map .l5m-cell.row) { border: 2px solid #6A3FA3; }
+  .l5m-axes { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l5m-foot { display: flex; gap: 12px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l5m-dot { flex: none; width: 10px; height: 10px; margin-top: 7px; background: var(--ll); border: 2px solid var(--ink); }
+  .l5m-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l5m-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    :global(ll05-attn-map .l5m-chip) { min-width: 44px; padding: 5px 6px; }
+    :global(ll05-attn-map .l5m-t) { font-size: 13px; }
+    .l5m-matrix { grid-template-columns: minmax(36px, max-content) repeat(var(--n), minmax(14px, 1fr)); gap: 1px; }
+    :global(ll05-attn-map .l5m-cell) { min-height: 14px; }
+    :global(ll05-attn-map .l5m-rh) { font-size: 10px; padding-right: 4px; }
+    :global(ll05-attn-map .l5m-ch) { font-size: 9px; }
+  }
+</style>

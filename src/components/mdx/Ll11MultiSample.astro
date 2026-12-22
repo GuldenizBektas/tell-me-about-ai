@@ -1,0 +1,133 @@
+---
+// LL-11: aynı prompt’u birkaç kez örnekleme animasyonu. Her karede bir deneme daha ekleniyor ve token’lar
+// tek tek beliriyor; her token’ın altında, seçildiği andaki olasılığı yazıyor. Olasılığı `low` eşiğinin
+// altındaki token’lar turuncu çerçeveyle işaretleniyor (zarın küçük bir ihtimali seçtiği yerler).
+//   frames: [{ caption, show }] show = o karede görünen deneme sayısı (0 = boş)
+//   runs: [{ name, toks: [{ t, p }] }]
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  prompt: string;
+  runs: { name: string; toks: { t: string; p: number }[] }[];
+  frames: { caption: string; show: number }[];
+  low?: number;
+  text: { prev: string; play: string; next: string; prompt: string; legend: string };
+  note?: string;
+}
+const { n, label, prompt, runs, frames, low = 0.3, text, note } = Astro.props;
+const data = JSON.stringify({ frames });
+const show = (s: string) => s.replace(/^ /, '␣');
+---
+
+<ll11-multi-sample data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l11m-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="l11m-prompt">
+      <span class="l11m-k">{text.prompt}</span>
+      <p>{prompt}</p>
+    </div>
+    <div class="l11m-runs">
+      {runs.map((r, i) => (
+        <div class="l11m-run" data-run={i}>
+          <span class="l11m-name">{r.name}</span>
+          <span class="l11m-toks">
+            {r.toks.map((tk, j) => (
+              <span class={`l11m-chip${tk.p < low ? ' is-low' : ''}`} style={`--d:${j * 0.28}s`}>
+                <b>{show(tk.t)}</b>
+                <small data-p={tk.p}></small>
+              </span>
+            ))}
+          </span>
+        </div>
+      ))}
+    </div>
+    <p class="l11m-legend">{text.legend}</p>
+    <div class="l11m-foot">
+      <span class="l11m-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l11m-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l11m-note">{note}</p>}
+  </Figure>
+</ll11-multi-sample>
+
+<script>
+  class Ll11MultiSample extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const frames: { caption: string; show: number }[] = JSON.parse(this.dataset.demo!).frames;
+      const lang = document.documentElement.lang || 'tr';
+      const en = lang.startsWith('en');
+      const nf = new Intl.NumberFormat(lang, { maximumFractionDigits: 0 });
+      this.querySelectorAll<HTMLElement>('[data-p]').forEach((el) => {
+        const v = nf.format(Number(el.dataset.p) * 100);
+        el.textContent = en ? `${v}%` : `%${v}`;
+      });
+      const runs = [...this.querySelectorAll<HTMLElement>('[data-run]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        runs.forEach((r, j) => {
+          r.classList.toggle('in', j < f.show);
+          r.classList.toggle('now', j === f.show - 1 && i > 0 && frames[i - 1].show < f.show);
+        });
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll11-multi-sample', Ll11MultiSample);
+</script>
+
+<style>
+  .l11m-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l11m-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l11m-ctl .go { background: var(--ink); color: var(--cream); }
+  .l11m-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l11m-prompt p { margin: 6px 0 0; font-size: 20px; font-weight: 600; }
+  .l11m-runs { display: flex; flex-direction: column; gap: 10px; }
+  .l11m-run { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: start; padding: 8px 0; border-bottom: 1px dashed var(--ink-2); }
+  .l11m-name { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); padding-top: 8px; }
+  .l11m-run.now .l11m-name { color: var(--ll); }
+  .l11m-toks { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l11m-chip { display: inline-flex; flex-direction: column; align-items: center; padding: 4px 8px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); transition: opacity 0.35s, transform 0.35s; transition-delay: var(--d, 0s); }
+  .l11m-chip b { font-size: 14px; font-weight: 600; white-space: pre; }
+  .l11m-chip small { font-size: 10px; color: var(--ink-2); }
+  .l11m-chip.is-low { border-color: var(--ll); box-shadow: 0 0 0 2px var(--ll); }
+  .l11m-run:not(.in) .l11m-chip { opacity: 0; transform: translateY(8px); transition-delay: 0s; }
+  .l11m-run:not(.in) .l11m-name { opacity: 0.3; }
+  .l11m-legend { margin: 0; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l11m-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l11m-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l11m-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l11m-dots :global(i.on) { background: var(--ll); }
+  .l11m-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l11m-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l11m-run { grid-template-columns: 1fr; gap: 4px; }
+    .l11m-name { padding-top: 0; }
+    .l11m-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l11m-chip { transition: none; } }
+</style>

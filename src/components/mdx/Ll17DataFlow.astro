@@ -1,0 +1,170 @@
+---
+// LL-17 · "Verim nereye gidiyor?" Senaryo sekmeleri (ör. API / kendi sunucun). Her senaryoda bir veri paketi
+// kare kare düğümler arasında kayar; her karenin tam cümlelik anlatımı (caption) var.
+//   nodes:     [{ id, x, y, t }]  merkez koordinatları, 600 × 340 tuval
+//   zone:      { x, y, w, h, t }  şirketin sınırı (kesikli çerçeve)
+//   scenarios: [{ name, nodes: id[], edges: [a, b][], frames: [{ at, caption, hl?, warn? }] }]
+//   text:      { prev, play, next }
+import Figure from './Figure.astro';
+
+interface Node { id: string; x: number; y: number; t: string }
+interface Fr { at: string; caption: string; hl?: string[]; warn?: string[] }
+interface Sc { name: string; nodes: string[]; edges: [string, string][]; frames: Fr[] }
+interface Props {
+  n?: number;
+  label?: string;
+  nodes: Node[];
+  zone: { x: number; y: number; w: number; h: number; t: string };
+  scenarios: Sc[];
+  text: { prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, nodes, zone, scenarios, text, note } = Astro.props;
+const W = 600, H = 340, BW = 132, BH = 46;
+const byId = Object.fromEntries(nodes.map((d) => [d.id, d]));
+const data = JSON.stringify({ scenarios, pos: Object.fromEntries(nodes.map((d) => [d.id, [d.x, d.y]])) });
+// Düğüm etiketi iki satıra bölünebilir: "Sağlayıcının|GPU’su"
+const lines = (t: string) => t.split('|');
+const first = byId[scenarios[0]?.frames[0]?.at];
+const pktStart = first ? `transform:translate(${first.x}px,${first.y - 34}px)` : '';
+const allEdges = [...new Set(scenarios.flatMap((s) => s.edges.map(([a, b]) => `${a}>${b}`)))];
+---
+
+<ll17-dataflow data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l17d-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="l17d-tabs" role="tablist">
+      {scenarios.map((s, i) => (<button type="button" role="tab" class="pxs" data-sc={i}>{s.name}</button>))}
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <rect class="l17d-zone" x={zone.x} y={zone.y} width={zone.w} height={zone.h} />
+      <text class="l17d-zt" x={zone.x + 10} y={zone.y + 18}>{zone.t}</text>
+      {allEdges.map((e) => {
+        const [a, b] = e.split('>');
+        const A = byId[a], B = byId[b];
+        return <line class="l17d-edge" data-edge={e} x1={A.x} y1={A.y} x2={B.x} y2={B.y} />;
+      })}
+      {nodes.map((d) => (
+        <g class="l17d-node" data-node={d.id} transform={`translate(${d.x - BW / 2},${d.y - BH / 2})`}>
+          <rect width={BW} height={BH} />
+          {lines(d.t).map((ln, k, arr) => (
+            <text x={BW / 2} y={BH / 2 + (k - (arr.length - 1) / 2) * 16 + 5} text-anchor="middle">{ln}</text>
+          ))}
+        </g>
+      ))}
+      <g class="l17d-pkt" data-pkt style={pktStart}>
+        <rect x="-14" y="-10" width="28" height="20" />
+        <path d="M-14 -10 L0 2 L14 -10" />
+      </g>
+    </svg>
+    <div class="l17d-foot">
+      <span class="l17d-dots" data-dots></span>
+      <p class="l17d-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l17d-note">{note}</p>}
+  </Figure>
+</ll17-dataflow>
+
+<script>
+  type Fr = { at: string; caption: string; hl?: string[]; warn?: string[] };
+  type Sc = { name: string; nodes: string[]; edges: [string, string][]; frames: Fr[] };
+  class Ll17DataFlow extends HTMLElement {
+    sc = 0;
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { scenarios, pos } = JSON.parse(this.dataset.demo!) as { scenarios: Sc[]; pos: Record<string, [number, number]> };
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-sc]')];
+      const nodeEls = [...this.querySelectorAll<SVGGElement>('[data-node]')];
+      const edgeEls = [...this.querySelectorAll<SVGLineElement>('[data-edge]')];
+      const pkt = this.querySelector<SVGGElement>('[data-pkt]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dotsBox = this.querySelector('[data-dots]')!;
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const visited = new Set<string>();
+
+      const show = (i: number) => {
+        this.i = i;
+        const s = scenarios[this.sc];
+        const f = s.frames[i];
+        // Bu kareye kadar paketin geçtiği kenarlar dolu çizilir.
+        visited.clear();
+        for (let k = 1; k <= i; k++) visited.add(`${s.frames[k - 1].at}>${s.frames[k].at}`), visited.add(`${s.frames[k].at}>${s.frames[k - 1].at}`);
+        nodeEls.forEach((g) => {
+          const id = g.dataset.node!;
+          g.classList.toggle('off', !s.nodes.includes(id));
+          g.classList.toggle('hl', (f.hl ?? []).includes(id) || id === f.at);
+          g.classList.toggle('warn', (f.warn ?? []).includes(id));
+        });
+        edgeEls.forEach((e) => {
+          const [a, b] = e.dataset.edge!.split('>');
+          const inSc = s.edges.some(([x, y]) => x === a && y === b);
+          e.classList.toggle('off', !inSc);
+          e.classList.toggle('done', inSc && visited.has(`${a}>${b}`));
+        });
+        const p = pos[f.at];
+        pkt.style.transform = `translate(${p[0]}px, ${p[1] - 34}px)`;
+        cap.textContent = f.caption;
+        [...dotsBox.children].forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const pick = (k: number) => {
+        this.sc = k;
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === k); t.setAttribute('aria-selected', String(j === k)); });
+        dotsBox.innerHTML = scenarios[k].frames.map(() => '<i></i>').join('');
+        show(0);
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      tabs.forEach((t, k) => t.addEventListener('click', () => { stop(); pick(k); }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(scenarios[this.sc].frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= scenarios[this.sc].frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      pick(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll17-dataflow', Ll17DataFlow);
+</script>
+
+<style>
+  .l17d-ctl { display: flex; gap: 6px; }
+  .l17d-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l17d-ctl .go { background: var(--ink); color: var(--cream); }
+  .l17d-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l17d-tabs button { border: 2px solid var(--ink); min-height: 40px; padding: 0 14px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .l17d-tabs button.on { background: var(--ll); }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l17d-zone { fill: var(--lavender); fill-opacity: 0.35; stroke: var(--ink); stroke-width: 2; stroke-dasharray: 8 6; }
+  .l17d-zt { font-family: var(--font-mono); font-size: 13px; font-weight: 700; fill: #6A3FA3; letter-spacing: 0.06em; }
+  .l17d-edge { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 5 5; stroke-opacity: 0.45; transition: opacity 0.5s, stroke 0.5s; }
+  .l17d-edge.done { stroke: var(--ll); stroke-width: 4; stroke-dasharray: none; stroke-opacity: 1; }
+  .l17d-edge.off { opacity: 0; }
+  .l17d-node { transition: opacity 0.5s; }
+  .l17d-node rect { fill: var(--paper); stroke: var(--ink); stroke-width: 2; transition: fill 0.4s, stroke 0.4s; }
+  .l17d-node text { font-family: var(--font-mono); font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .l17d-node.off { opacity: 0.12; }
+  .l17d-node.hl rect { fill: var(--ll); stroke-width: 3; }
+  .l17d-node.warn rect { fill: #F2D3D6; stroke: #B8323F; stroke-width: 3; }
+  .l17d-pkt { transition: transform 1.2s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l17d-pkt rect { fill: #6A3FA3; stroke: var(--ink); stroke-width: 2; }
+  .l17d-pkt path { fill: none; stroke: var(--paper); stroke-width: 2; }
+  .l17d-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l17d-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l17d-dots :global(i) { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l17d-dots :global(i.on) { background: var(--ll); }
+  .l17d-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l17d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .l17d-pkt, .l17d-edge, .l17d-node { transition: none; } }
+</style>

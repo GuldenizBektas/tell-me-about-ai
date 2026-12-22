@@ -1,0 +1,179 @@
+---
+// LL-17 · Başa baş grafiği. Aylık token kaydırıcısı + GPU doluluk kaydırıcısı.
+// Üç çizgi: kapalı API (token başı), yönetilen açık model API'si (token başı), kendi GPU sunucun (basamaklı sabit maliyet).
+//   p: { api, open: $/1M token; server: $/ay sunucu başına sabit; tps: token/sn kapasite; maxTok: x ekseni üst sınırı (milyon) }
+//   text: etiketler + say şablonu ({tok} {api} {open} {self} {servers} {best}) + why: { api, open, self }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  p: { api: number; open: number; server: number; tps: number; maxTok: number };
+  text: {
+    tok: string; util: string; api: string; open: string; self: string; x: string; y: string;
+    mil: string; bil: string; money: string; pct: string; even: string;
+    say: string; why: { api: string; open: string; self: string };
+  };
+  note?: string;
+}
+const { n, label, p, text, note } = Astro.props;
+const data = JSON.stringify({ p, text });
+const W = 600, H = 330, L = 64, R = 16, T = 16, B = 44;
+---
+
+<ll17-breakeven data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l17b-legend">
+      <span><i style="background:#B8323F"></i>{text.api}</span>
+      <span><i style="background:#2A5BA8"></i>{text.open}</span>
+      <span><i style="background:var(--ll)"></i>{text.self}</span>
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <g data-grid></g>
+      <line class="l17b-ax" x1={L} y1={H - B} x2={W - R} y2={H - B} />
+      <line class="l17b-ax" x1={L} y1={T} x2={L} y2={H - B} />
+      <text class="l17b-axl" x={W - R} y={H - 8} text-anchor="end">{text.x}</text>
+      <text class="l17b-axl" x={L + 6} y={T + 12}>{text.y}</text>
+      <path class="l17b-ln" data-l="api" style="stroke:#B8323F" />
+      <path class="l17b-ln" data-l="open" style="stroke:#2A5BA8" />
+      <path class="l17b-ln" data-l="self" style="stroke:var(--ll)" />
+      <g data-even></g>
+      <line class="l17b-cur" data-cur y1={T} y2={H - B} />
+      <circle class="l17b-dot" data-d="api" r="6" style="fill:#B8323F" />
+      <circle class="l17b-dot" data-d="open" r="6" style="fill:#2A5BA8" />
+      <circle class="l17b-dot" data-d="self" r="6" style="fill:var(--ll)" />
+    </svg>
+    <div class="l17b-ctl">
+      <label><span>{text.tok}: <b data-tokv></b></span>
+        <input type="range" min="10" max={p.maxTok} step="10" value="300" data-tok />
+      </label>
+      <label><span>{text.util}: <b data-utilv></b></span>
+        <input type="range" min="10" max="90" step="5" value="30" data-util />
+      </label>
+    </div>
+    <div class="l17b-tiles">
+      <div data-t="api"><span>{text.api}</span><b></b></div>
+      <div data-t="open"><span>{text.open}</span><b></b></div>
+      <div data-t="self"><span>{text.self}</span><b></b></div>
+    </div>
+    <p class="l17b-say" data-say aria-live="polite"></p>
+    {note && <p class="l17b-note">{note}</p>}
+  </Figure>
+</ll17-breakeven>
+
+<script>
+  const W = 600, H = 330, L = 64, R = 16, T = 16, B = 44;
+  const NS = 'http://www.w3.org/2000/svg';
+  class Ll17BreakEven extends HTMLElement {
+    connectedCallback() {
+      const { p, text } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const num = (v: number, d = 0) => v.toLocaleString(lang, { maximumFractionDigits: d, minimumFractionDigits: d });
+      const money = (v: number) => text.money.replace('{v}', () => num(Math.round(v)));
+      const tokStr = (m: number) => (m >= 1000 ? `${num(m / 1000, 1)} ${text.bil}` : `${num(m)} ${text.mil}`);
+      const tok = this.querySelector<HTMLInputElement>('[data-tok]')!;
+      const util = this.querySelector<HTMLInputElement>('[data-util]')!;
+      const grid = this.querySelector('[data-grid]')!;
+      const even = this.querySelector('[data-even]')!;
+      const cur = this.querySelector<SVGLineElement>('[data-cur]')!;
+      const say = this.querySelector('[data-say]')!;
+      const maxX = p.maxTok;
+      // Kapasite: sunucu başına ayda kaç milyon token (730 saat × 3600 sn × tps × doluluk)
+      const capM = (u: number) => (p.tps * 730 * 3600 * u) / 1e6;
+      const servers = (m: number, u: number) => Math.max(1, Math.ceil(m / capM(u)));
+      const cost = {
+        api: (m: number) => m * p.api,
+        open: (m: number) => m * p.open,
+        self: (m: number, u: number) => servers(m, u) * p.server,
+      };
+      const maxY = Math.ceil((maxX * p.api) / 5000) * 5000;
+      const X = (m: number) => L + (m / maxX) * (W - L - R);
+      const Y = (c: number) => H - B - (Math.min(c, maxY) / maxY) * (H - B - T);
+      // eksen çizgileri
+      const mk = (tag: string, attrs: Record<string, string | number>, txt?: string) => {
+        const e = document.createElementNS(NS, tag);
+        Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, String(v)));
+        if (txt) e.textContent = txt;
+        return e;
+      };
+      for (let k = 0; k <= 4; k++) {
+        const c = (maxY / 4) * k, y = Y(c);
+        grid.appendChild(mk('line', { x1: L, x2: W - R, y1: y, y2: y, class: 'l17b-g' }));
+        grid.appendChild(mk('text', { x: L - 6, y: y + 4, class: 'l17b-tk', 'text-anchor': 'end' }, money(c)));
+      }
+      for (let k = 0; k <= 4; k++) {
+        const m = (maxX / 4) * k, x = X(m);
+        grid.appendChild(mk('line', { x1: x, x2: x, y1: T, y2: H - B, class: 'l17b-g' }));
+        grid.appendChild(mk('text', { x, y: H - B + 16, class: 'l17b-tk', 'text-anchor': k === 0 ? 'start' : k === 4 ? 'end' : 'middle' }, k === 0 ? '0' : tokStr(m)));
+      }
+      const draw = () => {
+        const m = Number(tok.value), u = Number(util.value) / 100;
+        this.querySelector('[data-tokv]')!.textContent = tokStr(m);
+        this.querySelector('[data-utilv]')!.textContent = text.pct.replace('{v}', num(u * 100));
+        const path = (f: (x: number) => number) => {
+          let d = '';
+          for (let s = 0; s <= 300; s++) { const x = (maxX / 300) * s; d += `${s ? 'L' : 'M'}${X(x).toFixed(1)} ${Y(f(x)).toFixed(1)}`; }
+          return d;
+        };
+        // kendi sunucun: basamaklı çizgi, kesin basamaklarla
+        let ds = `M${X(0)} ${Y(p.server)}`;
+        const cap = capM(u);
+        for (let k = 1; k * cap < maxX; k++) ds += `L${X(k * cap)} ${Y(k * p.server)}L${X(k * cap)} ${Y((k + 1) * p.server)}`;
+        ds += `L${X(maxX)} ${Y(servers(maxX, u) * p.server)}`;
+        this.querySelector('[data-l="api"]')!.setAttribute('d', path(cost.api));
+        this.querySelector('[data-l="open"]')!.setAttribute('d', path(cost.open));
+        this.querySelector('[data-l="self"]')!.setAttribute('d', ds);
+        // kapalı API ile kendi sunucunun ilk kesişimi
+        even.innerHTML = '';
+        const be = p.server / p.api;
+        if (be < maxX) {
+          even.appendChild(mk('line', { x1: X(be), x2: X(be), y1: Y(p.server), y2: H - B, class: 'l17b-be' }));
+          even.appendChild(mk('text', { x: X(be) + 6, y: Y(p.server) - 10, class: 'l17b-bet' }, `${text.even} ≈ ${tokStr(be)}`));
+        }
+        const vals = { api: cost.api(m), open: cost.open(m), self: cost.self(m, u) };
+        cur.setAttribute('x1', String(X(m))); cur.setAttribute('x2', String(X(m)));
+        (['api', 'open', 'self'] as const).forEach((k) => {
+          const c = this.querySelector(`[data-d="${k}"]`)!;
+          c.setAttribute('cx', String(X(m))); c.setAttribute('cy', String(Y(vals[k])));
+          this.querySelector(`[data-t="${k}"] b`)!.textContent = money(vals[k]);
+        });
+        const best = (Object.keys(vals) as ('api' | 'open' | 'self')[]).sort((a, b) => vals[a] - vals[b])[0];
+        this.querySelectorAll('[data-t]').forEach((t) => t.classList.toggle('best', (t as HTMLElement).dataset.t === best));
+        const fill: Record<string, string> = { tok: tokStr(m), api: money(vals.api), open: money(vals.open), self: money(vals.self), servers: String(servers(m, u)), best: text[best] };
+        say.textContent = text.say.replace(/\{(\w+)\}/g, (_: string, k: string) => fill[k] ?? '') + ' ' + text.why[best];
+      };
+      tok.addEventListener('input', draw);
+      util.addEventListener('input', draw);
+      draw();
+    }
+  }
+  customElements.define('ll17-breakeven', Ll17BreakEven);
+</script>
+
+<style>
+  .l17b-legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .l17b-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l17b-legend i { width: 18px; height: 6px; border: 2px solid var(--ink); display: inline-block; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l17b-ax { stroke: var(--ink); stroke-width: 2; }
+  .l17b-axl { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--ink); letter-spacing: 0.06em; }
+  :global(.l17b-g) { stroke: var(--ink); stroke-opacity: 0.08; }
+  :global(.l17b-tk) { font-family: var(--font-mono); font-size: 12px; fill: var(--ink-2); }
+  .l17b-ln { fill: none; stroke-width: 3; stroke-linejoin: round; }
+  .l17b-cur { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 4; }
+  .l17b-dot { stroke: var(--ink); stroke-width: 2; }
+  :global(.l17b-be) { stroke: #6A3FA3; stroke-width: 2; stroke-dasharray: 2 4; }
+  :global(.l17b-bet) { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: #6A3FA3; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  .l17b-ctl { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .l17b-ctl label { display: flex; flex-direction: column; gap: 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  .l17b-ctl b { color: var(--ll); font-size: 13px; }
+  .l17b-ctl input { width: 100%; accent-color: var(--ll); min-height: 32px; }
+  .l17b-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .l17b-tiles div { border: 2px solid var(--ink); padding: 10px 12px; background: var(--paper); display: flex; flex-direction: column; gap: 4px; transition: background 0.3s; }
+  .l17b-tiles span { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.3; }
+  .l17b-tiles b { font-family: var(--font-mono); font-size: 18px; }
+  .l17b-tiles :global(div.best) { background: var(--lavender); border-width: 3px; }
+  .l17b-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l17b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 620px) { .l17b-ctl, .l17b-tiles { grid-template-columns: 1fr; } }
+</style>

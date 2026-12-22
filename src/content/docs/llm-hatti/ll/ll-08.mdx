@@ -4,5 +4,467 @@ code: "LL-08"
 line: "ll"
 order: 8
 shortName: "Instruction tuning"
+subtitle: Base model her şeyi okumuş ama sohbet etmeyi bilmiyor. Birkaç bin örnek onu nasıl asistana çeviriyor?
+description: "Supervised fine-tuning (SFT) ile base modelin asistana dönüşmesi: instruction veri setleri (FLAN, Alpaca, Dolly, OpenAssistant, sentetik veri), chat template’ler ve özel token’lar, loss’un sadece asistan token’larında hesaplanması, LIMA’nın 1.000 örneği ve SFT’nin neyi değiştirip neyi değiştirmediği. Etkileşimli örneklerle."
 why: "Ham modeli talimat dinleyen bir asistana çeviren adım."
+quip: "Bilgi pre-training’den geliyor, SFT ona nasıl konuşacağını öğretiyor."
+readingMinutes: 35
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: KURS
+    title: "LLM Course · Bölüm 11: Supervised Fine-Tuning"
+    source: Hugging Face · kurs
+    note: Chat template’ler, SFT ve değerlendirme alt bölümleri bu istasyonun 4–6. bölümleriyle birebir örtüşüyor. Kodları Colab’da çalıştırabilirsin.
+    url: https://huggingface.co/learn/llm-course/chapter11/1
+  - kind: DOCS
+    title: Chat templates
+    source: Hugging Face Transformers · docs
+    note: apply_chat_template, add_generation_prompt ve şablonların Jinja ile nasıl yazıldığı. 4. bölümden sonra oku.
+    url: https://huggingface.co/docs/transformers/chat_templating
+  - kind: DOCS
+    title: SFT Trainer
+    source: Hugging Face TRL · docs
+    note: Veri biçimleri, assistant_only_loss ve completion_only_loss ayarları. 5. bölümdeki maskelemenin kütüphanedeki karşılığı burada.
+    url: https://huggingface.co/docs/trl/sft_trainer
+  - kind: BLOG
+    title: "Alpaca: A Strong, Replicable Instruction-Following Model"
+    source: Stanford CRFM · blog
+    note: 52 bin sentetik örnekle LLaMA 7B’nin nasıl talimat dinler hale getirildiğini kısa ve net anlatıyor.
+    url: https://crfm.stanford.edu/2023/03/13/alpaca.html
+  - kind: REPO
+    title: databricks-dolly-15k
+    source: Databricks · Hugging Face veri seti
+    note: İnsanların elle yazdığı 15 bin civarı talimat örneği. Veri seti sayfasında kayıtları tek tek gezebilirsin.
+    url: https://huggingface.co/datasets/databricks/databricks-dolly-15k
+papers:
+  - title: Finetuned Language Models Are Zero-Shot Learners
+    authors: Wei ve ark.
+    year: 2021
+    note: FLAN. Mevcut NLP veri setlerini talimat şablonlarına çevirip modeli bunlarla eğitmenin, görmediği görevlerde de işe yaradığını gösterdi.
+    url: https://arxiv.org/abs/2109.01652
+  - title: Training language models to follow instructions with human feedback
+    authors: Ouyang ve ark.
+    year: 2022
+    note: InstructGPT. SFT ve RLHF hattını tanımlayan makale. SFT kısmı 3. bölümde; RLHF kısmı LL-09’un konusu.
+    url: https://arxiv.org/abs/2203.02155
+  - title: Scaling Instruction-Finetuned Language Models
+    authors: Chung ve ark.
+    year: 2022
+    note: Flan-T5 ve Flan-PaLM. Görev sayısını 1.836’ya çıkarınca ne olduğunu ölçüyor.
+    url: https://arxiv.org/abs/2210.11416
+  - title: "Self-Instruct: Aligning Language Models with Self-Generated Instructions"
+    authors: Wang ve ark.
+    year: 2022
+    note: Bir modelin kendi eğitim verisini üretmesi fikri. Alpaca’nın tarifi buradan geliyor.
+    url: https://arxiv.org/abs/2212.10560
+  - title: "LIMA: Less Is More for Alignment"
+    authors: Zhou ve ark.
+    year: 2023
+    note: Sadece 1.000 özenle seçilmiş örnekle yapılan SFT. “Bilgi pre-training’den gelir” tezinin en çok alıntılanan kaynağı.
+    url: https://arxiv.org/abs/2305.11206
+  - title: "OpenAssistant Conversations: Democratizing Large Language Model Alignment"
+    authors: Köpf ve ark.
+    year: 2023
+    note: 13.500’den fazla gönüllünün yazdığı, 35 dilde 161.443 mesajlık açık sohbet veri seti.
+    url: https://arxiv.org/abs/2304.07327
+  - title: Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?
+    authors: Gekhman ve ark.
+    year: 2024
+    note: Fine-tuning ile yeni bilgi öğretmeye çalışmanın neden halüsinasyonu artırabildiğini gösteriyor. 7. bölümle birlikte oku.
+    url: https://arxiv.org/abs/2405.05904
+sideNote: Bu istasyonda “instruction tuning” ve “SFT” kelimelerini neredeyse aynı anlamda kullanıyorum. SFT yöntemin adı (etiketli örneklerle denetimli eğitim), instruction tuning ise bu yöntemin en yaygın kullanımı, yani modele talimat dinlemeyi öğretmek. RLHF ve DPO LL-09’da, LoRA ile ucuz fine-tuning ise LL-13’te.
+seeAlso: [LL-07, LL-09, LL-13]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck, NextTokenDemo } from '../../../../components/mdx';
+import Ll08BeforeAfter from '../../../../components/mdx/Ll08BeforeAfter.astro';
+import Ll08DatasetFlow from '../../../../components/mdx/Ll08DatasetFlow.astro';
+import Ll08TemplateMask from '../../../../components/mdx/Ll08TemplateMask.astro';
+
+LL-01’de bir dil modelinin aslında tek bir iş yaptığını, yani önündeki metne bakıp sıradaki token’ı tahmin ettiğini görmüştük. LL-07’de ise bu tahmini trilyonlarca token üzerinde öğrenen *base model*’i (foundation model da deniyor) tanıdık. Base model internetin, kitapların ve kodun çok büyük bir kısmını okumuş durumda, yani bilgi açısından inanılmaz zengin. Ama ona bir soru sorduğunda çoğu zaman beklediğin cevabı vermiyor. Bu istasyonda o boşluğu kapatan adımı, yani base modeli ChatGPT ya da Claude gibi konuşan bir asistana çeviren *instruction tuning*’i açacağız.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, base model bir soruya neden bazen başka sorularla “cevap” veriyor ve asistan modeli bunu nasıl farklı yapıyor? İkincisi, bir sohbet modele tam olarak hangi token’larla giriyor ve model eğitimde bu token’ların hangilerinden öğreniyor? Üçüncüsü, bu dönüşüm için kaç örnek gerekiyor ve model bu sırada yeni bilgi öğreniyor mu? Her fikri önce bir örnek ve bir animasyonla göstereceğim, sonra düz bir dille anlatacağım ve formülü en sona bırakacağım.
+
+## 1. Aynı soru, iki model
+
+Bir base modeli ilk kez denediğinde yaşanan şey genellikle şöyle oluyor. “Türkiye’nin başkenti neresi?” yazıyorsun ve model sana Ankara demek yerine bir sınav kâğıdı yazmaya başlıyor. Aynı soruyu, aynı ağırlıklardan yola çıkıp instruction tuning’den geçmiş bir modele sorduğunda ise kısa ve düzgün bir cevap alıyorsun. Aşağıdaki animasyonda iki modeli yan yana izleyebilirsin. İLERİ ile adım adım gidebilir ya da OYNAT’a basıp baştan sona izleyebilirsin.
+
+<Ll08BeforeAfter
+  n={1}
+  label="Aynı prompt, base model ve SFT modeli"
+  prompt="Türkiye’nin başkenti neresi?"
+  base={{ title: 'BASE MODEL', sub: 'sadece pre-training', out: '\nA) İstanbul\nB) Ankara\nC) İzmir\nD) Bursa\n\n2. Türkiye’nin en uzun nehri hangisidir?\nA) Kızılırmak\nB) Fırat\nC) Sakarya\nD) Dicle\n\n3. Türkiye’nin en yüksek dağı' }}
+  sft={{ title: 'SFT MODELİ', sub: 'pre-training + instruction tuning', pre: '<|start_header_id|>user<|end_header_id|>\n\n', post: '<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n', out: 'Türkiye’nin başkenti Ankara’dır. Ankara, 13 Ekim 1923’ten beri başkent.', stop: '<|eot_id|>' }}
+  frames={[
+    { caption: 'Aynı soruyu iki modele soruyoruz. BASE MODEL kutusundaki, LL-07’de tanıdığımız base model, yani sadece pre-training’den geçmiş hali. SFT MODELİ kutusundaki ise aynı modelin üstüne instruction tuning yapılmış, yani asistanlaştırılmış hali. İki modelin bildikleri neredeyse aynı.', base: 0, sft: 0 },
+    { caption: 'Base model bu soruyu, devam ettirilecek bir belgenin ilk satırı gibi okuyor. İnternette “Türkiye’nin başkenti neresi?” cümlesi en çok test kitaplarında ve sınav sorularında geçtiği için model en olası devamı yazıyor, yani şıkları sıralıyor.', base: 0.3, sft: 0, focus: 'base' },
+    { caption: 'Model durmuyor, çünkü bir test sayfasında ilk sorudan sonra ikinci soru gelir. Dikkat edersen Ankara şıklar arasında duruyor, yani model cevabı biliyor. Ona eksik olan şey, bir soruyla karşılaştığında ne yapması gerektiğini bilmek.', base: 1, sft: 0, focus: 'base' },
+    { caption: 'SFT modeline giden metin çıplak bir soru olarak kalmıyor. Chat template soruyu özel token’larla sarıyor. Mor parçalar “şimdi kullanıcı konuşuyor”, “kullanıcının sözü bitti” ve “şimdi sıra asistanda” anlamına geliyor. Model eğitimde bu kalıbı binlerce kez gördü.', base: 1, sft: 0, tpl: true, focus: 'sft' },
+    { caption: 'Asistan başlığından sonra model, eğitimde gördüğü binlerce örnekteki gibi bir cevap yazıyor ve cevabı bitirince sona <|eot_id|> token’ını koyuyor. Bu token “sıram bitti” demek ve uygulama üretimi tam burada durduruyor.', base: 1, sft: 1, tpl: true, focus: 'sft' },
+    { caption: 'İki tarafa birlikte bak. Ankara iki metinde de var, çünkü bilgi pre-training’den geliyor. Instruction tuning’in değiştirdiği şey davranış, yani soruyu soru olarak görmek, cevabı bir asistan gibi biçimlendirmek ve zamanında susmak.', base: 1, sft: 1, tpl: true },
+  ]}
+  note="Çıktılar temsili, ama base modellerin bu tür sorularda liste ve sınav kâğıdı devam ettirmesi bilinen bir davranış. 8. bölümdeki ikinci kodla bunu küçük bir modelde kendin görebilirsin."
+/>
+
+Animasyonda olanı bir de düz bir dille anlatayım, çünkü istasyonun geri kalanı bu farkın üzerine kurulu. Base model, LL-07’de gördüğümüz gibi tek bir hedefle eğitildi: internetteki metinlerin devamını tahmin etmek. Bu yüzden ona verdiğin her şeyi bir belgenin başlangıcı gibi okuyor ve o belgenin en olası devamını yazıyor. Senin “soru” dediğin şey onun için bir sınav kâğıdının ilk satırı da olabilir, bir forum başlığı da, bir Wikipedia maddesinin içinden bir cümle de. Hangisinin daha olası olduğuna, eğitimde gördüğü metinlerin istatistiğine bakarak karar veriyor.
+
+Ben base modeli her şeyi bilen ama sohbet etmeyi bilmeyen bir kitaba benzetiyorum. Kitabın içinde Ankara da yazıyor, Fransa’nın başkenti de, Python’da bir listenin nasıl sıralanacağı da. Ama kitabı açıp ona soru soramıyorsun, sadece bir sayfasından devam ettirebiliyorsun. Instruction tuning, bu kitaba soru sorulduğunda cevap vermeyi öğreten adım.
+
+Bu farkın ne kadar büyük olduğunu gösteren en meşhur sonuç, OpenAI’ın 2022’de yayımladığı InstructGPT makalesinden geliyor. Makalede insanlar, talimat dinlemek için eğitilmiş 1,3 milyar parametrelik bir modelin cevaplarını 175 milyar parametrelik ham GPT-3’ün cevaplarına tercih etti. Yani yaklaşık 100 kat küçük bir model, sadece doğru davranmayı öğrendiği için daha faydalı bulundu.
+
+<PullQuote>Bilgi pre-training’den geliyor, SFT ona nasıl konuşacağını öğretiyor.</PullQuote>
+
+## 2. Instruction tuning tam olarak ne?
+
+Instruction tuning’in arkasındaki fikir şaşırtıcı derecede basit. Modele çok sayıda “talimat ve ona verilmiş iyi bir cevap” örneği gösteriyorsun ve modeli bu cevapları üretecek şekilde eğitmeye devam ediyorsun. Kullanılan yöntemin adı *supervised fine-tuning*, kısaca SFT. “Supervised” (denetimli) kelimesi, her örnekte doğru cevabın bir insan ya da güçlü bir model tarafından önceden yazılmış olmasından geliyor. “Fine-tuning” ise sıfırdan eğitmek yerine zaten eğitilmiş bir modelin ağırlıklarını biraz daha güncellemek anlamına geliyor.
+
+Burada çoğu kişiyi şaşırtan bir nokta var. SFT’de modelin eğitim hedefi değişmiyor. Model yine LL-01’de gördüğümüz gibi sıradaki token’ı tahmin etmeye çalışıyor ve yine aynı cross-entropy loss ile cezalandırılıyor. Değişen tek şey modele gösterilen metin. Pre-training’de model internetten gelen her türlü metni görüyordu, SFT’de ise sadece “kullanıcı bir şey istedi, asistan da şöyle cevap verdi” biçimindeki sohbetleri görüyor. Model bu biçimdeki metinlerin devamını tahmin etmeyi öğrendikçe, kullanıcı mesajından sonra bir asistan cevabı yazmak onun için en olası devam haline geliyor.
+
+Bu adımın modelin hayatındaki yerini aşağıdaki şekilde görebilirsin. Bugünkü asistan modellerinin hemen hepsi bu sırayla eğitiliyor.
+
+<Steps
+  n={2}
+  caption="Bir asistan modelinin eğitim hattı. Bu istasyon ikinci kutu."
+  steps={[
+    { label: '1 · Pre-training (LL-07)', code: 'trilyonlarca token', note: 'Model internet, kitap ve kod üzerinde sıradaki token’ı tahmin etmeyi öğreniyor. Llama 3 bunun için 15 trilyondan fazla token gördü. Bu aşamadan base model çıkıyor.' },
+    { label: '2 · SFT (bu istasyon)', code: 'binlerce–milyonlarca örnek', note: 'Eğitim aynı hedefle, bu kez talimat ve cevap çiftleri üzerinde devam ediyor. Bu aşamadan talimat dinleyen bir model çıkıyor.' },
+    { label: '3 · Tercih eğitimi (LL-09)', code: 'iyi / kötü cevap çiftleri', note: 'RLHF ya da DPO ile modele iki cevaptan hangisinin daha iyi olduğu öğretiliyor ve model daha yardımsever, daha güvenli hale geliyor.' },
+    { label: '4 · Asistan', code: 'sohbet modeli', note: 'Hugging Face’te adı genellikle -Instruct ya da -Chat ile biten model bu son halin kendisi.' },
+  ]}
+/>
+
+Hugging Face’te bir modelin iki sürümünü sık sık yan yana görmenin sebebi bu hat. Örneğin `Qwen2.5-0.5B` adlı model birinci kutudan çıkan base model, `Qwen2.5-0.5B-Instruct` ise aynı modelin ikinci ve üçüncü kutulardan da geçmiş hali. 8. bölümdeki kodda bu iki modeli aynı soruyla karşılaştıracağız.
+
+Bir de ölçeği aklında tutmanı istiyorum, çünkü bu istasyonun en önemli mesajlarından biri buradan çıkıyor. Pre-training trilyonlarca token sürüyor ve haftalarca binlerce GPU gerektiriyor. SFT ise genellikle birkaç bin ile birkaç milyon örnek arasında bir veriyle yapılıyor ve hesap maliyeti pre-training’in yanında çok küçük kalıyor. Bu kadar küçük bir adımın modelin davranışını bu kadar değiştirebilmesinin sebebini 6. ve 7. bölümde konuşacağız.
+
+## 3. Örnekler nereden geliyor?
+
+SFT’nin bütün gücü verisinden geliyor, bu yüzden “talimat ve iyi cevap” örneklerinin nasıl toplandığına bakmak gerekiyor. Son birkaç yılda dört ana yol ortaya çıktı. Birincisi mevcut veri setlerini şablonlarla talimata çevirmek, ikincisi insanlara cevap yazdırmak, üçüncüsü gönüllülerle gerçek sohbetler toplamak, dördüncüsü de güçlü bir modele örnek ürettirmek. Aşağıdaki şekilde her yoldan bir örnek kayıt göreceksin. Her kartta önce veri setindeki ham kayıt, ardından da o kaydın SFT’ye girmeden önce çevrildiği ortak biçim duruyor (geniş ekranda yan yana, telefonda alt alta).
+
+<Ll08DatasetFlow
+  n={3}
+  label="Veri setinden ortak biçime"
+  text={{ raw: 'HAM KAYIT', msgs: 'ORTAK BİÇİM · messages', arrow: 'DÖNÜŞTÜR' }}
+  cards={[
+    {
+      name: 'FLAN', tag: 'Google · 2021 · şablonla dönüştürülmüş',
+      raw: [{ k: 'premise', v: 'Bir adam parkta köpeğini gezdiriyor.' }, { k: 'hypothesis', v: 'Dışarıda bir hayvan var.' }, { k: 'label', v: 'entailment' }],
+      how: 'Bu kayıt aslında bir sınıflandırma veri setinden geliyor ve içinde hiçbir talimat yok. FLAN her veri seti için elle yazılmış 10 şablon kullanıyor.',
+      messages: [{ role: 'user', content: 'Öncül: Bir adam parkta köpeğini gezdiriyor.\nHipotez: Dışarıda bir hayvan var.\nÖncül hipotezi doğruluyor mu? SEÇENEKLER: evet / söylemek mümkün değil / hayır' }, { role: 'assistant', content: 'evet' }],
+      caption: 'FLAN’ın fikri, araştırmacıların yıllar içinde biriktirdiği etiketli NLP veri setlerini talimata çevirmekti. Ham kayıtta bir öncül, bir hipotez ve bir etiket var. Şablon bu alanları “Öncül hipotezi doğruluyor mu?” gibi bir soruya yerleştiriyor ve etiketi de cevap yapıyor. Bu yöntem ucuz ve çok sayıda görev üretiyor, ama cevaplar genellikle “evet” gibi çok kısa kalıyor.',
+    },
+    {
+      name: 'Dolly 15k', tag: 'Databricks · 2023 · insanların yazdığı',
+      raw: [{ k: 'instruction', v: 'Paragrafa göre Ankara ne zamandan beri başkent?' }, { k: 'context', v: 'Ankara, 13 Ekim 1923’te Türkiye’nin başkenti ilan edildi. Daha önce…' }, { k: 'response', v: 'Paragrafa göre Ankara, 13 Ekim 1923’ten beri başkent.' }, { k: 'category', v: 'closed_qa' }],
+      how: 'Databricks çalışanları talimatları ve cevapları kendileri yazdı. Her kaydın bir kategorisi var (closed_qa, brainstorming, summarization…).',
+      messages: [{ role: 'user', content: 'Paragrafa göre Ankara ne zamandan beri başkent?\n\nAnkara, 13 Ekim 1923’te Türkiye’nin başkenti ilan edildi. Daha önce…' }, { role: 'assistant', content: 'Paragrafa göre Ankara, 13 Ekim 1923’ten beri başkent.' }],
+      caption: 'İkinci yol, cevapları doğrudan insanlara yazdırmak. InstructGPT’nin SFT verisi de böyle toplandı ve yaklaşık 13 bin prompt’tan oluşuyordu. Dolly 15k aynı fikrin açık lisanslı bir örneği. Bu kayıtta ayrıca bir context alanı var. Dönüştürürken bu bağlam metnini talimatın altına ekleyip tek bir kullanıcı mesajı haline getiriyoruz.',
+    },
+    {
+      name: 'OpenAssistant', tag: 'LAION · 2023 · gönüllü sohbet ağaçları',
+      raw: [{ k: 'role: prompter', v: 'Python’da bir listeyi nasıl ters çeviririm?' }, { k: 'role: assistant · rank 0', v: 'liste.reverse() listeyi yerinde ters çevirir, liste[::-1] ise yeni bir liste döndürür.' }, { k: 'role: prompter', v: 'Hangisi daha hızlı?' }, { k: 'role: assistant · rank 0', v: 'İkisi de doğrusal zamanda çalışır. Yeni listeye ihtiyacın yoksa reverse() fazladan bellek kullanmaz.' }],
+      how: 'Her mesajın bir üst mesajı (parent_id) var ve aynı soruya birden fazla cevap yazılıp sıralanıyor. Ağaçtan en iyi sıralanan yol seçilerek bir sohbet çıkarılıyor.',
+      messages: [{ role: 'user', content: 'Python’da bir listeyi nasıl ters çeviririm?' }, { role: 'assistant', content: 'liste.reverse() listeyi yerinde ters çevirir, liste[::-1] ise yeni bir liste döndürür.' }, { role: 'user', content: 'Hangisi daha hızlı?' }, { role: 'assistant', content: 'İkisi de doğrusal zamanda çalışır. Yeni listeye ihtiyacın yoksa reverse() fazladan bellek kullanmaz.' }],
+      caption: 'Üçüncü yol, gönüllülerle çok turlu sohbetler toplamak. OpenAssistant’ta 13.500’den fazla gönüllü, 35 dilde 161.443 mesaj yazdı. Mesajlar bir ağaç gibi dallanıyor, çünkü aynı soruya birden fazla cevap yazılıp puanlanıyor. Ağaçtan bir yol seçince elimize birden fazla turu olan gerçek bir sohbet geçiyor ve bu, modele tek soruluk örneklerin öğretemeyeceği bir şeyi, yani önceki turları hatırlamayı öğretiyor.',
+    },
+    {
+      name: 'Alpaca', tag: 'Stanford · 2023 · sentetik (Self-Instruct)',
+      raw: [{ k: 'instruction', v: 'Sağlıklı kalmak için üç ipucu ver.' }, { k: 'input', v: '(boş)' }, { k: 'output', v: '1. Dengeli beslen, bol meyve ve sebze ye. 2. Düzenli egzersiz yap. 3. Yeterince uyu ve uyku düzenini koru.' }],
+      how: '175 elle yazılmış tohum görevden yola çıkıldı. text-davinci-003 bu tohumlara benzeyen yeni talimatlar ve cevaplar üretti. Toplam 52 bin kayıt.',
+      messages: [{ role: 'user', content: 'Sağlıklı kalmak için üç ipucu ver.' }, { role: 'assistant', content: '1. Dengeli beslen, bol meyve ve sebze ye. 2. Düzenli egzersiz yap. 3. Yeterince uyu ve uyku düzenini koru.' }],
+      caption: 'Dördüncü yol, örnekleri güçlü bir modele ürettirmek. Stanford’un Alpaca’sı 52 bin örneğin tamamını OpenAI’ın text-davinci-003 modeline yazdırdı ve LLaMA 7B’yi bu veriyle eğitti. Ekip veri üretimi için 500 dolardan az harcadığını bildirdi. Bugün açık modellerin SFT verisinin büyük kısmı bu şekilde, yani sentetik olarak üretiliyor. Gördüğün kayıt Alpaca’nın ilk kaydının Türkçesi.',
+    },
+  ]}
+  note="FLAN, Dolly ve OpenAssistant kartlarındaki kayıtları, alan adları gerçek olacak şekilde temsili olarak yazdım. Alpaca kartındaki kayıt veri setinin ilk kaydının çevirisi."
+/>
+
+Dört kartın sonunda hep aynı yere vardığımıza dikkat et. Kaynak ne olursa olsun, her örnek sonunda bir mesaj listesine, yani her elemanında bir rol (`system`, `user` ya da `assistant`) ve bir içerik bulunan bir listeye çevriliyor. Hugging Face ekosisteminde bu biçimin adı genellikle `messages` ve TRL’nin SFTTrainer’ı gibi kütüphaneler veriyi bu biçimde bekliyor. Bunun sebebi basit, çünkü model sonunda hep aynı yapıda sohbetler görecek ve farklı kaynaklardan gelen örneklerin aynı kalıba oturması gerekiyor.
+
+Aşağıdaki tablo, bu alanda sık adı geçen veri setlerini yan yana koyuyor. Sayılara bakarken bir şeyi aklında tut. Örnek sayısı tek başına kaliteyi göstermiyor ve 6. bölümde 1.000 örnekle yapılan bir çalışmanın neden bu kadar ses getirdiğini göreceğiz.
+
+| Veri seti | Yıl | Nasıl üretildi | Büyüklük |
+|---|---|---|---|
+| FLAN | 2021 | 62 NLP veri seti şablonlarla talimata çevrildi | 62 veri seti, her biri için 10 şablon |
+| Flan 2022 (Flan-T5) | 2022 | FLAN’ın genişletilmiş hali | 1.836 görev |
+| InstructGPT SFT | 2022 | Etiketçiler cevapları elle yazdı | yaklaşık 13 bin prompt |
+| Alpaca | 2023 | text-davinci-003 ile Self-Instruct | 52 bin örnek |
+| Dolly 15k | 2023 | Databricks çalışanları elle yazdı | yaklaşık 15 bin örnek |
+| OpenAssistant (OASST1) | 2023 | 13.500’den fazla gönüllü, 35 dil | 161.443 mesaj |
+| LIMA | 2023 | Forumlardan seçildi, bir kısmı elle yazıldı | 1.000 örnek |
+
+<Callout type="uyari">
+Sentetik veriyle çalışırken iki şeye dikkat etmen gerekiyor. Birincisi lisans. Bazı ticari modellerin kullanım koşulları, çıktılarının rakip model eğitmek için kullanılmasını yasaklıyor ve Alpaca da bu yüzden yalnızca araştırma amaçlı yayımlandı. İkincisi kalite. Öğretmen model bir şeyi yanlış biliyorsa, öğrenci model o yanlışı da öğreniyor. Sentetik veri ucuz ve hızlı, ama kontrol edilmeden kullanıldığında öğretmenin hatalarını da çoğaltıyor.
+</Callout>
+
+## 4. Chat template: sohbet modele nasıl giriyor?
+
+3. bölümde her örneği bir mesaj listesine çevirdik, ama burada bir sorun var. LL-02’de gördüğümüz gibi model liste okuyamıyor, ona tek parça bir metin, daha doğrusu tek sıra bir token dizisi lazım. Mesaj listesini bu tek sıra metne çeviren kurala *chat template* deniyor. Şablonun iki görevi var. Birincisi her mesajın nerede başlayıp nerede bittiğini işaretlemek, ikincisi de her mesajın kime ait olduğunu söylemek.
+
+Bu işaretler için normal kelimeler yerine *özel token*’lar (special tokens) kullanılıyor. Özel token, sözlüğe ayrıca eklenmiş, tek parçalık ve normal bir metnin tokenizer’dan geçmesiyle ortaya çıkmayan bir token. Meta’nın Llama 3 modellerinde bir sohbet şablondan geçince şöyle görünüyor:
+
+```text
+<|begin_of_text|><|start_header_id|>system<|end_header_id|>
+
+Kısa cevap ver.<|eot_id|><|start_header_id|>user<|end_header_id|>
+
+Türkiye’nin başkenti neresi?<|eot_id|><|start_header_id|>assistant<|end_header_id|>
+
+Türkiye’nin başkenti Ankara’dır.<|eot_id|>
+```
+
+Bu metni parça parça okuyalım. `<|begin_of_text|>` bütün dizinin başlangıcı ve sadece bir kez geliyor. Her mesaj `<|start_header_id|>` ile açılıyor, ardından rolün adı düz metin olarak yazılıyor ve `<|end_header_id|>` ile başlık kapanıyor. Başlıktan sonra iki satır sonu ve mesajın içeriği geliyor. Mesaj bittiğinde `<|eot_id|>` (end of turn, yani “sıra bitti”) token’ı konuyor. Llama 3’ün tokenizer’ında bu dört özel token’ın her biri tek bir token ve id’leri sırasıyla 128000, 128006, 128007 ve 128009.
+
+Her model ailesinin kendi şablonu var. Qwen gibi birçok model, OpenAI’ın bir dönem kullandığı *ChatML* biçimini kullanıyor. Aynı sohbet ChatML’de şöyle görünüyor:
+
+```text
+<|im_start|>system
+Kısa cevap ver.<|im_end|>
+<|im_start|>user
+Türkiye’nin başkenti neresi?<|im_end|>
+<|im_start|>assistant
+Türkiye’nin başkenti Ankara’dır.<|im_end|>
+```
+
+İki şablonun yaptığı iş aynı, sadece işaretlerin adları ve yerleri farklı. Llama 3’teki `<|start_header_id|>` ile `<|eot_id|>` ikilisinin yerini burada `<|im_start|>` ile `<|im_end|>` alıyor. Bu farkın önemli bir sonucu var, çünkü her model kendi şablonuyla eğitildiği için ancak o şablonla doğru çalışıyor. Bir Llama modeline ChatML biçiminde metin verirsen model daha önce hiç görmediği bir kalıpla karşılaşıyor ve cevapları belirgin şekilde bozuluyor.
+
+Bu yüzden şablonu elle yazmak yerine modelle birlikte gelen tanımı kullanmak gerekiyor. Hugging Face’te her modelin tokenizer’ı kendi şablonunu Jinja diliyle yazılmış bir tanım olarak taşıyor ve `tokenizer.apply_chat_template(messages)` çağrısı mesaj listesini doğru metne çeviriyor. Bu fonksiyonun bir de `add_generation_prompt=True` seçeneği var. Bu seçenek, sohbetin sonuna boş bir asistan başlığı, yani Llama 3’te `<|start_header_id|>assistant<|end_header_id|>` ve iki satır sonunu ekliyor. Model böylece sıranın kendisinde olduğunu anlıyor ve cevabı yazmaya başlıyor. Şekil 1’de SFT modelinin sorusunun etrafındaki mor parçalar tam olarak bu başlık ve kullanıcı mesajının işaretleriydi.
+
+<Callout type="hata">
+Sık yapılan hata, eğitimde bir şablon, kullanırken başka bir şablon kullanmak. Örneğin modeli kendi uydurduğun “### Soru: … ### Cevap: …” biçimiyle fine-tune edip sonra Ollama ya da vLLM gibi bir sunucuda modelin varsayılan şablonuyla çalıştırırsan model tuhaf cevaplar verir ya da hiç durmadan yazmaya devam eder. Eğitimde ve kullanımda aynı `apply_chat_template` tanımının kullanıldığından emin ol.
+</Callout>
+
+## 5. Model hangi token’lardan öğreniyor?
+
+Şimdi istasyonun en teknik kısmına geldik. Şablondan çıkan metni token’lara böldüğümüzde içinde system mesajı, kullanıcının sorusu, özel token’lar ve asistanın cevabı art arda duruyor. LL-01’de gördüğümüz eğitim döngüsünde model her pozisyonda sıradaki token’ı tahmin ediyor ve her tahmin için bir loss hesaplanıyordu. Peki SFT’de modelin kullanıcının sorusunu tahmin etmeyi de öğrenmesini istiyor muyuz?
+
+Genellikle istemiyoruz. Bizim amacımız modelin iyi cevap yazmayı öğrenmesi ve kullanıcının ne soracağını tahmin etmek bu amaca bir katkı sağlamıyor. Bu yüzden SFT’de çoğunlukla loss sadece asistanın yazdığı token’larda hesaplanıyor ve geri kalan token’lar maskeleniyor. Aşağıdaki şekilde gerçek bir Llama 3 tokenizer’ının çıktısı üzerinden bu süreci adım adım izleyebilirsin.
+
+<Ll08TemplateMask
+  n={4}
+  label="Chat template, token akışı ve loss maskesi"
+  messages={[
+    { role: 'system', content: 'Kısa cevap ver.' },
+    { role: 'user', content: 'Türkiye’nin başkenti neresi?' },
+    { role: 'assistant', content: 'Türkiye’nin başkenti Ankara’dır.' },
+  ]}
+  tokens={[
+    { t: '<|begin_of_text|>', id: 128000, sp: true, who: '' },
+    { t: '<|start_header_id|>', id: 128006, sp: true, who: 'system' },
+    { t: 'system', id: 9125, who: 'system' },
+    { t: '<|end_header_id|>', id: 128007, sp: true, who: 'system' },
+    { t: '\n\n', id: 271, who: 'system' },
+    { t: 'K', id: 42, who: 'system' },
+    { t: 'ı', id: 3862, who: 'system' },
+    { t: 'sa', id: 9258, who: 'system' },
+    { t: ' cevap', id: 113174, who: 'system' },
+    { t: ' ver', id: 2807, who: 'system' },
+    { t: '.', id: 13, who: 'system' },
+    { t: '<|eot_id|>', id: 128009, sp: true, who: 'system' },
+    { t: '<|start_header_id|>', id: 128006, sp: true, who: 'user' },
+    { t: 'user', id: 882, who: 'user' },
+    { t: '<|end_header_id|>', id: 128007, sp: true, who: 'user' },
+    { t: '\n\n', id: 271, who: 'user' },
+    { t: 'Türkiye', id: 112353, who: 'user' },
+    { t: '’nin', id: 103266, who: 'user' },
+    { t: ' başk', id: 114362, who: 'user' },
+    { t: 'enti', id: 23202, who: 'user' },
+    { t: ' n', id: 308, who: 'user' },
+    { t: 'eres', id: 13213, who: 'user' },
+    { t: 'i', id: 72, who: 'user' },
+    { t: '?', id: 30, who: 'user' },
+    { t: '<|eot_id|>', id: 128009, sp: true, who: 'user' },
+    { t: '<|start_header_id|>', id: 128006, sp: true, who: 'assistant' },
+    { t: 'assistant', id: 78191, who: 'assistant' },
+    { t: '<|end_header_id|>', id: 128007, sp: true, who: 'assistant' },
+    { t: '\n\n', id: 271, who: 'assistant' },
+    { t: 'Türkiye', id: 112353, who: 'assistant', train: true },
+    { t: '’nin', id: 103266, who: 'assistant', train: true },
+    { t: ' başk', id: 114362, who: 'assistant', train: true },
+    { t: 'enti', id: 23202, who: 'assistant', train: true },
+    { t: ' Ankara', id: 71344, who: 'assistant', train: true },
+    { t: '’d', id: 7070, who: 'assistant', train: true },
+    { t: 'ır', id: 30333, who: 'assistant', train: true },
+    { t: '.', id: 13, who: 'assistant', train: true },
+    { t: '<|eot_id|>', id: 128009, sp: true, who: 'assistant', train: true },
+  ]}
+  text={{
+    msgs: 'MESAJLAR', tpl: 'ŞABLONDAN ÇIKAN METİN', toks: 'TOKEN AKIŞI · LLAMA 3 TOKENIZER', label: 'LABEL', target: 'HEDEF',
+    count: 'Loss hesaplanan token: {a} / {b}',
+    roles: { system: 'system', user: 'user', assistant: 'assistant' },
+  }}
+  stages={[
+    'Her şey bu üç mesajla başlıyor. Veri setindeki bir örnek de, senin bir uygulamadan gönderdiğin bir sohbet de modele bu yapıda, yani rol ve içerikten oluşan bir liste olarak geliyor. Ancak model bir listeyi okuyamıyor, ona tek parça bir metin lazım.',
+    'Chat template mesajları tek bir metne diziyor. Mor parçalar özel token’lar. Her mesaj <|start_header_id|> ile açılıyor, rolün adı yazılıyor, <|end_header_id|> ve iki satır sonu geliyor, ardından içerik ve en sonda mesajın bittiğini söyleyen <|eot_id|> geliyor.',
+    'Tokenizer bu metni token’lara bölüyor ve her kutunun altında gerçek Llama 3 token id’si yazıyor. Özel token’ların her biri tek bir token ve id’leri 128000’in üstünde. Türkçe kelimelerin nasıl parçalandığına da bak, “neresi” kelimesi bile üç parçaya bölündü.',
+    'Alttaki renkli çizgi her token’ın hangi mesaja ait olduğunu gösteriyor. Gri system’e, mavi user’a, turuncu assistant’a ait. Model eğitimde bu dizinin tamamını okuyor, çünkü cevabı üretirken soruyu ve system mesajını görmesi gerekiyor.',
+    'Şimdi maske devreye giriyor. System ve user mesajlarının ve asistan başlığının label’ı -100 yapılıyor ve loss bu pozisyonları atlıyor. Loss sadece turuncu kutularda, yani asistanın yazdığı cevapta hesaplanıyor. 38 token’ın yalnızca 9’u modele not veriyor.',
+    'Son turuncu kutuya dikkat et. <|eot_id|> da bir hedef, yani model her cevabın sonunda bu token’ı tahmin etmeyi öğreniyor. Sohbette cevabını bitirip susmayı bu sayede biliyor.',
+  ]}
+  note="Token’lar ve id’ler gerçek Llama 3 tokenizer’ından (128.256 token’lık sözlük). Llama 3.1 ve sonraki sürümlerin şablonu system mesajına bir de tarih satırı ekliyor, okunabilsin diye onu çıkardım."
+/>
+
+Şekilde gördüğün maskeyi bir de düz bir dille anlatayım. Eğitimde her token dizisinin yanında bir de *label* dizisi tutuluyor. Label dizisi, modelin her pozisyonda tahmin etmesini beklediğimiz token’ı gösteriyor ve normalde token dizisinin bir kopyası. Maskelemek istediğimiz pozisyonlarda bu kopyadaki değeri `-100` ile değiştiriyoruz. Bu sayının özel bir anlamı var, çünkü PyTorch’taki `CrossEntropyLoss` varsayılan olarak `ignore_index=-100` ile çalışıyor ve label’ı -100 olan pozisyonları hesaba hiç katmıyor. Yani model o pozisyonlarda da bir tahmin yapıyor, ama bu tahminler loss’a ve dolayısıyla gradient’e hiç girmiyor.
+
+Bunu formülle yazalım. LL-01’de pre-training loss’unu dizideki bütün token’ların ortalaması olarak yazmıştık. SFT’de tek fark, ortalamanın sadece asistan token’ları üzerinden alınması:
+
+```text
+L_SFT = − (1 / |A|) · Σ_{t ∈ A} log p(x_t | x_<t)
+
+A        : asistan token’larının pozisyonları (label’ı -100 olmayanlar)
+|A|      : bu pozisyonların sayısı
+x_<t     : t’den önceki bütün token’lar (soru ve system mesajı dahil)
+```
+
+Formülde `x_<t` kısmının bütün token’ları içerdiğine dikkat et. Model cevabın her token’ını tahmin ederken soruyu da görüyor, sadece sorunun kendisini tahmin etmekten not almıyor. Yani maske “burada not verme” anlamına geliyor ve modelin o kısmı okumasına engel olmuyor.
+
+Hesabı Şekil 4’teki örnek için elle yapalım. Diyelim ki eğitimin bir anında model, cevabın 9 token’ına sırasıyla şu olasılıkları veriyor. Her token için `−ln p` hesaplayıp ortalamasını alıyoruz:
+
+```text
+token:   Türkiye  ’nin  başk  enti  Ankara  ’d    ır    .     <|eot_id|>
+p:       0,50     0,90  0,80  0,95  0,60    0,70  0,95  0,90  0,40
+−ln p:   0,69     0,11  0,22  0,05  0,51    0,36  0,05  0,11  0,92
+
+L_SFT ≈ 3,01 / 9 ≈ 0,33      (yuvarlamadan önceki toplam 3,01)
+```
+
+Bu tabloda ilginç bir şey görüyorsun. Loss’a en çok katkıyı yapan iki token “Türkiye” (cevaba nasıl başlanacağı) ve `<|eot_id|>` (cevabın nerede biteceği). İkisi de bilgiyle ilgili olmaktan çok biçimle ilgili kararlar. Model “Ankara”yı pre-training’den zaten biliyor, SFT’nin asıl öğrettiği şey cevaba nasıl başlanacağı ve ne zaman susulacağı. Eğitim ilerledikçe bu iki olasılık yükseliyor ve loss düşüyor.
+
+### Model susmayı nasıl öğreniyor?
+
+Şekil 4’ün son adımında `<|eot_id|>` token’ının da bir hedef olduğunu gördük ve bu ayrıntı pratikte çok önemli. LL-01’de modelin ne zaman duracağının da bir token tahminiyle belirlendiğini söylemiştik. SFT’de her asistan cevabı bu token’la bittiği için model “cevap bitti” anını tanımayı ve o anda bu token’ı seçmeyi öğreniyor. Uygulama tarafında da üretim bu token geldiğinde durduruluyor. Aşağıdaki şekilde SFT modelinin asistan başlığından sonra cevabı token token yazmasını ve sonunda durmasını izleyebilirsin.
+
+<NextTokenDemo
+  n={5}
+  label="SFT modeli cevabını yazıp duruyor"
+  prompt="…<|start_header_id|>assistant<|end_header_id|>\n\n"
+  steps={[
+    { cands: [{ tok: 'Türkiye', p: 0.55 }, { tok: 'Ankara', p: 0.38 }, { tok: 'Başkent', p: 0.04 }, { tok: 'Türk', p: 0.02 }] },
+    { cands: [{ tok: '’nin', p: 0.97 }, { tok: ' Cumhuriyeti', p: 0.02 }, { tok: '’de', p: 0.01 }] },
+    { cands: [{ tok: ' başkenti', p: 0.96 }, { tok: ' başkent', p: 0.03 }, { tok: ' en', p: 0.01 }] },
+    { cands: [{ tok: ' Ankara', p: 0.98 }, { tok: ' İstanbul', p: 0.01 }, { tok: ',', p: 0.01 }] },
+    { cands: [{ tok: '’dır', p: 0.81 }, { tok: '.', p: 0.15 }, { tok: ' olup', p: 0.03 }] },
+    { cands: [{ tok: '.', p: 0.95 }, { tok: ',', p: 0.04 }, { tok: '!', p: 0.01 }] },
+    { cands: [{ tok: '<|eot_id|>', p: 0.88, stop: true }, { tok: ' Ankara', p: 0.07 }, { tok: '\\n\\n', p: 0.05 }] },
+  ]}
+  note="Olasılıklar temsili. Okunabilsin diye “ başkenti” gibi birkaç parçayı tek token olarak gösterdim. Base modelde aynı noktada <|eot_id|> olasılığı çok düşük kalıyor, Şekil 1’de modelin durmamasının sebebi bu."
+/>
+
+Bu, fine-tune ettiğin bir modelin hiç durmadan yazmaya devam etmesinin en yaygın sebebini de açıklıyor. Eğitim verisinde cevapların sonuna bitiş token’ı eklenmediyse ya da bu token’ın label’ı da yanlışlıkla -100 yapıldıysa, model susmayı hiç öğrenmiyor. TRL dokümantasyonu da bu yüzden SFTTrainer’ın şablonun tur sonu token’ını (Qwen için `<|im_end|>`) modelin durma token’ları arasına eklediğini özellikle belirtiyor.
+
+### Kütüphanede bu iş nasıl yapılıyor?
+
+Bu maskeyi elle kurmak zorunda değilsin. Hugging Face’in TRL kütüphanesindeki `SFTTrainer`, veri setini `messages` biçiminde verdiğinde şablonu kendisi uyguluyor. `SFTConfig(assistant_only_loss=True)` ayarı loss’u sadece asistan mesajlarında hesaplatıyor. Bu ayarın çalışması için modelin şablonunda asistan cevabının sınırlarını işaretleyen `{% generation %}` ve `{% endgeneration %}` etiketlerinin bulunması gerekiyor ve TRL bazı model aileleri için bu etiketleri şablona kendisi ekliyor. Veri seti `prompt` ve `completion` sütunlarından oluşuyorsa da loss varsayılan olarak sadece completion kısmında hesaplanıyor.
+
+<Callout type="not">
+Loss’u bütün diziye uygulamak da mümkün ve bazı çalışmalar bunun özellikle kısa cevaplı veri setlerinde işe yarayabildiğini raporluyor. Bugünkü yaygın varsayılan yine de asistan token’larıyla sınırlamak. Kendi verinle çalışırken iki seçeneği küçük bir değerlendirme setinde karşılaştırmanı öneririm, çünkü hangisinin daha iyi olduğu verinin yapısına bağlı.
+</Callout>
+
+## 6. Kaç örnek yeter?
+
+Şimdiye kadar anlattıklarım SFT’nin teknik olarak ne kadar basit olduğunu gösteriyor. Ama asıl şaşırtıcı soru, bu dönüşüm için ne kadar veri gerektiği. 2023’te Meta’dan bir ekibin yayımladığı *LIMA: Less Is More for Alignment* makalesi bu soruya çok çarpıcı bir cevap verdi.
+
+Ekip, 65 milyar parametrelik LLaMA base modelini sadece 1.000 örnekle fine-tune etti. Bu örneklerin 750’si Stack Exchange, wikiHow ve Reddit gibi topluluk sitelerinden özenle seçildi, geri kalanların çoğu ise araştırmacılar tarafından elle yazıldı. RLHF ya da başka bir tercih eğitimi yoktu, sadece düz SFT vardı. Sonuçta insanlar karşılaştırmaların %43’ünde LIMA’nın cevabını GPT-4’ünkine eşit ya da daha iyi buldu. Google’ın Bard’ı ve RLHF ile eğitilmiş DaVinci003 ile yapılan karşılaştırmalarda bu oran daha da yüksek çıktı.
+
+Yazarlar bu sonuçtan *Superficial Alignment Hypothesis* (yüzeysel hizalama hipotezi) adını verdikleri bir fikir çıkardı. Bu fikre göre modelin bilgisi ve yetenekleri neredeyse tamamen pre-training’de öğreniliyor. Hizalama, yani SFT, modele sadece kullanıcıyla konuşurken hangi biçimi ve üslubu kullanacağını öğretiyor. Bunu bir kütüphanedeki görevliye benzetebilirsin. Kütüphanedeki bütün kitaplar pre-training’de rafa dizildi, SFT ise görevliye “biri bir şey sorduğunda doğru kitabı bul ve cevabı kısa ve düzgün bir şekilde söyle” demeyi öğretiyor. Görevliye bu işi öğretmek için 1.000 iyi örnek yetebiliyor, ama rafta olmayan bir kitabı 1.000 örnekle rafa koyamıyorsun.
+
+LIMA’dan çıkan pratik ders, verinin miktarından çok kalitesinin ve çeşitliliğinin önemli olduğu. Makalede kaliteyi kontrol etmeden veri miktarını artırmanın sonuçları pek iyileştirmediği, çeşitliliği ve kaliteyi artırmanın ise belirgin bir fark yarattığı raporlanıyor. Yine de bu sonucu biraz dikkatli okumak gerekiyor. LIMA çok büyük ve güçlü bir base model kullanıyordu ve değerlendirme genel sohbet sorularıyla yapıldı. Bugünkü asistan modelleri ise matematik, kod, araç kullanma ve güvenlik gibi pek çok beceriyi aynı anda öğrenmek zorunda olduğu için genellikle yüz binlerce ya da milyonlarca örnekle ve ardından LL-09’daki tercih eğitimiyle eğitiliyor.
+
+## 7. SFT neyi değiştiriyor, neyi değiştirmiyor?
+
+Buraya kadar gördüklerimizi bir araya getirelim, çünkü instruction tuning hakkında en sık karşılaşılan yanlış inanç tam burada yatıyor. Birçok kişi bir modele yeni bilgi öğretmenin yolunun fine-tuning olduğunu düşünüyor. Oysa gördüğümüz gibi SFT çok küçük bir veriyle ve kısa bir sürede yapılıyor, modelin davranışını belirgin şekilde değiştiriyor ve bilgisine çok az dokunuyor.
+
+Bu konuda 2024’te yayımlanan bir çalışma, Gekhman ve arkadaşlarının *Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?* makalesi, çok öğretici bir sonuç verdi. Araştırmacılar modele SFT sırasında pre-training’de görmediği gerçekleri içeren örnekler verdi. Model bu yeni bilgileri, zaten bildiği bilgilerle tutarlı örneklere göre çok daha yavaş öğrendi. Daha da önemlisi, model bu yeni bilgileri öğrendikçe halüsinasyon görme eğilimi de arttı. Yazarlar modellerin bilgiyi esas olarak pre-training’de edindiği ve fine-tuning’in bu bilgiyi daha verimli kullanmayı öğrettiği sonucuna vardı.
+
+Bunun nedenini sezgisel olarak şöyle düşünebilirsin. Modele bilmediği bir şeyi kendinden emin bir dille söyletmeye çalıştığında, ona aslında “emin olmasan da emin gibi konuş” davranışını da öğretiyorsun. Model bu davranışı sadece o örneklere değil, başka sorulara da genelleyebiliyor. Aşağıdaki liste SFT’nin neyi değiştirip neyi değiştirmediğini özetliyor.
+
+<KeyList
+  items={[
+    { k: 'DEĞİŞİR', t: 'Biçim ve rol.', d: 'Model soruyu soru olarak görmeyi, kullanıcı mesajından sonra bir asistan cevabı yazmayı ve gerektiğinde listeler ya da kod blokları kullanmayı öğreniyor.' },
+    { k: 'DEĞİŞİR', t: 'Durma ve sıra alma.', d: 'Model cevabın sonunda bitiş token’ını seçmeyi ve çok turlu bir sohbette önceki turları hesaba katmayı öğreniyor.' },
+    { k: 'DEĞİŞİR', t: 'Üslup ve sınırlar.', d: 'Cevabın tonu, uzunluğu ve hangi isteklere hayır deneceği de SFT ile şekilleniyor. Bu kısım LL-09’daki tercih eğitimiyle daha da inceltiliyor.' },
+    { k: 'DEĞİŞMEZ', t: 'Bilgi.', d: 'Gerçekler, diller ve dünya bilgisi pre-training’den geliyor. Bilgi kesim tarihi de SFT ile ileri alınmıyor.' },
+    { k: 'DEĞİŞMEZ', t: 'Temel yetenek.', d: 'Muhakeme ve kod yazma kapasitesinin büyük kısmı base modelden geliyor. SFT var olan yeteneği ortaya çıkarıyor ve kullanılabilir hale getiriyor.' },
+  ]}
+/>
+
+Bu listeden pratik bir sonuç çıkıyor. Modelinin şirket dokümanlarını ya da güncel bir bilgiyi bilmesini istiyorsan, bunun için genellikle doğru araç bilgiyi prompt’a ekleyen RAG oluyor ve bunu RG hattında ayrıntılı göreceğiz. Fine-tuning ise modelin bir biçimi, bir üslubu ya da dar bir görevi tutarlı şekilde yapmasını istediğinde işe yarıyor. Bütün modeli güncellemeden, küçük adaptörlerle ucuza fine-tuning yapmanın yolu olan LoRA’yı LL-13’te göreceğiz. SFT’den sonra gelen ve modele iki cevaptan hangisinin daha iyi olduğunu öğreten RLHF ve DPO ise LL-09’un konusu.
+
+<Callout type="uyari">
+Fine-tuning’in bir yan etkisi daha var. Model dar bir veriyle uzun süre eğitilirse önceden yaptığı bazı şeyleri yapamaz hale gelebiliyor. Buna *catastrophic forgetting* (yıkıcı unutma) deniyor. Örneğin bir asistan modelini sadece SQL sorgusu yazan örneklerle fazla eğitirsen, genel sorulara verdiği cevapların kalitesi düşebiliyor. Bu yüzden küçük bir öğrenme oranı, az sayıda epoch ve eğitim öncesiyle sonrasını karşılaştıran bir değerlendirme seti kullanmak iyi bir alışkanlık. TRL’nin SFTConfig’inde varsayılan öğrenme oranı 2e-5, yani oldukça küçük bir değer.
+</Callout>
+
+## 8. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki sadece tokenizer’ı indiriyor, bu yüzden GPU’ya ve hatta PyTorch’a bile ihtiyaç duymuyor. Bir sohbeti Qwen modelinin chat template’inden geçiriyor ve Şekil 4’teki maskeyi elle kuruyor. İkincisi aynı soruyu küçük bir base modele ve onun instruct sürümüne soruyor, yani Şekil 1’i gerçek modellerle tekrarlıyor.
+
+```python title="sablon_ve_maske.py"
+# pip install transformers
+from transformers import AutoTokenizer
+
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+
+mesajlar = [
+    {"role": "system", "content": "Kısa cevap ver."},
+    {"role": "user", "content": "Türkiye’nin başkenti neresi?"},
+    {"role": "assistant", "content": "Türkiye’nin başkenti Ankara’dır."},
+]
+
+# 1) Şablondan çıkan metin (ChatML biçimi)
+metin = tok.apply_chat_template(mesajlar, tokenize=False)
+print(metin)
+
+# 2) Cevaptan önceki kısım: son mesaj hariç + boş asistan başlığı
+prompt = tok.apply_chat_template(mesajlar[:-1], tokenize=False, add_generation_prompt=True)
+
+ids = tok(metin, add_special_tokens=False)["input_ids"]
+n_prompt = len(tok(prompt, add_special_tokens=False)["input_ids"])
+
+# 3) Maske: prompt kısmının label’ı -100, cevabınki token’ın kendisi
+labels = [-100] * n_prompt + ids[n_prompt:]
+for i, l in zip(ids, labels):
+    print(f"{tok.decode([i])!r:22} {'HEDEF' if l != -100 else '-100'}")
+print(f"loss {sum(l != -100 for l in labels)} / {len(ids)} token üzerinde")
+```
+
+```python title="base_ve_instruct.py"
+# pip install transformers torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+soru = "Türkiye’nin başkenti neresi?"
+
+for ad in ["Qwen/Qwen2.5-0.5B", "Qwen/Qwen2.5-0.5B-Instruct"]:
+    tok = AutoTokenizer.from_pretrained(ad)
+    model = AutoModelForCausalLM.from_pretrained(ad)
+    if ad.endswith("Instruct"):
+        metin = tok.apply_chat_template([{"role": "user", "content": soru}],
+                                        tokenize=False, add_generation_prompt=True)
+    else:
+        metin = soru  # base model: çıplak metin
+    girdi = tok(metin, return_tensors="pt")
+    cikti = model.generate(**girdi, max_new_tokens=60, do_sample=False)
+    yeni = cikti[0][girdi["input_ids"].shape[1]:]
+    print(f"\n=== {ad} ===\n{tok.decode(yeni, skip_special_tokens=False)}")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada şablonun ChatML biçiminde olduğunu, yani her mesajın `<|im_start|>` ile açılıp `<|im_end|>` ile kapandığını göreceksin. Ben çalıştırdığımda 43 token’ın 12’si hedef olarak işaretlendi. Bu 12 token’ın arasında cevabın kendisinin yanı sıra `<|im_end|>` ve ardından gelen satır sonu da var, yani model burada da susmayı öğreniyor. Ayrıca “Türkiye’nin” kelimesinin Qwen’in tokenizer’ında Llama 3’tekinden farklı parçalara bölündüğüne dikkat et. Her modelin hem şablonu hem de tokenizer’ı kendine ait.
+
+İkinci dosyada base modelin cevap yerine büyük ihtimalle şıklar, yeni sorular ya da aynı sorunun tekrarı gibi bir devam yazdığını göreceksin. Küçük modellerde çıktı her seferinde Şekil 1’deki kadar düzgün bir test kâğıdı olmayabilir, bunu da hesaba kat. Instruct modeli ise kısa bir cevap verip `<|im_end|>` ile duracak. Merak ediyorsan base modele aynı soruyu ChatML şablonuyla da ver. Qwen’in base modeli bu şablonu bir ölçüde tanıyor, çünkü günümüzde pre-training verisinin içinde de sohbet biçiminde metinler bulunuyor. Bu da base model ile instruct model arasındaki sınırın sanıldığı kadar keskin olmadığını gösteriyor. Sen denediğinde base model ne yazdı, bir test kâğıdı mı çıktı yoksa başka bir şey mi?
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Base model “Türkiye’nin başkenti neresi?” sorusuna neden şıklar ve yeni sorular yazarak devam edebiliyor?', a: 'Çünkü sadece metinlerin devamını tahmin etmeyi öğrendi. Bu cümle eğitim verisinde en çok test kâğıtlarında geçtiği için en olası devam şıklar ve sıradaki soru oluyor. Cevabı biliyor ama soruya cevap vermesi gerektiğini bilmiyor.' },
+    { q: 'SFT’de eğitim hedefi pre-training’e göre nasıl değişiyor?', a: 'Hedef değişmiyor. Model yine sıradaki token’ı tahmin ediyor ve yine cross-entropy loss kullanılıyor. Değişen şey veri, yani modelin sadece talimat ve cevap biçimindeki sohbetleri görmesi ve loss’un çoğunlukla sadece asistan token’larında hesaplanması.' },
+    { q: 'Chat template ne işe yarıyor ve neden her modelin kendi şablonunu kullanmak gerekiyor?', a: 'Mesaj listesini, mesajların sınırlarını ve rollerini özel token’larla işaretleyerek tek bir metne çeviriyor. Model eğitimde belirli bir şablonu gördüğü için ancak o şablonla doğru çalışıyor; farklı bir şablon görünce cevaplar bozuluyor ya da model durmuyor.' },
+    { q: 'add_generation_prompt=True ne ekliyor?', a: 'Sohbetin sonuna boş bir asistan başlığı ekliyor (Llama 3’te <|start_header_id|>assistant<|end_header_id|> ve iki satır sonu, ChatML’de <|im_start|>assistant). Model böylece sıranın kendisinde olduğunu anlayıp cevabı yazmaya başlıyor.' },
+    { q: 'Label’ı -100 olan bir token’ı model okuyor mu?', a: 'Okuyor. Maske sadece o pozisyonun loss’a girmesini engelliyor. Model cevabın her token’ını tahmin ederken soruyu ve system mesajını görüyor, ama kullanıcının sorusunu tahmin etmekten not almıyor. -100, PyTorch CrossEntropyLoss’un varsayılan ignore_index değeri.' },
+    { q: 'Fine-tune ettiğin model cevabı bitirdikten sonra yazmaya devam ediyor. En olası sebep ne?', a: 'Model bitiş token’ını (<|eot_id|> ya da <|im_end|>) tahmin etmeyi öğrenmemiş. Ya veride cevapların sonuna bu token eklenmemiş, ya label’ı yanlışlıkla -100 yapılmış ya da eğitimde ve kullanımda farklı şablonlar kullanılmış.' },
+    { q: 'Şekil 4’teki örnekte loss kaç token üzerinden hesaplanıyor ve hangi iki token en çok katkı yapıyor?', a: '38 token’ın 9’u üzerinden. Elle hesapladığımız örnekte en büyük katkıyı cevabın ilk token’ı “Türkiye” (0,69) ve <|eot_id|> (0,92) yapıyor; ikisi de cevaba nasıl başlanacağı ve ne zaman bitirileceği gibi biçim kararları.' },
+    { q: 'LIMA 1.000 örnekle iyi bir asistan elde ettiyse, neden bugünkü modeller milyonlarca örnek kullanıyor?', a: 'LIMA çok güçlü bir 65B base model ve genel sohbet soruları kullandı. Bugünkü asistanlar matematik, kod, araç kullanma, çok dillilik ve güvenlik gibi birçok beceriyi aynı anda tutarlı yapmak zorunda. Yine de LIMA’nın dersi geçerli: kalite ve çeşitlilik, ham miktardan daha önemli.' },
+    { q: 'Modelinin şirketinin ürün kataloğunu bilmesini istiyorsun. SFT neden ilk tercih olmamalı?', a: 'Çünkü bilgi esas olarak pre-training’den geliyor; SFT davranışı değiştiriyor. Yeni bilgiyi SFT ile öğretmek yavaş ilerliyor ve halüsinasyonu artırabiliyor (Gekhman ve ark., 2024). Bilgi için RAG daha uygun, biçim ve üslup için fine-tuning.' },
+  ]}
+/>

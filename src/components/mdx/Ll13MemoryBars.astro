@@ -1,0 +1,112 @@
+---
+// LL-13 · Eğitim belleği: tam fine-tuning, LoRA, QLoRA. Yığılmış yatay çubuklar, model seçici,
+// GPU çizgileri. Bir yönteme tıklayınca alttaki anlatım o yöntemin hesabını cümleyle açıklar.
+//   models[].methods[].segs: [parçaKey, GB][] ; parts: parçaların etiket ve rengi
+import Figure from './Figure.astro';
+
+interface Method { name: string; segs: [string, number][]; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  models: { name: string; methods: Method[] }[];
+  parts: { key: string; label: string; color: string }[];
+  gpus: { gb: number; label: string }[];
+  text: { model: string; total: string; hint: string };
+  note?: string;
+}
+const { n, label, models, parts, gpus, text, note } = Astro.props;
+const data = JSON.stringify({ models, parts, gpus, text });
+---
+
+<air-ll13-mem data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l13b-ctl">
+      {models.map((m, i) => <button type="button" class:list={['pxs', { go: i === 0 }]} data-model={i}>{m.name}</button>)}
+    </div>
+    <div class="l13b-legend">
+      {parts.map((p) => <span><i style={`background:${p.color}`}></i>{p.label}</span>)}
+    </div>
+    <div class="l13b-chart" data-chart></div>
+    <p class="l13b-say" data-say aria-live="polite">{text.hint}</p>
+    {note && <p class="l13b-note">{note}</p>}
+  </Figure>
+</air-ll13-mem>
+
+<script>
+  type Method = { name: string; segs: [string, number][]; say: string };
+  type D = { models: { name: string; methods: Method[] }[]; parts: { key: string; label: string; color: string }[]; gpus: { gb: number; label: string }[]; text: Record<string, string> };
+  class AirLl13Mem extends HTMLElement {
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!) as D;
+      const lang = document.documentElement.lang || 'tr';
+      const gb = (v: number) => `${v.toLocaleString(lang, { maximumFractionDigits: v < 100 ? 1 : 0 })} GB`;
+      const chart = this.querySelector<HTMLDivElement>('[data-chart]')!;
+      const say = this.querySelector('[data-say]')!;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-model]')];
+      const color = Object.fromEntries(d.parts.map((p) => [p.key, p.color]));
+      const plabel = Object.fromEntries(d.parts.map((p) => [p.key, p.label]));
+      let mi = 0, sel = -1;
+
+      const draw = () => {
+        const m = d.models[mi];
+        const totals = m.methods.map((x) => x.segs.reduce((s, [, v]) => s + v, 0));
+        const max = Math.max(...totals) * 1.04;
+        chart.innerHTML = '';
+        m.methods.forEach((x, i) => {
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'l13b-row' + (i === sel ? ' sel' : '');
+          const name = document.createElement('span'); name.className = 'l13b-name'; name.textContent = x.name;
+          const track = document.createElement('span'); track.className = 'l13b-track';
+          x.segs.forEach(([k, v]) => {
+            const s = document.createElement('i');
+            s.style.background = color[k];
+            s.style.width = '0%';
+            s.title = `${plabel[k]}: ${gb(v)}`;
+            track.appendChild(s);
+            requestAnimationFrame(() => requestAnimationFrame(() => { s.style.width = `${(v / max) * 100}%`; }));
+          });
+          d.gpus.forEach((g, j) => {
+            if (g.gb > max) return;
+            const l = document.createElement('em'); l.className = 'l13b-gpu'; l.style.left = `${(g.gb / max) * 100}%`;
+            if (i === 0) { l.dataset.label = g.label; l.style.setProperty('--lt', `${-16 - 13 * j}px`); }
+            track.appendChild(l);
+          });
+          const tot = document.createElement('b'); tot.className = 'l13b-tot'; tot.textContent = gb(totals[i]);
+          row.append(name, track, tot);
+          row.addEventListener('click', () => { sel = i; draw(); });
+          chart.appendChild(row);
+        });
+        say.textContent = sel >= 0 ? m.methods[sel].say : d.text.hint;
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => {
+        mi = i; btns.forEach((x, j) => x.classList.toggle('go', j === i)); draw();
+      }));
+      draw();
+    }
+  }
+  customElements.define('air-ll13-mem', AirLl13Mem);
+</script>
+
+<style>
+  .l13b-ctl { display: flex; gap: 6px; }
+  .l13b-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l13b-ctl :global(button.go) { background: var(--ink); color: var(--cream); }
+  .l13b-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-family: var(--font-mono); font-size: 11px; }
+  .l13b-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l13b-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .l13b-chart { display: flex; flex-direction: column; gap: 14px; padding-top: 46px; }
+  .l13b-chart :global(.l13b-row) { all: unset; cursor: pointer; display: grid; grid-template-columns: 64px minmax(0, 1fr) 72px; gap: 10px; align-items: center; padding: 4px; }
+  .l13b-chart :global(.l13b-row.sel) { background: var(--lavender); outline: 2px solid var(--ink); }
+  .l13b-chart :global(.l13b-row:focus-visible) { outline: 3px solid var(--ll); }
+  .l13b-chart :global(.l13b-name) { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .l13b-chart :global(.l13b-track) { position: relative; display: flex; height: 30px; border: 2px solid var(--ink); background: var(--paper); }
+  .l13b-chart :global(.l13b-track i) { display: block; height: 100%; transition: width 0.9s cubic-bezier(0.45, 0, 0.2, 1); box-shadow: inset -1px 0 0 var(--ink); }
+  .l13b-chart :global(.l13b-gpu) { position: absolute; top: -8px; bottom: -8px; border-left: 2px dashed #B8323F; }
+  .l13b-chart :global(.l13b-gpu[data-label])::before { content: attr(data-label); position: absolute; top: var(--lt, -16px); left: 3px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: #B8323F; white-space: nowrap; font-style: normal; }
+  .l13b-chart :global(.l13b-tot) { font-family: var(--font-mono); font-size: 13px; text-align: right; }
+  .l13b-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .l13b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) { .l13b-chart :global(.l13b-row) { grid-template-columns: 70px minmax(0, 1fr) 58px; gap: 6px; } }
+  @media (prefers-reduced-motion: reduce) { .l13b-chart :global(.l13b-track i) { transition: none; } }
+</style>

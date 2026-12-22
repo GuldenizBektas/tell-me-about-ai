@@ -1,0 +1,124 @@
+---
+// LL-07 · Aynı prompt, iki model: base model metni devam ettiriyor, chat model cevap veriyor.
+// Sekmeden prompt seçilir; iki çıktı aynı anda daktilo gibi yazılır, bitince anlatım (say) görünür.
+//   cases: { tab, prompt, base, chat, say }
+//   text:  { prompt, base, chat, baseSub, chatSub, replay }
+import Figure from './Figure.astro';
+
+interface Case { tab: string; prompt: string; base: string; chat: string; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  cases: Case[];
+  text: { prompt: string; base: string; chat: string; baseSub: string; chatSub: string; replay: string; wait: string };
+  note?: string;
+}
+const { n, label, cases, text, note } = Astro.props;
+const data = JSON.stringify({ cases, wait: text.wait });
+---
+
+<air-ll07-basechat data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l7b-ctl">
+      <button type="button" class="go" data-replay>{text.replay}</button>
+    </div>
+    <div class="l7b-tabs" role="tablist">
+      {cases.map((c, i) => (<button type="button" role="tab" data-tab={i}>{c.tab}</button>))}
+    </div>
+    <div class="l7b-prompt">
+      <span class="l7b-k">{text.prompt}</span>
+      <p data-prompt></p>
+    </div>
+    <div class="l7b-cols">
+      <div class="l7b-col">
+        <span class="l7b-k">{text.base}</span>
+        <span class="l7b-sub">{text.baseSub}</span>
+        <pre class="l7b-out"><span class="l7b-echo" data-echo></span><span data-base></span><i class="l7b-caret"></i></pre>
+      </div>
+      <div class="l7b-col l7b-chat">
+        <span class="l7b-k">{text.chat}</span>
+        <span class="l7b-sub">{text.chatSub}</span>
+        <pre class="l7b-out"><span data-chat></span><i class="l7b-caret"></i></pre>
+      </div>
+    </div>
+    <p class="l7b-say" data-say aria-live="polite"></p>
+    {note && <p class="l7b-note">{note}</p>}
+  </Figure>
+</air-ll07-basechat>
+
+<script>
+  type C = { tab: string; prompt: string; base: string; chat: string; say: string };
+  class AirLl07BaseChat extends HTMLElement {
+    timer = 0;
+    cur = 0;
+    connectedCallback() {
+      const { cases, wait } = JSON.parse(this.dataset.demo!) as { cases: C[]; wait: string };
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const P = this.querySelector('[data-prompt]')!, E = this.querySelector('[data-echo]')!;
+      const B = this.querySelector('[data-base]')!, Ch = this.querySelector('[data-chat]')!;
+      const say = this.querySelector('[data-say]')!;
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const run = (i: number) => {
+        clearInterval(this.timer);
+        this.cur = i;
+        const c = cases[i];
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
+        P.textContent = c.prompt;
+        E.textContent = c.prompt;
+        say.textContent = wait;
+        say.classList.remove('done');
+        this.classList.add('typing');
+        let k = 0;
+        const max = Math.max(c.base.length, c.chat.length);
+        const step = () => {
+          k = reduce ? max : k + 2;
+          B.textContent = c.base.slice(0, k);
+          Ch.textContent = c.chat.slice(0, k);
+          if (k >= max) {
+            clearInterval(this.timer);
+            this.classList.remove('typing');
+            say.textContent = c.say;
+            say.classList.add('done');
+          }
+        };
+        step();
+        if (!reduce) this.timer = window.setInterval(step, 28);
+      };
+      tabs.forEach((t, j) => t.addEventListener('click', () => run(j)));
+      this.querySelector('[data-replay]')!.addEventListener('click', () => run(this.cur));
+      // İlk görünüşte başlat
+      const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); run(0); } }, { threshold: 0.3 });
+      io.observe(this);
+      const c0 = cases[0];
+      tabs[0]?.classList.add('on');
+      P.textContent = c0.prompt;
+      E.textContent = c0.prompt;
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll07-basechat', AirLl07BaseChat);
+</script>
+
+<style>
+  .l7b-ctl { display: flex; gap: 6px; }
+  .l7b-ctl button, .l7b-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l7b-ctl .go { background: var(--ink); color: var(--cream); }
+  .l7b-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l7b-tabs button:global(.on) { background: var(--ll); color: #fff; }
+  .l7b-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+  .l7b-sub { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l7b-prompt { display: flex; flex-direction: column; gap: 6px; }
+  .l7b-prompt p { margin: 0; font-family: var(--font-mono); font-size: 14px; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); }
+  .l7b-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .l7b-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .l7b-out { margin: 0; min-height: 13em; padding: 12px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  .l7b-chat .l7b-out { border-color: #6A3FA3; box-shadow: 4px 4px 0 #6A3FA3; }
+  .l7b-echo { color: var(--ink-2); opacity: 0.55; }
+  .l7b-caret { display: inline-block; width: 7px; height: 1em; vertical-align: text-bottom; background: var(--ll); opacity: 0; }
+  :global(air-ll07-basechat.typing) .l7b-caret { opacity: 1; animation: l7b-blink 0.8s steps(2) infinite; }
+  @keyframes l7b-blink { 50% { opacity: 0; } }
+  .l7b-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; border-left: 4px solid var(--ll); padding-left: 12px; color: var(--ink-2); }
+  .l7b-say:global(.done) { color: var(--ink); }
+  .l7b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 700px) { .l7b-cols { grid-template-columns: 1fr; } .l7b-out { min-height: 0; } }
+</style>

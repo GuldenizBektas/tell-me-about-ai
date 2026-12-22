@@ -4,5 +4,511 @@ code: "LL-14"
 line: "ll"
 order: 14
 shortName: "Quantization"
+subtitle: 8 milyar sayıyı 16 GB yerine 5 GB’a sığdırmak mümkün. Peki bunun bedeli ne?
+description: "Ağırlıklar bellekte nasıl duruyor (FP32, FP16, BF16), bellek hesabı nasıl yapılıyor, absmax ve zero-point quantization elle nasıl hesaplanıyor, aykırı değerler ve blok bazlı quantization, GPTQ, AWQ, GGUF ve NF4 ne yapıyor, kalite ve hız nasıl etkileniyor. Etkileşimli örneklerle."
 why: "Büyük modeli küçük donanıma sığdırmanın bedeli ve kazancı."
+quip: "Her bit bir karar, her yuvarlama küçük bir taviz."
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: A Visual Guide to Quantization
+    source: Maarten Grootendorst · newsletter
+    note: Konunun en iyi görsel anlatımı. Absmax, zero-point, GPTQ ve GGUF kısımlarını bu istasyonun 3–6. bölümleriyle birlikte oku.
+    url: https://newsletter.maartengrootendorst.com/p/a-visual-guide-to-quantization
+  - kind: BLOG
+    title: A Gentle Introduction to 8-bit Matrix Multiplication for transformers at scale
+    source: Hugging Face · blog
+    note: LLM.int8() yöntemini ve aykırı değerler meselesini sade bir dille anlatıyor. 5. bölümden sonra oku.
+    url: https://huggingface.co/blog/hf-bitsandbytes-integration
+  - kind: BLOG
+    title: Making LLMs even more accessible with bitsandbytes, 4-bit quantization and QLoRA
+    source: Hugging Face · blog
+    note: NF4, double quantization ve QLoRA’nın pratik tarafı, kod örnekleriyle. 6.1. bölümle birlikte oku.
+    url: https://huggingface.co/blog/4bit-transformers-bitsandbytes
+  - kind: DOCS
+    title: Transformers quantization dokümantasyonu
+    source: Hugging Face · docs
+    note: Hangi yöntemin hangi donanımda çalıştığını gösteren karşılaştırma tablosu burada.
+    url: https://huggingface.co/docs/transformers/quantization/overview
+  - kind: REPO
+    title: llama.cpp
+    source: ggml-org · GitHub
+    note: GGUF formatının ve k-quant’ların evi. Modeli kendi bilgisayarında çalıştırmak istiyorsan buradan başla.
+    url: https://github.com/ggml-org/llama.cpp
+  - kind: BLOG
+    title: Unlocking Longer Generation with Key-Value Cache Quantization
+    source: Hugging Face · blog
+    note: KV cache’i quantize etmenin pratik anlatımı. 9. bölümden sonra oku.
+    url: https://huggingface.co/blog/kv-cache-quantization
+papers:
+  - title: "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale"
+    authors: Dettmers ve ark.
+    year: 2022
+    note: Büyük modellerdeki aykırı değerleri sistemli biçimde gösteren ve 8 bitte kayıpsız inference’ı mümkün kılan makale.
+    url: https://arxiv.org/abs/2208.07339
+  - title: "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers"
+    authors: Frantar ve ark.
+    year: 2022
+    note: Yuvarlama hatasını kalan ağırlıklara dağıtarak 3–4 bitte yüksek kalite elde eden yöntem.
+    url: https://arxiv.org/abs/2210.17323
+  - title: "The case for 4-bit precision: k-bit Inference Scaling Laws"
+    authors: Dettmers ve Zettlemoyer
+    year: 2022
+    note: Aynı bellek bütçesinde 4 bitin neredeyse her zaman en iyi seçim olduğunu gösteren deneyler.
+    url: https://arxiv.org/abs/2212.09720
+  - title: "QLoRA: Efficient Finetuning of Quantized LLMs"
+    authors: Dettmers ve ark.
+    year: 2023
+    note: NF4 veri tipi ve double quantization burada tanıtıldı. LL-13’teki LoRA ile birleşiyor.
+    url: https://arxiv.org/abs/2305.14314
+  - title: "AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration"
+    authors: Lin ve ark.
+    year: 2023
+    note: Ağırlıkların küçük bir kısmının çok önemli olduğunu ve bunun aktivasyonlara bakarak bulunabileceğini gösteriyor.
+    url: https://arxiv.org/abs/2306.00978
+sideNote: Bu istasyonda “4 bitlik model” dediğimizde ağırlıkların 4 bitte saklandığını kastediyoruz. Model hesap yaparken bu ağırlıkları çoğunlukla 16 bite geri çeviriyor, yani hesabın kendisi 4 bitte yapılmıyor. 8. bölümde bunun hızı neden yine de artırdığını göreceğiz.
+seeAlso: [LL-01, LL-13, LL-15, LL-16, LL-18]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll14BitLayout from '../../../../components/mdx/Ll14BitLayout.astro';
+import Ll14MemoryBars from '../../../../components/mdx/Ll14MemoryBars.astro';
+import Ll14AbsmaxStory from '../../../../components/mdx/Ll14AbsmaxStory.astro';
+import Ll14NumberLine from '../../../../components/mdx/Ll14NumberLine.astro';
+import Ll14BlockDemo from '../../../../components/mdx/Ll14BlockDemo.astro';
+
+LL-01’de bir modelin “bildiği” her şeyin parametre denen milyarlarca sayıya dağılmış olduğunu görmüştük. LL-03’te bu sayıların bir kısmının embedding tablosunda durduğunu, LL-13’te ise fine-tune ederken bu sayıların nasıl güncellendiğini konuştuk. Bu istasyonda aynı sayılara başka bir açıdan bakacağız ve her birini saklamak için kaç bitin gerçekten gerektiğini soracağız. Bu sorunun cevabı, 16 GB’lık bir modeli neden dizüstü bilgisayarında 5 GB’lık bir dosya olarak çalıştırabildiğini açıklıyor.
+
+Konuyu daha önce hiç duymadıysan endişelenme. Önce bir sayının bellekte nasıl durduğunu bitleriyle birlikte göreceğiz, sonra küçük bir vektörü elle quantize edip hatayı kendi gözünle ölçeceksin. Formüller yine fikir oturduktan sonra gelecek. Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. 8 milyar parametreli bir model 16, 8 ve 4 bitte ne kadar yer tutuyor? Sayıları daha az bitle saklarken tam olarak ne kaybediyoruz? Model küçülünce kalitesi biraz düşerken hızı neden artıyor?
+
+## 1. Bir ağırlık bellekte nasıl duruyor?
+
+Modelin içindeki her parametre, örneğin `0,0173` ya da `−1,42` gibi ondalıklı bir sayı. Bilgisayar ondalıklı sayıları *floating point* (kayan noktalı sayı) denen bir biçimde saklıyor ve bu biçimin fikri bilimsel gösterime çok benziyor. Fizik dersinde ışık hızını 3 × 10⁸ m/s diye yazdığını hatırla. Burada sayıyı iki parçaya bölüyorsun, çünkü “3” sayının hassas kısmını, “10⁸” ise büyüklüğünü taşıyor. Floating point aynı şeyi ikilik sistemde yapıyor ve her sayıyı üç parçayla saklıyor. İlk parça *işaret* biti ve sayının artı mı eksi mi olduğunu söylüyor. İkinci parça *üs* (exponent) ve sayının büyüklüğünü, yani 2’nin kaçıncı kuvvetiyle çarpılacağını belirliyor. Üçüncü parça *mantis* (mantissa) ve sayının hassas basamaklarını tutuyor.
+
+Bunun pratikteki sonucu şu. Üs için ayrılan bit sayısı, sayının ne kadar büyük ya da küçük olabileceğini, yani *aralığı* belirliyor. Mantis için ayrılan bit sayısı ise iki komşu sayının birbirine ne kadar yakın olabileceğini, yani *hassasiyeti* belirliyor. Toplam bit sayısı sabit olduğu için bu ikisi arasında bir pay etmen gerekiyor ve farklı biçimler bu payı farklı şekilde yapıyor.
+
+Aşağıdaki şekilde bir biçim ve bir sayı seç. Şekil o sayının bitlerini renklerine göre gösteriyor, sayının o biçimde tam olarak hangi değerle saklandığını hesaplıyor ve aradaki farkı yazıyor. Kutuya kendi sayını da yazabilirsin. 0,1’in üç biçimde de neden tam olarak 0,1 olarak saklanamadığına ve 70.000’in FP16’da neye dönüştüğüne özellikle bak.
+
+<Ll14BitLayout
+  n={1}
+  label="Bir sayının bitleri"
+  formats={[
+    { key: 'fp32', name: 'FP32', e: 8, m: 23, desc: 'FP32 her sayı için 32 bit, yani 4 byte kullanıyor. Bitlerin 1’i işarete, 8’i üsse, 23’ü mantise ayrılmış ve modeller uzun yıllar bu biçimde eğitildi.' },
+    { key: 'fp16', name: 'FP16', e: 5, m: 10, desc: 'FP16 aynı sayıyı 16 bitle, yani 2 byte ile saklıyor. Üs için sadece 5 bit kaldığı için gösterebildiği en büyük sayı 65.504 ve bunun üstündeki her şey sonsuza taşıyor.' },
+    { key: 'bf16', name: 'BF16', e: 8, m: 7, desc: 'BF16 de 16 bit kullanıyor ama bitleri farklı paylaştırıyor. Üs için FP32 ile aynı 8 biti ayırdığı için aralığı FP32 kadar geniş, mantis için ise sadece 7 bit kaldığı için hassasiyeti kaba.' },
+  ]}
+  presets={[0.1, 3.14159265, -2.5, 1000.7, 70000, 0.00001, 0.00000001]}
+  text={{
+    format: 'BİÇİM', number: 'SAYI', custom: 'Kendi sayın',
+    sign: 'İŞARET', exponent: 'ÜS', mantissa: 'MANTİS',
+    stored: 'SAKLANAN DEĞER', error: 'YUVARLAMA HATASI', bits: 'TOPLAM BİT',
+    say: '{v} sayısı {fmt} ile {stored} olarak saklanıyor ve aradaki fark {err}, yani yaklaşık %{rel}.',
+    inf: '{v} bu biçimin gösterebileceği en büyük sayıyı aştığı için sonsuz (∞) olarak saklanıyor ve artık hesapta kullanılamıyor.',
+    zero: '{v} bu biçimin gösterebileceği en küçük sayıdan da küçük olduğu için sıfıra yuvarlanıyor ve bilgi tamamen kayboluyor.',
+    exact: '{v} bu biçimde birebir gösterilebiliyor, bu yüzden hiç hata yok.',
+  }}
+  note="Mor kutu işaret, turuncu kutular üs, lavanta kutular mantis bitleri. Hesap, donanımın kullandığı en yakına yuvarlama kuralıyla tarayıcıda yapılıyor."
+/>
+
+Şekilde gördüğün ilk önemli şey, bilgisayarın çoğu sayıyı aslında tam olarak saklayamaması. 0,1 ikilik sistemde, 1/3’ün onluk sistemdeki 0,333… hali gibi sonsuza kadar devam eden bir kesir. Bu yüzden her biçim onu kendisine en yakın değere yuvarlıyor. FP32 bunu yaklaşık 0,1000000015, FP16 0,09997559, BF16 ise 0,10009766 olarak saklıyor. Yani yuvarlama hatası quantization’la ortaya çıkan yeni bir şey değil, bilgisayar ondalıklı sayılarla çalıştığı sürece hep vardı. Quantization’da yaptığımız şey bu hatayı bilerek büyütmek ve karşılığında bellekten kazanmak.
+
+İkinci önemli şey FP16 ile BF16 arasındaki fark. İkisi de 16 bit kullanıyor, dolayısıyla ikisi de FP32’nin yarısı kadar yer tutuyor. Ancak FP16 mantise daha çok bit ayırdığı için daha hassas, buna karşılık aralığı dar. 70.000’i seçtiğinde FP16’nın onu sonsuza çevirdiğini gördün. Eğitim sırasında ara sonuçlar ara sıra bu sınırı aşabildiği için FP16 ile eğitim yapmak ek önlemler gerektiriyor. Google Brain’in geliştirdiği BF16 (brain float) bu yüzden üs bitlerini FP32’den aynen alıp mantisten kısıyor. Aynı 70.000 sayısı BF16’da 70.144 olarak saklanıyor. Hata büyük, ama sayı hâlâ kullanılabilir durumda. Llama, Qwen ve Gemma gibi bugünkü açık modellerin çoğu BF16 ile eğitilip BF16 olarak yayımlanıyor.
+
+Bitlerden sayıyı geri elde etmenin formülü aşağıda. Formüldeki `m` mantis bitlerinin sayısı. `bias` ise üssün hem pozitif hem negatif olabilmesi için çıkarılan sabit bir sayı ve FP32 ile BF16’da 127, FP16’da 15:
+
+```text
+değer = (−1)^işaret × 2^(üs − bias) × (1 + mantis / 2^m)
+```
+
+<Callout type="not">
+Son yıllarda 8 bitlik floating point biçimleri de yaygınlaştı. Bunların iki türü var. FP8 E4M3 4 üs ve 3 mantis biti kullanarak hassasiyete, E5M2 ise 5 üs ve 2 mantis biti kullanarak aralığa öncelik veriyor. NVIDIA’nın H100 gibi yeni GPU’ları bu biçimlerle doğrudan hesap yapabiliyor. Fikir yukarıdaki şekildekiyle aynı, sadece kutular daha az.
+</Callout>
+
+## 2. Bellek hesabı: parametre × byte
+
+Bir modelin ağırlıklarının ne kadar yer tuttuğunu hesaplamak için tek bir çarpma yetiyor. Parametre sayısını, her parametre için kullanılan byte sayısıyla çarpıyorsun. 1 byte 8 bit olduğu için FP32’de her parametre 4 byte, FP16 ya da BF16’da 2 byte, 8 bitte 1 byte, 4 bitte ise yarım byte tutuyor. LL-01’de 7 milyar parametreli bir modelin 16 bitte yaklaşık 14 GB tuttuğunu söylemiştik. Şimdi aynı hesabı 8 milyar parametreli bir model için dört farklı hassasiyette elle yapalım:
+
+```text
+FP32      : 8 × 10⁹ × 4   byte = 32 GB
+FP16/BF16 : 8 × 10⁹ × 2   byte = 16 GB
+INT8      : 8 × 10⁹ × 1   byte =  8 GB
+4-bit     : 8 × 10⁹ × 0,5 byte =  4 GB
+```
+
+Hesap bu kadar basit ve bir modelin hangi donanıma sığacağını tahmin etmek için neredeyse her zaman ilk adım bu oluyor. 70 milyar parametreli bir model için aynı hesap BF16’da 140 GB veriyor, yani en büyük veri merkezi GPU’larından biri olan 80 GB’lık H100 bile bu modeli tek başına taşıyamıyor. 4 bitte ise aynı model 35 GB’a iniyor ve iki tane 24 GB’lık oyuncu kartına sığabiliyor.
+
+Aşağıdaki şekilde bir model seç ve çubuklara tıkla. Mor kesikli çizgiler yaygın GPU’ların bellek sınırlarını gösteriyor. Llama 3.1 8B için bazı çubukların içindeki ince siyah çizgiler, Hugging Face’te yayımlanmış gerçek GGUF dosyalarının boyutunu işaret ediyor. Elle yaptığımız hesabın gerçek dosyalara ne kadar yakın çıktığına bak.
+
+<Ll14MemoryBars
+  n={2}
+  label="Aynı model, dört hassasiyet"
+  models={[
+    { name: 'Llama 3.1 8B', params: 8.03, real: { fp32: [32.13, 'f32'], q8: [8.54, 'Q8_0'], q4: [4.92, 'Q4_K_M'] } },
+    { name: 'Llama 3.1 70B', params: 70.6 },
+    { name: 'Llama 3.1 405B', params: 405 },
+  ]}
+  precisions={[
+    { key: 'fp32', label: 'FP32', bits: 32 },
+    { key: 'bf16', label: 'BF16', bits: 16 },
+    { key: 'q8', label: 'INT8', bits: 8 },
+    { key: 'q4', label: '4-BIT', bits: 4 },
+  ]}
+  devices={[
+    { label: '8 GB · RTX 4060', gb: 8, say: '8 GB’lık RTX 4060' },
+    { label: '24 GB · RTX 4090', gb: 24, say: '24 GB’lık RTX 4090' },
+    { label: '80 GB · H100', gb: 80, say: '80 GB’lık H100' },
+  ]}
+  text={{
+    model: 'MODEL',
+    hint: 'Bir çubuğa tıkla.',
+    say: '{model}, {prec} ile {calc} ≈ {gb} GB tutuyor. {fit}',
+    fits: 'Ağırlıklar tek başına şu kartlara sığıyor: {list}.',
+    and: ', ',
+    none: 'Bu, listedeki hiçbir GPU’ya tek başına sığmıyor, bu yüzden model birden fazla karta bölünmek zorunda.',
+    real: 'Hugging Face’teki {name} dosyası ise {gb} GB, çünkü gerçek dosyalarda ölçekler gibi ek bilgiler de saklanıyor.',
+  }}
+  note="Bu hesap sadece ağırlıkları kapsıyor. Model çalışırken KV cache (9. bölüm) ve ara sonuçlar için ayrıca bellek gerekiyor, bu yüzden kartın belleğinin tamamını ağırlıklara ayıramazsın."
+/>
+
+Gerçek dosyaların hesaptan biraz büyük çıkmasının iki sebebi var. Birincisi, Llama 3.1 8B’nin tam parametre sayısı 8 değil 8,03 milyar. İkincisi ve daha önemlisi, 4 bitlik bir dosyada sadece 4 bitlik sayılar bulunmuyor. 3. ve 5. bölümlerde göreceğimiz *ölçek* (scale) değerleri de dosyada saklanıyor. Üstelik Q4_K_M gibi biçimler, modelin çıktısını en çok etkileyen bazı ağırlık matrislerini 4 yerine 6 bitte tutuyor. Bu yüzden Q4_K_M dosyasında parametre başına düşen bit sayısı ortalama 4,9 civarında çıkıyor.
+
+Bu noktada “model küçülsün, ama ne pahasına?” sorusu kendiliğinden akla geliyor. 16 bitlik bir sayıyı 4 bite indirmek, o sayının alabileceği farklı değerlerin sayısını 65.536’dan 16’ya düşürmek demek. Bir sonraki bölümde bunun nasıl yapıldığını adım adım göreceğiz.
+
+## 3. Quantization fikri: sayıları bir ızgaraya oturtmak
+
+Bir mutfak tartısı düşün. Hassas bir tartı 247,3 gram gösterirken, sadece 10 gramlık çizgileri olan eski bir tartı aynı paketi 250 gram olarak gösteriyor. Eski tartı daha az bilgi veriyor, ama bir tarif için çoğu zaman yeterli oluyor. Quantization tam olarak bunu yapıyor. Sürekli bir aralıktaki sayıları, sınırlı sayıda çizgisi olan bir ızgaraya oturtuyor ve her sayıyı kendisine en yakın çizgiyle temsil ediyor. 8 bitte bu ızgarada 256, 4 bitte ise sadece 16 çizgi var.
+
+Burada çözmemiz gereken bir sorun var. Ağırlıklar ondalıklı ve çoğu −1 ile 1 arasında, ama INT8 tam sayılar −128 ile 127 arasında. Bu yüzden önce ağırlıkları bu aralığa uyacak şekilde büyütmemiz, yani bir *ölçek* (scale) ile çarpmamız gerekiyor. En basit yöntemin adı *absmax quantization* ve fikri şu. Vektördeki mutlak değeri en büyük sayıyı buluyorsun, onu 127’ye eşliyorsun, geri kalan her şeyi aynı oranda büyütüp yuvarlıyorsun.
+
+Aşağıdaki animasyonda sekiz ağırlıktan oluşan küçük bir vektörü bu yöntemle önce INT8’e çevirip sonra geri çözüyoruz. Her adımda ne olduğunu şeklin altındaki açıklama anlatıyor. OYNAT’a basabilir ya da İLERİ ile kendi hızında ilerleyebilirsin.
+
+<Ll14AbsmaxStory
+  n={3}
+  label="Absmax quantization adım adım"
+  values={[0.8, -1.5, 2.7, -0.3, 1.1, -3.4, 0.05, 2.2]}
+  bits={8}
+  bits2={4}
+  text={{
+    orig: 'ASIL DEĞERLER', absmax: 'ABSMAX', scale: 'ÖLÇEK', scaled: 'x × s (HENÜZ YUVARLANMADI)', q: 'YUVARLANMIŞ',
+    deq: 'GERİ ÇÖZÜLEN · q / s', err: 'HATA · ASIL − GERİ ÇÖZÜLEN',
+    q2: 'AYNI VEKTÖR 4 BİTTE', deq2: 'GERİ ÇÖZÜLEN (4 BİT)', err2: 'HATA (4 BİT)',
+    bytes: '8 × 1 byte + 4 byte ölçek = 12 byte (FP32’de 32 byte)',
+    bytes2: '8 × 0,5 byte + 4 byte ölçek = 8 byte',
+  }}
+  stages={[
+    'Elimizde bir katmandan alınmış sekiz ağırlık var ve her biri FP32 olarak, yani 4 byte ile saklanıyor. Toplamda 32 byte ediyor. Amacımız bu sayıları −127 ile 127 arasındaki tam sayılara, yani her biri sadece 1 byte tutan INT8 değerlerine çevirmek.',
+    'İlk adımda mutlak değeri en büyük sayıyı arıyoruz. Bu vektörde o sayı −3,4, yani absmax değeri 3,4. Yöntemin adı da buradan geliyor (absolute maximum). Bu sayı ızgaranın uçlarından birine denk gelecek ve bu sayede hiçbir değer ızgaranın dışına taşmayacak.',
+    'Şimdi ölçeği hesaplıyoruz. INT8’de kullanacağımız en büyük tam sayı 127 olduğu için ölçek s = 127 / 3,4 ≈ 37,35 çıkıyor. Bu sayı, ağırlıklardaki 1 birimlik farkın tam sayı ızgarasında kaç adıma denk geldiğini söylüyor.',
+    'Her değeri ölçekle çarpıyoruz. −3,4 tam olarak −127’ye gidiyor, diğer değerler de −127 ile 127 arasına yayılıyor. Ancak sonuçlar henüz tam sayı değil, örneğin 0,8 değeri 29,88’e dönüştü (şekilde tek basamakla 29,9 olarak görünüyor).',
+    'Şimdi her sonucu en yakın tam sayıya yuvarlıyoruz ve bilginin kaybolduğu tek yer burası, çünkü 29,88 artık 30, 1,87 ise 2 oldu. Bundan sonra saklanan şey bu sekiz tam sayı ve tek bir ölçek değeri. Toplam 12 byte ediyor ve bu, başlangıçtaki 32 byte’ın yarısından az.',
+    'Model hesap yaparken bu tam sayıları ölçeğe bölerek eski aralığa geri getiriyor ve bu işleme dequantization deniyor. 30 / 37,35 ≈ 0,803 çıkıyor, yani sonuç 0,8’e çok yakın ama tam olarak 0,8 değil.',
+    'Asıl değer ile geri çözülen değer arasındaki farka quantization hatası deniyor. Bu örnekte en büyük hata yaklaşık 0,0055 ve ağırlıkların büyüklüğüyle karşılaştırınca bu çok küçük bir fark. 8 bitin pratikte neredeyse kayıpsız sayılmasının sebebi bu.',
+    'Aynı işlemi bir de 4 bitle yapalım. 4 bitte −7 ile 7 arasında sadece 15 tam sayı var, bu yüzden ölçek 7 / 3,4 ≈ 2,06’ya düşüyor ve ızgaranın adımları çok büyüyor. En büyük hata bu kez yaklaşık 0,23’e çıkıyor ve 0,05 değeri tamamen sıfıra yuvarlanıyor. Buna karşılık sekiz değer artık sadece 4 byte yer tutuyor.',
+  ]}
+  note="Hücrelerdeki turuncu ton hatanın büyüklüğünü gösteriyor. 8 bit ile 4 bitin hatalarını aynı renk ölçeğiyle boyadım ki ikisini karşılaştırabilesin."
+/>
+
+Animasyonda yaptığımız işlemlerin hepsi birkaç satırlık bir formüle sığıyor. Quantize ederken ölçekle çarpıp yuvarlıyoruz, geri çözerken ölçeğe bölüyoruz:
+
+```text
+s     = 127 / max(|x|)          (4 bitte 127 yerine 7)
+q     = round(x × s)            quantize: saklanan tam sayı
+x̂     = q / s                   dequantize: modelin kullandığı değer
+hata  = x − x̂
+```
+
+Bu formülün en önemli ayrıntısı, hatanın nereden geldiği. Çarpma ve bölme işlemleri bilgi kaybettirmiyor, çünkü ikisi de geri alınabiliyor. Bilgi yalnızca `round` adımında kayboluyor. Bir sayı iki ızgara çizgisinin arasına düştüğünde en yakın çizgiye kayıyor ve bu kayma en fazla yarım adım olabiliyor. Bu yüzden ızgaranın adımı ne kadar küçükse hata da o kadar küçük oluyor. Absmax’ta adım `max(|x|) / 127` ile hesaplanıyor. Bizim vektörümüzde bu 3,4 / 127 ≈ 0,027, dolayısıyla hata en fazla bunun yarısı, yani yaklaşık 0,013 olabilir. Bulduğumuz en büyük hata olan 0,0055 de bu sınırın altında kalıyor.
+
+<PullQuote>Her bit bir karar, her yuvarlama küçük bir taviz.</PullQuote>
+
+## 4. Yuvarlama hatası, bit sayısı ve zero-point
+
+Bir önceki bölümde 8 bitten 4 bite geçtiğimizde en büyük hatanın 0,0055’ten 0,23’e çıktığını gördük. Bunun sebebini ızgaraya bakarak anlayabiliriz. Her bit eklediğinde ızgaradaki çizgi sayısı iki katına çıkıyor ve adımlar yarıya iniyor. Tersinden bakarsak, her bit çıkardığında adımlar iki katına çıkıyor ve yuvarlama hatasının üst sınırı da onlarla birlikte büyüyor. Bizim örneğimizde adım 3,4 / 127 ≈ 0,027’den 3,4 / 7 ≈ 0,49’a, yani yaklaşık 18 kat büyüdü. En büyük hata bundan da fazla büyüdü, çünkü 8 bitte değerler tesadüfen ızgara çizgilerine çok yakın düşmüştü.
+
+Aşağıdaki şekilde bunu kendin deneyebilirsin. Üstteki siyah noktalar asıl değerleri, alttaki turuncu kareler ise her değerin oturduğu ızgara çizgisini gösteriyor. Aradaki turuncu çizgiler ne kadar kalınsa hata o kadar büyük. Önce “Ağırlıklar” kümesinde bit sayısını 8’e çıkar, sonra adım adım 2’ye kadar düşür ve değerlerin nasıl birbirine yapıştığını izle. Sonra yöntemi ve veri kümesini değiştir.
+
+<Ll14NumberLine
+  n={4}
+  label="Değerler ızgaraya oturuyor"
+  sets={[
+    { label: 'Ağırlıklar', values: [0.8, -1.5, 2.7, -0.3, 1.1, -3.4, 0.05, 2.2], say: 'Bu küme sıfırın etrafında kabaca simetrik dağılıyor, bu yüzden absmax ile zero-point birbirine yakın sonuç veriyor.' },
+    { label: 'Aktivasyonlar', values: [-0.6, 0.3, 1.2, 2.5, 0.7, 4.2, 0.1, 1.9], say: 'Bu kümede değerlerin neredeyse hepsi pozitif. Absmax ızgarasının negatif yarısı boşa gidiyor, zero-point ise bütün seviyeleri değerlerin gerçekten bulunduğu aralığa yayıyor.' },
+    { label: 'Aykırı değerli', values: [0.8, -1.5, 2.7, -0.3, 1.1, -3.4, 0.05, 2.2, 20], say: 'Tek bir 20 değeri ızgarayı kendine göre gerdiği için geri kalan sekiz değer birkaç seviyeye sıkıştı. 5. bölümün konusu tam olarak bu.' },
+  ]}
+  text={{
+    data: 'VERİ', bits: 'BİT SAYISI', method: 'YÖNTEM',
+    methods: { absmax: 'ABSMAX', zp: 'ZERO-POINT', nf4: 'NF4' },
+    original: 'ASIL', quantized: 'IZGARADA',
+    levels: 'SEVİYE SAYISI', step: 'ADIM', mean: 'ORTALAMA HATA', max: 'EN BÜYÜK HATA',
+    say: {
+      absmax: '{bits} bitlik absmax ızgarasında sıfırın iki yanına simetrik dağılmış {levels} seviye var ve iki seviye arası {step}. Değerler ortalama {mean}, en fazla {max} kayıyor.',
+      zp: 'Zero-point {levels} seviyeyi verinin en küçük ve en büyük değeri arasına yaydığı için iki seviye arası {step} oluyor. Ortalama hata {mean}, en büyük hata {max}.',
+      nf4: 'NF4’ün 16 seviyesi eşit aralıklı değil. Normal dağılan ağırlıkların çoğu sıfıra yakın olduğu için seviyeler sıfırın çevresinde sık, uçlarda seyrek duruyor. Ortalama hata {mean}, en büyük hata {max}.',
+    },
+    nf4bits: 'NF4 her zaman 4 bit kullanıyor, bu yüzden bu yöntemde bit seçimi geçerli değil.',
+  }}
+  note="Mor çizgiler ızgaranın seviyeleri. 8 bitte seviyeler o kadar sık ki neredeyse bir şerit gibi görünüyor. NF4 seviyeleri bitsandbytes kütüphanesindeki gerçek tablodan alındı."
+/>
+
+### Zero-point: ızgarayı veriye kaydırmak
+
+“Aktivasyonlar” kümesini seçtiğinde absmax’ın bir zayıflığını gördün. Absmax ızgarayı hep sıfırın etrafında simetrik kuruyor, bu yüzden değerlerin çoğu pozitifse ızgaranın negatif yarısı boşa gidiyor. Bu durum özellikle aktivasyonlarda, yani katmanların ürettiği ara sonuçlarda sık görülüyor, çünkü ReLU ya da GELU gibi fonksiyonlardan çıkan değerler ağırlıklı olarak pozitif oluyor.
+
+*Zero-point quantization* (asimetrik quantization) bu sorunu ızgarayı veriye kaydırarak çözüyor. En büyük değeri 127’ye eşlemek yerine, verinin en küçük değerini ızgaranın en altına, en büyük değerini de en üstüne eşliyor ve böylece hiçbir seviye boşa gitmiyor. Bunun için ölçeğe ek olarak bir de *zero-point* `z` saklanıyor. Bu sayı, asıl değerdeki 0’ın ızgarada hangi tam sayıya denk geldiğini söylüyor. Anlatımı sade tutmak için burada 0 ile 255 arasındaki işaretsiz tam sayıları (UINT8) kullanıyorum:
+
+```text
+s  = 255 / (max(x) − min(x))
+z  = round(−min(x) × s)
+q  = round(x × s) + z
+x̂  = (q − z) / s
+```
+
+Bunu “Aktivasyonlar” kümesiyle elle hesaplayalım. En küçük değer −0,6, en büyük değer 4,2, yani aralık 4,8:
+
+```text
+s = 255 / 4,8          ≈ 53,13
+z = round(0,6 × 53,13) = round(31,88) = 32
+
+x = 1,2 için:
+q  = round(1,2 × 53,13) + 32 = 64 + 32 = 96
+x̂  = (96 − 32) / 53,13        ≈ 1,2047     hata ≈ 0,0047
+
+Aynı değer absmax ile:
+s  = 127 / 4,2 ≈ 30,24
+q  = round(1,2 × 30,24) = 36
+x̂  = 36 / 30,24          ≈ 1,1906     hata ≈ 0,0094
+```
+
+Zero-point’in adımı 4,8 / 255 ≈ 0,019, absmax’ın adımı ise 4,2 / 127 ≈ 0,033. Yani zero-point aynı 8 bitle neredeyse iki kat ince bir ızgara elde ediyor ve bu örnekte hatası da yarı yarıya küçülüyor. Karşılığında her ölçek için bir sayı daha saklamak ve hesaplarda `z`’yi hesaba katmak gerekiyor. LLM ağırlıkları genellikle sıfır etrafında simetrik dağıldığı için ağırlıklarda absmax ya da onun bir türevi çoğu zaman yeterli oluyor.
+
+## 5. Aykırı değerler ve blok bazlı quantization
+
+Şimdiye kadarki örneklerde bütün değerler aşağı yukarı aynı büyüklükteydi. Gerçek modellerde ise durum biraz farklı. Tim Dettmers ve arkadaşları 2022’de yayımladıkları LLM.int8() makalesinde, büyük dil modellerinde *aykırı değerler* (outliers) denen ve diğerlerinden çok daha büyük olan değerlerin sistematik olarak ortaya çıktığını gösterdiler. Makaleye göre bu değerler model büyüdükçe belirginleşiyor, yaklaşık 6,7 milyar parametreden itibaren bütün katmanlarda görülüyor ve aktivasyonların belirli birkaç boyutunda toplanıyor. Sayıları çok az, ama modelin performansı için çok önemliler.
+
+Absmax açısından bu bir felaket, çünkü ölçek tamamen en büyük değere göre belirleniyor. Şekil 4’te “Aykırı değerli” kümeyi seçtiğinde gördüğün gibi, tek bir büyük değer ızgarayı kendine göre geriyor ve geri kalan bütün değerler birkaç seviyeye sıkışıyor. Bu sorunun en yaygın çözümü, ağırlıkları tek seferde değil küçük bloklar halinde quantize etmek. Her blok kendi absmax değerini ve kendi ölçeğini alıyor. Böylece aykırı bir değer sadece kendi bloğundaki ızgarayı bozuyor ve diğer bloklar etkilenmiyor.
+
+Aşağıdaki şekilde 16 ağırlıktan oluşan bir satırı 4 bitte quantize ediyoruz ve satırda 6,0 değerinde tek bir aykırı değer var. Önce bütün satıra tek bir ölçek uygula, sonra blok boyutunu küçült ve sıfıra düşen ağırlık sayısının nasıl değiştiğini izle.
+
+<Ll14BlockDemo
+  n={5}
+  label="Tek ölçek mi, blok başına ölçek mi?"
+  values={[0.21, -0.34, 0.12, 0.45, -0.18, 0.29, -0.41, 0.07, 0.33, -0.09, 6.0, -0.26, 0.15, -0.38, 0.24, -0.11]}
+  blocks={[16, 8, 4]}
+  bits={4}
+  text={{
+    block: 'BLOK BOYUTU', whole: 'TEK ÖLÇEK (16)', orig: 'asıl değer', deq: 'quantize edilip geri çözülen değer',
+    zeros: 'SIFIRA DÜŞEN', mean: 'ORTALAMA HATA', overhead: 'ÖLÇEK YÜKÜ / AĞIRLIK', scales: 'Blokların absmax değerleri →',
+    say: [
+      'Bütün satır için tek bir ölçek kullanıldığında absmax 6,0 oluyor ve 4 bitte iki seviye arası 6 / 7 ≈ 0,86’ya çıkıyor. Bu yüzden 16 ağırlığın {zeros} tanesi sıfıra düştü ve tek bir aykırı değer satırdaki bilginin neredeyse tamamını sildi.',
+      'Satırı 8’erli iki bloğa böldük. İlk bloğun absmax değeri 0,45 olduğu için oradaki değerler artık iyi korunuyor. Aykırı değer sadece kendi bloğunu bozuyor ve sıfıra düşen ağırlık sayısı 7’ye iniyor. Her blok kendi ölçeğini sakladığı için ağırlık başına {over} bit ek yük geliyor.',
+      'Satırı 4’erli dört bloğa böldüğümüzde hasar sadece aykırı değerin bulunduğu blokla sınırlı kalıyor ve sıfıra düşen ağırlık sayısı 3’e iniyor. Ancak blok küçüldükçe ölçek sayısı arttığı için ek yük ağırlık başına {over} bite çıktı. Gerçek yöntemlerin 32 ile 256 arasındaki blok boyutlarını tercih etmesinin sebebi bu denge.',
+    ],
+  }}
+  note="Her blokta 16 bitlik bir ölçek saklandığını varsaydım. Hücrelerin altındaki turuncu şerit, o ağırlığın kendi büyüklüğüne göre ne kadar hata yaptığını gösteriyor. Aykırı değerin kendisi her zaman tam korunuyor, çünkü ızgaranın ucu ona göre kuruluyor."
+/>
+
+Bu küçük deney, gerçek yöntemlerin neden blok kullandığını gösteriyor. bitsandbytes kütüphanesinin 4 bitlik modu varsayılan olarak 64’lük bloklar kullanıyor. llama.cpp’nin Q4_0 ve Q8_0 biçimleri ise 32’lik bloklar kullanıyor ve her blok için 16 bitlik bir ölçek saklıyor. Bu yüzden Q8_0’da parametre başına 8 + 16/32 = 8,5 bit, Q4_0’da ise 4 + 16/32 = 4,5 bit düşüyor. 2. bölümdeki gerçek dosya boyutlarının hesaptan biraz büyük çıkmasının bir sebebi de bu.
+
+LLM.int8() makalesi aykırı değerler için ikinci bir çözüm daha öneriyor. Aykırı değerler aktivasyonların belirli birkaç boyutunda toplandığı için, bu boyutları ayırıp 16 bitte, geri kalan her şeyi ise 8 bitte hesaplıyor. Bu yönteme *mixed-precision decomposition* deniyor. Makaleye göre değerlerin %99,9’undan fazlası yine 8 bitte çarpılıyor, ama o küçük kısmı 16 bitte tutmak sayesinde 175 milyar parametreli modeller bile performans kaybı olmadan 8 bitte çalışabiliyor.
+
+## 6. Yöntemler ve formatlar
+
+Buraya kadar anlattıklarımızın hepsi, eğitimi bitmiş bir modelin ağırlıklarını sonradan quantize etmekle ilgiliydi. Bu yaklaşıma *post-training quantization* (PTQ) deniyor ve Hugging Face’ten indirdiğin quantize modellerin neredeyse hepsi bu şekilde üretiliyor. Bir de modeli eğitirken quantization’ı hesaba katan *quantization-aware training* (QAT) yaklaşımı var. QAT daha iyi sonuç verebiliyor, ama modeli yeniden eğitmeyi gerektirdiği için çok daha pahalı. Bu bölümde en yaygın dört PTQ yöntemine bakacağız. Hepsi ağırlıkları bir ızgaraya oturtma fikrini kullanıyor ve aralarındaki fark, yuvarlama hatasını nasıl azalttıklarında ve sonucu hangi donanımda çalıştırmak için tasarlandıklarında yatıyor.
+
+### 6.1. bitsandbytes: LLM.int8() ve NF4
+
+bitsandbytes, Hugging Face transformers ile en kolay kullanılan quantization kütüphanesi. Modeli yüklerken 8 ya da 4 bit istediğini söylemen yetiyor ve ağırlıklar yüklenirken anında quantize ediliyor, yani önceden hazırlanmış bir dosyaya ya da örnek veriye ihtiyaç yok. 8 bitlik mod, 5. bölümde anlattığımız LLM.int8() yöntemini kullanıyor.
+
+4 bitlik modda ise *NF4* (4-bit NormalFloat) denen bir veri tipi kullanılıyor. NF4 2023’te QLoRA makalesiyle tanıtıldı ve basit bir gözleme dayanıyor. Eğitilmiş bir modelin ağırlıkları kabaca normal dağılıyor, yani çoğu sıfıra yakın ve uçlara doğru giderek seyrekleşiyor. Eşit aralıklı bir ızgara bu dağılım için verimsiz, çünkü seviyelerin bir kısmı neredeyse hiç değer düşmeyen uçlara harcanıyor. NF4’ün 16 seviyesi ise normal dağılımın, her seviyeye yaklaşık eşit sayıda değer düşecek şekilde seçilmiş noktalarına yerleştiriliyor. Şekil 4’te yöntemi NF4’e çevirdiğinde seviyelerin sıfırın çevresinde nasıl sıklaştığını görebilirsin.
+
+QLoRA makalesi bir de *double quantization* fikrini getirdi. 64’lük blokların her biri için 32 bitlik bir ölçek saklamak, ağırlık başına 32 / 64 = 0,5 bit ek yük demek. Double quantization bu ölçekleri de 8 bite quantize ederek ek yükü ağırlık başına yaklaşık 0,127 bite indiriyor. LL-13’te anlattığımız LoRA’yı bu 4 bitlik modelin üzerine kurduğunda elde ettiğin şeyin adı QLoRA. Makaleye göre bu yöntemle 65 milyar parametreli bir model tek bir 48 GB’lık GPU’da fine-tune edilebiliyor.
+
+### 6.2. GPTQ: hatayı komşulara dağıtmak
+
+Şimdiye kadar her ağırlığı diğerlerinden bağımsız olarak yuvarladık. Ancak bizim için asıl önemli olan, tek tek ağırlıkların doğruluğundan çok katmanın ürettiği çıktının doğruluğu. GPTQ bu gözlemden yola çıkıyor. Bir ağırlığı yuvarladığında yapılan hatayı not ediyor ve henüz yuvarlanmamış diğer ağırlıkları bu hatayı telafi edecek şekilde biraz kaydırıyor. Böylece tek tek ağırlıklar biraz daha fazla hata yapsa bile katmanın çıktısı asıl çıktıya daha yakın kalıyor.
+
+Bunu iki ağırlıklı oyuncak bir örnekle görelim. Izgaramız sadece tam sayılardan oluşsun ve iki ağırlığın çarpıldığı girdiler hep birbirine yakın olsun.
+
+<Steps
+  n={6}
+  caption="GPTQ’nun fikri: yuvarlama hatasını sıradaki ağırlığa aktarmak"
+  steps={[
+    { label: '1 · Başlangıç', code: 'w₁ = 0,6   w₂ = 0,6   x₁ ≈ x₂ = 1', note: 'Doğru çıktı 0,6 × 1 + 0,6 × 1 = 1,2. Izgarada sadece tam sayılar var.' },
+    { label: '2 · Düz yuvarlama', code: '1 × 1 + 1 × 1 = 2', note: 'İki ağırlık da ayrı ayrı 1’e yuvarlanıyor. Hatalar aynı yöne gittiği için çıktı 0,8 kayıyor.' },
+    { label: '3 · GPTQ, 1. ağırlık', code: 'w₁ = 0,6 → 1   (hata +0,4)', note: 'Önce ilk ağırlık yuvarlanıyor ve yapılan hata not ediliyor.' },
+    { label: '4 · GPTQ, 2. ağırlık', code: 'w₂ = 0,6 − 0,4 = 0,2 → 0', note: 'Hata, girdisi benzer olan ikinci ağırlıktan düşülüyor ve sonra o yuvarlanıyor. Çıktı 1 + 0 = 1, yani hata sadece 0,2.' },
+  ]}
+/>
+
+Gerçek GPTQ’da hangi ağırlığın ne kadar kaydırılacağı, girdilerin birbiriyle nasıl ilişkili olduğuna bakılarak hesaplanıyor. Bunun için girdilerden hesaplanan ve matematikte *Hessian* adı verilen bir matris kullanılıyor. Bu girdileri elde etmek için modelden az miktarda örnek metin geçiriliyor ve bu metinlere *kalibrasyon verisi* deniyor. GPTQ makalesi bu yöntemle 175 milyar parametreli modellerin yaklaşık dört GPU saatinde 3 ya da 4 bite indirilebildiğini ve doğruluk kaybının ihmal edilebilir düzeyde kaldığını gösterdi. GPTQ modelleri genellikle NVIDIA GPU’larda çalıştırılmak üzere hazırlanıyor.
+
+### 6.3. AWQ: önemli ağırlıkları korumak
+
+AWQ (Activation-aware Weight Quantization) başka bir gözlemden yola çıkıyor. Makaleye göre bir modelin ağırlıklarının hepsi eşit derecede önemli değil ve sadece %1 civarındaki önemli ağırlıkları korumak bile quantization hatasını büyük ölçüde azaltıyor. İlginç olan, hangi ağırlıkların önemli olduğunu anlamak için ağırlıkların kendisine değil, onlarla çarpılan aktivasyonlara bakmak gerekmesi. Büyük aktivasyonlarla çarpılan bir ağırlıktaki küçük bir hata, çıktıda büyük bir hataya dönüşüyor.
+
+AWQ bu önemli ağırlıkları 16 bitte bırakmak yerine, quantize etmeden önce onları bir sayıyla büyütüyor ve karşılık gelen aktivasyonu aynı oranda küçültüyor. Çarpımın sonucu matematiksel olarak değişmiyor, ama büyütülen ağırlıklar ızgarada daha fazla seviyeye yayıldığı için göreli hataları küçülüyor. Yöntem geri yayılım (backpropagation) kullanmadığı için hızlı çalışıyor ve kalibrasyon verisine aşırı uyum sağlama riski düşük kalıyor.
+
+### 6.4. GGUF ve llama.cpp’nin k-quant’ları
+
+Modeli kendi bilgisayarında, özellikle de bir Mac’te ya da sadece CPU ile çalıştırıyorsan büyük ihtimalle GGUF dosyalarıyla karşılaşacaksın. GGUF, llama.cpp projesinin dosya formatı ve Ollama gibi araçlar da arka planda bu formatı kullanıyor. Bir GGUF dosyası modelin ağırlıklarını, tokenizer’ını ve gerekli ayarlarını tek bir dosyada topluyor.
+
+GGUF dosyalarının adlarındaki kısaltmalar ilk bakışta karışık görünebilir, ama bu istasyondan sonra çoğunu okuyabileceksin. `Q8_0` her ağırlığın 8 bitte, 32’lik bloklar ve blok başına bir ölçekle saklandığı anlamına geliyor. `Q4_K_M` ise daha gelişmiş bir yöntemin, yani *k-quant*’ların 4 bitlik versiyonu. k-quant’larda 256 ağırlık bir *süper blok* oluşturuyor ve bu süper blok daha küçük alt bloklara bölünüyor. Her alt bloğun kendi ölçeği var ve bu ölçekler de ayrıca quantize ediliyor, yani fikir QLoRA’daki double quantization’a çok benziyor. Sondaki `S`, `M` ve `L` harfleri ise karışımın ölçüsünü gösteriyor. `M` (medium) versiyonda, örneğin attention’ın value matrislerinin ve MLP’nin çıkış matrislerinin bir kısmı gibi çıktıya etkisi büyük olan ağırlıklar 4 yerine 6 bitte tutuluyor. Llama 3.1 8B’nin Q4_K_M dosyasının, 4 bitlik hesaptan beklediğimiz 4 GB yerine 4,92 GB çıkmasının sebebi bu karışım ve ölçekler.
+
+Aşağıdaki liste dört yöntemi yan yana özetliyor.
+
+<KeyList
+  items={[
+    { k: 'BNB', t: 'bitsandbytes (LLM.int8, NF4).', d: 'Model yüklenirken anında quantize ediyor ve kalibrasyon verisi gerektirmiyor. En kolay başlangıç noktası ve QLoRA ile fine-tune için standart seçim. NVIDIA GPU’larda en iyi çalışıyor.' },
+    { k: 'GPTQ', t: 'Hata telafisi.', d: 'Yuvarlama hatasını kalan ağırlıklara dağıtıyor. Kalibrasyon verisiyle önceden hazırlanıyor ve 3–4 bitte iyi kalite veriyor. GPU’da inference için yaygın.' },
+    { k: 'AWQ', t: 'Aktivasyona duyarlı.', d: 'Aktivasyonlara bakarak önemli ağırlık kanallarını buluyor ve ölçekleyerek koruyor. Kalibrasyon verisi gerekiyor ama geri yayılım gerekmiyor. vLLM gibi sunucu araçlarında yaygın.' },
+    { k: 'GGUF', t: 'llama.cpp k-quant’ları.', d: 'Süper bloklar ve quantize edilmiş ölçekler kullanıyor. CPU, Mac ve tüketici GPU’larında lokal kullanımın standardı ve Ollama bu dosyaları kullanıyor.' },
+  ]}
+/>
+
+## 7. Kalite ile boyut arasındaki takas
+
+Quantization’ın bedelini konuşmanın zamanı geldi. Genel tablo kabaca şöyle. 8 bit, iyi bir yöntemle yapıldığında pratikte kayıpsız sayılıyor ve LLM.int8() makalesi 175 milyar parametreye kadar performans kaybı olmadığını gösterdi. 4 bit, GPTQ, AWQ, NF4 ya da Q4_K_M gibi iyi yöntemlerle yapıldığında genellikle küçük ve çoğu iş için fark edilmeyecek bir kayıp yaratıyor. 3 bitin ve özellikle 2 bitin altına inildiğinde ise kalite hızla düşmeye başlıyor ve model tutarsız cümleler kurabiliyor.
+
+Bu tablonun bence en önemli sonucu şu soruyla ilgili. Elinde sınırlı bir bellek varsa, küçük bir modeli yüksek hassasiyetle mi çalıştırmalısın, yoksa büyük bir modeli düşük hassasiyetle mi? Dettmers ve Zettlemoyer 2022’de 35.000’den fazla deneyle tam olarak bu soruyu araştırdılar ve aynı toplam bit bütçesi için 4 bitin neredeyse her zaman en iyi seçim olduğunu buldular. Yani 16 GB’lık bir bütçen varsa, 8 milyar parametreli bir modeli 16 bitte çalıştırmak yerine aynı belleğe sığan daha büyük bir modeli 4 bitte çalıştırmak genellikle daha iyi sonuç veriyor.
+
+<Callout type="uyari">
+Bu kurallar ortalamalara dayanıyor ve senin işinde farklı davranabilir. Küçük modeller quantization’a büyük modellerden daha duyarlı, çünkü her parametre daha fazla iş taşıyor. Matematik, kod ve uzun akıl yürütme gerektiren görevler de genellikle sohbetten daha çabuk bozuluyor. Bu yüzden quantize bir modeli kullanmaya karar vermeden önce onu kendi görevinden alınmış örneklerle 16 bitlik versiyonuyla karşılaştırmanı öneririm. Bunun nasıl yapılacağını LL-20’de konuşacağız.
+</Callout>
+
+## 8. Hız: küçük model neden daha hızlı?
+
+Quantization’ın sadece belleği değil hızı da etkilemesi ilk bakışta şaşırtıcı. Sonuçta model hesap yaparken 4 bitlik ağırlıkları zaten 16 bite geri çeviriyor, yani hesap miktarı azalmıyor, hatta geri çevirme işlemi yüzünden biraz artıyor. Buna rağmen quantize modeller çoğu zaman daha hızlı çalışıyor. Bunun sebebini anlamak için LL-06’daki üretim döngüsünü hatırlayalım.
+
+Model cevap üretirken her seferinde tek bir token üretiyor ve her token için bütün ağırlıkları bir kez okuması gerekiyor. 16 GB’lık bir model için bu, her token’da GPU belleğinden 16 GB veri okumak demek. Modern GPU’lar hesabı o kadar hızlı yapıyor ki bu aşamada darboğaz hesap değil, verinin bellekten işlemciye taşınma hızı oluyor. Bu duruma *memory-bound* (bellek sınırlı) deniyor. Daha az bit taşınacak daha az veri demek ve bu da doğrudan saniyede daha fazla token demek.
+
+Bunu kaba bir üst sınır hesabıyla görebilirsin. Saniyede üretilebilecek token sayısı en fazla, bellek bant genişliğinin modelin boyutuna bölümü kadar olabilir. RTX 4090’ın bellek bant genişliği yaklaşık 1 TB/sn (1.008 GB/sn) ve Llama 3.1 8B için hesap şöyle çıkıyor:
+
+| Biçim | Dosya boyutu | Üst sınır (1.008 GB/sn ÷ boyut) |
+|---|---|---|
+| BF16 | ≈ 16,1 GB | ≈ 63 token/sn |
+| Q8_0 | 8,54 GB | ≈ 118 token/sn |
+| Q4_K_M | 4,92 GB | ≈ 205 token/sn |
+
+Gerçek hızlar bu sınırların altında kalıyor, çünkü KV cache’i okumak, ağırlıkları geri çevirmek ve diğer işlemler de zaman alıyor. Yine de oran kabaca korunuyor ve 4 bitlik bir model, 16 bitlik versiyonundan belirgin şekilde daha hızlı token üretiyor.
+
+İki önemli istisnayı da bilmen gerekiyor. Birincisi, kazanç ağırlıkları okuyup geri çeviren kodun (kernel) ne kadar iyi yazıldığına bağlı. Bazı yöntemler, özellikle aynı anda çok sayıda isteğin işlendiği büyük batch’lerde, 16 bitten bile yavaş kalabiliyor. İkincisi, prompt’u okuma aşaması (prefill) bellek sınırlı değil hesap sınırlı olduğu için quantization o aşamayı aynı ölçüde hızlandırmıyor. Bu iki aşamanın farkını LL-16’da ayrıntılı göreceğiz.
+
+## 9. KV cache’i de küçültmek
+
+Bellekteki tek büyük kalem ağırlıklar değil. LL-15’te ayrıntılı göreceğimiz *KV cache*, modelin daha önce okuduğu her token için attention katmanlarında hesapladığı key ve value vektörlerini saklıyor. Böylece model her yeni token’da bütün metni baştan işlemek zorunda kalmıyor. Ancak bu cache context uzadıkça doğrusal olarak büyüyor ve uzun metinlerde ağırlıklar kadar yer tutabiliyor.
+
+Llama 3.1 8B için hesabı yapalım. Model 32 katmandan oluşuyor, her katmanda 8 key-value başı var ve her baş 128 boyutlu. Her token için hem key hem value saklandığı için hesap şöyle:
+
+```text
+token başına = 2 (K, V) × 32 katman × 8 baş × 128 boyut × 2 byte
+             = 131.072 byte (128 KiB)
+
+8.192 token   × 131.072 byte ≈ 1,1 GB
+131.072 token × 131.072 byte ≈ 17,2 GB   (ağırlıklardan biraz fazla)
+```
+
+KV cache de ağırlıklar gibi quantize edilebiliyor. 8 bitlik bir cache bu bellek ihtiyacını yarıya, 4 bitlik bir cache ise dörtte birine indiriyor. Araçlar bunu tek bir ayarla sunuyor, örneğin vLLM cache’i FP8 olarak, Hugging Face transformers ise 4 ya da 2 bit olarak saklayabiliyor. Bedeli yine aynı, yani attention hesabına biraz yuvarlama hatası ekleniyor. Bu konuyu LL-15’te KV cache’in kendisiyle birlikte ayrıntılı ele alacağız.
+
+## 10. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki sadece numpy kullanıyor ve her bilgisayarda çalışıyor. İstasyondaki küçük vektörü quantize ediyor, sonra aykırı değerli büyük bir ağırlık matrisinde tek ölçek ile blok bazlı quantization’ı karşılaştırıyor. İkincisi gerçek bir modeli bitsandbytes ile 4 bitte yüklüyor ve bunun için NVIDIA GPU’su olan bir bilgisayar ya da ücretsiz bir Google Colab defteri gerekiyor.
+
+```python title="quant_elle.py"
+# pip install numpy
+import numpy as np
+
+def absmax_quant(x, bits):
+    L = 2 ** (bits - 1) - 1            # 8 bit → 127, 4 bit → 7
+    s = L / np.abs(x).max()            # ölçek
+    q = np.round(x * s).astype(np.int8)
+    return q, s
+
+def deq(q, s):
+    return q.astype(np.float32) / s
+
+# 1) İstasyondaki küçük vektör (Şekil 3)
+x = np.array([0.8, -1.5, 2.7, -0.3, 1.1, -3.4, 0.05, 2.2], dtype=np.float32)
+for bits in (8, 4):
+    q, s = absmax_quant(x, bits)
+    print(f"{bits}-bit  s={s:.2f}  q={q.tolist()}  max hata={np.abs(x - deq(q, s)).max():.4f}")
+
+# 2) Gerçeğe yakın bir ağırlık matrisi: normal dağılımlı, birkaç aykırı değerli
+rng = np.random.default_rng(0)
+W = rng.normal(0, 0.02, size=4096 * 256).astype(np.float32)
+W[rng.choice(W.size, 20, replace=False)] = 0.5     # 20 aykırı değer
+
+def blockwise_error(w, bits, block):
+    err = 0.0
+    for b in w.reshape(-1, block):
+        q, s = absmax_quant(b, bits)
+        err += np.abs(b - deq(q, s)).sum()
+    return err / w.size
+
+for block in (W.size, 4096, 64):
+    name = "tek ölçek" if block == W.size else f"blok={block}"
+    print(f"4-bit, {name:>10}: ortalama hata = {blockwise_error(W, 4, block):.5f}")
+
+# 3) Bellek hesabı (Şekil 2)
+params = 8e9
+for name, bits in [("FP32", 32), ("BF16", 16), ("INT8", 8), ("4-bit", 4)]:
+    print(f"{name:>5}: {params * bits / 8 / 1e9:5.1f} GB")
+```
+
+```python title="yukle_4bit.py"
+# pip install -U transformers accelerate bitsandbytes torch
+# NVIDIA GPU gerekiyor (Google Colab’ın ücretsiz T4’ü yeterli)
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM, BitsAndBytesConfig
+
+model_id = "Qwen/Qwen2.5-1.5B-Instruct"
+tok = AutoTokenizer.from_pretrained(model_id)
+
+fp16 = AutoModelForCausalLM.from_pretrained(model_id, dtype=torch.float16, device_map="auto")
+print(f"FP16 : {fp16.get_memory_footprint() / 1e9:.2f} GB")
+
+nf4 = AutoModelForCausalLM.from_pretrained(
+    model_id,
+    device_map="auto",
+    quantization_config=BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",             # 6.1. bölümdeki NF4
+        bnb_4bit_use_double_quant=True,        # ölçekleri de quantize et
+        bnb_4bit_compute_dtype=torch.float16,  # hesap yine 16 bitte yapılıyor
+    ),
+)
+print(f"NF4  : {nf4.get_memory_footprint() / 1e9:.2f} GB")
+
+soru = [{"role": "user", "content": "Quantization nedir? İki cümleyle anlat."}]
+girdi = tok.apply_chat_template(soru, add_generation_prompt=True, return_tensors="pt", return_dict=True)
+for ad, m in [("FP16", fp16), ("NF4", nf4)]:
+    out = m.generate(**girdi.to(m.device), max_new_tokens=60, do_sample=False)
+    print(ad, "→", tok.decode(out[0, girdi["input_ids"].shape[1]:], skip_special_tokens=True))
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada 8 ve 4 bitlik sonuçların Şekil 3’teki sayılarla birebir aynı çıkması gerekiyor. Asıl ilginç kısım ikinci deney. Ağırlıkların tipik büyüklüğü 0,02 civarında ve 20 tane 0,5’lik aykırı değer, milyonlarca ağırlığın arasında çok küçük bir azınlık. Buna rağmen tek ölçekle yapılan 4 bitlik quantization’da ortalama hata neredeyse ağırlıkların kendi büyüklüğü kadar çıkıyor. Bunun sebebi, ızgaranın adımının 0,5 / 7 ≈ 0,07 olması ve sıradan ağırlıkların neredeyse hepsinin bu yüzden sıfıra yuvarlanması. Blok boyutunu 64’e indirdiğinde hatanın ne kadar düştüğüne bak.
+
+İkinci dosyada 4 bitlik modelin bellekte kabaca 2,5 ila 3 kat daha az yer tuttuğunu göreceksin. Oranın tam 4 olmamasının sebebi, embedding tablosu gibi bazı katmanların bitsandbytes tarafından 16 bitte bırakılması. Küçük modellerde embedding tablosu toplamın büyük bir kısmını oluşturduğu için bu fark daha belirgin oluyor. Ardından iki cevabı karşılaştır. Büyük ihtimalle ikisi de anlamlı olacak ama kelime kelime aynı olmayacak, çünkü küçük yuvarlama hataları bazı adımlarda en olası token’ı değiştirmeye yetiyor.
+
+<Callout type="hata">
+Sık yapılan hata, quantize bir modelin kalitesini birkaç sohbet cümlesine bakarak değerlendirmek. Quantization’ın zararı genellikle önce zor görevlerde, yani uzun hesaplarda, kodda, az kullanılan dillerde ve uzun context’lerde ortaya çıkıyor. Türkçe de bu açıdan risk taşıyor, çünkü eğitim verisinde İngilizceden çok daha az yer tutuyor ve modelin bu dille ilgili bilgisi daha kırılgan olabiliyor. Bu yüzden karar vermeden önce kendi görevinden ve kendi dilinden örneklerle test et.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: '8 milyar parametreli bir model FP32, BF16, INT8 ve 4 bitte ağırlıklar için ne kadar bellek ister?', a: 'Parametre sayısı × parametre başına byte. 8×10⁹ × 4 = 32 GB, × 2 = 16 GB, × 1 = 8 GB, × 0,5 = 4 GB. Gerçek dosyalar, saklanan ölçekler ve daha yüksek bitte bırakılan bazı matrisler yüzünden biraz daha büyük çıkıyor.' },
+    { q: 'FP16 ile BF16 aynı sayıda bit kullanıyor. Aralarındaki fark ne ve BF16 neden eğitimde tercih ediliyor?', a: 'FP16 5 üs ve 10 mantis biti, BF16 8 üs ve 7 mantis biti kullanıyor. BF16’nın aralığı FP32 kadar geniş olduğu için büyük ara değerler sonsuza taşmıyor. Bunun bedeli daha kaba hassasiyet.' },
+    { q: '[0,8; −1,5; −3,4] vektörünü absmax ile INT8’e çevir. Ölçek ve tam sayılar ne olur?', a: 'Absmax 3,4, ölçek 127 / 3,4 ≈ 37,35. Tam sayılar round(0,8 × 37,35) = 30, round(−1,5 × 37,35) = −56 ve −127.' },
+    { q: 'Quantize edip geri çözerken bilgi tam olarak hangi adımda kayboluyor?', a: 'Yuvarlama adımında. Ölçekle çarpma ve bölme geri alınabiliyor, ama en yakın tam sayıya yuvarlarken iki çizgi arasındaki bilgi kayboluyor. Hata en fazla yarım adım.' },
+    { q: 'Değerlerin çoğu pozitifse zero-point quantization neden absmax’tan daha iyi sonuç verir?', a: 'Absmax ızgarayı sıfıra göre simetrik kurduğu için negatif yarısı boşa gidiyor. Zero-point bütün seviyeleri verinin en küçük ve en büyük değeri arasına yayıyor, böylece adım küçülüyor ve hata azalıyor.' },
+    { q: 'Tek bir aykırı değer neden bütün bir matrisin quantization’ını bozabilir ve blok bazlı quantization bunu nasıl çözer?', a: 'Absmax’ta ölçek en büyük değere göre belirleniyor, bu yüzden aykırı değer ızgaranın adımını büyütüyor ve küçük değerler sıfıra yuvarlanıyor. Bloklara bölünce her blok kendi ölçeğini alıyor ve hasar aykırı değerin bloğuyla sınırlı kalıyor.' },
+    { q: 'GPTQ, ağırlıkları tek tek yuvarlamaktan neden daha iyi sonuç veriyor?', a: 'Bir ağırlığı yuvarlarken yapılan hatayı, henüz yuvarlanmamış ve girdisi ilişkili olan diğer ağırlıklara dağıtıyor. Amacı tek tek ağırlıkları değil, katmanın çıktısını doğru tutmak.' },
+    { q: 'Hesap yine 16 bitte yapıldığı halde 4 bitlik bir model neden daha hızlı token üretiyor?', a: 'Token üretimi memory-bound. Her token için bütün ağırlıkların bellekten okunması gerekiyor ve darboğaz hesap değil veri taşıma hızı. Daha az byte okumak, saniyede daha fazla token demek.' },
+    { q: 'Llama 3.1 8B’de token başına KV cache neden yaklaşık 128 KiB tutuyor?', a: '2 (key ve value) × 32 katman × 8 KV başı × 128 boyut × 2 byte = 131.072 byte. 8 bitlik bir KV cache bunu yarıya indiriyor.' },
+  ]}
+/>

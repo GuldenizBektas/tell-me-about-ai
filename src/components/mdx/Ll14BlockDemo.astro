@@ -1,0 +1,128 @@
+---
+// LL-14 · Blok bazlı quantization: aynı 16 ağırlık tek ölçekle ya da bloklara bölünüp her blok kendi ölçeğiyle (absmax) quantize edilir.
+// Aykırı değerin zararı kendi bloğuyla sınırlı kalır. Hücre rengi = hatanın büyüklüğü.
+//   blocks: denenecek blok boyutları (ilki genelde values.length = tek ölçek)
+//   text.say: blok boyutu sırasıyla anlatım şablonları: {zeros} {mean} {over} {nb}
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  values: number[];
+  blocks: number[];
+  bits?: number;
+  text: {
+    block: string; whole: string; orig: string; deq: string; zeros: string; mean: string; overhead: string; scales: string;
+    say: string[];
+  };
+  note?: string;
+}
+const { n, label, values, blocks, bits = 4, text, note } = Astro.props;
+const data = JSON.stringify({ values, blocks, bits, text });
+---
+
+<ll14-block-demo data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="bd-pick">
+      <span class="bd-k">{text.block} · {bits}-bit absmax</span>
+      <div class="bd-btns">
+        {blocks.map((b, i) => (<button type="button" class="pxs" data-b={i}>{b === values.length ? text.whole : `${b}`}</button>))}
+      </div>
+    </div>
+    <div class="bd-grid" data-grid>
+      {values.map(() => (
+        <div class="bd-cell"><span class="bd-o"></span><span class="bd-d"></span></div>
+      ))}
+    </div>
+    <div class="bd-legend"><span><i class="o"></i>{text.orig}</span><span><i class="d"></i>{text.deq}</span></div>
+    <p class="bd-scales" data-scales></p>
+    <div class="bd-stats">
+      <div><span class="bd-k">{text.zeros}</span><code data-st="zeros"></code></div>
+      <div><span class="bd-k">{text.mean}</span><code data-st="mean"></code></div>
+      <div><span class="bd-k">{text.overhead}</span><code data-st="over"></code></div>
+    </div>
+    <p class="bd-cap" data-cap aria-live="polite"></p>
+    {note && <p class="bd-note">{note}</p>}
+  </Figure>
+</ll14-block-demo>
+
+<script>
+  const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
+  class Ll14BlockDemo extends HTMLElement {
+    b = 0;
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!) as { values: number[]; blocks: number[]; bits: number; text: any };
+      const lang = document.documentElement.lang || 'tr';
+      const nf = (x: number, dg = 2) => (Math.abs(x) < 0.5 * 10 ** -dg ? 0 : x).toLocaleString(lang, { maximumFractionDigits: dg });
+      const cells = [...this.querySelectorAll<HTMLElement>('.bd-cell')];
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-b]')];
+      const L = 2 ** (d.bits - 1) - 1;
+      const render = () => {
+        const B = d.blocks[this.b];
+        const nb = Math.ceil(d.values.length / B);
+        const scales: string[] = [];
+        const deq: number[] = [];
+        for (let k = 0; k < nb; k++) {
+          const blk = d.values.slice(k * B, (k + 1) * B);
+          const A = Math.max(...blk.map(Math.abs));
+          const s = L / A;
+          blk.forEach((v) => deq.push(Math.round(v * s) / s));
+          scales.push(`${k + 1}: ${nf(A, 2)}`);
+        }
+        const errs = d.values.map((v, i) => Math.abs(v - deq[i]));
+        const big = Math.max(...d.values.map(Math.abs));
+        cells.forEach((c, i) => {
+          const blockIx = Math.floor(i / B);
+          c.classList.toggle('alt', blockIx % 2 === 1);
+          c.classList.toggle('start', i % B === 0);
+          const rel = Math.min(1, errs[i] / Math.max(0.05, Math.abs(d.values[i])));
+          c.style.setProperty('--err', String(Math.abs(d.values[i]) === big ? 0 : rel));
+          c.querySelector('.bd-o')!.textContent = nf(d.values[i]);
+          c.querySelector('.bd-d')!.textContent = nf(deq[i]);
+        });
+        const zeros = d.values.filter((v, i) => v !== 0 && deq[i] === 0).length;
+        const mean = errs.reduce((a, b) => a + b, 0) / errs.length;
+        const over = 16 / B;
+        this.querySelector('[data-scales]')!.textContent = `${d.text.scales} ${scales.join(' · ')}`;
+        this.querySelector('[data-st="zeros"]')!.textContent = `${zeros} / ${d.values.length}`;
+        this.querySelector('[data-st="mean"]')!.textContent = nf(mean, 3);
+        this.querySelector('[data-st="over"]')!.textContent = `+${nf(over, 2)} bit`;
+        this.querySelector('[data-cap]')!.textContent = fill(d.text.say[this.b], { zeros: String(zeros), mean: nf(mean, 3), over: nf(over, 2), nb: String(nb) });
+        btns.forEach((b, i) => b.classList.toggle('on', i === this.b));
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => { this.b = i; render(); }));
+      render();
+    }
+  }
+  customElements.define('ll14-block-demo', Ll14BlockDemo);
+</script>
+
+<style>
+  .bd-pick { display: flex; flex-direction: column; gap: 6px; }
+  .bd-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .bd-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .bd-btns button { border: 0; min-height: 36px; padding: 0 14px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .bd-btns :global(button.on) { background: var(--ink); color: var(--cream); }
+  .bd-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0; border: 2px solid var(--ink); }
+  .bd-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px; background: var(--paper); border-left: 1px solid var(--rule); font-family: var(--font-mono); min-width: 0; transition: background 0.4s; position: relative; }
+  :global(.bd-cell.alt) { background: var(--lavender); }
+  :global(.bd-cell.start) { border-left: 3px solid var(--ink); }
+  .bd-cell::after { content: ''; position: absolute; left: 4px; right: 4px; bottom: 3px; height: 4px; background: var(--ll); transform: scaleX(var(--err, 0)); transform-origin: left; transition: transform 0.5s; }
+  .bd-o { font-size: 12px; }
+  .bd-d { font-size: 13px; font-weight: 700; color: var(--ll); filter: brightness(0.8); padding-bottom: 6px; }
+  .bd-legend { display: flex; gap: 16px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .bd-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .bd-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .bd-legend i.o { background: var(--paper); }
+  .bd-legend i.d { background: var(--ll); }
+  .bd-scales { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+  .bd-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .bd-stats div { display: flex; flex-direction: column; gap: 4px; }
+  .bd-stats code { font-size: 15px; font-weight: 700; background: none; padding: 0; }
+  .bd-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .bd-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .bd-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .bd-stats { grid-template-columns: 1fr; }
+  }
+</style>

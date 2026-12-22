@@ -4,6 +4,391 @@ code: "LL-07"
 line: "ll"
 order: 7
 shortName: "Pre-training"
+subtitle: The model has read a large part of the internet. What did it learn, what couldn’t it learn, and why is its knowledge frozen at a date?
+description: "What foundation and base models are, where pre-training data comes from (Common Crawl, FineWeb, code, books), how it’s cleaned (filtering, MinHash deduplication), how big 15 trillion tokens really is, scaling laws (Kaplan, Chinchilla) and the knowledge cutoff. With interactive examples."
 why: "What did the model learn from the internet, and what didn’t it? This is where the knowledge cutoff starts to make sense. The Generative AI branch splits off at this station."
+quip: "A base model has read everything, but nobody taught it to answer."
 branchesHere: true
+readingMinutes: 40
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: VIDEO
+    title: "[1hr Talk] Intro to Large Language Models"
+    source: Andrej Karpathy · YouTube
+    note: Explains pre-training as “compressing the internet”. The first 20 minutes pair well with sections 1 and 6 of this station.
+    url: https://www.youtube.com/watch?v=zjkBMFhNj_g
+  - kind: VIDEO
+    title: Deep Dive into LLMs like ChatGPT
+    source: Andrej Karpathy · YouTube
+    note: A three and a half hour deep dive. The pre-training part at the start walks through FineWeb and ends by playing with a base model.
+    url: https://www.youtube.com/watch?v=7xTGNNLPyMI
+  - kind: BLOG
+    title: "FineWeb: decanting the web for the finest text data at scale"
+    source: Hugging Face · blog (Space)
+    note: Walks step by step through how a 15 trillion token dataset was extracted from Common Crawl. The funnel in section 3 is based on it.
+    url: https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1
+  - kind: DOCS
+    title: FineWeb dataset card
+    source: Hugging Face · dataset
+    note: The dataset’s columns, sample subsets (sample-10BT) and a preview you can browse. The code in the Try it yourself section reads from here.
+    url: https://huggingface.co/datasets/HuggingFaceFW/fineweb
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown et al.
+    year: 2020
+    note: The GPT-3 paper. The training data mix is in Table 2.2; the table in section 2 comes from there.
+    url: https://arxiv.org/abs/2005.14165
+  - title: Scaling Laws for Neural Language Models
+    authors: Kaplan et al.
+    year: 2020
+    note: The first large study showing that loss falls predictably with model size, data and compute.
+    url: https://arxiv.org/abs/2001.08361
+  - title: Training Compute-Optimal Large Language Models
+    authors: Hoffmann et al.
+    year: 2022
+    note: The Chinchilla paper. The rule of roughly 20 tokens per parameter comes from here.
+    url: https://arxiv.org/abs/2203.15556
+  - title: "Chinchilla Scaling: A replication attempt"
+    authors: Besiroglu et al.
+    year: 2024
+    note: Re-estimates the coefficients of the Chinchilla formula. The curves in Figure 3 use these coefficients.
+    url: https://arxiv.org/abs/2404.10102
+  - title: "The FineWeb Datasets: Decanting the Web for the Finest Text Data at Scale"
+    authors: Penedo et al.
+    year: 2024
+    note: The paper behind FineWeb and FineWeb-Edu. Measures the effect of every filter by training small models.
+    url: https://arxiv.org/abs/2406.17557
+  - title: The Llama 3 Herd of Models
+    authors: Llama Team, Meta
+    year: 2024
+    note: One of the few large model reports that openly describes its data cleaning, data mix and scaling decisions.
+    url: https://arxiv.org/abs/2407.21783
+  - title: "Dated Data: Tracing Knowledge Cutoffs in Large Language Models"
+    authors: Cheng et al.
+    year: 2024
+    note: Looks at why a model’s “effective” knowledge cutoff can differ from the reported one.
+    url: https://arxiv.org/abs/2403.12958
+sideNote: In this station “foundation model”, “base model” and “pre-trained model” are used in very close senses. Foundation model is the broader idea and covers any large model other things can be built on; base model describes the state right after pre-training, before the model has learned to chat.
+seeAlso: [LL-01, LL-06, LL-08, LL-12, LL-G1]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll07Funnel from '../../../../../components/mdx/Ll07Funnel.astro';
+import Ll07Scaling from '../../../../../components/mdx/Ll07Scaling.astro';
+import Ll07BaseVsChat from '../../../../../components/mdx/Ll07BaseVsChat.astro';
+import Ll07Cutoff from '../../../../../components/mdx/Ll07Cutoff.astro';
+
+So far we’ve been looking inside the model. In LL-01 we saw that an LLM is a function that predicts the next token, and that this function is trained by being corrected billions of times. In LL-02 text was split into tokens, in LL-03 tokens became vectors that carry meaning, in LL-04 and LL-05 those vectors changed by looking at each other inside the transformer blocks, and in LL-06 we saw that generation is just a loop of “predict, append, repeat”. But we kept putting one question off. What did the model read to learn how to make those predictions?
+
+In this station we turn the camera around and look less at the model itself and more at the data that feeds it and the scale of the training. If you know nothing about the topic, don’t worry, because I’ll show every idea first with a real example and an animation and then explain it in plain words. Numbers and formulas come once the idea has settled.
+
+By the end of this station you’ll be able to answer these questions. What exactly is the “internet” a model is trained on, and how is it cleaned before it reaches the model? How big is 15 trillion tokens, and how much computation does it take to train a model on it? Why does a model fresh out of pre-training continue your text instead of answering your question? And what does it actually mean when a model says “my knowledge goes up to a certain date”?
+
+## 1. What is a foundation model?
+
+An LLM’s life has a few stages, and the first one is by far the most expensive. It’s called *pre-training*. During pre-training the model is trained on a huge pile of text collected from the internet with the single task we saw in LL-01, which is predicting the next token at every position. The model that comes out of this stage is called a *base model* or a *pre-trained model*. Chat assistants are built by adding two thin layers of training on top of it, and we’ll cover those in LL-08 and LL-09.
+
+<Steps
+  n={1}
+  caption="The three stages of a chat model"
+  steps={[
+    { label: '1 · Pre-training', code: 'trillions of tokens\nraw internet text', note: 'The model learns language, knowledge and patterns by predicting the next token. Nearly all of the compute is spent here, and this stage is the subject of this station.' },
+    { label: '2 · Instruction tuning', code: 'tens of thousands of\nquestion–answer examples', note: 'The objective stays the same, but the model is trained on carefully written instructions and answers, so it learns to answer instead of continuing the text (LL-08).' },
+    { label: '3 · Preference training', code: 'human preferences\nRLHF · DPO', note: 'The model is pushed towards the answers people prefer, which makes it more helpful, safer and more consistent (LL-09).' },
+  ]}
+/>
+
+The term *foundation model* became popular in 2021 through a long report written by a research group at Stanford. The idea of the report was simple. A large model trained once on very broad data behaves like a foundation that many different applications are then built on. From the same base model you can make a chat assistant, a coding assistant, a medical assistant or a classifier, without training each of them from scratch. You can think of it like pouring the foundation of a building once and then putting different floors on top. The foundation is the most expensive and slowest part, while the floors are fast and cheap in comparison.
+
+In his talk “Intro to Large Language Models”, Andrej Karpathy describes pre-training with a very memorable analogy, and I’ll use it throughout this station. Training Llama 2 70B processes about 10 TB of text on about 6,000 GPUs for about 12 days, and at the end you get a parameter file of 140 GB. So 10 TB of text is compressed into a file about 70 times smaller. This compression can’t be lossless like a zip file, because every character of 10 TB simply doesn’t fit into 140 GB. Instead of storing the text word for word, the model stores its general patterns, the rules of language and the facts that are repeated often. That’s why you can think of pre-training as “lossy compression of the internet”, and this analogy will help a lot later in the station when we ask what the model knows and what it can’t know.
+
+## 2. Where does the data come from?
+
+We often hear that “the model was trained on the internet”, but that internet has a concrete address. A large share of the web data in open datasets and in big labs comes from a non-profit project called *Common Crawl*. Common Crawl has been crawling the web regularly since 2007, and each crawl publishes the raw HTML of billions of web pages for anyone to download. Each crawl’s name carries the year and the week, so `CC-MAIN-2024-10` is the crawl made around the 10th week of 2024. These crawls are called *snapshots*.
+
+Web text is huge but not enough on its own, because some kinds of text are rare on the web or low in quality there. That’s why pre-training data is usually a mix of several sources. Code (open repositories on GitHub), books, Wikipedia, scientific papers (arXiv), maths content and forum discussions are typical parts of the mix. The proportions of the mix are as important a decision as the data itself. The GPT-3 paper published its mix openly, and the table below comes from there:
+
+| Source | Tokens | Weight in training | Times read |
+|---|---|---|---|
+| Common Crawl (filtered) | 410 billion | 60% | 0.44 |
+| WebText2 | 19 billion | 22% | 2.9 |
+| Books1 | 12 billion | 8% | 1.9 |
+| Books2 | 55 billion | 8% | 0.43 |
+| Wikipedia | 3 billion | 3% | 3.4 |
+
+There’s an interesting detail in the table. Even though Common Crawl is by far the biggest part of the data, less than half of it was seen during training (0.44), while Wikipedia was read more than three times (3.4). The reason is quality. The people who trained GPT-3 considered Wikipedia and curated text more valuable, so they gave those sources a weight much larger than their size. In other words, pre-training data may look like a random pile, but it contains deliberate choices about how much to read from which source.
+
+In today’s models the data is much larger and the mix is tuned much more carefully. Meta said Llama 3 was trained on more than 15 trillion tokens, and that the final mix was roughly 50% general knowledge, 25% maths and reasoning, 17% code and 8% multilingual text. That last number has an important consequence if you care about a language other than English. Every non-English language shares that 8% slice, which is why a model’s Turkish, Greek or Vietnamese is often clearly weaker than its English.
+
+## 3. Cleaning the internet
+
+If you open a raw Common Crawl snapshot and look at random pages, you’ll run into a lot of menus, cookie banners, spam pages, machine-translated nonsense and hundreds of copies of the same news story before you find any useful text. Letting the model read this pile as it is hurts in two ways. First, the model learns to imitate whatever it reads, and a model that reads garbage starts producing garbage. Second, training is so expensive that every useless token is effectively a wasted GPU hour. That’s why a raw crawl goes through a long cleaning pipeline before it reaches the model.
+
+In 2024 Hugging Face released a dataset called *FineWeb* together with an open description of every step of this pipeline. FineWeb is a 15 trillion token English web dataset extracted from 96 Common Crawl snapshots, and its authors measured the effect of each filter one by one by training small models. In the animation below you can follow the FineWeb pipeline step by step. The funnel at the top shows how much data is left after each stage, and the small squares at the bottom are individual documents. Watch which documents drop out at each step.
+
+<Ll07Funnel
+  n={2}
+  label="From raw crawl to training data"
+  kinds={[
+    { k: 'url', name: 'blocked site', c: '#B8323F' },
+    { k: 'lang', name: 'not English', c: '#C9A227' },
+    { k: 'low', name: 'low quality', c: '#8A8A8A' },
+    { k: 'dup', name: 'duplicate', c: '#2A5BA8' },
+    { k: 'c4', name: 'code residue, short lines', c: '#2C7A51' },
+    { k: 'good', name: 'kept', c: '#D9731F' },
+    { k: 'edu', name: 'educational', c: '#6A3FA3' },
+  ]}
+  docs={['lang','good','low','lang','dup','url','lang','good','c4','lang','low','dup','lang','good','lang','edu','dup','low','lang','url','good','lang','dup','low','c4','lang','good','dup','lang','low','good','lang','dup','url','low','lang','c4','good','dup','low']}
+  text={{ docs: 'EACH SQUARE IS ONE DOCUMENT (ILLUSTRATIVE)', kept: 'KEPT: {k} / {n}' }}
+  stages={[
+    { name: 'Raw crawl', amount: 'raw HTML', w: 100, caption: 'The starting point is the raw HTML of billions of web pages in 96 Common Crawl snapshots. Each square below is a page, and its colour tells you why it will be removed in the next steps. For now they are all still here.' },
+    { name: 'URL filter', amount: '', w: 93, drop: ['url'], caption: 'The first cut is the cheapest, because you don’t even need to open the page. Adult sites are removed using a blocklist, so they are recognised by their address alone. That’s why the red squares dropped out.' },
+    { name: 'Text extraction', amount: '', w: 84, caption: 'The main text is extracted from the remaining pages. FineWeb uses a library called trafilatura, which strips menus, ads and footers and keeps only the body of the page. No documents are removed here, but every document gets a lot shorter.' },
+    { name: 'Language and quality filters', amount: '≈36T tokens', w: 72, drop: ['lang', 'low'], caption: 'A small classifier called fastText guesses the language of each page, and pages whose English score is below 0.65 are dropped. Then rules that give away low quality are applied, such as repeated lines, meaningless word lists or very short texts. The yellow and grey squares fell out here, and about 36 trillion tokens were left.' },
+    { name: 'MinHash deduplication', amount: '≈20T tokens', w: 40, drop: ['dup'], caption: 'The same news story repeats on hundreds of sites and the same template on thousands of pages. MinHash finds documents that are roughly 75% similar or more and keeps only one from each cluster. The blue squares were duplicates. After this step, 36 trillion tokens shrank to about 20 trillion.' },
+    { name: 'C4 and custom filters, personal data', amount: '15T tokens', w: 30, drop: ['c4'], caption: 'Finally, extra rules catch pages with “lorem ipsum”, JavaScript residue or lines that mostly don’t end in punctuation. Email and IP addresses are anonymised too. The result is FineWeb’s 15 trillion tokens.' },
+    { name: 'FineWeb-Edu (extra step)', amount: '1.3T tokens', w: 3, drop: ['good'], caption: 'You can go one step further. For FineWeb-Edu, Llama-3-70B-Instruct scored about 460,000 randomly sampled pages from 0 to 5 on how educational they were, and a small classifier was trained on those scores. The classifier was then run over all of FineWeb, and keeping the pages that scored 3 or more left 1.3 trillion tokens. There was less data, but the results on knowledge and reasoning benchmarks got clearly better.' },
+  ]}
+  note="Token counts are from the FineWeb paper (counted with the GPT-2 tokenizer). The widths of the first three bars and the mix of squares are illustrative; the later bars are proportional to token counts."
+/>
+
+The first thing that stands out in the animation is how much of the data gets thrown away. The raw crawl does end up as 15 trillion tokens, but most pages fall out along the way. The second thing is that one of the biggest drops happens during deduplication. The internet is far more repetitive than we imagine, because news gets copied, product descriptions are reused word for word on hundreds of sites and template pages are cloned millions of times.
+
+### Why do duplicates matter so much?
+
+Showing a text to the model once and showing it a hundred times are very different things. A model that sees the same text again and again starts memorising it, and that causes two problems. First, part of the training budget is spent rereading the same thing. Second, the model can reproduce the memorised text word for word, which is unwelcome from a copyright or personal data point of view.
+
+Finding two documents that are exactly the same is easy, because you can compute a fingerprint (hash) of every document and look for matching fingerprints. The hard part is finding *near*-duplicates, documents where only the date or a few words have changed. For that we first need a number that measures how similar two documents are. A common way is to split each document into runs of consecutive words (*n-grams*) and count how many of these runs two documents share. This measure is called *Jaccard similarity*, and it’s very easy to compute by hand. Let’s split two short sentences into three-word groups:
+
+```text
+A: "the cat drank milk and slept"
+   groups: {the cat drank, cat drank milk, drank milk and, milk and slept}               → 4 groups
+
+B: "the cat drank milk and then slept"
+   groups: {the cat drank, cat drank milk, drank milk and, milk and then, and then slept} → 5 groups
+
+shared groups (intersection) = {the cat drank, cat drank milk, drank milk and}          → 3
+all distinct groups (union)  = 4 + 5 − 3                                                → 6
+
+Jaccard(A, B) = intersection / union = 3 / 6 = 0.5
+```
+
+Adding a single word dropped the similarity to 0.5, because the sentences are so short. In a long news article where only the date has changed, almost all the groups stay shared and the similarity goes above 0.9. FineWeb uses five-word groups and puts documents whose similarity is above roughly 0.75 into the same cluster.
+
+There’s a catch, though. Comparing billions of documents pair by pair means a number of comparisons on the order of billions squared, and no computer can finish that in reasonable time. *MinHash* solves this with a clever trick. You pass a document’s word groups through a random hash function and write down the smallest value that comes out. Mathematically, the probability that two documents get the same smallest value is exactly their Jaccard similarity. FineWeb repeats this with 112 different hash functions and turns each document into a short signature of 112 numbers. Similar documents have similar signatures, so to find them you don’t need to compare every pair, you only need to look at documents whose signatures partly match.
+
+<Callout type="not">
+The FineWeb team discovered something interesting. When they deduplicated all snapshots together, globally, up to 90% of the oldest crawls was removed, and models trained on this cleaner-looking data didn’t do any better. The documents left in the old crawls had survived because they weren’t repeated anywhere else, and they were often lower in quality. That’s why in the final pipeline deduplication is done within each snapshot separately. In short, intuition isn’t enough for data cleaning, and you have to measure the effect of every decision by experiment.
+</Callout>
+
+## 4. How big is 15 trillion tokens?
+
+We said Llama 3 was trained on 15 trillion tokens, but that number doesn’t map to anything in your head. Let’s make it concrete. In English a token is on average about 0.75 words, so 15 trillion tokens is about 11 trillion words. Imagine a person who reads 250 words a minute, 8 hours a day, without a single break:
+
+```text
+words read per day = 250 words/min × 60 min × 8 hours = 120,000 words
+days needed        = 11,250,000,000,000 / 120,000 ≈ 94 million days
+years needed       ≈ 94,000,000 / 365 ≈ 257,000 years
+```
+
+So to get through the text Llama 3 read during pre-training, a person would have to read 8 hours a day for about 257 thousand years. That’s close to the entire history of Homo sapiens on Earth.
+
+Processing that much text naturally takes an enormous amount of computation. In LL-01 we saw a handy shortcut for this. Training a model with `N` parameters on `D` tokens costs roughly `6 · N · D` floating point operations (FLOPs). Let’s apply this to the largest Llama 3 model:
+
+```text
+N = 405 billion parameters,  D = 15.6 trillion tokens
+
+6 × 405×10⁹ × 15.6×10¹² ≈ 3.8×10²⁵ FLOPs
+```
+
+The number Meta gives in its report is exactly 3.8×10²⁵ FLOPs. To get a feel for how big that is, imagine a computer doing a billion operations per second. It would need about 1.2 billion years to finish. Meta did it by running tens of thousands of H100 GPUs together for months, and even for the smallest model in the family, the 8B, the model card lists 1.3 million H100 GPU hours. That’s why pre-training is something only a handful of large companies can do.
+
+## 5. Scaling laws: the balance between size and data
+
+Before starting such an expensive training run, you need to answer an important question. Your compute budget is fixed. With that budget, should you train a big model on little data or a small model on lots of data? The `6 · N · D` formula shows that both options can cost the same, because doubling `N` and halving `D` leaves the cost unchanged. But the resulting models are not equally good.
+
+In 2020 Kaplan and colleagues at OpenAI showed that loss falls in a surprisingly regular way as model size, data and compute grow. The drop follows a *power law*, which means it looks almost like a straight line on logarithmic axes. The practical meaning of this is huge, because cheap experiments with small models let you predict the loss of a much bigger model before you train it. Kaplan’s study suggested spending most of a growing budget on model size. The models of that era followed this line, and GPT-3, for example, was trained on only 300 billion tokens despite its 175 billion parameters.
+
+In 2022 Hoffmann and colleagues at DeepMind asked the question again, much more systematically. They trained more than 400 models from 70 million to over 16 billion parameters and searched for the size and amount of data that gave the best result for a fixed budget. Their conclusion was that model size and data should be scaled in equal proportion, which turned into a rule of thumb of roughly 20 tokens per parameter. To prove it, they trained a model with the same budget as Gopher (280 billion parameters, 300 billion tokens) but four times smaller. This model, *Chinchilla*, had 70 billion parameters, was trained on 1.4 trillion tokens, and beat Gopher, GPT-3 and other much larger models on almost every benchmark.
+
+The chart below lets you try this yourself. The horizontal axis is model size and the vertical axis is the expected loss after training. The orange curve shows every model you could train with the budget you pick on the slider. On the left of the curve, small models are trained on lots of data, and on the right, big models on little data. The orange dot is where the loss is lowest for that budget. The faint purple curves show other budgets from 10²⁰ to 10²⁵ FLOPs. Move the slider first, then press the buttons for real models.
+
+<Ll07Scaling
+  n={3}
+  label="Picking a model size for a fixed budget"
+  text={{
+    x: 'MODEL SIZE (PARAMETERS) →', y: '↓ EXPECTED LOSS',
+    budget: 'COMPUTE BUDGET', nopt: 'BEST SIZE', dopt: 'BEST DATA', ratio: 'TOKENS / PARAMETER', loss: 'EXPECTED LOSS',
+    free: 'FREE',
+    say: 'The budget is {C} FLOPs. With it, you get the lowest loss by training a model of about {Nopt} parameters on {Dopt} tokens, which is about {ropt} tokens per parameter. Pick a bigger model and you slide right along the curve and run short of data. Pick a smaller one and you slide left and run short of model capacity.',
+  }}
+  presets={[
+    { btn: 'GPT-3', name: 'GPT-3', N: 175e9, D: 300e9, say: 'GPT-3 had {N} parameters and was trained on {D} tokens, so only {r} tokens per parameter. The purple square sits on the right side of the curve, meaning that for this budget the model was too big and its data too small. With the same budget, a model of {Nopt} parameters trained on {Dopt} tokens would have reached an expected loss of {lo} instead of {lp}.' },
+    { btn: 'CHINCHILLA', name: 'Chinchilla', N: 70e9, D: 1.4e12, say: 'Chinchilla had {N} parameters and was trained on {D} tokens, so {r} tokens per parameter. The purple square sits almost exactly on the orange dot, because this model was designed to demonstrate exactly this rule. Its budget is almost the same as Gopher’s, yet it did better despite being four times smaller.' },
+    { btn: 'LLAMA 3 8B', name: 'Llama 3 8B', N: 8e9, D: 15e12, say: 'Llama 3 8B had {N} parameters and was trained on {D} tokens, so about {r} tokens per parameter. The purple square is far to the left of the curve. If you only look at the training budget this is wasteful, because a model of {Nopt} parameters would reach a lower loss with the same budget. But an 8B model is much cheaper to run, so it was trained this way on purpose.' },
+    { btn: 'LLAMA 3 405B', name: 'Llama 3 405B', N: 405e9, D: 15.6e12, say: 'Llama 3 405B had {N} parameters and was trained on {D} tokens, so about {r} tokens per parameter. Based on its own scaling experiments, Meta calculated that the best size for this budget was about 400 billion parameters and chose the model size accordingly. The coefficients behind this chart put the best point at a somewhat bigger model, but the curve is so flat here that the loss difference between the two points is almost nothing.' },
+  ]}
+  note="The curves use the formula L(N, D) = E + A/N^α + B/D^β from the Chinchilla paper with the coefficients re-estimated by Besiroglu et al. (2024): E = 1.82, A = 482, B = 2085, α = 0.348, β = 0.366. Loss values refer to Chinchilla’s training data and can’t be compared directly with the real losses of models trained on different data and tokenizers."
+/>
+
+Let’s unpack the formula behind the chart in words, because it looks complicated at first but every piece has a simple meaning:
+
+```text
+L(N, D) = E + A / N^α + B / D^β
+```
+
+The formula has three terms. `E` is the floor loss you can’t get below no matter how big the model or how much data you use. Language itself is uncertain, because the continuation of a sentence is never fully determined, so this floor can’t be zero. The second term `A / N^α` is the penalty for the model being small, and it shrinks as `N` grows. The third term `B / D^β` is the penalty for having too little data, and it shrinks as `D` grows. When the budget is fixed, `D = C / (6N)`, so making one bigger makes the other smaller, and there is a balance point between the two penalties. The orange dot on the chart is exactly that balance point.
+
+Let’s try it with a number. Chinchilla’s budget is roughly `6 × 70×10⁹ × 1.4×10¹² ≈ 5.9×10²³` FLOPs. If you give the same budget to a 280 billion parameter model, the data it gets drops to `5.9×10²³ / (6 × 280×10⁹) ≈ 350 billion` tokens. Plug that into the formula and the model term gets smaller, but the data term grows faster, so the total loss goes up. That’s exactly what happened to Gopher.
+
+### Why don’t today’s models follow the 20 token rule?
+
+If you pressed the Llama 3 8B button you probably noticed something odd. About 1,875 tokens per parameter is nearly a hundred times the Chinchilla rule. There’s a sensible reason for this. The Chinchilla rule only answers the question “what’s the best model I can get for this training budget?”. In real life a model is trained once but answers millions of users billions of times, and the cost of every answer is proportional to the model’s size. Training a small model for much longer than the rule suggests makes training more expensive but makes every later use cheaper. That’s why today small models in particular are deliberately trained on thousands of tokens per parameter, which is sometimes called *overtraining*. It’s a big part of why the small language models in LL-18 are so good.
+
+<PullQuote>A base model has read everything, but nobody taught it to answer.</PullQuote>
+
+## 6. What does a base model learn, and what doesn’t it?
+
+So what do we have when pre-training ends? The model’s only task was predicting the next token, but to do that well over trillions of tokens it had to learn a lot. To predict “Paris” after “The capital of France is”, it has to know geography. To predict the next line of a Python function, it has to know programming. To predict the murderer’s name on the last page of a detective novel, it has to follow the story. So although predicting the next token looks like a simple task, doing it well requires understanding quite a lot about the world.
+
+This is how a base model learns grammar, writing in many languages, facts about the world, coding and simple reasoning patterns. But there are things it doesn’t learn, and the most important one is that it doesn’t see the text you give it as a *question*. To a base model every prompt is a fragment of a document torn from the internet, and its only job is to write the most likely continuation of that document. In the figure below, imagine we give the same prompts to a base model and to the same model after it has been trained for chat. Pick a tab and watch how differently the two models behave.
+
+<Ll07BaseVsChat
+  n={4}
+  label="Same prompt, two models"
+  text={{ prompt: 'PROMPT', base: 'BASE MODEL', chat: 'CHAT MODEL', baseSub: 'pre-training only · the grey part is what you typed', chatSub: 'pre-training + instruction tuning + RLHF', replay: 'REPLAY ▶', wait: 'Both models are writing at the same time…' }}
+  cases={[
+    { tab: 'QUESTION', prompt: 'What is the capital of France?',
+      base: '\nA) Lyon\nB) Paris\nC) Marseille\nD) Nice\n\n2. What is the longest river in France?\nA) The Loire\nB) The Seine',
+      chat: 'The capital of France is Paris. It has been the country’s capital for most of its history.',
+      say: 'The base model didn’t answer. It read the question as the first item on a quiz page and wrote the options, and then the second question. Questions like this mostly appear on quiz and test pages in the training data, so this is the most likely continuation. The chat model read the same text as a user’s question and answered it directly.' },
+    { tab: 'INSTRUCTION', prompt: 'Can you write a short poem about my cat?',
+      base: ' It’s for a birthday card, so nothing too long. Thanks in advance!\n\n3 replies\n\nI’d check out some poetry sites, there are lots of lovely cat poems out there.',
+      chat: 'A shadow on the windowsill,\na tail shaped like a question mark.\nFirst to wake when morning comes,\nand breakfast long before the dark.',
+      say: 'The base model treated the sentence as a forum post from someone asking for help and continued the post, even adding someone else’s reply underneath. On the internet, “can you write me…” is usually followed by the rest of the message, and the poem itself rarely comes next. The chat model carried out the instruction.' },
+    { tab: 'CODE', prompt: 'How do I reverse a list in Python?',
+      base: '\n\nAsked 9 years ago · Viewed 1.2m times\n\nI have a list like [1, 2, 3] and I want it to become [3, 2, 1]. I tried reverse() but it returns None. What am I doing wrong?\n\npython  list',
+      chat: 'There are two easy ways:\n\nrev = nums[::-1]   # returns a new list\nnums.reverse()     # reverses the list in place\n\nreverse() returns None, so don’t assign its result.',
+      say: 'The base model saw this title as the top of a Q&A page and wrote the rest of the page: the view count, the details of the question and the tags. The model may well know the answer, but after this text this is the most likely continuation. The chat model gave the same knowledge in the shape of an answer.' },
+    { tab: 'FEW-SHOT', prompt: 'English → French\ncat → chat\nhouse → maison\nbook →',
+      base: ' livre\nwater → eau\nchair → chaise\nwindow → fenêtre',
+      chat: '“Book” in French is “livre”.',
+      say: 'This time the base model gave the right answer too, because we set up the prompt as a document whose natural continuation is the answer. It still didn’t stop and kept the list going. This is exactly how people talked to models in the GPT-3 days, and the technique is called few-shot prompting. We’ll cover it in detail on the PR line.' },
+  ]}
+  note="Illustrative: the outputs were written to show the typical behaviour of base and chat models. A real base model produces a different but similar kind of continuation every time. You can see it yourself with the code in section 9."
+/>
+
+The same thing happens in all the examples. The base model guesses what kind of web page the prompt might sit on and continues that page. A question might sit on a quiz page, an instruction in a forum post, a coding question on a Q&A site. That’s why, for a base model, knowing the answer to a question and saying it are two different things. The knowledge is inside the model, but to get it out you need to set up the prompt so that its natural continuation is the answer. The few-shot prompt in the last tab does exactly that.
+
+There are other things a base model doesn’t learn. It doesn’t learn to say “I don’t know” when it doesn’t know something, because very few texts on the internet end with “I don’t know”, and the model always prefers to write some continuation. It doesn’t learn to refuse harmful requests either, because it imitates whatever is on the internet. All of these behaviours are added in later stages, in instruction tuning (LL-08) and preference training (LL-09). Knowledge, on the other hand, comes almost entirely from pre-training, and the later stages shape how that knowledge is presented much more than they add to it.
+
+Going back to Karpathy’s compression analogy also makes it clearer what the model remembers well. A fact repeated thousands of times on the internet, like the capital of France, gets burned firmly into the parameters. A fact that appears on only one or two pages, like the opening year of a café in a small town, gets lost or blurred in the lossy compression. When you ask about such a blurry fact, the model still writes a fluent and confident answer, but the answer may be wrong. This is a major source of hallucinations (LL-12).
+
+<KeyList
+  items={[
+    { k: 'LEARNS', t: 'Language and world knowledge.', d: 'The model picks up grammar, writing in many languages, frequent facts, coding and common reasoning patterns. All of them are by-products of predicting the next token well.' },
+    { k: 'BLURRY', t: 'Rare facts.', d: 'Facts that appear rarely in the data get blurred in the lossy compression. The model still writes a fluent answer, which opens the door to hallucination (LL-12).' },
+    { k: 'DOESN’T', t: 'Chatting and limits.', d: 'Pre-training doesn’t teach the model to answer questions, follow instructions, say “I don’t know” or refuse harmful requests. These are added in the stages of LL-08 and LL-09.' },
+    { k: 'CAN’T SEE', t: 'Anything after the cutoff.', d: 'Nothing that happened after the data was collected is inside the model. That’s the topic of the next section.' },
+  ]}
+/>
+
+## 7. The knowledge cutoff
+
+At some point the pre-training data stops being collected. The data team takes the last snapshots, runs them through the cleaning pipeline, and training begins. That last date is called the *knowledge cutoff*. The model knows nothing about what happened in the world after that date, because it never read a single token about those events. In the animation below you can watch this for a real model, Llama 3 8B. According to Meta’s model card, its knowledge cutoff is March 2023 and its release date is 18 April 2024.
+
+<Ll07Cutoff
+  n={5}
+  label="Knowledge cutoff: Llama 3 8B"
+  start={[2022, 1]}
+  months={48}
+  text={{ data: 'DATA THE MODEL READ', today: 'TODAY' }}
+  frames={[
+    { data: 14, caption: 'New text is written on the internet every day, and the data team collects it from sources like Common Crawl. The orange band shows which period the texts the model will read during training come from.' },
+    { data: 14, marks: [{ at: 14, t: 'cutoff · Mar 2023', c: 'll' }], caption: 'At some point the collection stops. For Llama 3 8B that point is March 2023. Nothing written after this date is in the model’s training data, which is why everything to the right of the dashed line stays empty.' },
+    { data: 14, marks: [{ at: 14, t: 'cutoff · Mar 2023', c: 'll' }, { at: 27, t: 'release · Apr 2024', c: 'pu' }], gap: [14, 27, '13 months'], caption: 'Then the data is cleaned, the model is trained, tested and put through safety evaluations. On the day Llama 3 8B was released, its knowledge was already 13 months old.' },
+    { data: 14, marks: [{ at: 14, t: 'cutoff · Mar 2023', c: 'll' }, { at: 27, t: 'release · Apr 2024', c: 'pu' }], gap: [14, 39, '25 months'], today: 39, caption: 'People keep using a model for months or even years after release. A year later, the gap has grown to 25 months. If you ask about a library version, an election or a new model from that period, the model can’t know about it, and it may still try to write a fluent answer.' },
+    { data: 14, density: true, marks: [{ at: 14, t: 'cutoff · Mar 2023', c: 'll' }], caption: 'There’s one more subtlety. The internet keeps writing about an event for years, so very little text has been written yet about the months just before the cutoff. That’s why the end of the band is faded. Because the model read so little about the last few months, it may think its own cutoff is earlier than it really is.' },
+    { data: 23, marks: [{ at: 14, t: '8B · Mar 2023', c: 'll' }, { at: 23, t: '70B · Dec 2023', c: 'll' }, { at: 27, t: 'release · Apr 2024', c: 'pu' }], caption: 'Even models from the same family, released on the same day, can have different cutoffs. The model card lists December 2023 as the cutoff for Llama 3 70B. So when you wonder what a model knows, check the card of the exact model you’re using.' },
+  ]}
+  note="Cutoff and release dates are from Meta’s Llama 3 model card. The fading at the end of the band is illustrative."
+/>
+
+Let’s open up the subtlety from the fifth step a bit, because it has a surprising consequence. On the day an event happens, a few news stories about it appear online, but over the following months and years people keep writing analyses, Wikipedia articles, forum threads and blog posts about it. For an event a month before the cutoff, the model has only seen those first few stories. A study published in 2024 showed that a model’s “effective” knowledge cutoff often differs from the reported one, and is usually earlier. One of the reasons is that new Common Crawl snapshots also contain a lot of old pages.
+
+With this in mind, I’d suggest watching out for two things in everyday use. First, when you ask a model about something recent, remember that its answer is written from the world before its cutoff. Library versions and APIs change especially fast, so a model may confidently suggest a function that no longer exists. Second, don’t fully trust the answer when you ask a model “what’s your knowledge cutoff?”, because it’s only guessing from the texts it read. If you need current information, the thing to do is to put that information into the model’s context. The RAG line (RG) and agents that search the web (AG) do exactly this.
+
+<Callout type="hata">
+A common mistake is thinking that the model keeps learning during conversations, from past chats or from its users. When pre-training ends, the model’s parameters are frozen. The model remembers what you said within the context of that conversation, but this isn’t written into the parameters and it’s gone in a new conversation. To update a model’s knowledge it has to be retrained, or at least fine-tuned (LL-13). The “memory” feature in some products is a separate system that puts older information back into the context.
+</Callout>
+
+## 8. The branch that splits off here: Generative AI
+
+This station is a transfer point on the LLM line, because the idea of pre-training isn’t specific to text. Training a general model on a huge pile of unlabelled data and then adapting it to different jobs is also the foundation of models that generate images, audio and video. A diffusion model that generates images is pre-trained on billions of image and caption pairs. A multimodal model learns to represent text and images in the same space.
+
+<Callout type="not" label="BRANCH · LL-G">
+The Generative AI branch splits off at this station. On the branch we look at models that can generate more than text. LL-G1 covers the difference between generative and discriminative models, LL-G2 diffusion models, LL-G3 GANs and VAEs, and LL-G4 multimodal models that handle text, images, audio and video together. You don’t need the branch to finish the main line, but if you’re curious about what’s behind image generation tools, this is where you can turn off. The main line continues with LL-08, instruction tuning, which turns a base model into an assistant.
+</Callout>
+
+## 9. Try it yourself
+
+There are two small experiments in this section. The first pulls a few real documents out of FineWeb so you can see what data looks like after the cleaning pipeline. The second asks the same question to the base and instruct versions of Hugging Face’s SmolLM2-135M, so you can see the difference from Figure 4 with your own eyes. Both models are tiny (135 million parameters), so they run on a laptop without a GPU.
+
+```python title="peek_fineweb.py"
+# pip install datasets
+from datasets import load_dataset
+
+# streaming=True: read row by row without downloading the whole 10 billion token sample
+fw = load_dataset("HuggingFaceFW/fineweb", name="sample-10BT", split="train", streaming=True)
+
+for i, doc in enumerate(fw):
+    print(doc["dump"], "|", doc["url"])
+    print("tokens:", doc["token_count"], "| English score:", round(doc["language_score"], 2))
+    print(doc["text"][:300].replace("\n", " "), "...\n")
+    if i == 4:
+        break
+```
+
+```python title="base_vs_chat.py"
+# pip install transformers torch
+from transformers import pipeline
+
+base = pipeline("text-generation", model="HuggingFaceTB/SmolLM2-135M")
+chat = pipeline("text-generation", model="HuggingFaceTB/SmolLM2-135M-Instruct")
+
+question = "What is the capital of France?"
+
+# Base model: takes plain text and continues it
+print("BASE:", base(question, max_new_tokens=40, do_sample=False)[0]["generated_text"])
+
+# Chat model: takes a list of messages, the chat template is applied automatically
+answer = chat([{"role": "user", "content": question}], max_new_tokens=40, do_sample=False)
+print("CHAT:", answer[0]["generated_text"][-1]["content"])
+
+# Few-shot: get the answer out of the base model by setting up the prompt
+few = "English → French\ncat → chat\nhouse → maison\nbook →"
+print("FEW-SHOT:", base(few, max_new_tokens=8, do_sample=False)[0]["generated_text"])
+```
+
+There are a few things to look for when you run the code.
+
+In the first file, the `dump` column tells you which Common Crawl snapshot the document came from. You’ll see that none of the `language_score` values is below 0.65, because the language filter from section 3 uses exactly that threshold. You can also hunt for leftover menus or ads in the texts. Trafilatura cleaned most of them, but a few will certainly have slipped through.
+
+In the second file, the base model won’t stop after the answer even if it writes one. When we ran it, it said Paris, then wrote the question again and kept repeating the same question-and-answer pattern, as if it were filling an FAQ page. The chat model wrote a single answer sentence and stopped. Both models share the same architecture and the same pre-training, and the difference comes from the instruction tuning and preference training added afterwards. In the last line you’ll see that the base model can give the same knowledge once the prompt is set up the right way. Then try a question in another language, say Turkish or Spanish, and notice how much weaker the model is outside English. Remember the data mix proportions from section 2.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What’s the difference between a base model and a chat model?', a: 'A base model has only been through pre-training and continues text. A chat model is the same base model tuned to answer questions with instruction tuning and preference training (RLHF, DPO). Nearly all of the knowledge comes from pre-training.' },
+    { q: 'Why might a base model produce answer options or new questions when you type “What is the capital of France?”', a: 'Because to a base model the text is just a fragment of a document. Questions like this mostly appear on quiz pages on the internet, so the most likely continuation is the options and the next question.' },
+    { q: 'In GPT-3’s training Wikipedia was read 3.4 times and Common Crawl 0.44 times. Why?', a: 'The reason is quality. The trainers considered Wikipedia and curated texts more valuable, so they gave them much more weight than their size. The mix proportions are a deliberate design decision.' },
+    { q: 'Why does removing duplicate documents matter?', a: 'Seeing the same text again and again wastes training budget and leads the model to memorise the text and reproduce it word for word.' },
+    { q: 'What is the Jaccard similarity of “the cat drank milk and slept” and “the cat drank milk and then slept” using three-word groups?', a: 'A has 4 groups, B has 5, and 3 are shared. The union is 4 + 5 − 3 = 6. Jaccard = 3/6 = 0.5.' },
+    { q: 'How many FLOPs does it take to train an 8 billion parameter model on 15 trillion tokens?', a: '6 × 8×10⁹ × 15×10¹² = 7.2×10²³ FLOPs. That’s 1,875 tokens per parameter.' },
+    { q: 'What does the Chinchilla rule say, and why don’t today’s small models follow it?', a: 'For the lowest loss with a fixed training budget, model size and data should grow in equal proportion, which comes to about 20 tokens per parameter. But a model is trained once and run billions of times, so training a small model on far more data is cheaper overall. That’s why small models are deliberately “overtrained”.' },
+    { q: 'Why can’t the E term in the scaling formula be zero?', a: 'Language itself is uncertain. The continuation of a text is never fully determined, so even an infinitely large model with infinite data can’t get the loss below a floor.' },
+    { q: 'Why might a model think its own cutoff is earlier than it is?', a: 'The internet keeps writing about an event for years. Very little has been written yet about the months just before the cutoff, so the model sees very little of that period.' },
+  ]}
+/>

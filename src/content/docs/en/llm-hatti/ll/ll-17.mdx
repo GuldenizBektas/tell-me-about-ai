@@ -4,5 +4,417 @@ code: "LL-17"
 line: "ll"
 order: 17
 shortName: "Open vs closed"
+subtitle: When a model is called “open”, what exactly do you get, and which option makes sense for your company?
+description: "The difference between closed API models, open-weight models and truly open-source models, the OSI Open Source AI Definition, Apache 2.0, MIT and the Llama license, data privacy, a break-even calculation of per-token pricing versus your own GPUs, control through fine-tuning and quantization, latency, the quality gap, hosting options and a decision guide for a company. With interactive examples."
 why: "The trade-off between data, cost and control."
+quip: "If you hold the weights, you hold the model. And the responsibility."
+readingMinutes: 35
+practiceMinutes: 20
+updated: 2026-12-22
+resources:
+  - kind: DOCS
+    title: The Open Source AI Definition 1.0
+    source: Open Source Initiative · definition text
+    note: The official definition of open-source AI. The four freedoms and the “data information, code, parameters” requirement fit on one short page. Read it alongside section 2.
+    url: https://opensource.org/ai/open-source-ai-definition
+  - kind: DOCS
+    title: Llama 3.1 Community License Agreement
+    source: Meta · license text
+    note: The 700 million monthly user threshold, “Built with Llama” and the naming rule all live here. Read it yourself after section 3; it’s two pages.
+    url: https://www.llama.com/llama3_1/license/
+  - kind: DOCS
+    title: Licenses (Hugging Face Hub documentation)
+    source: Hugging Face · docs
+    note: The list of license tags on the Hub, and how to read a model’s license from its model card.
+    url: https://huggingface.co/docs/hub/repositories-licenses
+  - kind: BLOG
+    title: Welcome GPT OSS, the new open-source model family from OpenAI
+    source: Hugging Face · blog
+    note: A good example of a new open-weight release in a single post, covering the license, hardware needs and the different ways to run it.
+    url: https://huggingface.co/blog/welcome-openai-gpt-oss
+  - kind: DOCS
+    title: Inference Providers
+    source: Hugging Face · docs
+    note: How to call open models per token without your own GPUs. This is the “managed open-model API” option in section 8.
+    url: https://huggingface.co/docs/inference-providers/index
+  - kind: DOCS
+    title: Open LLM Leaderboard archive
+    source: Hugging Face · docs
+    note: The archive and methodology of the leaderboard that compared open models on the same benchmarks for years. Look at it with section 7.
+    url: https://huggingface.co/docs/leaderboards/open_llm_leaderboard/archive
+  - kind: BLOG
+    title: How Far Behind Are Open Models?
+    source: Epoch AI · report
+    note: Measures how far the best open models trail the best closed ones. The “about a year” figure in section 7 comes from here.
+    url: https://epoch.ai/blog/open-models-report
+papers:
+  - title: "OLMo: Accelerating the Science of Language Models"
+    authors: Groeneveld et al.
+    year: 2024
+    note: The paper behind a “fully open” model that ships its training data, code and intermediate checkpoints along with the weights.
+    url: https://arxiv.org/abs/2402.00838
+  - title: "Pythia: A Suite for Analyzing Large Language Models Across Training and Scaling"
+    authors: Biderman et al.
+    year: 2023
+    note: 16 models trained on the same data in the same order, with 154 checkpoints each. A good example of what openness gives research.
+    url: https://arxiv.org/abs/2304.01373
+sideNote: Every price in this station is made up and labelled as such. Real prices change often, but the logic of the calculation doesn’t. Plug your own numbers into the formula in section 5.
+seeAlso: [LL-13, LL-14, LL-16, LL-20]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll17Spectrum from '../../../../../components/mdx/Ll17Spectrum.astro';
+import Ll17DataFlow from '../../../../../components/mdx/Ll17DataFlow.astro';
+import Ll17BreakEven from '../../../../../components/mdx/Ll17BreakEven.astro';
+import Ll17Radar from '../../../../../components/mdx/Ll17Radar.astro';
+
+In LL-01 we saw that a language model is really a giant table of numbers, billions of parameters. In LL-13 you learned how to fine-tune those parameters with LoRA, in LL-14 how to shrink them with quantization, and in LL-16 we talked about the latency and cost of running a model. All of these techniques share one precondition that we never questioned: can you actually get hold of those parameters? This station is built around that question.
+
+By the end of this station you’ll be able to answer two questions. First, when a model is called “open”, what exactly do you get, and why aren’t “open-weight” and “open source” the same thing? Second, if a company wants to build an assistant that works with customer data, should it pick a closed API or an open model running on its own servers? The second question has no single right answer, but we can measure the variables that decide it one by one. Those variables are data privacy, cost, control, latency and quality. I’ll show each one with an example and an animation first, and then explain it in plain words.
+
+## 1. What does it mean to “get” a model?
+
+Once training is done, a language model is just a few files on disk. The biggest one holds the weights, the numerical values of the parameters we met in LL-01. In a model you download from Hugging Face they usually sit in files ending in `.safetensors`. Next to them you’ll find a small `config.json` that describes the architecture, the tokenizer files from LL-02, and a model card that explains how to use the model. If you have these files, you can run the model on your own machine, fine-tune it as in LL-13 or shrink it as in LL-14.
+
+You can estimate the size of the weights in your head, because every parameter takes a fixed number of bytes. An 8-billion-parameter model stored as 16-bit (2-byte) numbers takes about 16 GB, and a 70-billion-parameter model takes about 140 GB:
+
+```text
+8 billion parameters  × 2 bytes = 16 GB
+70 billion parameters × 2 bytes = 140 GB
+70 billion parameters × 0.5 bytes (4-bit) ≈ 35 GB
+```
+
+With a closed model you get none of these files. When you use a model like GPT-5, Claude or Gemini, the weights stay on the provider’s servers. You send text to an API endpoint and get an answer back. It’s like ordering food at a restaurant. The food may be excellent, but you never see the recipe, you can’t walk into the kitchen, and when the restaurant changes its menu you have to go along with it. An open-weight model is like being handed the recipe and the ingredients. You’re running the kitchen now, which means all of the control and all of the dishes are yours.
+
+## 2. Openness is a spectrum
+
+In everyday conversation models get sorted into “open” and “closed”, but in reality there are several stops in between. One question isn’t enough to tell how open a model is; you need to ask a few together. Can you download the weights? Does the license allow commercial use? Can you modify and redistribute it? Was the training code released? Is the training data described, and was the data itself shared?
+
+The figure below turns these questions into six boxes and moves from the most closed end to the most open end in five stops. At each stop, look at which boxes are filled. You can click the stops or press PLAY to watch the whole spectrum.
+
+<Ll17Spectrum
+  n={1}
+  label="The openness spectrum"
+  cols={['Weights', 'Commercial use', 'Modify and redistribute', 'Training code', 'Data information', 'The data itself']}
+  stops={[
+    { name: 'Closed API', ex: 'GPT-5, Claude, Gemini', have: [0, 0, 0, 0, 0, 0],
+      caption: 'At the most closed end there is only an API. You can use the model for a fee, but you can’t see, download or change the weights. Every box is empty, because you hold no part of the model itself. You can still use it in a commercial product, but that right comes from your service agreement with the provider, not from a license on the model.' },
+    { name: 'Open weights with conditions', ex: 'Llama 3.1 (Llama Community License), Gemma 2 and 3 (Gemma Terms of Use)', have: [2, 1, 1, 0, 1, 0],
+      caption: 'At the second stop you can download the weights, and that’s a huge step. However, the model comes with a custom license written by the company. Commercial use and redistribution are allowed, but with conditions. The Llama 3.1 license, for example, has a user threshold for very large companies, naming rules and an acceptable use policy. The training data is only described in broad strokes.' },
+    { name: 'Permissively licensed open weights', ex: 'Mistral 7B, Qwen2.5-7B, gpt-oss (Apache 2.0) · DeepSeek-R1, Phi-4 (MIT)', have: [2, 2, 2, 0, 1, 0],
+      caption: 'At the third stop the weights come with a standard permissive license we already know from software, such as Apache 2.0 or MIT. Commercial use and redistribution are now unconditional; you only need to keep the license text and copyright notice. The training code and training data are still not shared, though. So you can use and modify the model, but you can’t fully know how it was made.' },
+    { name: 'OSI definition (OSAID 1.0)', ex: 'Minimum: weights, the complete training and inference code, and data information detailed enough to rebuild the system', have: [2, 2, 2, 2, 2, 1],
+      caption: 'The fourth stop is the Open Source AI Definition that the Open Source Initiative published in 2024. Under it, the complete training and inference code must be open in addition to the weights, and the training data must be described in enough detail that a skilled person could build a substantially equivalent system. The definition doesn’t require the data itself in every case, because some data can’t legally be shared. That’s why the last box is only half filled.' },
+    { name: 'Fully open', ex: 'OLMo (AI2), Pythia (EleutherAI)', have: [2, 2, 2, 2, 2, 2],
+      caption: 'At the most open end, the weights, the code, intermediate checkpoints and the training data itself are all released together. AI2’s OLMo models and EleutherAI’s Pythia suite are well-known examples. Here you can retrain the model from scratch, inspect what’s inside the data and trace a behaviour back to the data it came from. That’s why this stop is the most valuable one for researchers.' },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', ex: 'EXAMPLES', legend: ['No', 'Partly or with conditions', 'Yes'], left: '← CLOSED', right: 'OPEN →' }}
+  note="License information comes from the license tags on the models’ Hugging Face cards (December 2026). Different sizes in the same family can ship under different licenses; some Qwen2.5 sizes, for example, were released under Qwen’s own license. Always check the card of the exact model you download."
+/>
+
+The most important split in the figure lies between the second and third stops on one side and the fourth stop on the other. Today, when people say “open model”, they usually mean a model at the second or third stop, and the more accurate name for those is *open-weight* model. You can download and use the weights, but you don’t have the recipe that produced them, meaning the training code and data. Think of it as downloading a compiled program. You can run it and even tweak it a little, but without the source code you can’t rebuild it from scratch.
+
+### What does the OSI definition say?
+
+In software, “open source” has a precise meaning, and the Open Source Initiative (OSI) has looked after that meaning for decades. In October 2024 OSI published a separate definition for AI systems. Called the *Open Source AI Definition* (OSAID 1.0), it carries the four freedoms of open-source software over to AI. You must be able to use the system for any purpose without asking permission, study how it works, modify it for any purpose, and share it with or without modifications.
+
+The really important part of the definition is that it spells out which pieces have to be open for those freedoms to be usable in practice. OSI calls this “the preferred form to make modifications”, and it asks for three things.
+
+<KeyList
+  items={[
+    { k: 'DATA', t: 'Data information.', d: 'The training data’s provenance, how it was selected, labelled and processed must be described in enough detail that a skilled person could build a substantially equivalent system. Publicly available data must be listed along with where to get it. Releasing the data itself is not required in every case.' },
+    { k: 'CODE', t: 'Code.', d: 'The complete code used to process the data, train the model and run it must be released under an open license.' },
+    { k: 'PARAM', t: 'Parameters.', d: 'The weights, and where relevant intermediate checkpoints and optimizer state, must be shared under open terms.' },
+  ]}
+/>
+
+By this definition, releasing a model’s weights under Apache 2.0 doesn’t on its own make it “open-source AI”, because the training code and data information are missing. The definition isn’t uncontroversial either. Some community members argue that the data itself should be required, since in their view you can’t truly study a model without it. We won’t try to settle that debate here. What matters for you is being able to ask which boxes are actually filled when a company says “our open-source model”.
+
+## 3. Licenses: what can you do, and what can’t you?
+
+Being able to download the weights doesn’t mean you can do anything you like with them. The license decides that, and Hugging Face shows it as a tag on every model card. Below are the three license types you’ll meet most often with open models, limited to the clauses we’re sure about.
+
+<KeyList
+  items={[
+    { k: 'APACHE', t: 'Apache 2.0.', d: 'One of the most common permissive licenses in software. Commercial use, modification and distribution are allowed. When you redistribute, you keep the license text and copyright notices and mark the files you changed. It also includes an express patent grant from contributors. Mistral 7B, Qwen2.5-7B, OLMo, OpenAI’s gpt-oss models and Gemma 4 ship under it.' },
+    { k: 'MIT', t: 'MIT.', d: 'A very short, very permissive license. Apart from keeping the copyright notice and license text, it asks almost nothing of you, and it has no express patent clause like Apache 2.0 does. DeepSeek-R1 and Microsoft’s Phi-4 were released under it.' },
+    { k: 'LLAMA', t: 'Llama Community License.', d: 'Meta’s own license. It allows commercial use, with conditions. If, on the day Llama 3.1 was released, your product had more than 700 million monthly active users in the preceding calendar month, you must request a separate license from Meta. You must prominently display “Built with Llama” on products made with Llama, put “Llama” at the start of the name of any model you train or fine-tune with Llama or its outputs and then distribute, and follow the acceptable use policy.' },
+  ]}
+/>
+
+The 700 million user threshold doesn’t affect most companies at all, since only a handful of giant platforms ever reach that number. The clauses you really need to watch are the naming rule and the use policy. If you fine-tune Llama 3.1 on your own data and upload it to Hugging Face as “BankAssistant-8B”, you’re not complying with the license, because the name has to start with “Llama”. The license also extends this rule to models trained on Llama’s outputs. So if you have Llama generate synthetic data, train a different model on it and distribute that model, the clause applies to it as well.
+
+<Callout type="uyari">
+This section is not legal advice. Licenses change from version to version. The Llama 3 and Llama 3.1 licenses, for example, are not identical, and Google released Gemma 2 and 3 under its own Gemma license but moved Gemma 4 to Apache 2.0. Different sizes in the same family can ship under different licenses. Before you put a model into a product, read the license file on that exact version’s model card from start to finish and show it to a lawyer at your company. You can also check the license tags automatically with the code in section 10.
+</Callout>
+
+## 4. Where does your data go?
+
+The most common reason companies turn to open models is data, more often than money. When you use a closed API, everything you send to the model is processed for a while on another company’s computers. With an open model running on your own server, the data may never leave your company at all. Rather than describe this in the abstract, let’s follow a single email through two scenarios.
+
+In the figure below, pick a scenario from the tabs and follow the data packet step by step with NEXT. The dashed frame is your company’s boundary and the purple envelope is the data. The red boxes are the places where you need to check your contract or your own settings.
+
+<Ll17DataFlow
+  n={2}
+  label="Where does my data go?"
+  zone={{ x: 8, y: 30, w: 290, h: 302, t: 'YOUR COMPANY’S BOUNDARY' }}
+  nodes={[
+    { id: 'user', x: 78, y: 100, t: 'Employee' },
+    { id: 'app', x: 78, y: 205, t: 'Your app' },
+    { id: 'own', x: 225, y: 205, t: 'Your own|GPU server' },
+    { id: 'ownlog', x: 225, y: 292, t: 'Your|logs' },
+    { id: 'net', x: 372, y: 150, t: 'Internet|(encrypted)' },
+    { id: 'prov', x: 522, y: 100, t: 'Provider’s|GPU' },
+    { id: 'plog', x: 522, y: 205, t: 'Provider’s|logs' },
+    { id: 'train', x: 522, y: 292, t: 'Training data?' },
+  ]}
+  scenarios={[
+    { name: 'CLOSED API', nodes: ['user', 'app', 'net', 'prov', 'plog', 'train'], edges: [['user', 'app'], ['app', 'net'], ['net', 'prov'], ['prov', 'plog'], ['plog', 'train']],
+      frames: [
+        { at: 'user', caption: 'An employee wants a summary of a complaint email that contains the customer’s name and order number. Right now the data is inside your company’s boundary and fully under your control.' },
+        { at: 'app', caption: 'Your app puts the email into the prompt and prepares the API request. This is the last moment the data is inside the company.' },
+        { at: 'net', caption: 'The request travels over the internet. Because the connection is encrypted with TLS, nobody along the way can read it, but the data has now left your company’s boundary.' },
+        { at: 'prov', caption: 'The provider’s server receives the request and runs the text through the model. To read the text, the model has to load it unencrypted into GPU memory, so at this point the customer’s name sits in plain form on another company’s machine.' },
+        { at: 'plog', warn: ['plog'], caption: 'Depending on the provider’s policy, the request and response may be kept in logs for a while, for example to monitor abuse. How long they’re kept and who can access them depends on your contract. Some providers offer business customers a zero-retention option.' },
+        { at: 'train', warn: ['plog', 'train'], caption: 'Whether your data may be used to train models also depends on the contract. For paid business APIs this is usually off by default, but free tiers and consumer chat apps can work differently, so check the settings and terms. The document to read here is the provider’s data usage policy.' },
+        { at: 'net', hl: ['prov'], caption: 'The answer comes back along the same encrypted path. The model is done, but a copy of the data may stay in the logs for a while longer.' },
+        { at: 'app', hl: ['user'], caption: 'The summary appears on the employee’s screen. In short, the customer’s data spent some time on another company’s infrastructure. That isn’t always a problem, but under rules like GDPR you need to know about it and document it.' },
+      ] },
+    { name: 'YOUR OWN SERVER', nodes: ['user', 'app', 'own', 'ownlog'], edges: [['user', 'app'], ['app', 'own'], ['own', 'ownlog']],
+      frames: [
+        { at: 'user', caption: 'The same employee wants a summary of the same email. The starting point is exactly the same as in the first scenario.' },
+        { at: 'app', caption: 'Your app prepares the prompt, but this time it doesn’t send the request to the internet. The request goes to a GPU server on the company’s own network.' },
+        { at: 'own', caption: 'An open-weight model, say a Qwen or Llama served with vLLM, processes the text on your machine. At no point does the data leave your company’s boundary.' },
+        { at: 'ownlog', warn: ['ownlog'], caption: 'The logs live on your disk too. That’s an advantage, because you decide how long to keep them. It’s also a responsibility, because encrypting those logs, restricting access and deleting them on time is now your team’s job.' },
+        { at: 'app', hl: ['user'], caption: 'The summary goes back to the employee. In this scenario the data never left the company, but everything, including the server’s security, its updates and keeping it up around the clock, rests on your team.' },
+      ] },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  note="Simplified flow. Providers’ retention periods and training policies vary by product, contract and region; this doesn’t describe any specific provider."
+/>
+
+The difference between the two scenarios is whether the data crosses your company’s boundary. In the closed API scenario the data travels encrypted over the internet, but the model has to process it unencrypted on the provider’s machine in order to read it. So the question worth asking is less “can someone read it on the way?” and more “what happens on the other side?” What happens on the other side is decided by your contract with the provider, more than by any technical setting. Which data is stored, for how long, whether it’s used for training and in which country it’s processed are all matters for that contract.
+
+An open model running on your own server makes these questions disappear, because there is no other side anymore. That’s why open models are attractive to banks, hospitals, defence companies and public institutions, where sending data outside is legally difficult. Still, it’s not a magic fix. Keeping the data in-house also means carrying the full burden of protecting it. A badly configured on-premise server can be less secure than a well-run cloud service.
+
+## 5. Cost: per token or per GPU hour?
+
+The two options are priced in completely different ways, and the whole cost discussion comes down to understanding that difference. With a closed API you pay for what you use. The price is usually quoted per million tokens, and whether you process 10 million or 10 billion tokens a month, the unit price stays roughly the same. So the cost grows with usage along a straight line.
+
+With your own GPU server you pay a fixed bill that doesn’t depend on usage. When you rent a GPU for a month, you pay the same whether it works day and night or sits idle. On top of that, the time of the engineers who set up and run the system is part of that fixed cost. When the server’s capacity fills up you need a second server, and the bill jumps up a step.
+
+Let’s make this concrete with a made-up example. Every price below is invented, so don’t confuse them with real prices. The goal is to see the mechanism.
+
+```text
+MADE-UP PRICES
+Closed API           : $5 per million tokens
+Managed open API     : $1 per million tokens
+Your own server      : $1,825 GPU rent
+                       ($2.50/hour × 730 hours)
+                     + $1,000 operations
+                       (engineer time, monitoring)
+                     = $2,825 per month, per server
+Server capacity      : 2,000 tokens per second
+                       (with batching, LL-16)
+```
+
+The first thing to find is the point where the closed API and your own server cost the same. That point is called the *break-even point*, and it’s a single division.
+
+```text
+break-even = fixed cost / price per token
+           = $2,825 / ($5 per 1 million tokens)
+           = 565 million tokens per month
+```
+
+So below 565 million tokens a month the closed API is cheaper, and above it your own server is. If we stopped here, though, we’d miss an important detail, because a server can only process so many tokens. A month has 730 hours × 3,600 seconds = 2,628,000 seconds. If the server handled 2,000 tokens per second at full capacity all the time, it could process about 5.3 billion tokens a month. In reality, traffic rises and falls during the day, so the GPU spends much of its time half idle. With an average utilization of 30%, the capacity works out like this:
+
+```text
+capacity = 2,000 tokens/s × 2,628,000 s × 0.30
+         ≈ 1.58 billion tokens per month
+cost per token = $2,825 / 1,577 million tokens
+               ≈ $1.79 per million tokens
+```
+
+This result tells us something interesting. At 30% utilization your own server costs about $1.79 per million tokens, far cheaper than the closed API’s $5. But it’s still more expensive than a managed API selling the same open model at $1 per million tokens. Managed providers pool the traffic of thousands of customers onto the same GPUs, so they can keep their GPUs much busier. Play with the two sliders in the figure below, and pay special attention to how the orange line changes when you raise utilization from 30% to 80%.
+
+<Ll17BreakEven
+  n={3}
+  label="The break-even point"
+  p={{ api: 5, open: 1, server: 2825, tps: 2000, maxTok: 4000 }}
+  text={{
+    tok: 'MONTHLY TOKENS', util: 'GPU UTILIZATION', api: 'Closed API', open: 'Managed open-model API', self: 'Your own server',
+    x: 'MONTHLY TOKENS →', y: 'MONTHLY COST', mil: 'million', bil: 'billion', money: '${v}', pct: '{v}%', even: 'break-even with closed API',
+    say: 'At {tok} tokens a month, the closed API costs {api}, the managed open-model API {open}, and your own server {self} with {servers} server(s). Cheapest option: {best}.',
+    why: {
+      api: 'At this low volume, paying for what you use makes more sense than paying for a GPU that mostly sits idle.',
+      open: 'Because the provider shares its GPUs across many customers, it reaches a utilization you can’t reach on your own and passes that advantage on in the price.',
+      self: 'Volume is high and your GPU is busy enough, so the fixed bill is spread over many tokens and your cost per token drops.',
+    },
+  }}
+  note="All prices are made up. The own-server line is a staircase because you have to add a new server whenever capacity runs out. A real calculation would also include backup servers, storage, networking and security costs."
+/>
+
+Three lessons come out of the chart, and all three hold even when prices change. First, at low volume an API is almost always cheaper, because you’re spreading a fixed bill over very few tokens. Renting a GPU for an internal tool that processes 50 million tokens a month is like hiring a full-time driver for a car you use once a year. Second, the biggest driver of your own server’s cost is how busy the GPU is, even more than the GPU’s price. When utilization rises from 30% to 80%, the same server processes about 2.7 times as many tokens, and the cost per token falls by the same factor. That’s why the batching we saw in LL-16 and the quantization from LL-14 turn directly into money. Third, you don’t need your own GPU to use an open model. Managed open-model APIs give you the price advantage of open models without the setup work. Your own server only becomes worth considering when your volume is very high and your traffic is steady, or when the data reasons from section 4 tip the scale.
+
+<PullQuote>If you hold the weights, you hold the model. And the responsibility.</PullQuote>
+
+## 6. Control: shaping the model to fit you
+
+If you have the weights, you can apply every technique from the earlier stations of this line directly to the model. In my view this can be an even bigger advantage of open models than cost.
+
+With the LoRA we saw in LL-13 you can fine-tune the model to your company’s tone, product names or answer format. Some closed API providers offer fine-tuning as a service too, but there the provider decides which models can be fine-tuned, which method is used and where the result runs. With an open model, the LoRA adapter itself stays with you as a file.
+
+Quantization from LL-14 is your call in the same way. Going back to the calculation in section 1, a 70-billion-parameter model takes about 140 GB at 16 bits and doesn’t fit on a single GPU. Bring it down to 4 bits and the weights shrink to about 35 GB, which together with the KV cache can fit on a single GPU with 48 GB or 80 GB of memory. An 8-billion-parameter model drops to around 4–5 GB at 4 bits and can run on a laptop. You get to weigh how much quality you’ll give up, which hardware you’ll use and how much speed matters.
+
+There’s also a less discussed side of control, which is that the model doesn’t change under your feet. With a closed API, when the provider updates a model version or retires an old one, the same prompt can start behaving differently, and you have to retest a system you spent months tuning. The weights you downloaded never change unless you change them. A model that answers the same input the same way today and a year from now is a big advantage, especially in regulated industries. The evals we’ll see in LL-20 are also far more reliable when they run against a fixed model.
+
+## 7. Latency and quality
+
+### Latency
+
+In LL-16 we split a request’s latency into two parts, the time to the first token (TTFT) and the time for each token after that. With a closed API, the network round trip and the provider’s current load are added on top, and you control neither. On your own server you can run the model physically close to your users and tune the batch size and quantization level for latency. A small model running on a phone or laptop can even answer without an internet connection.
+
+Here too it’s worth being honest. Large providers run inference systems that have been optimized for their hardware over years, and a server set up by a small team often can’t match that speed. So your own server gives you *control* over latency, but that control doesn’t automatically turn into lower latency.
+
+### The quality gap over time
+
+For a long time the best open models were well behind the best closed ones, and that gap has narrowed sharply over the past few years. A report Epoch AI published in 2024 found that the best open models reached the performance of the best closed models with a lag of about one year. Epoch’s later analyses put that lag at a few months, depending on the measure. The report itself carries an important caveat. Benchmark questions can leak into training data and models can be tuned for the leaderboard, both of which inflate scores, so the gap in the tables shouldn’t be read as exactly the gap you’ll see in real use.
+
+For years, Hugging Face’s Open LLM Leaderboard was the standard way to compare open models. It measured thousands of open models on the same benchmarks under the same conditions. Today it’s archived, but its methodology and results can still be read. We’ll look at how to read benchmark scores properly in LL-20. For now, the practical takeaway is this. On the hardest reasoning tasks the newest closed models are usually still a step ahead, but for most everyday work, such as classification, summarization, information extraction or answering questions with RAG, a good open model is often enough. So instead of asking “which one is better?”, I’d suggest asking “which is the cheapest, most controllable model that’s good enough for my task?” Only an eval on your own data can answer that.
+
+## 8. Where do you run an open model?
+
+Once you’ve picked an open model, there are three basic ways to run it, and each sits at a different point between control and effort.
+
+<KeyList
+  items={[
+    { k: 'LOCAL', t: 'Your own computer.', d: 'With Ollama, LM Studio or llama.cpp you can run a small quantized model on your laptop. The data goes nowhere and there’s no extra cost, but the capacity is one person’s worth. Ideal for experiments, personal tools and offline environments.' },
+    { k: 'GPU', t: 'A GPU server in the cloud or on-premise.', d: 'You rent a GPU by the hour from a cloud provider or set up your own server, and run the model with an inference server such as vLLM or SGLang. This gives you the most control, but setup, scaling and security are your job. This is the orange line in section 5.' },
+    { k: 'API', t: 'A managed open-model API.', d: 'Services like Hugging Face Inference Providers, or the model catalogues of the big cloud providers, offer open models priced per token. Setup is as easy as a closed API, and you can move the same model to your own server tomorrow if you want. The data still goes to a provider, though, so the contract questions from section 4 apply here too.' },
+  ]}
+/>
+
+This third option is often overlooked, but I think it’s the most sensible starting point for many companies. If you start with an open model through a managed API, you can measure its quality on your own task, and when your volume grows or your data rules tighten, you can take the same weights to your own server. Starting with a closed model gives you no such exit, because moving to another model means retuning your prompts and evals.
+
+## 9. How does a company decide?
+
+So far we’ve measured each variable on its own. A real decision has to weigh them all at once, and every company weights them differently. In the figure below I’ve scored the three options on six axes. Click one of the preset profiles first, then set your own priorities with the sliders and see which option comes out ahead.
+
+<Ll17Radar
+  n={4}
+  label="The trade-off radar"
+  axes={['Data privacy', 'Control', 'Easy setup', 'Quality ceiling', 'Cost at scale', 'Latency control']}
+  options={[
+    { name: 'Closed API', s: [4, 3, 10, 10, 4, 5] },
+    { name: 'Managed open model', s: [5, 6, 9, 7, 7, 6] },
+    { name: 'Open model on your server', s: [10, 10, 3, 7, 8, 9] },
+  ]}
+  presets={[
+    { name: 'Bank / hospital', w: [3, 2, 0, 1, 1, 1], say: 'At a bank or hospital, where sending customer data outside is legally hard, data privacy is the heaviest axis and setup effort barely matters.' },
+    { name: 'Early-stage startup', w: [1, 0, 3, 3, 1, 0], say: 'For a small team that doesn’t yet know whether its product will catch on, fast setup and the best possible quality matter most, because the real risk is that nobody uses the product.' },
+    { name: 'Small team, growing volume', w: [1, 1, 2, 1, 2, 0], say: 'A company whose volume is starting to grow but has no infrastructure team wants lower costs and a simple setup at the same time. Here the options end up very close to each other.' },
+    { name: 'Product at scale', w: [1, 2, 1, 1, 3, 2], say: 'For an established product processing billions of tokens a month, cost and latency come to the front. A company like that usually has an infrastructure team as well.' },
+  ]}
+  text={{ presets: 'PRESET PROFILE', weights: 'YOUR WEIGHTS', score: 'WEIGHTED SCORE (0–10)', w: ['ignore', 'a little', 'important', 'critical'],
+    say: 'With these weights, “{best}” leads with {score} out of 10. The axis that opens the biggest gap over “{second}” in second place is “{axis}”.' }}
+  note="The scores are rough, illustrative values I assigned; they’ll differ for your model, provider and team. The score multiplies each axis score by the weight you give it and divides by the sum of the weights."
+/>
+
+The score in the figure is a simple weighted average, and you can work it out by hand. For example, in the “Bank / hospital” profile, the own-server score comes out like this:
+
+```text
+score = Σ (weight × score) / Σ weight
+      = (3·10 + 2·10 + 0·3 + 1·7 + 1·8 + 1·9)
+        / (3 + 2 + 0 + 1 + 1 + 1)
+      = 74 / 8 ≈ 9.3
+```
+
+In the same profile the closed API scores 37 / 8 ≈ 4.6, because it’s weak on data privacy, the axis we weighted most. Switch to the “Early-stage startup” profile and the picture flips completely, with the closed API taking the lead. What I want this radar to show is that the right option depends on which axes your company cares about. The same three options can produce three different winners under different weights.
+
+In practice, companies usually make this decision in the order below. The first step is a filter, because your data rules can take some options off the table right away.
+
+<Steps
+  n={5}
+  caption="Decision order for a company"
+  steps={[
+    { label: '1 · Data', code: 'can data leave?', note: 'Ask your legal and security teams. If the answer is “no”, only open models running on your own servers or on-premise remain.' },
+    { label: '2 · Quality', code: 'good enough for the task?', note: 'Build a small eval with 50–100 real examples. Try the best closed model and 2–3 open models on the same examples (LL-20).' },
+    { label: '3 · Volume', code: 'tokens per month?', note: 'Run the break-even calculation from section 5 with today’s volume and your estimate for 12 months out. At low volume, start with an API.' },
+    { label: '4 · License', code: 'read the license', note: 'Check the commercial use, naming and use policy terms in the license of the open model you chose.' },
+    { label: '5 · Exit path', code: 'plan the switch', note: 'Write your code independent of the provider. Moving from a managed API to your own server, or back, should be a few-line change.' },
+  ]}
+/>
+
+In my opinion the last step is the one people skip most. The decision you make today may be wrong a year from now, because prices fall, open models keep closing the gap and your company’s volume changes. Most systems, including vLLM and Hugging Face Inference Providers, offer an OpenAI-compatible API, so if you write your code against that standard interface, switching models often comes down to changing a URL and a model name.
+
+<Callout type="hata">
+A common mistake is to decide by looking at a single axis. Teams that think “open models are free” and set up a GPU server for a low-volume internal tool end up paying for a GPU that sits idle for months. Teams that think “the best model is a closed model” and send customer data to an API whose contract they never read take on legal risk. Open models come with a bill too; it just looks different. The license may cost nothing, but you still pay for the GPU, the electricity and the engineers’ time.
+</Callout>
+
+## 10. Try it yourself
+
+There are two small experiments in this section. The first reads the license and access status of a few popular models from the Hugging Face Hub, so you can verify the license list from section 3 with your own eyes. The second is a small function that runs the break-even calculation from section 5 with your own numbers.
+
+```python title="license_check.py"
+# pip install huggingface_hub
+from huggingface_hub import HfApi
+
+api = HfApi()
+models = [
+    "meta-llama/Llama-3.1-8B-Instruct",
+    "google/gemma-2-9b-it",
+    "mistralai/Mistral-7B-Instruct-v0.3",
+    "Qwen/Qwen2.5-7B-Instruct",
+    "openai/gpt-oss-20b",
+    "deepseek-ai/DeepSeek-R1",
+    "microsoft/phi-4",
+    "allenai/OLMo-2-1124-7B",
+]
+
+for m in models:
+    info = api.model_info(m)
+    license_ = [t.split(":", 1)[1] for t in info.tags if t.startswith("license:")]
+    # gated: do you have to accept the license before downloading?
+    print(f"{m:40s} license={license_}  gated={info.gated}")
+```
+
+```python title="break_even.py"
+import math
+
+def monthly_cost(million_tokens, api_price=5.0, open_api_price=1.0,
+                 server_monthly=2825, tokens_per_s=2000, utilization=0.30):
+    """Made-up prices. Plug in your own."""
+    capacity = tokens_per_s * 730 * 3600 * utilization / 1e6   # million tokens per month
+    servers = max(1, math.ceil(million_tokens / capacity))
+    return {
+        "closed API": million_tokens * api_price,
+        "managed open API": million_tokens * open_api_price,
+        f"own server ({servers}x)": servers * server_monthly,
+    }
+
+for volume in [50, 565, 2000]:
+    print(volume, "million tokens:", monthly_cost(volume))
+print("80% utilization, 3,500 million:", monthly_cost(3500, utilization=0.80))
+```
+
+A few things to watch for when you run the code.
+
+In the first file you’ll see that Llama 3.1 and Gemma 2 carry license tags with their own names, `llama3.1` and `gemma`, while the others use standard licenses like `apache-2.0` or `mit`. Llama and Gemma also come back with `gated` set to `manual`, which means you have to accept the license terms on Hugging Face before you can download them. That’s the Hub’s version of the second stop in figure 1. Add the models you care about to the list and run the same check.
+
+In the second file you’ll see that at 565 million tokens the closed API and your own server cost exactly the same, that at 2 billion tokens your own setup needs two servers, and that the managed open API is still the cheapest. In the last line, raising utilization to 80% makes your own server beat the managed API. I’d encourage you to plug in your own company’s numbers and run the same calculation. When you did this for your own project, where did the break-even point land?
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What’s the difference between a model being “open-weight” and being “open source” under the OSI definition?', a: 'An open-weight model shares only the weights and a license. The OSI definition additionally requires the complete training and inference code, and a description of the training data detailed enough to rebuild a similar system.' },
+    { q: 'Does the OSI Open Source AI Definition require releasing the training data itself?', a: 'Not in every case. It requires detailed data information and a list of where publicly available data can be obtained. Because some data can’t legally be shared, the data itself is not mandatory, and this is the most debated point of the definition.' },
+    { q: 'Is it within the license to fine-tune Llama 3.1 and publish it as “BankAssistant-8B”?', a: 'No. The Llama 3.1 license requires models trained on Llama or its outputs and then distributed to have “Llama” at the start of their name. Products also need to display “Built with Llama” and follow the acceptable use policy.' },
+    { q: 'What’s the clearest difference between Apache 2.0 and MIT?', a: 'Both are permissive licenses that allow commercial use and modification. Apache 2.0 includes an express patent grant and asks you to mark the files you changed. MIT is much shorter and asks for little more than keeping the copyright notice.' },
+    { q: 'If the API connection is encrypted with TLS, why isn’t the privacy question fully solved?', a: 'TLS only protects the data in transit. To read the text, the model processes it unencrypted on the provider’s server. How long it’s stored there, whether it’s used for training and in which country it’s processed depend on the contract.' },
+    { q: 'With made-up prices, your own server costs $2,825 a month and the closed API $5 per million tokens. Where is the break-even point?', a: '2,825 / 5 = 565 million tokens per month. Below that the API is cheaper; above it (as long as the server has capacity) your own server is.' },
+    { q: 'What has the biggest effect on the cost per token of your own GPU server?', a: 'How busy the GPU is. The fixed bill is divided by the number of tokens processed. When utilization rises from 30% to 80%, the same server handles about 2.7 times as many tokens and the cost per token falls by the same factor. That’s why batching and quantization turn directly into money.' },
+    { q: 'What gap do managed open-model APIs fill?', a: 'They give you the price and portability advantages of open models without setting up GPUs. The provider shares its GPUs across many customers and reaches high utilization, and you can later move the same weights to your own server. The data still goes to a provider, though.' },
+    { q: 'What does “the model changes under you” mean for a closed API, and why doesn’t it happen with an open model?', a: 'When the provider updates or retires a model version, the same prompt can behave differently and you have to retest your system. The weights you downloaded stay the same unless you change them, which makes evals and audits easier.' },
+  ]}
+/>

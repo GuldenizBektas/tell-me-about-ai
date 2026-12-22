@@ -1,0 +1,214 @@
+---
+// LL-G4 · Görsel → parçalar (patch) → vektörler → LLM. Adım adım, birikerek açılan sahne.
+// 224 × 224 piksellik temsili bir resim 16 × 16’lık parçalara (14 × 14 = 196) bölünüyor.
+//   stages: 6 adımın anlatımı (resim, ızgara, tek parça, sıra, vektör, LLM)
+//   ui: { prev, play, next } düğme metinleri
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  stages: string[];
+  ui: { prev: string; play: string; next: string };
+  text: {
+    img: string; grid: string; patch: string; patchNote: string;
+    seq: string; vec: string; pos: string; llm: string; imgChip: string;
+    prompt: string[]; answer: string; llmBox: string;
+  };
+  note?: string;
+}
+const { n, label, stages, ui, text, note } = Astro.props;
+const uid = 'lg4img' + Math.random().toString(36).slice(2, 8);
+const P = 16, G = 14;
+const HL = { c: 6, r: 6 }; // yelkenin bulunduğu parça
+const hlIndex = HL.r * G + HL.c + 1;
+const strip = [1, 2, 3, 4, 5, 6, 0, hlIndex, 0, G * G]; // 0 = “…”
+const tile = (k: number) => { const i = k - 1; return { x: (i % G) * P, y: Math.floor(i / G) * P }; };
+const cell = (k: number, j: number) => {
+  const v = Math.sin(k * 12.9898 + j * 78.233) * 0.9;
+  return v >= 0 ? `background:rgba(217,115,31,${Math.abs(v).toFixed(2)})` : `background:rgba(106,63,163,${Math.abs(v).toFixed(2)})`;
+};
+const data = JSON.stringify({ stages });
+---
+
+<lg4-patch-story data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="lg4p-ctl">
+      <button type="button" data-prev>{ui.prev}</button>
+      <button type="button" data-play>{ui.play}</button>
+      <button type="button" class="go" data-next>{ui.next}</button>
+    </div>
+
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id={uid} viewBox="0 0 224 224">
+        <rect width="224" height="140" fill="#A9D6EC" />
+        <rect y="70" width="224" height="70" fill="#CBE7F3" />
+        <circle cx="172" cy="48" r="24" fill="#F2B33D" />
+        <ellipse cx="58" cy="42" rx="30" ry="11" fill="#FFFFFF" />
+        <ellipse cx="78" cy="34" rx="18" ry="10" fill="#FFFFFF" />
+        <rect y="140" width="224" height="84" fill="#2A6FA8" />
+        <path d="M0 160 Q 28 152 56 160 T 112 160 T 168 160 T 224 160" stroke="#7FB6DE" stroke-width="3" fill="none" />
+        <path d="M0 190 Q 28 182 56 190 T 112 190 T 168 190 T 224 190" stroke="#7FB6DE" stroke-width="3" fill="none" />
+        <line x1="100" y1="62" x2="100" y2="150" stroke="#5B3A1E" stroke-width="3" />
+        <path d="M103 66 L103 142 L148 142 Z" fill="#FFFFFF" stroke="#8A8A8A" stroke-width="1" />
+        <path d="M97 78 L97 142 L66 142 Z" fill="#F7E9C8" stroke="#8A8A8A" stroke-width="1" />
+        <path d="M58 148 L146 148 L132 166 L72 166 Z" fill="#B8323F" />
+      </symbol>
+    </svg>
+
+    <div class="lg4p-top">
+      <div class="lg4p-imgwrap" data-r="0">
+        <span class="lg4p-k">{text.img}</span>
+        <div class="lg4p-img">
+          <svg viewBox="0 0 224 224" role="img" aria-label={text.img}>
+            <use href={`#${uid}`} width="224" height="224" />
+            <g class="lg4p-grid" data-r="1">
+              {Array.from({ length: G - 1 }, (_, i) => (<>
+                <line x1={(i + 1) * P} y1="0" x2={(i + 1) * P} y2="224" />
+                <line x1="0" y1={(i + 1) * P} x2="224" y2={(i + 1) * P} />
+              </>))}
+            </g>
+            <rect class="lg4p-hl" data-r="2" x={HL.c * P} y={HL.r * P} width={P} height={P} />
+          </svg>
+        </div>
+        <span class="lg4p-badge" data-r="1">{text.grid}</span>
+      </div>
+
+      <div class="lg4p-zoom" data-r="2">
+        <span class="lg4p-k">{text.patch}</span>
+        <svg viewBox={`${HL.c * P} ${HL.r * P} ${P} ${P}`} class="lg4p-zsvg" aria-hidden="true">
+          <use href={`#${uid}`} width="224" height="224" />
+          <g class="lg4p-px">
+            {Array.from({ length: P - 1 }, (_, i) => (<>
+              <line x1={HL.c * P + i + 1} y1={HL.r * P} x2={HL.c * P + i + 1} y2={HL.r * P + P} />
+              <line x1={HL.c * P} y1={HL.r * P + i + 1} x2={HL.c * P + P} y2={HL.r * P + i + 1} />
+            </>))}
+          </g>
+        </svg>
+        <p class="lg4p-zn">{text.patchNote}</p>
+      </div>
+    </div>
+
+    <div class="lg4p-seq" data-r="3">
+      <span class="lg4p-k">{text.seq}</span>
+      <div class="lg4p-strip">
+        {strip.map((k, i) => k === 0 ? (
+          <div class="lg4p-col lg4p-dots" style={`--d:${i * 0.08}s`}>…</div>
+        ) : (
+          <div class={`lg4p-col${k === hlIndex ? ' on' : ''}`} style={`--d:${i * 0.08}s`}>
+            <svg viewBox={`${tile(k).x} ${tile(k).y} ${P} ${P}`} class="lg4p-tile" aria-hidden="true"><use href={`#${uid}`} width="224" height="224" /></svg>
+            <code class="lg4p-num">#{k}</code>
+            <span class="lg4p-vec" data-r="4">{Array.from({ length: 8 }, (_, j) => <i style={cell(k, j)}></i>)}</span>
+            <code class="lg4p-pos" data-r="4">{text.pos} {k}</code>
+          </div>
+        ))}
+      </div>
+      <span class="lg4p-k lg4p-vk" data-r="4">{text.vec}</span>
+    </div>
+
+    <div class="lg4p-llm" data-r="5">
+      <span class="lg4p-k">{text.llm}</span>
+      <div class="lg4p-flow">
+        <span class="lg4p-chip img"><svg viewBox="0 0 224 224" aria-hidden="true"><use href={`#${uid}`} width="224" height="224" /></svg>{text.imgChip}</span>
+        {text.prompt.map((t) => <span class="lg4p-chip">{t.replace(/ /g, '␣')}</span>)}
+        <span class="lg4p-arrow">→</span>
+        <span class="lg4p-box">{text.llmBox}</span>
+        <span class="lg4p-arrow">→</span>
+        <span class="lg4p-ans">“{text.answer}”</span>
+      </div>
+    </div>
+
+    <div class="lg4p-foot">
+      <span class="lg4p-dotsnav" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="lg4p-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="lg4p-note">{note}</p>}
+  </Figure>
+</lg4-patch-story>
+
+<script>
+  class Lg4PatchStory extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stages: string[] = JSON.parse(this.dataset.demo!).stages;
+      const parts = [...this.querySelectorAll<Element>('[data-r]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        parts.forEach((p) => {
+          const r = Number((p as HTMLElement).dataset.r);
+          p.classList.toggle('in', r <= i);
+          p.classList.toggle('now', r === i);
+        });
+        cap.textContent = stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('lg4-patch-story', Lg4PatchStory);
+</script>
+
+<style>
+  .lg4p-ctl { display: flex; gap: 6px; }
+  .lg4p-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .lg4p-ctl .go { background: var(--ink); color: var(--cream); }
+  .lg4p-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .lg4p-top { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+  .lg4p-imgwrap { display: flex; flex-direction: column; gap: 8px; }
+  .lg4p-img { width: 250px; max-width: 100%; border: 2px solid var(--ink); line-height: 0; }
+  .lg4p-img svg { width: 100%; height: auto; display: block; }
+  .lg4p-grid line { stroke: #ffffff; stroke-width: 0.8; stroke-opacity: 0.95; }
+  .lg4p-grid { transition: opacity 0.8s; }
+  :global(lg4-patch-story .lg4p-grid:not(.in)) { opacity: 0; }
+  .lg4p-hl { fill: none; stroke: #D9731F; stroke-width: 2.5; transition: opacity 0.5s; }
+  :global(lg4-patch-story .lg4p-hl:not(.in)) { opacity: 0; }
+  .lg4p-badge { align-self: flex-start; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--ll); color: #fff; padding: 4px 8px; transition: opacity 0.5s; }
+  .lg4p-zoom { display: flex; flex-direction: column; gap: 8px; width: 210px; transition: opacity 0.6s, transform 0.6s; }
+  .lg4p-zsvg { width: 160px; height: 160px; border: 3px solid var(--ll); display: block; }
+  .lg4p-px line { stroke: #000; stroke-opacity: 0.25; stroke-width: 0.05; }
+  .lg4p-zn { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
+  [data-r] { transition: opacity 0.5s, transform 0.5s, filter 0.5s; }
+  :global(lg4-patch-story div[data-r]:not(.in)), :global(lg4-patch-story span[data-r]:not(.in)), :global(lg4-patch-story code[data-r]:not(.in)) { opacity: 0.14; filter: grayscale(1); }
+  .lg4p-seq { display: flex; flex-direction: column; gap: 10px; }
+  .lg4p-strip { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; align-items: start; }
+  .lg4p-col { display: flex; flex-direction: column; align-items: center; gap: 4px; transition: opacity 0.5s, transform 0.5s; transition-delay: var(--d, 0s); }
+  :global(lg4-patch-story .lg4p-seq:not(.in) .lg4p-col) { transform: translateY(-14px) scale(0.8); }
+  .lg4p-tile { width: 100%; max-width: 44px; aspect-ratio: 1; border: 2px solid var(--ink); display: block; }
+  .lg4p-col.on .lg4p-tile { border-color: var(--ll); box-shadow: 0 0 0 2px var(--ll); }
+  .lg4p-dots { font-family: var(--font-mono); font-weight: 700; padding-top: 12px; }
+  .lg4p-num, .lg4p-pos { font-size: 10px; background: none; padding: 0; white-space: nowrap; }
+  .lg4p-pos { color: #6A3FA3; font-weight: 700; }
+  .lg4p-vec { display: flex; flex-direction: column; gap: 1px; width: 70%; max-width: 30px; }
+  .lg4p-vec i { display: block; height: 7px; border: 1px solid var(--ink); }
+  .lg4p-llm { display: flex; flex-direction: column; gap: 10px; }
+  .lg4p-flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .lg4p-chip { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 13px; padding: 6px 8px; border: 2px solid var(--ink); background: var(--lavender); color: var(--ink); }
+  .lg4p-chip.img { background: var(--paper); font-weight: 700; }
+  .lg4p-chip.img svg { width: 22px; height: 22px; }
+  .lg4p-arrow { font-family: var(--font-mono); font-weight: 700; }
+  .lg4p-box { font-family: var(--font-mono); font-weight: 700; padding: 8px 14px; background: var(--ink); color: var(--cream); }
+  .lg4p-ans { font-size: 15px; font-weight: 600; }
+  .lg4p-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .lg4p-dotsnav { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .lg4p-dotsnav i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .lg4p-dotsnav :global(i.on) { background: var(--ll); }
+  .lg4p-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .lg4p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) { .lg4p-foot { flex-direction: column; gap: 8px; } .lg4p-zoom { width: 100%; } .lg4p-num, .lg4p-pos { font-size: 8px; } .lg4p-strip { gap: 3px; } }
+  @media (prefers-reduced-motion: reduce) { [data-r], .lg4p-col { transition: none; } }
+</style>

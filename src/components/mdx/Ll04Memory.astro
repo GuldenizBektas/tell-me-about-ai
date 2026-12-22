@@ -1,0 +1,183 @@
+---
+// LL-04 · MLP’yi bir anahtar-değer belleği olarak okumak (Geva ve ark., 2021).
+// Oyuncak boyutlar: giriş vektörü (özellik adlarıyla), birkaç anahtar (W_in’in satırları), ReLU,
+// değerler (W_out’un satırları, burada doğrudan “hangi token’ı ne kadar itiyor” olarak), toplam.
+// Bütün sayılar derleme anında gerçekten hesaplanır.
+//   stages: 5 anlatım (giriş, skorlar, ReLU, değerler, toplam)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  feats: string[];
+  x: number[];
+  keys: { name: string; k: number[] }[];
+  vocab: string[];
+  values: number[][];
+  text: { input: string; keys: string; score: string; act: string; values: string; out: string };
+  stages: string[];
+  note?: string;
+}
+const { n, label, feats, x, keys, vocab, values, text, stages, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const scores = keys.map((k) => r2(k.k.reduce((s, kv, j) => s + kv * x[j], 0)));
+const acts = scores.map((s) => Math.max(0, s));
+const contrib = values.map((v, i) => v.map((u) => r2(u * acts[i])));
+const out = vocab.map((_, j) => r2(contrib.reduce((s, c) => s + c[j], 0)));
+const best = out.indexOf(Math.max(...out));
+const omax = Math.max(...out, 0.01);
+const smax = Math.max(...scores.map(Math.abs), 0.01);
+const data = JSON.stringify({ stages });
+---
+
+<air-ll04-mem data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l4m-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+
+    <section class="l4m-sec" data-r="0">
+      <span class="l4m-k">{text.input}</span>
+      <div class="l4m-feats">
+        {feats.map((f, j) => (<span class="l4m-feat"><em>{f}</em><b data-n={x[j]}></b></span>))}
+      </div>
+    </section>
+
+    <section class="l4m-sec" data-r="1">
+      <span class="l4m-k">{text.keys}</span>
+      <ul class="l4m-keys">
+        {keys.map((k, i) => (
+          <li>
+            <span class="l4m-kn">{k.name}</span>
+            <code class="l4m-kv">[{k.k.map((v) => <b data-n={v} data-plain></b>)}]</code>
+            <span class="l4m-sc" data-r="1"><span class="l4m-lab">{text.score}</span><b data-n={scores[i]}></b></span>
+            <span class="l4m-act" data-r="2"><span class="l4m-lab">{text.act}</span><span class="l4m-abar"><i style={`--w:${(acts[i] / smax) * 100}%`}></i></span><b data-n={acts[i]} class={acts[i] === 0 ? 'zero' : ''}></b></span>
+          </li>
+        ))}
+      </ul>
+    </section>
+
+    <section class="l4m-sec" data-r="3">
+      <span class="l4m-k">{text.values}</span>
+      <div class="l4m-tab" style={`--v:${vocab.length}`}>
+        <span></span>{vocab.map((w) => <span class="l4m-vh">{w}</span>)}
+        {keys.map((k, i) => (<>
+          <span class="l4m-vn">{acts[i] === 0 ? '·' : ''} {k.name}</span>
+          {contrib[i].map((c) => <b class={c === 0 ? 'zero' : ''} data-n={c}></b>)}
+        </>))}
+      </div>
+    </section>
+
+    <section class="l4m-sec" data-r="4">
+      <span class="l4m-k">{text.out}</span>
+      <ul class="l4m-out">
+        {vocab.map((w, j) => (
+          <li class={j === best ? 'best' : ''}><code>{w}</code><span class="l4m-obar"><i style={`--w:${(Math.max(0, out[j]) / omax) * 100}%`}></i></span><b data-n={out[j]}></b></li>
+        ))}
+      </ul>
+    </section>
+
+    <div class="l4m-foot">
+      <span class="l4m-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="l4m-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l4m-note">{note}</p>}
+  </Figure>
+</air-ll04-mem>
+
+<script>
+  class AirLl04Mem extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { stages } = JSON.parse(this.dataset.demo!) as { stages: string[] };
+      const lang = document.documentElement.lang || 'tr';
+      this.querySelectorAll<HTMLElement>('[data-n]').forEach((b) => {
+        const v = Number(b.dataset.n);
+        b.textContent = v.toLocaleString(lang, { maximumFractionDigits: 2, minimumFractionDigits: 'plain' in b.dataset ? 0 : 1 }).replace('-', '−');
+      });
+      const parts = [...this.querySelectorAll<HTMLElement>('[data-r]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        parts.forEach((p) => {
+          const r = Number(p.dataset.r);
+          p.classList.toggle('in', r <= i);
+          p.classList.toggle('now', r === i);
+        });
+        cap.textContent = stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll04-mem', AirLl04Mem);
+</script>
+
+<style>
+  .l4m-ctl { display: flex; gap: 6px; }
+  .l4m-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l4m-ctl .go { background: var(--ink); color: var(--cream); }
+  .l4m-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l4m-sec { display: flex; flex-direction: column; gap: 8px; }
+  [data-r] { transition: opacity 0.5s, transform 0.5s; }
+  :global(air-ll04-mem [data-r]:not(.in)) { opacity: 0.15; }
+  :global(air-ll04-mem section.now) { transform: translateX(4px); }
+  :global(air-ll04-mem span.now) { box-shadow: 0 0 0 2px var(--ll); }
+  .l4m-feats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; }
+  .l4m-feat { display: flex; justify-content: space-between; gap: 8px; border: 2px solid var(--ink); background: var(--paper); padding: 6px 8px; font-size: 13px; }
+  .l4m-feat em { font-style: normal; }
+  .l4m-feat b, .l4m-sc b, .l4m-act b { font-family: var(--font-mono); font-size: 13px; }
+  .l4m-keys { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .l4m-keys li { margin: 0; display: grid; grid-template-columns: minmax(0, 1.4fr) auto auto minmax(0, 1.2fr); gap: 10px; align-items: center; border: 1px solid var(--rule); padding: 6px 8px; background: var(--paper); }
+  .l4m-kn { font-size: 13px; font-weight: 600; }
+  .l4m-kv { font-size: 11px; background: none; padding: 0; color: var(--ink-2); }
+  .l4m-kv b { font-weight: 400; }
+  .l4m-kv b + b::before { content: ', '; }
+  .l4m-lab { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em; color: var(--ink-2); margin-right: 4px; }
+  .l4m-sc, .l4m-act { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; }
+  .l4m-abar { flex: 1; min-width: 40px; height: 10px; border: 1px solid var(--ink); }
+  .l4m-abar i, .l4m-obar i { display: block; height: 100%; width: var(--w); background: var(--ll); }
+  .zero { color: var(--ink-2); opacity: 0.55; }
+  .l4m-tab { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(var(--v), minmax(0, 1fr)); gap: 3px; align-items: center; }
+  .l4m-vh { font-family: var(--font-mono); font-size: 11px; font-weight: 700; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+  .l4m-vn { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .l4m-tab b { font-family: var(--font-mono); font-size: 12px; text-align: center; padding: 5px 0; border: 1px solid var(--ink); background: var(--paper); }
+  .l4m-out { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+  .l4m-out li { margin: 0; display: grid; grid-template-columns: 90px minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
+  .l4m-out code { font-size: 13px; background: none; padding: 0; }
+  .l4m-out li.best code { font-weight: 700; color: var(--ll); }
+  .l4m-obar { height: 14px; border: 1px solid var(--ink); background: var(--paper); }
+  .l4m-out b { font-family: var(--font-mono); font-size: 12px; text-align: right; }
+  .l4m-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l4m-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l4m-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l4m-dots :global(i.on) { background: var(--ll); }
+  .l4m-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l4m-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l4m-keys li { grid-template-columns: 1fr auto; }
+    .l4m-kv { grid-column: 1 / -1; order: 3; }
+    .l4m-act { grid-column: 1 / -1; }
+    .l4m-tab b { font-size: 10px; }
+    .l4m-out li { grid-template-columns: 70px minmax(0, 1fr) 40px; }
+  }
+</style>

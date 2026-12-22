@@ -1,0 +1,196 @@
+---
+// LL-16: Statik ve sürekli (continuous) batching yan yana. Aynı istekler, aynı sayıda slot.
+// Her sütun bir decode adımı. İsteğin ilk hücresi (P) prefill adımı, sonrakiler decode adımları.
+// Statik: bir grup tamamen bitmeden yenisi başlamıyor. Sürekli: biten slot bir sonraki adımda yeni isteğe veriliyor.
+//   requests: { id, len } (len = prefill dahil adım sayısı), slots: slot sayısı
+//   stages: { at, text } → at. adıma gelindiğinde gösterilen anlatım
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  slots: number;
+  requests: { id: string; len: number }[];
+  stages: { at: number; text: string }[];
+  text: { static: string; continuous: string; slot: string; step: string; waiting: string; done: string; idle: string; none: string };
+  controls?: { prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, slots, requests, stages, text, controls, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const C = controls ?? { prev: t.mdx.prev, play: t.mdx.play, next: t.mdx.next };
+
+type Cell = { r: number; first: boolean } | null;
+// grid[slot][step-1]
+function staticSched() {
+  const g: Cell[][] = Array.from({ length: slots }, () => []);
+  const start: number[] = [], end: number[] = [];
+  let tNow = 0;
+  for (let b = 0; b < requests.length; b += slots) {
+    const grp = requests.slice(b, b + slots).map((r, k) => ({ r: b + k, len: r.len }));
+    const L = Math.max(...grp.map((x) => x.len));
+    for (let s = 0; s < slots; s++) {
+      const x = grp[s];
+      for (let k = 0; k < L; k++) g[s][tNow + k] = x && k < x.len ? { r: x.r, first: k === 0 } : null;
+      if (x) { start[x.r] = tNow + 1; end[x.r] = tNow + x.len; }
+    }
+    tNow += L;
+  }
+  return { g, start, end, T: tNow };
+}
+function contSched() {
+  const g: Cell[][] = Array.from({ length: slots }, () => []);
+  const start: number[] = [], end: number[] = [];
+  const free = Array(slots).fill(1); // slotun boşaldığı ilk adım
+  let next = 0;
+  let T = 0;
+  while (next < requests.length) {
+    // en erken boşalan slot
+    let s = 0;
+    for (let k = 1; k < slots; k++) if (free[k] < free[s]) s = k;
+    const st = free[s];
+    for (let k = 0; k < requests[next].len; k++) g[s][st - 1 + k] = { r: next, first: k === 0 };
+    start[next] = st; end[next] = st + requests[next].len - 1;
+    free[s] = end[next] + 1;
+    T = Math.max(T, end[next]);
+    next++;
+  }
+  for (let s = 0; s < slots; s++) for (let k = 0; k < T; k++) if (g[s][k] === undefined) g[s][k] = null;
+  return { g, start, end, T };
+}
+const S = staticSched(), Cn = contSched();
+const T = Math.max(S.T, Cn.T);
+const COLORS = ['#D9731F', '#2C7A51', '#2A5BA8', '#B8323F', '#C9A227', '#6A3FA3', '#3E8E8E', '#8A5A2B'];
+const lanes = [
+  { key: 'static', title: text.static, ...S },
+  { key: 'cont', title: text.continuous, ...Cn },
+];
+const data = JSON.stringify({
+  T, stages, ids: requests.map((r) => r.id),
+  lanes: lanes.map((l) => ({ start: l.start, end: l.end, T: l.T, idle: l.g.map((row) => row.map((c) => (c ? 0 : 1))) })),
+  text,
+});
+---
+
+<air-ll16-batch data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l16b-ctl">
+      <button type="button" class="pxs" data-prev>{C.prev}</button>
+      <button type="button" class="pxs" data-play>{C.play}</button>
+      <button type="button" class="pxs go" data-next>{C.next}</button>
+    </div>
+    <div class="l16b-legend">
+      {requests.map((r, i) => <span><i style={`background:${COLORS[i % COLORS.length]}`}></i>{r.id} · {r.len}</span>)}
+    </div>
+    <div class="l16b-step"><span class="l16b-k">{text.step}</span> <b data-step>0</b> / {T}</div>
+    {lanes.map((l, li) => (
+      <div class="l16b-lane" data-lane={li}>
+        <div class="l16b-lhead"><span class="l16b-title">{l.title}</span><span class="l16b-stat" data-stat></span></div>
+        <div class="l16b-grid" style={`--T:${T}`}>
+          {l.g.map((row, s) => (<>
+            <span class="l16b-slot">{text.slot} {s + 1}</span>
+            {Array.from({ length: T }, (_, k) => {
+              const c = row[k];
+              return c
+                ? <i class={`l16b-c${c.first ? ' l16b-first' : ''}`} data-t={k + 1} style={`--c:${COLORS[c.r % COLORS.length]}`}>{c.first ? 'P' : requests[c.r].id}</i>
+                : <i class={`l16b-c l16b-empty${k < l.T ? ' l16b-idle' : ''}`} data-t={k + 1}></i>;
+            })}
+          </>))}
+        </div>
+        <div class="l16b-q"><span class="l16b-k">{text.waiting}</span> <span data-wait></span></div>
+      </div>
+    ))}
+    <div class="l16b-foot">
+      <span class="l16b-k l16b-at" data-at></span>
+      <p class="l16b-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l16b-note">{note}</p>}
+  </Figure>
+</air-ll16-batch>
+
+<script>
+  type Lane = { start: number[]; end: number[]; T: number; idle: number[][] };
+  class AirLl16Batch extends HTMLElement {
+    t = 0;
+    timer = 0;
+    connectedCallback() {
+      const D = JSON.parse(this.dataset.demo!) as { T: number; stages: { at: number; text: string }[]; ids: string[]; lanes: Lane[]; text: Record<string, string> };
+      const lanes = [...this.querySelectorAll<HTMLElement>('[data-lane]')];
+      const stepEl = this.querySelector('[data-step]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const stops = D.stages.map((s) => s.at).sort((a, b) => a - b);
+
+      const show = (t: number) => {
+        this.t = t;
+        stepEl.textContent = String(t);
+        lanes.forEach((el, li) => {
+          const L = D.lanes[li];
+          el.querySelectorAll<HTMLElement>('.l16b-c').forEach((c) => {
+            const ct = Number(c.dataset.t);
+            c.classList.toggle('in', ct <= t);
+            c.classList.toggle('now', ct === t);
+          });
+          const waiting = D.ids.filter((_, r) => L.start[r] > t);
+          const done = D.ids.filter((_, r) => L.end[r] <= t).length;
+          let idle = 0;
+          L.idle.forEach((row) => row.forEach((v, k) => { if (v && k < Math.min(t, L.T)) idle++; }));
+          el.querySelector('[data-wait]')!.textContent = waiting.length ? waiting.join(' ') : D.text.none;
+          el.querySelector('[data-stat]')!.textContent = `${D.text.done} ${done}/${D.ids.length} · ${D.text.idle} ${idle}`;
+        });
+        let st = D.stages[0];
+        D.stages.forEach((s) => { if (s.at <= t) st = s; });
+        cap.textContent = st.text;
+      };
+      const stop = () => { clearTimeout(this.timer); this.timer = 0; play.textContent = playLabel; };
+      // İLERİ / GERİ anlatım duraklarına atlar; OYNAT her adımı tek tek oynatır.
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(stops.find((a) => a > this.t) ?? D.T); });
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show([...stops].reverse().find((a) => a < this.t) ?? 0); });
+      const tick = () => {
+        if (this.t >= D.T) return stop();
+        show(this.t + 1);
+        this.timer = window.setTimeout(tick, stops.includes(this.t) ? 5000 : 900);
+      };
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        if (this.t >= D.T) show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setTimeout(tick, 600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearTimeout(this.timer); }
+  }
+  customElements.define('air-ll16-batch', AirLl16Batch);
+</script>
+
+<style>
+  .l16b-ctl { display: flex; gap: 6px; }
+  .l16b-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l16b-ctl .go { background: var(--ink); color: var(--cream); }
+  .l16b-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l16b-legend { display: flex; flex-wrap: wrap; gap: 12px; font-family: var(--font-mono); font-size: 11px; }
+  .l16b-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .l16b-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .l16b-step { font-family: var(--font-mono); font-size: 13px; }
+  .l16b-step b { font-size: 18px; color: var(--ll); }
+  .l16b-lane { display: flex; flex-direction: column; gap: 8px; }
+  .l16b-lhead { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+  .l16b-title { font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.08em; }
+  .l16b-stat { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l16b-grid { display: grid; grid-template-columns: 52px repeat(var(--T), minmax(0, 1fr)); gap: 2px; align-items: stretch; }
+  .l16b-slot { font-family: var(--font-mono); font-size: 9px; font-weight: 700; color: var(--ink-2); align-self: center; white-space: nowrap; }
+  .l16b-c { display: flex; align-items: center; justify-content: center; height: 26px; font-style: normal; font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: #fff; background: var(--c); border: 1px solid var(--ink); opacity: 0.08; transition: opacity 0.3s, transform 0.3s; overflow: hidden; }
+  .l16b-first { color: #fff; background: repeating-linear-gradient(135deg, var(--c) 0 4px, rgba(0, 0, 0, 0.35) 4px 7px); }
+  .l16b-empty { background: var(--paper); }
+  .l16b-idle { background: repeating-linear-gradient(45deg, var(--paper) 0 4px, var(--rule) 4px 7px); }
+  :global(air-ll16-batch .l16b-c.in) { opacity: 1; }
+  :global(air-ll16-batch .l16b-c.now) { transform: translateY(-2px); box-shadow: 0 2px 0 var(--ink); }
+  .l16b-q { font-family: var(--font-mono); font-size: 12px; min-height: 1.4em; }
+  .l16b-foot { display: flex; flex-direction: column; gap: 6px; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l16b-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l16b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l16b-grid { grid-template-columns: 38px repeat(var(--T), minmax(0, 1fr)); gap: 1px; } .l16b-c { font-size: 8px; height: 22px; } .l16b-slot { font-size: 8px; } }
+</style>

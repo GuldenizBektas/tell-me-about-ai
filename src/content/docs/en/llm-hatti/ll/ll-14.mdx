@@ -4,5 +4,511 @@ code: "LL-14"
 line: "ll"
 order: 14
 shortName: "Quantization"
+subtitle: You can fit 8 billion numbers into 5 GB instead of 16. So what does it cost?
+description: "How weights sit in memory (FP32, FP16, BF16), how to do the memory math, how absmax and zero-point quantization work by hand, outliers and block-wise quantization, what GPTQ, AWQ, GGUF and NF4 do, and how quality and speed are affected. With interactive examples."
 why: "What you pay and what you gain by squeezing a big model onto small hardware."
+quip: "Every bit is a decision, every rounding a small compromise."
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: A Visual Guide to Quantization
+    source: Maarten Grootendorst · newsletter
+    note: The best visual explanation of the topic. Read its absmax, zero-point, GPTQ and GGUF parts alongside sections 3–6 of this station.
+    url: https://newsletter.maartengrootendorst.com/p/a-visual-guide-to-quantization
+  - kind: BLOG
+    title: A Gentle Introduction to 8-bit Matrix Multiplication for transformers at scale
+    source: Hugging Face · blog
+    note: Explains LLM.int8() and the outlier problem in plain language. Read it after section 5.
+    url: https://huggingface.co/blog/hf-bitsandbytes-integration
+  - kind: BLOG
+    title: Making LLMs even more accessible with bitsandbytes, 4-bit quantization and QLoRA
+    source: Hugging Face · blog
+    note: The practical side of NF4, double quantization and QLoRA, with code. Read it alongside section 6.1.
+    url: https://huggingface.co/blog/4bit-transformers-bitsandbytes
+  - kind: DOCS
+    title: Transformers quantization documentation
+    source: Hugging Face · docs
+    note: Has the comparison table of which method runs on which hardware.
+    url: https://huggingface.co/docs/transformers/quantization/overview
+  - kind: REPO
+    title: llama.cpp
+    source: ggml-org · GitHub
+    note: The home of the GGUF format and k-quants. Start here if you want to run a model on your own machine.
+    url: https://github.com/ggml-org/llama.cpp
+  - kind: BLOG
+    title: Unlocking Longer Generation with Key-Value Cache Quantization
+    source: Hugging Face · blog
+    note: A practical walkthrough of quantizing the KV cache. Read it after section 9.
+    url: https://huggingface.co/blog/kv-cache-quantization
+papers:
+  - title: "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale"
+    authors: Dettmers et al.
+    year: 2022
+    note: The paper that systematically showed outliers in large models and made lossless 8-bit inference possible.
+    url: https://arxiv.org/abs/2208.07339
+  - title: "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers"
+    authors: Frantar et al.
+    year: 2022
+    note: Spreads each rounding error onto the remaining weights and gets high quality at 3–4 bits.
+    url: https://arxiv.org/abs/2210.17323
+  - title: "The case for 4-bit precision: k-bit Inference Scaling Laws"
+    authors: Dettmers and Zettlemoyer
+    year: 2022
+    note: Experiments showing that, for a fixed memory budget, 4 bits is almost always the best choice.
+    url: https://arxiv.org/abs/2212.09720
+  - title: "QLoRA: Efficient Finetuning of Quantized LLMs"
+    authors: Dettmers et al.
+    year: 2023
+    note: Introduced the NF4 data type and double quantization. Connects to LoRA from LL-13.
+    url: https://arxiv.org/abs/2305.14314
+  - title: "AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration"
+    authors: Lin et al.
+    year: 2023
+    note: Shows that a small fraction of weights matters a lot, and that you find them by looking at activations.
+    url: https://arxiv.org/abs/2306.00978
+sideNote: When this station says “a 4-bit model”, it means the weights are stored in 4 bits. While computing, the model usually turns those weights back into 16-bit numbers, so the math itself doesn’t happen in 4 bits. Section 8 explains why it still gets faster.
+seeAlso: [LL-01, LL-13, LL-15, LL-16, LL-18]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll14BitLayout from '../../../../../components/mdx/Ll14BitLayout.astro';
+import Ll14MemoryBars from '../../../../../components/mdx/Ll14MemoryBars.astro';
+import Ll14AbsmaxStory from '../../../../../components/mdx/Ll14AbsmaxStory.astro';
+import Ll14NumberLine from '../../../../../components/mdx/Ll14NumberLine.astro';
+import Ll14BlockDemo from '../../../../../components/mdx/Ll14BlockDemo.astro';
+
+In LL-01 we saw that everything a model “knows” is spread across billions of numbers called parameters. In LL-03 we found some of those numbers sitting in the embedding table, and in LL-13 we talked about how they get updated during fine-tuning. In this station we look at the same numbers from a different angle and ask how many bits each one really needs. The answer explains why a model that takes 16 GB can run on your laptop as a 5 GB file.
+
+If you’ve never heard of quantization, don’t worry. We’ll first see how a single number sits in memory, bit by bit, and then you’ll quantize a small vector by hand and measure the error yourself. As usual, the formulas only come once the idea has settled. By the end of this station you’ll be able to answer three questions. How much memory does an 8-billion-parameter model need at 16, 8 and 4 bits? What exactly do we lose when we store numbers with fewer bits? And why does a smaller model lose a little quality but gain speed?
+
+## 1. How does a weight sit in memory?
+
+Every parameter inside a model is a decimal number like `0.0173` or `−1.42`. Computers store decimal numbers in a format called *floating point*, and the idea is very close to scientific notation. Remember writing the speed of light as 3 × 10⁸ m/s in physics class. You split the number into two parts, because “3” carries the precise digits and “10⁸” carries the size. Floating point does the same thing in binary and stores every number in three pieces. The first piece is the *sign* bit, which says whether the number is positive or negative. The second is the *exponent*, which sets the size of the number, that is, which power of 2 it gets multiplied by. The third is the *mantissa*, which holds the precise digits.
+
+In practice this means the number of exponent bits decides how large or small a number can get, which we call the *range*. The number of mantissa bits decides how close two neighbouring numbers can be, which we call the *precision*. Since the total number of bits is fixed, you have to split them between the two, and different formats split them differently.
+
+Pick a format and a number in the figure below. It shows the number’s bits by colour, works out exactly which value gets stored in that format, and prints the difference. You can type your own number into the box as well. Pay special attention to why 0.1 can’t be stored exactly in any of the three formats, and to what 70,000 turns into in FP16.
+
+<Ll14BitLayout
+  n={1}
+  label="The bits of a number"
+  formats={[
+    { key: 'fp32', name: 'FP32', e: 8, m: 23, desc: 'FP32 uses 32 bits, or 4 bytes, for every number. One bit goes to the sign, 8 to the exponent and 23 to the mantissa, and models were trained in this format for years.' },
+    { key: 'fp16', name: 'FP16', e: 5, m: 10, desc: 'FP16 stores the same number in 16 bits, or 2 bytes. With only 5 exponent bits left, the largest number it can show is 65,504, and anything above that overflows to infinity.' },
+    { key: 'bf16', name: 'BF16', e: 8, m: 7, desc: 'BF16 also uses 16 bits but splits them differently. It keeps the same 8 exponent bits as FP32, so its range is just as wide, but with only 7 mantissa bits its precision is coarse.' },
+  ]}
+  presets={[0.1, 3.14159265, -2.5, 1000.7, 70000, 0.00001, 0.00000001]}
+  text={{
+    format: 'FORMAT', number: 'NUMBER', custom: 'Your own number',
+    sign: 'SIGN', exponent: 'EXPONENT', mantissa: 'MANTISSA',
+    stored: 'STORED VALUE', error: 'ROUNDING ERROR', bits: 'TOTAL BITS',
+    say: 'In {fmt}, {v} is stored as {stored}, so the difference is {err}, about {rel}%.',
+    inf: '{v} is larger than the biggest number this format can show, so it is stored as infinity (∞) and can no longer be used in any calculation.',
+    zero: '{v} is smaller than the smallest number this format can show, so it rounds to zero and the information is lost completely.',
+    exact: '{v} can be represented exactly in this format, so there is no error at all.',
+  }}
+  note="The purple box is the sign, orange boxes are exponent bits, lavender boxes are mantissa bits. The browser does the math with round-to-nearest, the same rule the hardware uses."
+/>
+
+The first thing the figure shows is that computers can’t actually store most numbers exactly. In binary, 0.1 is a fraction that never ends, just like 1/3 is 0.333… in decimal. So every format rounds it to the closest value it has. FP32 stores it as about 0.1000000015, FP16 as 0.09997559, and BF16 as 0.10009766. In other words, rounding error isn’t something quantization invented. It has always been there as long as computers have worked with decimals. What quantization does is make that error bigger on purpose, in exchange for memory.
+
+The second thing is the difference between FP16 and BF16. Both use 16 bits, so both take half the space of FP32. FP16 gives more bits to the mantissa, so it’s more precise, but its range is narrow. When you picked 70,000 you saw FP16 turn it into infinity. Intermediate values occasionally cross that limit during training, so training in FP16 needs extra safeguards. That’s why BF16 (brain float), developed at Google Brain, copies the exponent bits straight from FP32 and takes the cut from the mantissa instead. The same 70,000 is stored in BF16 as 70,144. The error is large, but the number is still usable. Most of today’s open models, such as Llama, Qwen and Gemma, are trained and released in BF16.
+
+The formula for getting the number back from its bits is below. Here `m` is the number of mantissa bits, and `bias` is a constant that’s subtracted so the exponent can be both positive and negative. It’s 127 for FP32 and BF16, and 15 for FP16:
+
+```text
+value = (−1)^sign × 2^(exponent − bias) × (1 + mantissa / 2^m)
+```
+
+<Callout type="not">
+8-bit floating point formats have become common in the last few years too, and they come in two flavours. FP8 E4M3 uses 4 exponent and 3 mantissa bits and favours precision, while E5M2 uses 5 exponent and 2 mantissa bits and favours range. Newer NVIDIA GPUs like the H100 can compute with these formats directly. The idea is the same as in the figure above, there are just fewer boxes.
+</Callout>
+
+## 2. Memory math: parameters × bytes
+
+Working out how much memory a model’s weights take needs a single multiplication. You multiply the number of parameters by the number of bytes used per parameter. Since a byte is 8 bits, each parameter takes 4 bytes in FP32, 2 bytes in FP16 or BF16, 1 byte at 8 bits and half a byte at 4 bits. In LL-01 we said a 7-billion-parameter model needs about 14 GB at 16 bits. Let’s do the same calculation by hand for an 8-billion-parameter model at four precisions:
+
+```text
+FP32      : 8 × 10⁹ × 4   bytes = 32 GB
+FP16/BF16 : 8 × 10⁹ × 2   bytes = 16 GB
+INT8      : 8 × 10⁹ × 1   byte  =  8 GB
+4-bit     : 8 × 10⁹ × 0.5 byte  =  4 GB
+```
+
+The math really is that simple, and it’s almost always the first step when you want to know which hardware a model will fit on. For a 70-billion-parameter model the same calculation gives 140 GB in BF16, which means that even an 80 GB H100, one of the biggest data-centre GPUs, can’t hold it alone. At 4 bits the same model drops to 35 GB and can fit across two 24 GB gaming cards.
+
+Pick a model in the figure below and click on the bars. The dashed purple lines mark the memory of some common GPUs. For Llama 3.1 8B, the thin black lines inside some bars mark the size of real GGUF files published on Hugging Face. Look at how close our hand calculation gets to the real files.
+
+<Ll14MemoryBars
+  n={2}
+  label="One model, four precisions"
+  models={[
+    { name: 'Llama 3.1 8B', params: 8.03, real: { fp32: [32.13, 'f32'], q8: [8.54, 'Q8_0'], q4: [4.92, 'Q4_K_M'] } },
+    { name: 'Llama 3.1 70B', params: 70.6 },
+    { name: 'Llama 3.1 405B', params: 405 },
+  ]}
+  precisions={[
+    { key: 'fp32', label: 'FP32', bits: 32 },
+    { key: 'bf16', label: 'BF16', bits: 16 },
+    { key: 'q8', label: 'INT8', bits: 8 },
+    { key: 'q4', label: '4-BIT', bits: 4 },
+  ]}
+  devices={[
+    { label: '8 GB · RTX 4060', gb: 8, say: 'an 8 GB RTX 4060' },
+    { label: '24 GB · RTX 4090', gb: 24, say: 'a 24 GB RTX 4090' },
+    { label: '80 GB · H100', gb: 80, say: 'an 80 GB H100' },
+  ]}
+  text={{
+    model: 'MODEL',
+    hint: 'Click a bar.',
+    say: 'In {prec}, {model} takes {calc} ≈ {gb} GB. {fit}',
+    fits: 'The weights alone fit on {list}.',
+    and: ' or ',
+    none: 'That doesn’t fit on any single GPU in the list, so the model has to be split across several cards.',
+    real: 'The {name} file on Hugging Face is {gb} GB, because real files also store extra information such as scales.',
+  }}
+  note="This only counts the weights. A running model also needs memory for the KV cache (section 9) and intermediate results, so you can’t give the card’s entire memory to the weights."
+/>
+
+There are two reasons the real files come out a little larger than the calculation. First, Llama 3.1 8B actually has 8.03 billion parameters, not 8. Second, and more importantly, a 4-bit file doesn’t contain only 4-bit numbers. It also stores the *scale* values we’ll meet in sections 3 and 5. On top of that, formats like Q4_K_M keep some of the weight matrices that matter most for the output at 6 bits instead of 4. So a Q4_K_M file ends up with about 4.9 bits per parameter on average.
+
+At this point the obvious question is what the shrinking costs. Taking a 16-bit number down to 4 bits means cutting the number of different values it can take from 65,536 to 16. The next section shows step by step how that’s done.
+
+## 3. The idea: snapping numbers onto a grid
+
+Think of a kitchen scale. A precise scale shows 247.3 grams, while an old one with marks only every 10 grams shows the same package as 250 grams. The old scale gives you less information, but for a recipe it’s usually good enough. That’s exactly what quantization does. It takes numbers from a continuous range, snaps them onto a grid with a limited number of marks, and represents each number by the mark closest to it. At 8 bits that grid has 256 marks, and at 4 bits it has only 16.
+
+There’s one problem to solve first. Weights are decimals and most of them sit between −1 and 1, but INT8 integers go from −128 to 127. So we first have to stretch the weights to fit that range, which means multiplying them by a *scale*. The simplest method is called *absmax quantization*, and the idea goes like this. You find the number with the largest absolute value in the vector, map it to 127, and stretch and round everything else by the same factor.
+
+In the animation below we take a small vector of eight weights, turn it into INT8 with this method, and then decode it back. The caption under the figure explains what happens at each step. You can press PLAY or step through at your own pace with NEXT.
+
+<Ll14AbsmaxStory
+  n={3}
+  label="Absmax quantization step by step"
+  values={[0.8, -1.5, 2.7, -0.3, 1.1, -3.4, 0.05, 2.2]}
+  bits={8}
+  bits2={4}
+  text={{
+    orig: 'ORIGINAL VALUES', absmax: 'ABSMAX', scale: 'SCALE', scaled: 'x × s (NOT ROUNDED YET)', q: 'ROUNDED',
+    deq: 'DECODED · q / s', err: 'ERROR · ORIGINAL − DECODED',
+    q2: 'SAME VECTOR AT 4 BITS', deq2: 'DECODED (4 BIT)', err2: 'ERROR (4 BIT)',
+    bytes: '8 × 1 byte + 4-byte scale = 12 bytes (32 bytes in FP32)',
+    bytes2: '8 × 0.5 byte + 4-byte scale = 8 bytes',
+  }}
+  stages={[
+    'We have eight weights taken from a layer, each stored in FP32, which means 4 bytes each and 32 bytes in total. Our goal is to turn them into integers between −127 and 127, that is, INT8 values that take only 1 byte each.',
+    'First we look for the number with the largest absolute value. In this vector that’s −3.4, so the absmax is 3.4, which is where the method gets its name (absolute maximum). This number will land on one end of the grid, so no value can fall outside it.',
+    'Now we work out the scale. The largest integer we can use in INT8 is 127, so the scale is s = 127 / 3.4 ≈ 37.35. This number tells us how many grid steps a difference of 1 in the weights corresponds to.',
+    'We multiply every value by the scale. −3.4 goes exactly to −127, and the other values spread out between −127 and 127. They aren’t integers yet, though, and 0.8 for example became 29.88 (shown with one decimal as 29.9).',
+    'Now we round each result to the nearest integer, and this is the only place information gets lost, because 29.88 is now 30 and 1.87 is now 2. From here on we only store these eight integers and a single scale. That’s 12 bytes in total, less than half of the 32 we started with.',
+    'When the model computes, it divides these integers by the scale to bring them back to the original range, which is called dequantization. 30 / 37.35 ≈ 0.803, very close to 0.8 but not exactly 0.8.',
+    'The difference between the original value and the decoded value is called the quantization error. Here the largest error is about 0.0055, which is tiny compared with the size of the weights. That’s why 8 bits is considered almost lossless in practice.',
+    'Now let’s do the same thing with 4 bits. At 4 bits there are only 15 integers between −7 and 7, so the scale drops to 7 / 3.4 ≈ 2.06 and the grid steps become much wider. The largest error jumps to about 0.23, and the value 0.05 rounds all the way to zero. In return, the eight values now take only 4 bytes.',
+  ]}
+  note="The orange tint in each cell shows how big the error is. I coloured the 8-bit and 4-bit errors on the same scale so you can compare them."
+/>
+
+Everything in the animation fits into a few lines. To quantize, we multiply by the scale and round. To decode, we divide by the scale:
+
+```text
+s      = 127 / max(|x|)         (7 instead of 127 at 4 bits)
+q      = round(x × s)           quantize: the integer we store
+x̂      = q / s                  dequantize: the value the model uses
+error  = x − x̂
+```
+
+The most important detail in this formula is where the error comes from. Multiplying and dividing don’t lose anything, because both can be undone. Information is lost only in the `round` step. When a number falls between two grid marks it slides to the closest one, and that slide is at most half a step. So the smaller the grid step, the smaller the error. In absmax the step is `max(|x|) / 127`. For our vector that’s 3.4 / 127 ≈ 0.027, so the error can be at most half of that, about 0.013. The largest error we actually found, 0.0055, stays under that limit.
+
+<PullQuote>Every bit is a decision, every rounding a small compromise.</PullQuote>
+
+## 4. Rounding error, bit width and zero-point
+
+In the previous section the largest error went from 0.0055 to 0.23 when we moved from 8 to 4 bits. The grid explains why. Every bit you add doubles the number of marks and halves the step. Turn that around, and every bit you remove doubles the step, and the upper bound on the rounding error grows with it. In our example the step went from 3.4 / 127 ≈ 0.027 to 3.4 / 7 ≈ 0.49, about 18 times larger. The largest error grew even more than that, because at 8 bits our values happened to land very close to grid marks.
+
+You can try this yourself in the figure below. The black dots at the top are the original values, and the orange squares at the bottom are the grid marks each value snaps to. The thicker the orange line between them, the bigger the error. Start with the “Weights” set, raise the bit width to 8, then lower it step by step down to 2 and watch the values clump together. Then switch the method and the data set.
+
+<Ll14NumberLine
+  n={4}
+  label="Values snapping onto the grid"
+  sets={[
+    { label: 'Weights', values: [0.8, -1.5, 2.7, -0.3, 1.1, -3.4, 0.05, 2.2], say: 'This set is roughly symmetric around zero, so absmax and zero-point give similar results.' },
+    { label: 'Activations', values: [-0.6, 0.3, 1.2, 2.5, 0.7, 4.2, 0.1, 1.9], say: 'Almost every value in this set is positive. Absmax wastes the negative half of its grid, while zero-point spreads all its levels over the range where the values actually are.' },
+    { label: 'With an outlier', values: [0.8, -1.5, 2.7, -0.3, 1.1, -3.4, 0.05, 2.2, 20], say: 'A single value of 20 stretched the grid to fit itself, so the other eight values got squeezed onto a few levels. That is exactly what section 5 is about.' },
+  ]}
+  text={{
+    data: 'DATA', bits: 'BIT WIDTH', method: 'METHOD',
+    methods: { absmax: 'ABSMAX', zp: 'ZERO-POINT', nf4: 'NF4' },
+    original: 'ORIGINAL', quantized: 'ON THE GRID',
+    levels: 'LEVELS', step: 'STEP', mean: 'MEAN ERROR', max: 'MAX ERROR',
+    say: {
+      absmax: 'The {bits}-bit absmax grid has {levels} levels spread symmetrically around zero, {step} apart. Values move by {mean} on average and by {max} at most.',
+      zp: 'Zero-point spreads {levels} levels between the smallest and largest value in the data, so the levels are {step} apart. The mean error is {mean} and the largest is {max}.',
+      nf4: 'The 16 levels of NF4 aren’t evenly spaced. Most normally distributed weights sit close to zero, so the levels are dense around zero and sparse at the edges. The mean error is {mean} and the largest is {max}.',
+    },
+    nf4bits: 'NF4 always uses 4 bits, so the bit width setting doesn’t apply to this method.',
+  }}
+  note="The purple marks are the grid levels. At 8 bits they’re so dense they look almost like a solid strip. The NF4 levels are the real table from the bitsandbytes library."
+/>
+
+### Zero-point: shifting the grid onto the data
+
+When you picked the “Activations” set you saw a weakness of absmax. Absmax always builds its grid symmetrically around zero, so when most values are positive, the negative half of the grid goes to waste. This happens a lot with activations, the intermediate results that layers produce, because functions like ReLU or GELU mostly output positive values.
+
+*Zero-point quantization* (asymmetric quantization) fixes this by shifting the grid onto the data. Instead of mapping the largest value to 127, it maps the smallest value in the data to the bottom of the grid and the largest to the top, so no level is wasted. To do that it stores a *zero-point* `z` next to the scale, which tells you which integer on the grid the original 0 corresponds to. To keep things simple I’ll use unsigned integers from 0 to 255 (UINT8) here:
+
+```text
+s  = 255 / (max(x) − min(x))
+z  = round(−min(x) × s)
+q  = round(x × s) + z
+x̂  = (q − z) / s
+```
+
+Let’s work it out by hand with the “Activations” set. The smallest value is −0.6 and the largest is 4.2, so the range is 4.8:
+
+```text
+s = 255 / 4.8          ≈ 53.13
+z = round(0.6 × 53.13) = round(31.88) = 32
+
+for x = 1.2:
+q  = round(1.2 × 53.13) + 32 = 64 + 32 = 96
+x̂  = (96 − 32) / 53.13        ≈ 1.2047     error ≈ 0.0047
+
+the same value with absmax:
+s  = 127 / 4.2 ≈ 30.24
+q  = round(1.2 × 30.24) = 36
+x̂  = 36 / 30.24          ≈ 1.1906     error ≈ 0.0094
+```
+
+The zero-point step is 4.8 / 255 ≈ 0.019, while the absmax step is 4.2 / 127 ≈ 0.033. So with the same 8 bits, zero-point gets a grid that’s almost twice as fine, and in this example its error is cut in half. The price is one more number to store per scale and having to account for `z` in the calculations. LLM weights are usually spread symmetrically around zero, so for weights absmax or a variant of it is often good enough.
+
+## 5. Outliers and block-wise quantization
+
+So far all our values have been roughly the same size. Real models are a bit different. In the LLM.int8() paper from 2022, Tim Dettmers and colleagues showed that large language models systematically develop *outliers*, values much larger than all the others. According to the paper these values become more pronounced as models grow, show up in every layer from around 6.7 billion parameters, and gather in a handful of activation dimensions. There are very few of them, but they matter a great deal for the model’s performance.
+
+For absmax this is a disaster, because the scale is set entirely by the largest value. As you saw when you picked “With an outlier” in Figure 4, one big value stretches the grid to fit itself and squeezes everything else onto a few levels. The most common fix is to quantize the weights in small blocks rather than all at once. Each block gets its own absmax and its own scale, so an outlier only spoils the grid of its own block and the other blocks are left alone.
+
+In the figure below we quantize a row of 16 weights at 4 bits, and the row contains one outlier with a value of 6.0. Start with a single scale for the whole row, then shrink the block size and watch how the number of weights that collapse to zero changes.
+
+<Ll14BlockDemo
+  n={5}
+  label="One scale, or one per block?"
+  values={[0.21, -0.34, 0.12, 0.45, -0.18, 0.29, -0.41, 0.07, 0.33, -0.09, 6.0, -0.26, 0.15, -0.38, 0.24, -0.11]}
+  blocks={[16, 8, 4]}
+  bits={4}
+  text={{
+    block: 'BLOCK SIZE', whole: 'ONE SCALE (16)', orig: 'original value', deq: 'value after quantize and decode',
+    zeros: 'COLLAPSED TO ZERO', mean: 'MEAN ERROR', overhead: 'SCALE OVERHEAD / WEIGHT', scales: 'Absmax of each block →',
+    say: [
+      'With a single scale for the whole row, the absmax is 6.0 and at 4 bits the levels end up 6 / 7 ≈ 0.86 apart. As a result {zeros} of the 16 weights collapsed to zero, and one outlier wiped out almost all the information in the row.',
+      'We split the row into two blocks of 8. The first block has an absmax of 0.45, so its values are now well preserved. The outlier only spoils its own block, and the number of weights that collapse to zero drops to 7. Each block stores its own scale, which adds {over} bits of overhead per weight.',
+      'With four blocks of 4, the damage stays inside the block that holds the outlier, and only 3 weights collapse to zero. But smaller blocks mean more scales, so the overhead has grown to {over} bits per weight. That trade-off is why real methods use block sizes between 32 and 256.',
+    ],
+  }}
+  note="I assumed each block stores a 16-bit scale. The orange strip under each cell shows how big the error is relative to that weight’s own size. The outlier itself is always kept exactly, because the edge of the grid is built around it."
+/>
+
+This small experiment shows why real methods use blocks. The 4-bit mode of the bitsandbytes library uses blocks of 64 by default. llama.cpp’s Q4_0 and Q8_0 formats use blocks of 32 and store one 16-bit scale per block. That makes Q8_0 cost 8 + 16/32 = 8.5 bits per parameter and Q4_0 cost 4 + 16/32 = 4.5 bits. This is one more reason the real files in section 2 came out a bit larger than the hand calculation.
+
+The LLM.int8() paper proposes a second fix for outliers as well. Since the outliers gather in a few activation dimensions, it pulls those dimensions out and computes them in 16 bits, while everything else is computed in 8 bits. This is called *mixed-precision decomposition*. According to the paper, more than 99.9% of the values are still multiplied in 8 bits, but keeping that tiny slice in 16 bits lets even 175-billion-parameter models run in 8 bits without losing performance.
+
+## 6. Methods and formats
+
+Everything so far has been about quantizing the weights of a model after training is done. This is called *post-training quantization* (PTQ), and nearly every quantized model you download from Hugging Face was made this way. There’s also *quantization-aware training* (QAT), which takes quantization into account while the model is being trained. QAT can give better results, but it requires training the model again, so it’s much more expensive. In this section we’ll look at the four most common PTQ methods. They all use the idea of snapping weights onto a grid, and they differ in how they reduce rounding error and which hardware they’re designed for.
+
+### 6.1. bitsandbytes: LLM.int8() and NF4
+
+bitsandbytes is the easiest quantization library to use with Hugging Face transformers. You just say you want 8 or 4 bits when you load the model, and the weights get quantized on the fly while loading, with no pre-made file and no sample data needed. The 8-bit mode uses the LLM.int8() method we covered in section 5.
+
+The 4-bit mode uses a data type called *NF4* (4-bit NormalFloat). NF4 was introduced in 2023 with the QLoRA paper and rests on a simple observation. The weights of a trained model are roughly normally distributed, meaning most of them are close to zero and they thin out towards the edges. An evenly spaced grid is wasteful for that shape, because some of its levels sit out at the edges where almost no values land. The 16 levels of NF4 are placed instead at points of the normal distribution chosen so that roughly the same number of values falls on each level. Switch the method to NF4 in Figure 4 and you’ll see the levels crowd together around zero.
+
+The QLoRA paper also brought in *double quantization*. Storing a 32-bit scale for every block of 64 costs 32 / 64 = 0.5 bits per weight. Double quantization quantizes those scales to 8 bits as well, which brings the overhead down to about 0.127 bits per weight. If you build the LoRA from LL-13 on top of such a 4-bit model, what you get is QLoRA. According to the paper, this lets you fine-tune a 65-billion-parameter model on a single 48 GB GPU.
+
+### 6.2. GPTQ: passing the error on to the neighbours
+
+So far we’ve rounded every weight independently. But what we really care about is less the accuracy of each weight than the accuracy of the layer’s output. GPTQ starts from that observation. When it rounds a weight, it notes the error and nudges the weights that haven’t been rounded yet so that they compensate for it. Individual weights may end up slightly further off, but the layer’s output stays closer to the original.
+
+Let’s see this with a toy example of two weights. Say our grid only has whole numbers, and the inputs the two weights get multiplied by are always close to each other.
+
+<Steps
+  n={6}
+  caption="The idea behind GPTQ: hand the rounding error to the next weight"
+  steps={[
+    { label: '1 · Start', code: 'w₁ = 0.6   w₂ = 0.6   x₁ ≈ x₂ = 1', note: 'The correct output is 0.6 × 1 + 0.6 × 1 = 1.2. The grid only has whole numbers.' },
+    { label: '2 · Plain rounding', code: '1 × 1 + 1 × 1 = 2', note: 'Each weight rounds to 1 on its own. Both errors go the same way, so the output is off by 0.8.' },
+    { label: '3 · GPTQ, weight 1', code: 'w₁ = 0.6 → 1   (error +0.4)', note: 'The first weight is rounded, and the error it makes is noted down.' },
+    { label: '4 · GPTQ, weight 2', code: 'w₂ = 0.6 − 0.4 = 0.2 → 0', note: 'The error is subtracted from the second weight, whose input is similar, and then it gets rounded. The output is 1 + 0 = 1, an error of only 0.2.' },
+  ]}
+/>
+
+In real GPTQ, how much each weight gets nudged depends on how the inputs relate to each other. That information lives in a matrix computed from the inputs, which mathematicians call the *Hessian*. To get those inputs, a small amount of sample text is run through the model, and this text is called *calibration data*. The GPTQ paper showed that this method can bring 175-billion-parameter models down to 3 or 4 bits in about four GPU hours with negligible loss in accuracy. GPTQ models are usually prepared to run on NVIDIA GPUs.
+
+### 6.3. AWQ: protecting the important weights
+
+AWQ (Activation-aware Weight Quantization) starts from a different observation. According to the paper, not all of a model’s weights are equally important, and protecting just the 1% or so of important weights already cuts the quantization error a lot. The interesting part is that to find out which weights are important, you look at the activations they get multiplied by rather than at the weights themselves. A small error in a weight that meets large activations turns into a large error in the output.
+
+Instead of leaving those important weights in 16 bits, AWQ scales them up by some factor before quantizing and scales the matching activations down by the same factor. Mathematically the product doesn’t change, but the enlarged weights now spread across more grid levels, so their relative error shrinks. The method doesn’t use backpropagation, so it’s fast and has little risk of overfitting the calibration data.
+
+### 6.4. GGUF and llama.cpp’s k-quants
+
+If you run models on your own machine, especially on a Mac or on CPU only, you’ll most likely run into GGUF files. GGUF is the file format of the llama.cpp project, and tools like Ollama use it under the hood too. A single GGUF file bundles the model’s weights, its tokenizer and the settings it needs.
+
+The abbreviations in GGUF file names can look cryptic at first, but after this station you’ll be able to read most of them. `Q8_0` means every weight is stored in 8 bits, in blocks of 32 with one scale per block. `Q4_K_M` is the 4-bit version of a more advanced method called *k-quants*. In k-quants, 256 weights form a *super-block*, which is split into smaller sub-blocks. Every sub-block has its own scale, and those scales are quantized too, so the idea is very close to QLoRA’s double quantization. The trailing `S`, `M` and `L` describe how the mix is set. In the `M` (medium) version, some of the weights with the biggest effect on the output, such as part of attention’s value matrices and the MLP’s output matrices, are kept at 6 bits instead of 4. That mix, plus the scales, is why the Q4_K_M file for Llama 3.1 8B is 4.92 GB instead of the 4 GB the 4-bit math suggests.
+
+The list below puts the four methods side by side.
+
+<KeyList
+  items={[
+    { k: 'BNB', t: 'bitsandbytes (LLM.int8, NF4).', d: 'Quantizes on the fly while loading and needs no calibration data. The easiest starting point and the standard choice for fine-tuning with QLoRA. Works best on NVIDIA GPUs.' },
+    { k: 'GPTQ', t: 'Error compensation.', d: 'Spreads rounding error onto the remaining weights. Prepared ahead of time with calibration data and gives good quality at 3–4 bits. Common for GPU inference.' },
+    { k: 'AWQ', t: 'Activation-aware.', d: 'Finds the important weight channels by looking at activations and protects them by scaling. Needs calibration data but no backpropagation. Common in serving tools like vLLM.' },
+    { k: 'GGUF', t: 'llama.cpp k-quants.', d: 'Uses super-blocks and quantized scales. The standard for local use on CPUs, Macs and consumer GPUs, and the format Ollama uses.' },
+  ]}
+/>
+
+## 7. The quality versus size trade-off
+
+Time to talk about what quantization costs. The overall picture goes roughly like this. 8 bits, done with a good method, counts as lossless in practice, and the LLM.int8() paper showed no performance loss up to 175 billion parameters. 4 bits with good methods such as GPTQ, AWQ, NF4 or Q4_K_M usually causes a small loss that most tasks won’t notice. Below 3 bits, and especially at 2 bits, quality starts dropping fast and the model can start producing incoherent sentences.
+
+To me, the most important consequence of this picture is about one question. If you have a limited amount of memory, should you run a small model at high precision or a large model at low precision? Dettmers and Zettlemoyer studied exactly this in 2022 with more than 35,000 experiments, and found that for the same total bit budget, 4 bits is almost always the best choice. So if you have a 16 GB budget, running a larger model that fits in the same memory at 4 bits usually beats running an 8-billion-parameter model at 16 bits.
+
+<Callout type="uyari">
+These rules are based on averages and your task may behave differently. Small models are more sensitive to quantization than large ones, because each parameter carries more of the load. Tasks involving maths, code and long reasoning also tend to break sooner than casual chat. So before you commit to a quantized model, I’d compare it with its 16-bit version on examples taken from your own task. We’ll talk about how to do that in LL-20.
+</Callout>
+
+## 8. Speed: why is a smaller model faster?
+
+It’s surprising at first that quantization affects speed and not just memory. After all, the model turns the 4-bit weights back into 16 bits before computing, so the amount of math doesn’t shrink, and the decoding step even adds a little. Yet quantized models usually run faster. To see why, let’s recall the generation loop from LL-06.
+
+When the model writes an answer it produces one token at a time, and for every token it has to read all of its weights once. For a 16 GB model, that means reading 16 GB from GPU memory for every single token. Modern GPUs compute so fast that at this stage the bottleneck isn’t the math, it’s how quickly data can move from memory to the processor. This situation is called *memory-bound*. Fewer bits means less data to move, and that translates directly into more tokens per second.
+
+A rough upper bound makes this concrete. The number of tokens per second can be at most the memory bandwidth divided by the size of the model. The RTX 4090 has a memory bandwidth of about 1 TB/s (1,008 GB/s), and for Llama 3.1 8B the math looks like this:
+
+| Format | File size | Upper bound (1,008 GB/s ÷ size) |
+|---|---|---|
+| BF16 | ≈ 16.1 GB | ≈ 63 tokens/s |
+| Q8_0 | 8.54 GB | ≈ 118 tokens/s |
+| Q4_K_M | 4.92 GB | ≈ 205 tokens/s |
+
+Real speeds stay below these limits, because reading the KV cache, decoding the weights and other work also take time. Still, the ratio roughly holds, and a 4-bit model produces tokens noticeably faster than its 16-bit version.
+
+There are two important exceptions you should know about. First, the gain depends on how well the code (the kernel) that reads and decodes the weights is written. Some methods can end up slower than 16 bits, especially with large batches where many requests are processed at once. Second, reading the prompt (prefill) is compute-bound rather than memory-bound, so quantization doesn’t speed that stage up nearly as much. We’ll look at the difference between these two stages in detail in LL-16.
+
+## 9. Shrinking the KV cache too
+
+Weights aren’t the only big item in memory. The *KV cache*, which we’ll cover in detail in LL-15, stores the key and value vectors that the attention layers computed for every token the model has already read. That way the model doesn’t have to reprocess the whole text for every new token. But the cache grows linearly as the context gets longer, and with long texts it can take as much space as the weights.
+
+Let’s do the math for Llama 3.1 8B. The model has 32 layers, each layer has 8 key-value heads, and each head has 128 dimensions. Since both a key and a value are stored for every token, it works out like this:
+
+```text
+per token = 2 (K, V) × 32 layers × 8 heads × 128 dims × 2 bytes
+          = 131,072 bytes (128 KiB)
+
+8,192 tokens   × 131,072 bytes ≈ 1.1 GB
+131,072 tokens × 131,072 bytes ≈ 17.2 GB   (slightly more than the weights)
+```
+
+The KV cache can be quantized just like the weights. An 8-bit cache cuts this memory in half and a 4-bit cache cuts it to a quarter. Tools offer this as a single setting, for example vLLM can store the cache in FP8 and Hugging Face transformers in 4 or 2 bits. The price is the same as before, a bit of rounding error added to the attention computation. We’ll cover this together with the KV cache itself in LL-15.
+
+## 10. Try it yourself
+
+There are two small experiments in this section. The first uses only numpy and runs on any computer. It quantizes the small vector from this station and then compares a single scale with block-wise quantization on a large weight matrix that has a few outliers. The second loads a real model in 4 bits with bitsandbytes, and for that you need a machine with an NVIDIA GPU or a free Google Colab notebook.
+
+```python title="quant_by_hand.py"
+# pip install numpy
+import numpy as np
+
+def absmax_quant(x, bits):
+    L = 2 ** (bits - 1) - 1            # 8 bit → 127, 4 bit → 7
+    s = L / np.abs(x).max()            # scale
+    q = np.round(x * s).astype(np.int8)
+    return q, s
+
+def deq(q, s):
+    return q.astype(np.float32) / s
+
+# 1) The small vector from this station (Figure 3)
+x = np.array([0.8, -1.5, 2.7, -0.3, 1.1, -3.4, 0.05, 2.2], dtype=np.float32)
+for bits in (8, 4):
+    q, s = absmax_quant(x, bits)
+    print(f"{bits}-bit  s={s:.2f}  q={q.tolist()}  max error={np.abs(x - deq(q, s)).max():.4f}")
+
+# 2) A realistic weight matrix: normally distributed, with a few outliers
+rng = np.random.default_rng(0)
+W = rng.normal(0, 0.02, size=4096 * 256).astype(np.float32)
+W[rng.choice(W.size, 20, replace=False)] = 0.5     # 20 outliers
+
+def blockwise_error(w, bits, block):
+    err = 0.0
+    for b in w.reshape(-1, block):
+        q, s = absmax_quant(b, bits)
+        err += np.abs(b - deq(q, s)).sum()
+    return err / w.size
+
+for block in (W.size, 4096, 64):
+    name = "one scale" if block == W.size else f"block={block}"
+    print(f"4-bit, {name:>10}: mean error = {blockwise_error(W, 4, block):.5f}")
+
+# 3) Memory math (Figure 2)
+params = 8e9
+for name, bits in [("FP32", 32), ("BF16", 16), ("INT8", 8), ("4-bit", 4)]:
+    print(f"{name:>5}: {params * bits / 8 / 1e9:5.1f} GB")
+```
+
+```python title="load_4bit.py"
+# pip install -U transformers accelerate bitsandbytes torch
+# Needs an NVIDIA GPU (the free T4 on Google Colab is enough)
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM, BitsAndBytesConfig
+
+model_id = "Qwen/Qwen2.5-1.5B-Instruct"
+tok = AutoTokenizer.from_pretrained(model_id)
+
+fp16 = AutoModelForCausalLM.from_pretrained(model_id, dtype=torch.float16, device_map="auto")
+print(f"FP16 : {fp16.get_memory_footprint() / 1e9:.2f} GB")
+
+nf4 = AutoModelForCausalLM.from_pretrained(
+    model_id,
+    device_map="auto",
+    quantization_config=BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",             # NF4 from section 6.1
+        bnb_4bit_use_double_quant=True,        # quantize the scales too
+        bnb_4bit_compute_dtype=torch.float16,  # the math still runs in 16 bits
+    ),
+)
+print(f"NF4  : {nf4.get_memory_footprint() / 1e9:.2f} GB")
+
+question = [{"role": "user", "content": "What is quantization? Explain in two sentences."}]
+inputs = tok.apply_chat_template(question, add_generation_prompt=True, return_tensors="pt", return_dict=True)
+for name, m in [("FP16", fp16), ("NF4", nf4)]:
+    out = m.generate(**inputs.to(m.device), max_new_tokens=60, do_sample=False)
+    print(name, "→", tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True))
+```
+
+There are a few things to watch for when you run the code.
+
+In the first file, the 8-bit and 4-bit results should match the numbers in Figure 3 exactly. The interesting part is the second experiment. The typical weight is around 0.02 in size, and 20 outliers of 0.5 are a tiny minority among millions of weights. Even so, with a single scale the 4-bit mean error comes out almost as large as the weights themselves. That’s because the grid step is 0.5 / 7 ≈ 0.07, so nearly all the ordinary weights round to zero. Look at how far the error drops when the block size goes down to 64.
+
+In the second file you’ll see the 4-bit model take roughly 2.5 to 3 times less memory. It isn’t a full 4 times because bitsandbytes leaves some layers, like the embedding table, in 16 bits. In small models the embedding table is a large share of the total, so the gap is more visible. Then compare the two answers. Most likely both will make sense, but they won’t be identical word for word, because small rounding errors are enough to change the most likely token at some steps.
+
+<Callout type="hata">
+A common mistake is judging a quantized model by looking at a few chat replies. The damage from quantization tends to show up first on hard tasks, like long calculations, code, less common languages and long contexts. Languages that make up a small share of the training data, Turkish for instance, are a risk too, because the model’s knowledge of them can be more fragile. So test with examples from your own task, in your own language, before you decide.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'How much memory do the weights of an 8-billion-parameter model need in FP32, BF16, INT8 and 4 bits?', a: 'Parameters × bytes per parameter. 8×10⁹ × 4 = 32 GB, × 2 = 16 GB, × 1 = 8 GB, × 0.5 = 4 GB. Real files come out a bit larger because of the stored scales and a few matrices kept at higher precision.' },
+    { q: 'FP16 and BF16 use the same number of bits. What’s the difference, and why is BF16 preferred for training?', a: 'FP16 has 5 exponent and 10 mantissa bits, BF16 has 8 exponent and 7 mantissa bits. BF16’s range is as wide as FP32’s, so large intermediate values don’t overflow to infinity. The price is coarser precision.' },
+    { q: 'Quantize the vector [0.8, −1.5, −3.4] to INT8 with absmax. What are the scale and the integers?', a: 'Absmax is 3.4, so the scale is 127 / 3.4 ≈ 37.35. The integers are round(0.8 × 37.35) = 30, round(−1.5 × 37.35) = −56, and −127.' },
+    { q: 'In quantizing and decoding, at which step exactly is information lost?', a: 'In the rounding step. Multiplying and dividing by the scale can be undone, but rounding to the nearest integer throws away where the value sat between two marks. The error is at most half a step.' },
+    { q: 'If most values are positive, why does zero-point quantization beat absmax?', a: 'Absmax builds its grid symmetrically around zero, so the negative half goes to waste. Zero-point spreads all levels between the smallest and largest value, so the step gets smaller and the error drops.' },
+    { q: 'Why can a single outlier ruin the quantization of a whole matrix, and how does block-wise quantization fix it?', a: 'In absmax the scale is set by the largest value, so the outlier widens the grid step and small values round to zero. With blocks, every block gets its own scale and the damage stays inside the outlier’s block.' },
+    { q: 'Why does GPTQ do better than rounding each weight on its own?', a: 'It takes the error made when rounding a weight and spreads it onto weights that haven’t been rounded yet and whose inputs are related. Its goal is to keep the layer’s output right, rather than each individual weight.' },
+    { q: 'If the math still runs in 16 bits, why does a 4-bit model generate tokens faster?', a: 'Token generation is memory-bound. Every token requires reading all the weights from memory, and the bottleneck is moving data, not computing. Fewer bytes to read means more tokens per second.' },
+    { q: 'Why does Llama 3.1 8B’s KV cache take about 128 KiB per token?', a: '2 (key and value) × 32 layers × 8 KV heads × 128 dims × 2 bytes = 131,072 bytes. An 8-bit KV cache halves that.' },
+  ]}
+/>

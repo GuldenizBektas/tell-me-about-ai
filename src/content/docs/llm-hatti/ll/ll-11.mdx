@@ -4,6 +4,432 @@ code: "LL-11"
 line: "ll"
 order: 11
 shortName: "Sampling ayarları"
+subtitle: Model sana tek bir cevap vermiyor, bir olasılık listesi veriyor. O listeden nasıl seçim yapılacağını bu ayarlar belirliyor.
+description: "Logit’ten olasılığa, greedy ile örnekleme arasındaki fark, temperature’ın logit’leri bölmesi (elle hesaplanmış örnekle), top-k, top-p (nucleus), min-p, tekrar cezaları, seed ve aynı ayarlarla bile cevapların neden değiştiği, işe göre pratik ayarlar. Etkileşimli örneklerle."
 why: "Aynı soruya neden farklı cevap aldığının teknik cevabı."
+quip: "Zarı model atıyor, zarın ağırlığını sen ayarlıyorsun."
 transfer: ["PR-16"]
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: "How to generate text: using different decoding methods for language generation with Transformers"
+    source: Patrick von Platen · Hugging Face blog
+    note: Greedy, beam search, top-k ve top-p’yi GPT-2 üzerinde kodla ve grafiklerle anlatıyor. Bu istasyonun 2–5. bölümleriyle birlikte oku.
+    url: https://huggingface.co/blog/how-to-generate
+  - kind: DOCS
+    title: Generation strategies
+    source: Hugging Face Transformers · docs
+    note: generate() fonksiyonunun parametreleri (do_sample, temperature, top_k, top_p, min_p, repetition_penalty) ve hangi stratejinin ne zaman kullanılacağı.
+    url: https://huggingface.co/docs/transformers/generation_strategies
+  - kind: BLOG
+    title: Defeating Nondeterminism in LLM Inference
+    source: Horace He · Thinking Machines Lab
+    note: Temperature 0’da bile cevapların neden değiştiğini GPU ve batch düzeyinde açıklıyor. 8. bölümden sonra oku.
+    url: https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/
+papers:
+  - title: The Curious Case of Neural Text Degeneration
+    authors: Holtzman ve ark.
+    year: 2019
+    note: Nucleus (top-p) sampling’i tanıtan makale. İnsan metninin neden “en olası” metin olmadığını gösteren grafikleri için bile okumaya değer.
+    url: https://arxiv.org/abs/1904.09751
+  - title: Hierarchical Neural Story Generation
+    authors: Fan ve ark.
+    year: 2018
+    note: Hikâye üretiminde top-k sampling’i kullanan ve yaygınlaştıran çalışma.
+    url: https://arxiv.org/abs/1805.04833
+  - title: "CTRL: A Conditional Transformer Language Model for Controllable Generation"
+    authors: Keskar ve ark.
+    year: 2019
+    note: Hugging Face’teki repetition_penalty’nin kaynağı olan tekrar cezası bu makalede öneriliyor.
+    url: https://arxiv.org/abs/1909.05858
+  - title: "Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs"
+    authors: Nguyen ve ark.
+    year: 2024
+    note: Min-p sampling’i tanıtan makale.
+    url: https://arxiv.org/abs/2407.01082
+sideNote: Bu istasyondaki logit’ler okunabilsin diye seçilmiş temsili sayılar, ama bütün olasılıklar gerçek formüllerle hesaplandı. Tablolardaki her sayıyı bir hesap makinesiyle kendin tekrar bulabilirsin.
+seeAlso: [LL-01, LL-12, PR-16]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll11BarStory from '../../../../components/mdx/Ll11BarStory.astro';
+import Ll11SamplerLab from '../../../../components/mdx/Ll11SamplerLab.astro';
+import Ll11MultiSample from '../../../../components/mdx/Ll11MultiSample.astro';
+
+LL-01’de modelin her adımda bir olasılık listesi ürettiğini ve cevabın bu listelerden art arda yapılan seçimlerden oluştuğunu görmüştük. O istasyondaki örnekte işi basit tutmak için her adımda listenin en başındaki token’ı seçmiştik. Gerçek asistanlar ise bunu yapmıyor, listeden seçim yaparken biraz rastgelelik katıyor. Bu istasyonda o seçimin nasıl yapıldığını ve API’lerde, arayüzlerde karşına çıkan temperature, top-k ve top-p gibi ayarların bu seçime tam olarak ne yaptığını açacağız.
+
+Konuyu hiç bilmiyorsan endişelenme, çünkü her fikri önce küçük bir örnekle ve bir animasyonla göstereceğim, sonra aynı fikri düz bir dille anlatacağım. Hesaplar 4–5 token’lık oyuncak listelerle yapılacak, yani hepsini elle takip edebileceksin. Bu istasyonun sonunda şu sorulara cevap verebiliyor olacaksın. Aynı soruyu iki kez sorduğunda neden farklı cevap alıyorsun? Temperature’ı 0’a çekmek modeli neden daha akıllı yapmıyor, sadece daha tahmin edilebilir yapıyor? Top-k ile top-p arasındaki fark ne? Ve seed’i sabitlediğin halde cevaplar neden hâlâ değişebiliyor?
+
+## 1. Model bir liste veriyor: logit’ten olasılığa
+
+Bir örnekle başlayalım. Modele “Bugün hava çok” yazdığını düşün. LL-01’de gördüğümüz gibi model bu metni bloklarından geçiriyor ve en sonda, sözlüğündeki her token için bir skor çıkarıyor. Bu skorlara *logit* diyoruz. Gerçek bir modelde sözlükte on binlerce token olduğu için on binlerce logit çıkıyor, ama biz okunabilsin diye en yüksek skoru alan beş token’a bakacağız.
+
+Logit’ler henüz olasılık sayılmaz, çünkü negatif olabiliyorlar ve toplamları 1 etmiyor. Onları olasılığa çeviren işlem LL-01’den tanıdığın *softmax*. Aşağıdaki şekilde bu yolu adım adım izleyebilirsin. Önce ham skorlar geliyor, sonra her birinin üsteli alınıyor, sonra toplama bölünüyor ve en sonda listeden bir token seçiliyor. İLERİ düğmesiyle ilerleyebilir ya da OYNAT’a basıp hepsini izleyebilirsin.
+
+<Ll11BarStory
+  n={1}
+  label="Logit’ten seçilen token’a"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', token: 'TOKEN' }}
+  frames={[
+    { head: 'LOGIT (HAM SKOR)', fmt: 'num', digits: 1,
+      rows: [{ t: 'güzel', v: 3.0 }, { t: 'sıcak', v: 2.0 }, { t: 'soğuk', v: 1.5 }, { t: 'kötü', v: 0.5 }, { t: 'yağmurlu', v: 0.0 }],
+      caption: 'Model “Bugün hava çok” metnini okudu ve her aday token için bir skor üretti. “güzel” 3,0 ile önde, “yağmurlu” 0,0 ile en geride. Bu sayılar henüz olasılık sayılmaz, sadece hangi token’ın modele daha uygun geldiğini gösteren ham skorlar.' },
+    { head: 'e^LOGIT', fmt: 'num', digits: 2,
+      rows: [{ t: 'güzel', v: 20.09 }, { t: 'sıcak', v: 7.39 }, { t: 'soğuk', v: 4.48 }, { t: 'kötü', v: 1.65 }, { t: 'yağmurlu', v: 1.0 }],
+      formula: 'e^3,0 = 20,09    e^2,0 = 7,39    e^1,5 = 4,48    e^0,5 = 1,65    e^0 = 1,00\ntoplam = 34,61',
+      caption: 'Softmax’ın ilk adımında her skorun üsteli alınıyor, yani e ≈ 2,718 sayısı o skor kadar kuvvete yükseltiliyor. Bu işlem her sayıyı pozitif yapıyor ve aradaki farkları büyütüyor. Logit’ler arasında sadece 3 puan fark vardı, ama üstellerde “güzel” “yağmurlu”nun 20 katına çıktı.' },
+    { head: 'OLASILIK', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.580 }, { t: 'sıcak', v: 0.214 }, { t: 'soğuk', v: 0.130 }, { t: 'kötü', v: 0.048 }, { t: 'yağmurlu', v: 0.029 }],
+      formula: 'güzel = 20,09 / 34,61 ≈ 0,580\nsıcak =  7,39 / 34,61 ≈ 0,214  …',
+      caption: 'Sonra her üstel değer bütün üstellerin toplamına, yani 34,61’e bölünüyor. Böylece hepsi 0 ile 1 arasına giriyor ve toplamları 1 oluyor. Artık elimizde gerçek bir olasılık listesi var ve buna göre sıradaki token %58 ihtimalle “güzel”, %21,4 ihtimalle “sıcak”.' },
+    { head: 'GREEDY SEÇİM', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.580, s: 'pick' }, { t: 'sıcak', v: 0.214, s: 'out' }, { t: 'soğuk', v: 0.130, s: 'out' }, { t: 'kötü', v: 0.048, s: 'out' }, { t: 'yağmurlu', v: 0.029, s: 'out' }],
+      caption: 'Seçmenin ilk yolu, her seferinde listenin başındakini almak. Buna greedy (açgözlü) seçim deniyor. Bu yolla cevap her seferinde “güzel” çıkıyor, çünkü diğer token’ların hiçbir şansı kalmıyor ve aynı prompt hep aynı cevabı veriyor.' },
+    { head: 'ÖRNEKLEME (SAMPLING)', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.580 }, { t: 'sıcak', v: 0.214, s: 'pick' }, { t: 'soğuk', v: 0.130 }, { t: 'kötü', v: 0.048 }, { t: 'yağmurlu', v: 0.029 }],
+      caption: 'İkinci yol, listeyi hileli bir zar gibi kullanmak. Bu zar 100 atışın yaklaşık 58’inde “güzel”, 21’inde “sıcak”, 3’ünde “yağmurlu” getiriyor ve bu atışta “sıcak” geldi. Sohbet asistanlarının çoğu varsayılan olarak bu yolu kullanıyor, yani aynı soruya farklı cevap almanın ilk sebebi bu zar.' },
+  ]}
+  note="Logit’ler temsili, hesaplar gerçek. Gerçek bir modelde sözlükteki on binlerce token’ın hepsi bu listede yer alıyor; burada sadece ilk beşi var."
+/>
+
+Şekilde olanı bir de yazıyla toparlayalım, çünkü bu istasyondaki her ayar bu yolun bir noktasına müdahale ediyor. Model her adımda sözlükteki her token için bir logit üretiyor ve softmax bu logit’leri, toplamı 1 olan olasılıklara çeviriyor. Formülü şöyle:
+
+```text
+olasılık(i) = e^(zᵢ) / Σⱼ e^(zⱼ)
+```
+
+Burada `zᵢ`, i. token’ın logit’i. Payda bütün token’ların üstellerinin toplamı olduğu için her token’ın olasılığını, bütün pastadan aldığı pay gibi düşünebilirsin. Son adımda bu listeden bir token seçiliyor ve seçilen token metne ekleniyor. Sonra model uzayan metni tekrar okuyor, yeni bir liste üretiyor ve döngü cevap bitene kadar böyle devam ediyor.
+
+Bu istasyonda konuşacağımız bütün ayarlar, logit’ler üretildikten sonra ve token seçilmeden önce devreye giriyor. Temperature logit’leri softmax’tan önce yeniden ölçekliyor, top-k ve top-p listenin kuyruğunu kesiyor, tekrar cezaları ise daha önce kullanılmış token’ların skorunu düşürüyor. Modelin kendisi, yani ağırlıkları ve bildikleri, bu ayarların hiçbirinden etkilenmiyor. Değişen tek şey listeden seçim yapma biçimi.
+
+## 2. Greedy mi, zar mı?
+
+Greedy seçim kulağa en mantıklı yol gibi geliyor, çünkü her adımda en olası token’ı alıyorsun. Sorun şu ki her adımda en olası token’ı seçmek, ortaya çıkan cümlenin bütün olarak en iyi cümle olacağını garanti etmiyor. Patrick von Platen, Hugging Face blogundaki “How to generate text” yazısında bunu GPT-2 ile gösteriyor. Model “I enjoy walking with my cute dog” cümlesini greedy seçimle devam ettirdiğinde kısa süre sonra aynı cümleyi tekrar tekrar yazmaya başlıyor. Tekrar eden cümle bir sonraki adımda da en olası seçenek olduğu için model bu döngüden kendi başına çıkamıyor.
+
+Holtzman ve arkadaşlarının 2019’da yayımladığı “The Curious Case of Neural Text Degeneration” makalesi bu sorunun daha derindeki sebebine işaret ediyor. Yazarlar insanların yazdığı gerçek metinleri modele okutup her kelimenin model gözündeki olasılığına baktılar ve insan metninin sürekli en olası kelimelerden oluşmadığını gördüler. İnsanlar arada bir modelin pek beklemediği kelimeler seçiyor ve metni ilginç yapan da bu küçük sürprizler. En olası kelimeleri art arda dizen bir yöntem bu yüzden sıkıcı, tekrara düşen ve insan yazısına benzemeyen metinler üretiyor.
+
+Örnekleme bu sorunu zarla çözüyor. Her adımda listeden olasılığıyla orantılı bir şansla token çekiliyor, yani olasılığı yüksek token sık, olasılığı düşük token nadiren seçiliyor. Aşağıdaki animasyonda aynı prompt’u önce iki kez greedy seçimle, sonra dört kez örneklemeyle devam ettiriyoruz. Her token’ın altında, seçildiği anda listedeki olasılığı yazıyor.
+
+<Ll11MultiSample
+  n={2}
+  label="Aynı prompt, altı deneme"
+  prompt="Kahvemi aldım ve"
+  low={0.2}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', prompt: 'PROMPT', legend: 'Turuncu çerçeve: seçildiği anda olasılığı %20’nin altında olan token, yani zarın küçük bir ihtimali tuttuğu yer.' }}
+  runs={[
+    { name: 'GREEDY · 1', toks: [{ t: ' pencerenin', p: 0.41 }, { t: ' kenarına', p: 0.55 }, { t: ' oturdum', p: 0.62 }, { t: '.', p: 0.81 }] },
+    { name: 'GREEDY · 2', toks: [{ t: ' pencerenin', p: 0.41 }, { t: ' kenarına', p: 0.55 }, { t: ' oturdum', p: 0.62 }, { t: '.', p: 0.81 }] },
+    { name: 'T=1 · 1', toks: [{ t: ' pencerenin', p: 0.41 }, { t: ' önüne', p: 0.27 }, { t: ' geçtim', p: 0.48 }, { t: '.', p: 0.77 }] },
+    { name: 'T=1 · 2', toks: [{ t: ' yürümeye', p: 0.12 }, { t: ' başladım', p: 0.86 }, { t: '.', p: 0.70 }] },
+    { name: 'T=1 · 3', toks: [{ t: ' pencerenin', p: 0.41 }, { t: ' kenarına', p: 0.55 }, { t: ' oturdum', p: 0.62 }, { t: '.', p: 0.81 }] },
+    { name: 'T=1 · 4', toks: [{ t: ' kediye', p: 0.03 }, { t: ' de', p: 0.33 }, { t: ' mama', p: 0.44 }, { t: ' koydum', p: 0.58 }, { t: '.', p: 0.74 }] },
+  ]}
+  frames={[
+    { show: 0, caption: 'Prompt’umuz “Kahvemi aldım ve”. Aynı modelden, aynı prompt’la altı kez devam metni isteyeceğiz. İlk iki denemede greedy seçim, sonraki dördünde temperature 1 ile örnekleme kullanacağız.' },
+    { show: 1, caption: 'İlk greedy denemede model her adımda listenin başındaki token’ı aldı ve “pencerenin kenarına oturdum.” yazdı. Altındaki sayılar, her token’ın seçildiği anda listedeki olasılığını gösteriyor.' },
+    { show: 2, caption: 'İkinci greedy deneme birinciyle harfi harfine aynı. Greedy seçimde zar olmadığı için aynı liste her seferinde aynı token’ı veriyor ve aynı prompt hep aynı cevaba gidiyor.' },
+    { show: 3, caption: 'Şimdi zar devrede. İlk token yine en olası seçenek olan “pencerenin” çıktı, ama ikinci adımda zar %27 ihtimalli “önüne” token’ını getirdi. Tek bir farklı seçim, cümlenin geri kalanını da değiştirdi.' },
+    { show: 4, caption: 'Bu denemede zar daha ilk adımda %12 ihtimalli “yürümeye” token’ını seçti. Ondan sonra “başladım” neredeyse kesin hale geldi, çünkü model her adımda o ana kadar yazılmış metne bakarak yeni bir liste üretiyor.' },
+    { show: 5, caption: 'Üçüncü örneklemede zar her adımda en olası token’ı getirdi ve sonuç greedy cevapla aynı çıktı. Yani örnekleme en olası cevabı yasaklamıyor, sadece ona tekel hakkı tanımıyor.' },
+    { show: 6, caption: 'Son denemede zar ilk adımda sadece %3 ihtimalli “kediye” token’ını seçti. Cümle hâlâ akıcı ve anlamlı, ama hiç beklenmedik bir yere gitti. Düşük olasılıklı token’lar metne hem çeşitlilik hem de risk getiriyor.' },
+    { show: 6, caption: 'Altı denemeye birlikte bakalım. Greedy iki kez aynı cümleyi yazdı, örnekleme ise dört denemede üç farklı cümle çıkardı. Bu farkın tamamı, zarın listenin başındaki token yerine başka bir token seçtiği birkaç noktadan geliyor ve turuncu çerçeveli seçimler bunların en uç örnekleri. Sonraki bölümlerdeki ayarların hepsi, bu düşük ihtimallere ne kadar şans verileceğini belirliyor.' },
+  ]}
+  note="Olasılıklar temsili. Okunabilsin diye her kelimeyi tek token gibi gösterdim; gerçek bir tokenizer Türkçe kelimeleri genellikle birkaç parçaya bölüyor (LL-02)."
+/>
+
+Animasyondaki son denemeye tekrar bak. Zarın %3 ihtimalli bir token’ı seçmesi bu sefer zararsız bir sürpriz yarattı, ama aynı şey bir hesaplamanın ortasında olsaydı model “2 + 2 =” metnini yanlış bir sayıyla devam ettirebilirdi. Listenin kuyruğunda, yani en düşük olasılıklı kısmında, sözlükteki on binlerce token’ın her biri küçük de olsa bir şans taşıyor. Bunlar tek tek küçük olsa bile toplamları küçük olmayabiliyor ve Holtzman ve arkadaşları bu bölgeyi dağılımın güvenilmez kuyruğu olarak tarif ediyor. Bu yüzden örnekleme yapan biri için asıl soru, kuyruğa ne kadar şans verileceği.
+
+Bu sorunun iki tür cevabı var. Birincisi, olasılıkları seçimden önce yeniden şekillendirmek ve bu temperature’ın işi. İkincisi, kuyruğu tamamen kesip atmak ve bu da top-k, top-p ve min-p’nin işi.
+
+<Callout type="not">
+Greedy ile örnekleme arasında *beam search* denen üçüncü bir yöntem daha var. Beam search her adımda tek bir cümle yerine en iyi birkaç cümle adayını (örneğin 5 tanesini) birlikte takip ediyor ve sonunda toplam olasılığı en yüksek olanı seçiyor. Çeviri ve özetleme gibi doğru cevabın dar olduğu işlerde iyi çalışıyor, ama Holtzman ve arkadaşlarının gösterdiği gibi açık uçlu metin üretiminde greedy’nin tekrar sorununu çözemiyor. Bugünkü sohbet modellerinde neredeyse hep örnekleme kullanılıyor.
+</Callout>
+
+## 3. Temperature: logit’leri bölmek
+
+Temperature bu ayarların en ünlüsü ve yaptığı iş şaşırtıcı derecede basit. Softmax’tan önce bütün logit’leri aynı sayıya, yani temperature değerine bölüyor. Formülde değişen tek yer, `zᵢ`’nin yerine `zᵢ / T` yazılması:
+
+```text
+olasılık(i) = e^(zᵢ / T) / Σⱼ e^(zⱼ / T)
+```
+
+Bu küçük bölmenin etkisini görmek için “Bugün hava çok” örneğimizi üç farklı temperature ile elle hesaplayalım. Adımlar 1. bölümdekiyle aynı. Önce logit’leri `T`’ye bölüyoruz, sonra üstellerini alıyoruz, sonra toplama bölüyoruz.
+
+| Token | Logit | T = 0,5 → z/T | olasılık | T = 1 → z/T | olasılık | T = 2 → z/T | olasılık |
+|---|---|---|---|---|---|---|---|
+| güzel | 3,0 | 6,0 | %83,7 | 3,0 | %58,0 | 1,5 | %38,6 |
+| sıcak | 2,0 | 4,0 | %11,3 | 2,0 | %21,4 | 1,0 | %23,4 |
+| soğuk | 1,5 | 3,0 | %4,2 | 1,5 | %13,0 | 0,75 | %18,2 |
+| kötü | 0,5 | 1,0 | %0,6 | 0,5 | %4,8 | 0,25 | %11,1 |
+| yağmurlu | 0,0 | 0,0 | %0,2 | 0,0 | %2,9 | 0,0 | %8,6 |
+
+T = 0,5 sütununu birlikte hesaplayalım ki sayıların nereden geldiği netleşsin. Logit’leri 0,5’e bölmek onları 2 ile çarpmakla aynı şey, bu yüzden 3,0 olan skor 6,0’a çıkıyor. Üstelleri alınca e^6 ≈ 403,4, e^4 ≈ 54,6, e^3 ≈ 20,1, e^1 ≈ 2,7 ve e^0 = 1 buluyoruz. Bunların toplamı yaklaşık 481,8 ve “güzel” bu toplamın 403,4 / 481,8 ≈ %83,7’sini alıyor. Aynı hesabı T = 2 için yaptığında skorlar yarıya iniyor, aralarındaki farklar küçülüyor ve “güzel”in payı %38,6’ya düşüyor.
+
+Tabloyu soldan sağa okuduğunda temperature’ın ne yaptığı açıkça görünüyor. Düşük temperature logit’ler arasındaki farkı büyütüyor ve zaten önde olan token’ı daha da öne çıkarıyor. Yüksek temperature ise farkları küçültüyor ve olasılıkları birbirine yaklaştırıyor. T = 0,5’te “yağmurlu” 500 atışta ancak bir kez gelirken, T = 2’de yaklaşık her 12 atışta bir geliyor. Aşağıdaki animasyonda aynı beş çubuğun temperature değiştikçe nasıl şekil değiştirdiğini izleyebilirsin.
+
+<Ll11BarStory
+  n={3}
+  label="Temperature dağılımı nasıl şekillendiriyor"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', token: 'TOKEN' }}
+  frames={[
+    { head: 'T = 1 · OLASILIK', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.580, s: 'hl' }, { t: 'sıcak', v: 0.214 }, { t: 'soğuk', v: 0.130 }, { t: 'kötü', v: 0.048 }, { t: 'yağmurlu', v: 0.029 }],
+      caption: 'Başlangıç noktamız T = 1. Logit’ler hiç değişmeden softmax’a giriyor, yani gördüğün dağılım modelin kendi dağılımı. “güzel” %58 ile önde, ama diğer dört token da azımsanmayacak bir şans taşıyor.' },
+    { head: 'T = 0,5 · OLASILIK', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.837, s: 'hl' }, { t: 'sıcak', v: 0.113 }, { t: 'soğuk', v: 0.042 }, { t: 'kötü', v: 0.006 }, { t: 'yağmurlu', v: 0.002 }],
+      formula: 'z / 0,5  →  6,0   4,0   3,0   1,0   0,0',
+      caption: 'Temperature’ı 0,5’e indirdik, yani logit’leri 0,5’e bölüp aralarındaki farkı ikiye katladık. Önde olan token’ın payı %58’den %83,7’ye çıktı, kuyruktaki “kötü” ve “yağmurlu” ise neredeyse sıfırlandı. Model artık daha kararlı ve daha tahmin edilebilir.' },
+    { head: 'T → 0 · OLASILIK', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 1.0, s: 'pick' }, { t: 'sıcak', v: 0.0, s: 'out' }, { t: 'soğuk', v: 0.0, s: 'out' }, { t: 'kötü', v: 0.0, s: 'out' }, { t: 'yağmurlu', v: 0.0, s: 'out' }],
+      caption: 'Temperature’ı sıfıra yaklaştırdıkça bölme işlemi farkları sınırsızca büyütüyor ve en yüksek logit’e sahip token bütün pastayı alıyor. Sıfıra bölmek tanımsız olduğu için kütüphaneler T = 0’ı genellikle greedy seçim olarak yorumluyor, yani sonuç Şekil 1’deki greedy seçimle aynı.' },
+    { head: 'T = 2 · OLASILIK', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.386, s: 'hl' }, { t: 'sıcak', v: 0.234 }, { t: 'soğuk', v: 0.182 }, { t: 'kötü', v: 0.111 }, { t: 'yağmurlu', v: 0.086 }],
+      formula: 'z / 2  →  1,5   1,0   0,75   0,25   0,0',
+      caption: 'Şimdi ters yöne gidiyoruz. T = 2’de logit’leri ikiye bölüyoruz ve farklar yarıya iniyor. Çubuklar birbirine yaklaştı, “güzel” hâlâ önde ama artık %38,6’da ve “yağmurlu” %8,6 ile ciddi bir aday. Model daha yaratıcı, ama daha dağınık.' },
+    { head: 'T = 5 · OLASILIK', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.269, s: 'hl' }, { t: 'sıcak', v: 0.220 }, { t: 'soğuk', v: 0.199 }, { t: 'kötü', v: 0.163 }, { t: 'yağmurlu', v: 0.148 }],
+      caption: 'Temperature’ı çok yükseltince bütün logit’ler sıfıra yaklaşıyor ve dağılım neredeyse düzleşiyor. Bu durumda model, aday listesinden neredeyse rastgele seçim yapan bir zara dönüşüyor. Gerçek bir sözlükte bu, on binlerce alakasız token’ın da ciddi şans kazanması demek ve metin hızla saçmalamaya başlıyor.' },
+  ]}
+  note="Temsili logit’ler, gerçek hesap. T = 5 karesi de aynı formülle hesaplandı: z/5 = 0,6 · 0,4 · 0,3 · 0,1 · 0,0."
+/>
+
+Temperature adı fizikten geliyor. İstatistik fiziğinde aynı formül parçacıkların enerji seviyelerine nasıl dağıldığını anlatıyor ve sıcaklık arttıkça parçacıklar yüksek enerjili seviyelere de yayılıyor. Dil modelinde de sıcak bir model olasılığı daha geniş bir token kümesine yayıyor, soğuk bir model ise en olası token’ın etrafında donup kalıyor.
+
+Burada sık rastladığım bir yanlış inancı düzeltmek istiyorum. Temperature modele yeni bir şey öğretmiyor ve modeli daha zeki ya da daha aptal yapmıyor. Sıralamayı da değiştirmiyor, çünkü bütün logit’leri aynı pozitif sayıya böldüğünde en büyük olan yine en büyük kalıyor. Değişen tek şey sıradaki token’lar arasındaki mesafe. T = 0 ile en doğru cevabı aldığını düşünmek bu yüzden yanıltıcı. Aldığın şey modelin en olası bulduğu cevap ve model yanlış bir şeye yüksek olasılık veriyorsa, düşük temperature o yanlışı sadece daha tutarlı hale getiriyor. Bu konuya LL-12’de, halüsinasyonlarda tekrar döneceğiz.
+
+<PullQuote>Temperature sıralamayı değiştirmiyor, sıradakiler arasındaki mesafeyi değiştiriyor.</PullQuote>
+
+## 4. Top-k: sadece ilk k adaya izin ver
+
+Temperature kuyruğu inceltiyor ama tamamen yok etmiyor. T = 0,5’te bile “yağmurlu” binde 2 şans taşıyordu. Gerçek bir sözlükte yüz binden fazla token olabildiğini düşününce, her birinin şansı binde birden küçük olsa bile hepsinin toplamı ciddi bir rakama ulaşabiliyor. Bu yüzden kuyruğu tamamen kesmek isteyebiliriz.
+
+Bunun en basit yolu *top-k sampling*. Olasılık listesini büyükten küçüğe sıralıyorsun, ilk `k` token’ı tutuyorsun ve gerisini atıyorsun. Kalan token’ların olasılıklarının toplamı artık 1 etmediği için onları kendi toplamlarına bölerek yeniden ölçeklendiriyorsun. Bu yöntem Fan ve arkadaşlarının 2018’deki hikâye üretimi çalışmasıyla yaygınlaştı ve Hugging Face blogundaki yazıda GPT-2’nin metinlerini belirgin şekilde düzelttiği gösteriliyor.
+
+Örneğimizde `k = 2` seçelim. T = 1’deki listede ilk iki token “güzel” (%58,0) ve “sıcak” (%21,4) ve ikisinin toplamı %79,4 ediyor. Yeniden ölçeklendirince “güzel” 58,0 / 79,4 ≈ %73,1, “sıcak” ise 21,4 / 79,4 ≈ %26,9 oluyor. “soğuk”, “kötü” ve “yağmurlu” artık hiçbir koşulda seçilemiyor.
+
+Top-k’nin zayıf noktası, `k`’nin listenin şekline bakmaması. Model emin olduğunda, örneğin “İstanbul’un plaka kodu 3” metninden sonra, olasılığın neredeyse tamamı “4” token’ında toplanıyor. Bu durumda `k = 50` seçmek, hiç seçilmemesi gereken 49 token’a kapıyı açık bırakıyor. Model emin olmadığında, örneğin bir hikâyenin ilk cümlesinde ise makul devam seçenekleri yüzlerce olabiliyor ve `k = 50` bunların çoğunu gereksiz yere kesiyor. Tek bir sabit sayı iki duruma birden uymuyor ve bir sonraki yöntem tam bu sorundan doğdu.
+
+## 5. Top-p (nucleus): olasılığın çekirdeği
+
+Holtzman ve arkadaşlarının önerdiği *top-p*, ya da makaledeki adıyla *nucleus sampling*, aday sayısını sabitlemek yerine toplam olasılığı sabitliyor. Listeyi yine büyükten küçüğe sıralıyorsun, ama bu sefer token’ları birer birer toplayarak ilerliyorsun ve toplam olasılık `p` değerine ulaştığı anda duruyorsun. Topladığın küçük küme olasılığın çekirdeği (nucleus) oluyor ve seçim sadece bu çekirdeğin içinden yapılıyor.
+
+Örneğimizde `p = 0,9` seçelim ve T = 1’deki listeden başlayalım. “güzel” ile toplam %58,0 oluyor ve bu 0,9’dan az olduğu için devam ediyoruz. “sıcak”ı ekleyince toplam %79,4 ediyor ve bu da henüz yetmiyor. “soğuk”u ekleyince toplam yaklaşık %92,3’e çıkıyor ve 0,9 eşiği aşıldığı için duruyoruz. Çekirdekte üç token kaldı ve yeniden ölçeklendirince “güzel” %62,9, “sıcak” %23,1, “soğuk” ise %14,0 oluyor.
+
+Bu yöntemin güzelliği, çekirdeğin büyüklüğünün modelin ne kadar emin olduğuna göre kendiliğinden değişmesi. Model “İstanbul’un plaka kodu 3” metninden sonra “4” token’ına %95 veriyorsa, `p = 0,9` için tek bir token yetiyor ve çekirdek tek kişilik kalıyor. Model bir hikâyenin ilk cümlesinde kararsızsa ve olasılık yüzlerce token’a dağılmışsa, %90’a ulaşmak için yüzlerce token gerekiyor ve çekirdek kendiliğinden genişliyor. Böylece top-k’nin sabit sayısının çözemediği sorun çözülmüş oluyor.
+
+## 6. Min-p: en iyi adayın belli bir oranı
+
+Daha yeni bir yöntem olan *min-p*, 2024’te Nguyen ve arkadaşları tarafından önerildi ve açık model topluluğunda hızla yayıldı. Fikri top-p’den bile basit. En olası token’ın olasılığını alıyorsun, onu `min_p` ile çarpıyorsun ve bu eşiğin altında kalan bütün token’ları atıyorsun. Yani eşik sabit kalmıyor, en iyi adayın ne kadar güçlü olduğuna göre değişiyor.
+
+Örneğimizde `min_p = 0,1` seçelim. T = 1’de en iyi aday %58,0 ile “güzel” olduğu için eşik 0,1 × %58,0 = %5,8 oluyor. “kötü” (%4,8) ve “yağmurlu” (%2,9) bu eşiğin altında kaldığı için atılıyor. Şimdi aynı ayarı T = 2’de düşün. Orada en iyi aday %38,6’da olduğu için eşik %3,86’ya iniyor ve beş token’ın hepsi hayatta kalıyor. Min-p’nin yüksek temperature’la iyi anlaşmasının sebebi bu, çünkü model emin olduğunda kuyruğu sıkı kesiyor, kararsız olduğunda ise daha fazla adaya yer açıyor.
+
+Şimdi dört ayarı birlikte deneme zamanı. Aşağıdaki laboratuvarda “Bugün hava çok” örneğimize üç aday daha ekledim ve aralarında “mor” gibi cümleye hiç uymayan bir token da var. Kaydırıcıları oynattıkça çubuklar ve altlarındaki açıklama değişiyor. Çizgili lavanta çubuklar modelin T = 1’deki orijinal dağılımını, turuncu çubuklar ise senin ayarlarından sonra kalan dağılımı gösteriyor. ZAR AT düğmesiyle o anki dağılımdan token çekebilir ve çektiğin token’ları alttaki satırda biriktirebilirsin.
+
+<Ll11SamplerLab
+  n={4}
+  label="Örnekleme laboratuvarı"
+  prompt="Bugün hava çok"
+  tokens={[
+    { t: 'güzel', logit: 3.0 }, { t: 'sıcak', logit: 2.0 }, { t: 'soğuk', logit: 1.5 }, { t: 'kötü', logit: 0.5 },
+    { t: 'yağmurlu', logit: 0.0 }, { t: 'bunaltıcı', logit: -0.5 }, { t: 'garip', logit: -1.5 }, { t: 'mor', logit: -3.0 },
+  ]}
+  text={{
+    prompt: 'PROMPT', temp: 'TEMPERATURE', topk: 'TOP-K', topp: 'TOP-P', minp: 'MIN-P', off: 'kapalı',
+    sample: 'ZAR AT', reset: 'SIFIRLA', history: 'ÇEKİLEN TOKEN’LAR', legend: 'Çizgili: T = 1’deki orijinal olasılık · Turuncu: ayarlardan sonraki olasılık · ×: elendi',
+    say: {
+      temp: [
+        [0, 'Temperature 0, yani greedy seçim. Logit’ler bölünmüyor, en yüksek skorlu “{top}” doğrudan seçiliyor ve diğer bütün token’ların şansı sıfıra iniyor.'],
+        [0.7, 'Temperature {T}, yani logit’leri 1’den küçük bir sayıya bölüp aralarındaki farkı büyütüyoruz. Önde olan “{top}” bu yüzden {ptop} ile listeye hâkim oluyor ve kuyruk inceliyor.'],
+        [1.3, 'Temperature {T}, modelin kendi dağılımına yakın bir ayar. “{top}” {ptop} ile önde, ama kuyruktaki token’lar da küçük bir şans taşıyor.'],
+        [9, 'Temperature {T}, yani logit’leri 1’den büyük bir sayıya bölüp farkları küçültüyoruz. Dağılım düzleşiyor, “{top}” sadece {ptop} alıyor ve “mor” gibi alakasız adaylar bile ciddi şans kazanıyor.'],
+      ],
+      k: 'Top-k {k} olduğu için sadece en olası {k} token tutuldu ve {cut} token listeden atıldı.',
+      p: 'Top-p {p} için token’ları en olasıdan başlayarak topladık. Toplam bu eşiğe {n} token ile ulaştı ve kalan {cut} token kesildi.',
+      m: 'Min-p {m} için eşik, en iyi adayın olasılığı olan {ptop} ile {m} çarpılarak {thr} bulundu ve bunun altında kalan {cut} token atıldı.',
+      none: 'Hiçbir filtre açık olmadığı için listedeki bütün token’lar, en alakasızları bile, seçilme şansını koruyor.',
+      final: 'Hayatta kalan {n} token’ın olasılıkları, toplamları yeniden 1 olacak şekilde ölçeklendi. Şimdi “{top}” {ptop} ile önde, en zayıf aday “{low}” ise {plow} şans taşıyor.',
+      one: 'Listede sadece “{top}” kaldı, yani zar atmanın bir anlamı yok ve her seferinde bu token seçilecek.',
+      pick: 'Zar atıldı ve “{w}” geldi. Bu token’ın o anki şansı {p} idi.',
+    },
+  }}
+  note="Temsili logit’ler. Filtreler Hugging Face generate() ile aynı sırada uygulanıyor: önce temperature, sonra top-k, top-p ve min-p, en sonda yeniden ölçekleme."
+/>
+
+Laboratuvarda birkaç deneme yapmanı öneririm. Önce temperature’ı 2’ye çıkar ve hiçbir filtre açmadan ZAR AT’a birkaç kez bas. “mor” ve “garip” gibi token’ların ara sıra geldiğini göreceksin. Sonra top-p’yi 0,9’a çek ve aynı denemeyi tekrarla. Yüksek temperature’ın getirdiği çeşitlilik büyük ölçüde korunuyor, ama alakasız kuyruk kesildiği için “mor” artık hiç gelmiyor. Pratikte temperature ile bir kesme yönteminin birlikte kullanılmasının sebebi bu.
+
+## 7. Tekrar cezaları: aynı şeyi tekrar söyleme
+
+2. bölümde greedy seçimin kendini tekrar eden döngülere girebildiğini gördük. Örnekleme bu sorunu büyük ölçüde azaltıyor, ama uzun metinlerde model yine de aynı kelimelere ya da kalıplara dönüp durabiliyor. Bunun için ayrı bir ayar ailesi var ve hepsinin ortak fikri, metinde daha önce geçmiş token’ların logit’ini seçimden önce düşürmek.
+
+Hugging Face’teki `repetition_penalty`, Keskar ve arkadaşlarının 2019’daki CTRL makalesinden geliyor. Metinde daha önce geçmiş her token’ın logit’i pozitifse ceza değerine bölünüyor, negatifse ceza değeriyle çarpılıyor ve iki durumda da token’ın skoru düşüyor. Ceza 1 olduğunda hiçbir şey değişmiyor ve makale 1,2 civarında bir değer öneriyor.
+
+OpenAI’ın API’sinde ise iki ayrı ayar var ve ikisi de bölmek yerine çıkarma yapıyor. `frequency_penalty` token metinde kaç kez geçtiyse o kadar kez çıkarılıyor, yani çok tekrar eden token daha çok ceza alıyor. `presence_penalty` ise token en az bir kez geçtiyse bir kez çıkarılıyor ve kaç kez geçtiğine bakmıyor. İkisi de −2 ile 2 arasında ayarlanabiliyor ve hesabı şöyle yazabiliriz:
+
+```text
+yeni logit = logit − (geçme sayısı × frequency_penalty) − (geçtiyse 1, geçmediyse 0) × presence_penalty
+```
+
+Aşağıdaki animasyonda bir otel yorumunu ele alıyoruz. Model şimdiye kadar “Otel çok güzeldi, personel çok güzeldi, yemekler de çok” yazdı, yani “güzel” iki kez geçti. Sıradaki token için listenin ceza olmadan ve iki farklı cezayla nasıl değiştiğine bakalım.
+
+<Ll11BarStory
+  n={5}
+  label="Tekrar cezası logit’leri nasıl değiştiriyor"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', token: 'TOKEN' }}
+  frames={[
+    { head: 'LOGIT · CEZA YOK', fmt: 'num', digits: 2,
+      rows: [{ t: 'güzel', v: 3.2, s: 'hl', note: '×2' }, { t: 'lezzetli', v: 2.4 }, { t: 'iyi', v: 1.8 }, { t: 'taze', v: 1.2 }, { t: 'soğuk', v: 1.0 }],
+      caption: 'Metin “Otel çok güzeldi, personel çok güzeldi, yemekler de çok” ile bitiyor. Model kalıbı yakaladığı için “güzel” token’ına en yüksek skoru veriyor. Yanındaki ×2, bu token’ın metinde daha önce iki kez geçtiğini gösteriyor.' },
+    { head: 'OLASILIK · CEZA YOK', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.515, s: 'hl' }, { t: 'lezzetli', v: 0.231 }, { t: 'iyi', v: 0.127 }, { t: 'taze', v: 0.070 }, { t: 'soğuk', v: 0.057 }],
+      caption: 'Softmax’tan sonra “güzel” %51,5 şans alıyor, yani ceza olmadan zar iki atıştan birinde aynı kelimeyi üçüncü kez yazdıracak. Cümle bozuk sayılmaz, ama okuyana kendini tekrar eden, özensiz bir metin gibi geliyor.' },
+    { head: 'LOGIT · repetition_penalty = 1,3', fmt: 'num', digits: 2,
+      rows: [{ t: 'güzel', v: 2.46, s: 'hl', note: '3,2 / 1,3' }, { t: 'lezzetli', v: 2.4 }, { t: 'iyi', v: 1.8 }, { t: 'taze', v: 1.2 }, { t: 'soğuk', v: 1.0 }],
+      caption: 'Hugging Face tarzı cezada, metinde daha önce geçmiş token’ın pozitif logit’i ceza değerine bölünüyor ve “güzel”in skoru 3,2 / 1,3 ≈ 2,46’ya iniyor. Bu cezada token’ın kaç kez geçtiği önemli değil, bir kez geçmiş olması yetiyor.' },
+    { head: 'OLASILIK · repetition_penalty = 1,3', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.337, s: 'hl' }, { t: 'lezzetli', v: 0.316 }, { t: 'iyi', v: 0.174 }, { t: 'taze', v: 0.095 }, { t: 'soğuk', v: 0.078 }],
+      caption: 'Yeni olasılıklarda “güzel” hâlâ önde, ama payı %51,5’ten %33,7’ye düştü ve “lezzetli” %31,6 ile neredeyse yanına geldi. Ceza tekrarı yasaklamadı, sadece diğer seçeneklere yer açtı.' },
+    { head: 'OLASILIK · frequency 0,5 + presence 0,5', fmt: 'pct',
+      rows: [{ t: 'güzel', v: 0.191, note: '3,2 − 1,0 − 0,5' }, { t: 'lezzetli', v: 0.386, s: 'hl' }, { t: 'iyi', v: 0.212 }, { t: 'taze', v: 0.116 }, { t: 'soğuk', v: 0.095 }],
+      caption: 'OpenAI tarzı cezada skordan çıkarma yapılıyor. “güzel” iki kez geçtiği için frequency_penalty iki kez (2 × 0,5 = 1,0), presence_penalty ise bir kez (0,5) düşülüyor ve logit 1,7’ye iniyor. Artık “lezzetli” %38,6 ile önde. Cezayı abartırsan modelin “ve”, “bir” gibi doğal olarak tekrar etmesi gereken kelimelerden de kaçmaya başladığını unutma.' },
+  ]}
+  note="Temsili logit’ler. Gerçekte ceza, metinde daha önce geçmiş bütün token’lara aynı anda uygulanıyor."
+/>
+
+Bütün bu adımları bir araya getirdiğimizde, model logit’leri ürettikten sonra token seçilene kadar olanları aşağıdaki gibi sıralayabiliriz. Hugging Face’in generate() fonksiyonu bu sırayı izliyor ve diğer kütüphanelerin çoğu da benzer bir sıra kullanıyor.
+
+<Steps
+  n={6}
+  caption="Bir token seçilene kadar"
+  steps={[
+    { label: 'Logit', code: 'model\n→ z', note: 'Model sözlükteki her token için bir skor üretiyor.' },
+    { label: 'Ceza', code: 'tekrar\nedenler ↓', note: 'Daha önce geçmiş token’ların skoru düşürülüyor.' },
+    { label: 'Temperature', code: 'z / T', note: 'Skorlar bölünerek farklar büyütülüyor ya da küçültülüyor.' },
+    { label: 'Kes', code: 'top-k\ntop-p\nmin-p', note: 'Kuyruk atılıyor, kalanlar yeniden ölçekleniyor.' },
+    { label: 'Zar', code: 'softmax\n→ seç', note: 'Kalan dağılımdan bir token çekiliyor ve metne ekleniyor.' },
+  ]}
+/>
+
+## 8. Seed: zarı tekrar atmak ve cevabın yine de değişmesi
+
+Örneklemedeki zar aslında gerçek bir zar sayılmaz, çünkü bilgisayarın ürettiği sayılar sözde rastgele. Bu sayılar *seed* adı verilen bir başlangıç değerinden belirli bir formülle üretiliyor, yani aynı seed ile başlayan üreteç her seferinde aynı sayı dizisini veriyor. Bu yüzden kendi bilgisayarında aynı model, aynı ayarlar ve aynı seed ile bir modeli çalıştırdığında genellikle aynı cevabı tekrar alabiliyorsun. Hugging Face’te bunun için `set_seed(42)` gibi tek bir satır yeterli.
+
+API’lerde ise işler bu kadar temiz değil. OpenAI’ın `seed` parametresi en iyi çaba esasıyla çalışıyor ve dokümantasyonu aynı seed ile aynı sonucun garanti edilmediğini açıkça yazıyor. Temperature’ı 0’a çekip zarı tamamen devreden çıkardığında bile durum değişmiyor ve aynı prompt zaman zaman farklı bir cevap verebiliyor. Peki zarı ortadan kaldırdığımız halde cevap neden değişiyor?
+
+Cevabın ilk parçası, bilgisayarların ondalıklı sayılarla toplama yapma biçiminde. Kayan noktalı (floating point) sayılarda toplamanın sırası sonucu çok az da olsa değiştirebiliyor. Python’da bunu kendin deneyebilirsin:
+
+```text
+(0.1 + 0.2) + 0.3  →  0.6000000000000001
+0.1 + (0.2 + 0.3)  →  0.6
+```
+
+Bir GPU modelin içindeki milyonlarca toplamayı paralel yapıyor ve bu toplamaların hangi sırayla birleştirileceği, kullanılan hesaplama yöntemine göre değişebiliyor. Thinking Machines Lab’in 2025’teki yazısı, bu değişkenliğin pratikteki asıl kaynağının sunucunun senin isteğini başka kullanıcıların istekleriyle birlikte işlemesi olduğunu gösteriyor. Aynı anda işlenen istek sayısı, yani batch boyutu, istekten isteğe değiştiği için hesaplamanın sırası da değişiyor ve logit’lerde virgülden sonra çok uzakta küçücük farklar oluşuyor.
+
+Bu farklar çoğu zaman hiçbir şeyi değiştirmiyor. Ama iki token’ın logit’i birbirine çok yakınsa küçük bir kayma sıralamayı tersine çevirebiliyor ve greedy seçim bile bu sefer diğer token’ı alıyor. 2. bölümden hatırlarsan tek bir farklı token cümlenin geri kalanını da değiştiriyor, çünkü model her yeni adımda o ana kadar yazılmış metne bakıyor. Bu yüzden uzun cevaplarda, temperature 0 olsa bile, bir noktadan sonra iki cevabın ayrışması şaşırtıcı değil.
+
+<Callout type="uyari">
+Bir uygulamanın testlerini “aynı prompt hep aynı cevabı verir” varsayımına dayandırma. Temperature 0 ve sabit seed ile bile API’den gelen cevaplar zaman zaman değişebiliyor ve model sağlayıcısı modeli güncellediğinde değişiklik çok daha büyük olabiliyor. Testlerde cevabın kelimesi kelimesine aynı olmasını beklemek yerine, istenen bilginin cevapta bulunup bulunmadığını ya da JSON gibi bir formatın geçerli olup olmadığını kontrol etmek daha sağlam bir yol.
+</Callout>
+
+## 9. Hangi iş için hangi ayar?
+
+Bu ayarların herkese uyan tek bir doğru değeri yok, ama işin türüne göre iyi başlangıç noktaları var. Aşağıdaki değerler toplulukta sık kullanılan başlangıç noktaları, bu yüzden onları kendi işinde birkaç örnekle denemeden kesin kural gibi kullanmamanı öneririm.
+
+<KeyList
+  items={[
+    { k: 'KOD', t: 'Kod, veri çıkarma, JSON, sınıflandırma.', d: 'Temperature 0 ile 0,2 arası. Doğru cevabın dar olduğu işlerde çeşitlilik bir değer katmıyor, sadece hata ihtimali ekliyor.' },
+    { k: 'SORU', t: 'Bilgi sorusu, özet, çeviri.', d: 'Temperature 0,2 ile 0,5 arası. Cümleler doğal kalıyor ama içerik dağılmıyor.' },
+    { k: 'SOHBET', t: 'Genel sohbet ve asistan cevapları.', d: 'Temperature 0,7 ile 1 arası, top-p 0,9 ile 0,95 arası. Çoğu sohbet arayüzünün varsayılanı bu bölgede.' },
+    { k: 'YARAT', t: 'Hikâye, beyin fırtınası, isim bulma.', d: 'Temperature 1 ile 1,2 arası, kuyruğu kesmek için top-p 0,95 ya da min-p 0,05–0,1. Aynı prompt’la birkaç cevap üretip aralarından seçmek de iyi çalışıyor.' },
+  ]}
+/>
+
+Birkaç pratik not ekleyeyim. OpenAI’ın API dokümantasyonu temperature ile top-p’yi aynı anda değiştirmek yerine birini seçip onunla oynamayı öneriyor, çünkü ikisi de aynı kuyruğu etkiliyor ve birlikte değiştiklerinde hangisinin ne yaptığını anlamak zorlaşıyor. Aralıklara da dikkat etmek gerekiyor. OpenAI’da temperature 0 ile 2 arasında ayarlanıyor ve varsayılan değer 1, yani orada 1 aralığın ortası, en yüksek değeri değil. Hugging Face’te ise `generate()` varsayılan olarak greedy çalışıyor, bu yüzden örnekleme için `do_sample=True` demen gerekiyor. Ayrıca bazı modellerin kendi `generation_config` dosyasında önceden ayarlanmış temperature ve top-p değerleri bulunuyor, yani hiçbir şey yazmasan bile model örnekleme yapıyor olabilir.
+
+Son olarak, bu ayarları her API’de bulamayabilirsin. Akıl yürütme (reasoning) modellerinin bir kısmında bu ayarlar sabitlenmiş durumda ve API onları değiştirmene izin vermiyor. Anthropic de 2026 sonu itibarıyla güncel Claude modellerinde temperature, top_p ve top_k parametrelerini kabul etmiyor, bu yüzden bu değerleri gönderen bir istek hata alıyor ve seçimin nasıl yapılacağına sağlayıcı kendisi karar veriyor. Bu modellerde çeşitliliği ayarlarla değil prompt’la yönetmen gerekiyor. Prompt tarafında temperature’ı nasıl kullanacağını PR-16’da konuşacağız.
+
+## 10. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki hiçbir kütüphane gerektirmiyor ve bu istasyondaki hesapları sıfırdan yazıyor, yani temperature, top-k ve top-p’yi kendi elinle uygulayıp zarı 10.000 kez atıyorsun. İkincisi aynı ayarların GPT-2 gibi gerçek bir modelde nasıl çalıştığını gösteriyor.
+
+```python title="zar.py"
+# Ek kütüphane gerekmiyor, sadece Python 3
+import math, random
+from collections import Counter
+
+tokenlar = ["güzel", "sıcak", "soğuk", "kötü", "yağmurlu"]
+logitler = [3.0, 2.0, 1.5, 0.5, 0.0]
+
+def dagilim(logitler, T=1.0, top_k=0, top_p=1.0):
+    z = [x / T for x in logitler]                      # 3. bölüm: temperature
+    e = [math.exp(x - max(z)) for x in z]
+    p = [x / sum(e) for x in e]                        # softmax
+    sira = sorted(range(len(p)), key=lambda i: -p[i])
+    tut = sira[:top_k] if top_k > 0 else sira          # 4. bölüm: top-k
+    toplam, cekirdek = 0.0, []
+    for i in tut:                                      # 5. bölüm: top-p
+        if toplam >= top_p:
+            break
+        cekirdek.append(i)
+        toplam += p[i]
+    s = sum(p[i] for i in cekirdek)
+    return {tokenlar[i]: p[i] / s for i in cekirdek}   # yeniden ölçekle
+
+random.seed(42)
+for ayar in [dict(T=0.5), dict(T=1.0), dict(T=2.0), dict(T=1.0, top_k=2), dict(T=1.0, top_p=0.9)]:
+    d = dagilim(logitler, **ayar)
+    cekilis = Counter(random.choices(list(d), weights=list(d.values()), k=10_000))
+    print(ayar, {t: f"{p:.3f}" for t, p in d.items()})
+    print("   10.000 atış:", dict(cekilis.most_common()))
+```
+
+```python title="gpt2_ornekleme.py"
+# pip install transformers torch
+from transformers import AutoTokenizer, AutoModelForCausalLM, set_seed
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+girdi = tok("I enjoy walking with my cute dog", return_tensors="pt")
+
+def uret(**ayar):
+    out = model.generate(**girdi, max_new_tokens=30, pad_token_id=tok.eos_token_id, **ayar)
+    return tok.decode(out[0], skip_special_tokens=True)
+
+print("GREEDY   :", uret())                                   # do_sample=False varsayılan
+set_seed(42)
+print("T=0.7    :", uret(do_sample=True, temperature=0.7, top_k=0))
+set_seed(42)
+print("T=1.5    :", uret(do_sample=True, temperature=1.5, top_k=0))
+set_seed(42)
+print("top-p 0.9:", uret(do_sample=True, top_p=0.9, top_k=0))
+set_seed(42)
+print("top-p 0.9, aynı seed:", uret(do_sample=True, top_p=0.9, top_k=0))
+print("ceza 1.3 :", uret(repetition_penalty=1.3))
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada çıkan olasılıkların bu istasyondaki tablolarla aynı olmasını bekleyebilirsin. T = 0,5’te 10.000 atışta “yağmurlu” sadece 20 civarında kez gelirken, T = 2’de 800’ün üzerinde gelecek. Top-k 2 ve top-p 0,9 satırlarında ise elenen token’lar listede hiç görünmeyecek.
+
+İkinci dosyada greedy satırının, Hugging Face blogundaki örnekte olduğu gibi, kendini tekrar etmeye başlamasını bekleyebilirsin. Hugging Face’te `top_k`’nin varsayılan değeri 50 olduğu için örnekleme satırlarında `top_k=0` yazarak bu filtreyi kapattım, böylece sadece incelediğimiz ayarın etkisini görüyorsun. Aynı seed ile çalıştırılan iki top-p satırının birebir aynı çıkması gerekiyor, çünkü yerel bilgisayarında zarı aynı başlangıç değeriyle tekrar atıyorsun. T = 1,5 satırı ise büyük ihtimalle bir noktadan sonra anlamsızlaşacak. Son satırda greedy seçime tekrar cezası eklediğimizde ilk satırdaki döngünün kırılıp kırılmadığına da bakabilirsin.
+
+<Callout type="hata">
+Sık yapılan hata, model bir cevabı yanlış ya da tutarsız verdiğinde ilk iş olarak temperature’ı düşürüp sorunun çözüldüğünü sanmak. Düşük temperature cevabı tutarlı hale getiriyor, ama tutarlı olmak doğru olmak anlamına gelmiyor. Model yanlış bir bilgiye yüksek olasılık veriyorsa, temperature 0 o yanlışı her seferinde aynı güvenle tekrarlıyor. Tutarsızlık bazen modelin o konuda emin olmadığının işareti ve bu işareti ayarla susturmak yerine prompt’u, bağlamı ya da modeli gözden geçirmek gerekiyor.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Temperature, top-k ve top-p modelin ağırlıklarını değiştirir mi?', a: 'Hayır. Model her zamanki gibi logit üretiyor; bu ayarlar sadece logit’ler olasılığa çevrilirken ve listeden token seçilirken devreye giriyor.' },
+    { q: 'Greedy seçim açık uçlu metinlerde neden sıkıcı ve tekrarlı metinler üretiyor?', a: 'Her adımda en olası token’ı almak cümlenin bütününü en iyi yapmıyor. Tekrar eden bir kalıp bir sonraki adımda yine en olası seçenek olabildiği için model döngüye giriyor. Holtzman ve ark. insan metninin de sürekli en olası kelimelerden oluşmadığını gösteriyor.' },
+    { q: 'Logit’ler 3, 2 ve 1 iken T = 0,5 kullanırsak softmax’a hangi skorlar girer? Dağılım daha sivri mi olur, daha düz mü?', a: '6, 4 ve 2 girer. Farklar ikiye katlandığı için dağılım daha sivri olur ve önde olan token daha da öne çıkar.' },
+    { q: 'Temperature en olası token’ın hangisi olduğunu değiştirebilir mi?', a: 'Hayır. Bütün logit’ler aynı pozitif sayıya bölündüğü için sıralama korunuyor. Sadece token’lar arasındaki olasılık farkı büyüyor ya da küçülüyor.' },
+    { q: 'Olasılıklar %58, %21, %13, %5 ve %3. Top-p 0,9 ile kaç token kalır?', a: 'Üç. 58 + 21 = 79 henüz 90’dan az, 13’ü ekleyince 92 oluyor ve eşik aşılıyor. Kalan üç token yeniden ölçekleniyor.' },
+    { q: 'Top-k’nin top-p’ye göre zayıf noktası nedir?', a: 'k sabit bir sayı ve modelin ne kadar emin olduğuna bakmıyor. Model eminken bile k aday bırakıyor, kararsızken makul adayları kesebiliyor. Top-p’de ise çekirdek dağılımın şekline göre kendiliğinden büyüyüp küçülüyor.' },
+    { q: 'Min-p 0,1 iken en olası token’ın olasılığı %40 ise eşik nedir?', a: '0,1 × %40 = %4. Olasılığı %4’ün altında kalan bütün token’lar atılıyor.' },
+    { q: 'repetition_penalty ile frequency_penalty arasındaki fark ne?', a: 'repetition_penalty (Hugging Face, CTRL) daha önce geçmiş token’ın logit’ini bir sayıya bölüyor ve kaç kez geçtiğine bakmıyor. frequency_penalty (OpenAI) logit’ten geçme sayısıyla orantılı bir miktar çıkarıyor, yani çok tekrar eden token daha çok ceza alıyor.' },
+    { q: 'Temperature 0 ve sabit seed ile bir API’ye aynı prompt’u gönderdim, cevaplar yine farklı. Neden?', a: 'Sunucuda kayan noktalı toplamaların sırası, aynı anda işlenen istek sayısına (batch) göre değişebiliyor ve logit’lerde çok küçük farklar oluşuyor. İki token’ın skoru çok yakınsa bu fark seçimi değiştiriyor ve sonraki bütün token’lar da farklılaşıyor.' },
+  ]}
+/>

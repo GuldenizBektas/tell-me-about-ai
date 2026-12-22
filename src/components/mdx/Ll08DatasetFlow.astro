@@ -1,0 +1,166 @@
+---
+// LL-08 · Veri seti örnek kartları: her kaynak (FLAN, Dolly, OASST, Alpaca…) kendi ham kaydıyla gelir,
+// sonra hepsi aynı ortak biçime (messages listesi) çevrilir. Kart kart ilerler, her kartın anlatımı var.
+//   cards: [{ name, tag, how, raw: [{k, v}], messages: [{role, content}], caption }]
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Card {
+  name: string;
+  tag: string;
+  how: string;
+  raw: { k: string; v: string }[];
+  messages: { role: string; content: string }[];
+  caption: string;
+}
+interface Props {
+  n?: number;
+  label?: string;
+  cards: Card[];
+  text: { raw: string; msgs: string; arrow: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, cards, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ captions: cards.map((c) => c.caption) });
+---
+
+<ll08-dataset-flow data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l8df-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="l8df-tabs" role="tablist">
+      {cards.map((c, i) => (<button type="button" role="tab" class="l8df-tab" data-tab={i}>{c.name}</button>))}
+    </div>
+
+    {cards.map((c) => (
+      <div class="l8df-card" data-card hidden>
+        <div class="l8df-raw">
+          <div class="l8df-top">
+            <span class="l8df-k">{text.raw}</span>
+            <b class="l8df-name">{c.name}</b>
+            <span class="l8df-tag">{c.tag}</span>
+          </div>
+          <dl class="l8df-fields">
+            {c.raw.map((f) => (<div><dt>{f.k}</dt><dd>{f.v}</dd></div>))}
+          </dl>
+          <p class="l8df-how">{c.how}</p>
+        </div>
+        <div class="l8df-arrow" aria-hidden="true"><span>{text.arrow}</span></div>
+        <div class="l8df-msgs">
+          <span class="l8df-k">{text.msgs}</span>
+          {c.messages.map((m, j) => (
+            <div class={`l8df-msg r-${m.role}`} style={`--d:${0.9 + j * 0.25}s`}>
+              <code>{m.role}</code>
+              <span>{m.content}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    ))}
+
+    <div class="l8df-foot">
+      <span class="l8df-dots" data-dots>{cards.map(() => <i></i>)}</span>
+      <p class="l8df-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l8df-note">{note}</p>}
+  </Figure>
+</ll08-dataset-flow>
+
+<script>
+  class Ll08DatasetFlow extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const caps: string[] = JSON.parse(this.dataset.demo!).captions;
+      const cards = [...this.querySelectorAll<HTMLElement>('[data-card]')];
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        cards.forEach((c, j) => {
+          c.hidden = j !== i;
+          c.classList.remove('go');
+        });
+        // yeniden çizdirip animasyonu baştan başlat
+        void cards[i].offsetWidth;
+        cards[i].classList.add('go');
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
+        cap.textContent = caps[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      tabs.forEach((t, j) => t.addEventListener('click', () => { stop(); show(j); }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(cards.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= cards.length - 1 ? stop() : show(this.i + 1)), 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll08-dataset-flow', Ll08DatasetFlow);
+</script>
+
+<style>
+  .l8df-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l8df-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l8df-ctl .go { background: var(--ink); color: var(--cream, var(--paper)); }
+  .l8df-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l8df-tab { min-height: 36px; padding: 0 12px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 12px; font-weight: 700; cursor: pointer; }
+  :global(ll08-dataset-flow .l8df-tab.on) { background: var(--ll); }
+  .l8df-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+
+  .l8df-card { display: grid; grid-template-columns: minmax(0, 1fr) 54px minmax(0, 1fr); gap: 10px; align-items: stretch; }
+  .l8df-card[hidden] { display: none; }
+  .l8df-raw, .l8df-msgs { border: 2px solid var(--ink); background: var(--paper); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .l8df-top { display: flex; flex-direction: column; gap: 2px; }
+  .l8df-name { font-size: 17px; }
+  .l8df-tag { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l8df-fields { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+  .l8df-fields div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; border-left: 3px solid #6A3FA3; padding-left: 8px; }
+  .l8df-fields dt { font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: #6A3FA3; }
+  .l8df-fields dd { margin: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+  .l8df-how { margin: 4px 0 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--ink-2); border-top: 1.5px dashed var(--ink); padding-top: 8px; }
+  .l8df-arrow { display: flex; align-items: center; justify-content: center; }
+  .l8df-arrow span { writing-mode: vertical-rl; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; background: var(--ll); color: var(--ink); padding: 10px 6px; border: 2px solid var(--ink); }
+  .l8df-msg { display: flex; flex-direction: column; gap: 2px; border-left: 6px solid var(--c, var(--ink)); padding: 6px 8px; background: rgba(220, 211, 238, 0.35); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+  .l8df-msg code { background: none; padding: 0; font-size: 11px; font-weight: 700; }
+  .l8df-msg span { white-space: pre-line; }
+  .r-system { --c: #8a7f96; }
+  .r-user { --c: #2A5BA8; }
+  .r-assistant { --c: var(--ll); }
+
+  /* giriş animasyonu */
+  :global(ll08-dataset-flow .l8df-card.go .l8df-raw) { animation: l8df-in 0.5s both; }
+  :global(ll08-dataset-flow .l8df-card.go .l8df-arrow) { animation: l8df-in 0.5s 0.5s both; }
+  :global(ll08-dataset-flow .l8df-card.go .l8df-msgs > .l8df-k) { animation: l8df-in 0.4s 0.8s both; }
+  :global(ll08-dataset-flow .l8df-card.go .l8df-msg) { animation: l8df-in 0.45s var(--d) both; }
+  @keyframes l8df-in { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+
+  .l8df-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l8df-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l8df-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l8df-dots :global(i.on) { background: var(--ll); }
+  .l8df-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l8df-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l8df-card { grid-template-columns: minmax(0, 1fr); }
+    .l8df-arrow span { writing-mode: horizontal-tb; padding: 6px 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(ll08-dataset-flow .l8df-card.go *) { animation: none !important; }
+  }
+  @media (max-width: 560px) { .l8df-foot { flex-direction: column; gap: 8px; } }
+</style>

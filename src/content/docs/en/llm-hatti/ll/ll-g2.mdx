@@ -5,4 +5,483 @@ line: "ll"
 order: 2
 shortName: "Diffusion"
 branch: "LL-G"
+subtitle: Add noise to an image step by step, then teach a network to take that noise back out. That’s how an image is born from pure noise.
+description: "How do diffusion models work? The forward process (Gaussian noise added step by step), the noise schedule, the network that predicts noise and its MSE training objective, the sampling loop, latent diffusion (VAE, U-Net/DiT, text conditioning with CLIP/T5, cross-attention), classifier-free guidance, and the trade-off between steps, quality and speed. With interactive examples."
+why: "Stable Diffusion, Flux and most models that generate video and audio are built on this idea. Knowing what guidance scale, step count, seed and negative prompt actually do saves you from turning those knobs blindly."
+quip: "The image is carved out of the noise, one step at a time."
+readingMinutes: 45
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: COURSE
+    title: Hugging Face Diffusion Models Course
+    source: Hugging Face · free course + notebooks
+    note: A hands-on course that goes from training a tiny diffusion model from scratch to opening up Stable Diffusion. Do the first two units after this station.
+    url: https://huggingface.co/learn/diffusion-course/unit0/1
+  - kind: BLOG
+    title: The Annotated Diffusion Model
+    source: Niels Rogge, Kashif Rasul · Hugging Face blog
+    note: Turns the DDPM paper into PyTorch code line by line. The code behind sections 2–5 of this station lives here.
+    url: https://huggingface.co/blog/annotated-diffusion
+  - kind: BLOG
+    title: What are Diffusion Models?
+    source: Lilian Weng · blog
+    note: The full math, with derivations. Go here when you want to know where the formulas come from.
+    url: https://lilianweng.github.io/posts/2021-07-11-diffusion-models/
+  - kind: BLOG
+    title: The Illustrated Stable Diffusion
+    source: Jay Alammar · blog
+    note: The best visual explanation of the latent diffusion pipeline. Read it alongside section 7.
+    url: https://jalammar.github.io/illustrated-stable-diffusion/
+  - kind: DOCS
+    title: Diffusers documentation
+    source: Hugging Face · docs + sample code
+    note: Pipelines, schedulers and models. The library used in the “Try it yourself” section.
+    url: https://huggingface.co/docs/diffusers/index
+papers:
+  - title: Denoising Diffusion Probabilistic Models
+    authors: Ho, Jain, Abbeel
+    year: 2020
+    note: DDPM. Established predicting the noise with an MSE loss and the 1,000-step linear schedule.
+    url: https://arxiv.org/abs/2006.11239
+  - title: High-Resolution Image Synthesis with Latent Diffusion Models
+    authors: Rombach et al.
+    year: 2022
+    note: Latent diffusion. The paper behind Stable Diffusion.
+    url: https://arxiv.org/abs/2112.10752
+  - title: Classifier-Free Diffusion Guidance
+    authors: Ho, Salimans
+    year: 2022
+    note: The method behind the guidance scale setting.
+    url: https://arxiv.org/abs/2207.12598
+  - title: Denoising Diffusion Implicit Models
+    authors: Song, Meng, Ermon
+    year: 2020
+    note: DDIM. Sampling the same model in far fewer steps.
+    url: https://arxiv.org/abs/2010.02502
+  - title: Improved Denoising Diffusion Probabilistic Models
+    authors: Nichol, Dhariwal
+    year: 2021
+    note: Where the cosine noise schedule comes from.
+    url: https://arxiv.org/abs/2102.09672
+  - title: Scalable Diffusion Models with Transformers
+    authors: Peebles, Xie
+    year: 2023
+    note: DiT. Diffusion with a transformer instead of a U-Net; the ancestor of today’s large image and video models.
+    url: https://arxiv.org/abs/2212.09748
+  - title: Deep Unsupervised Learning using Nonequilibrium Thermodynamics
+    authors: Sohl-Dickstein et al.
+    year: 2015
+    note: The paper that first proposed the diffusion idea. Historical.
+    url: https://arxiv.org/abs/1503.03585
+sideNote: The animations in this station run on a 48×48 image drawn in code. The noising part is computed with the real DDPM schedule; the images labelled “the model’s guess” are illustrative, because no real network runs in your browser.
+seeAlso: [LL-G1, LL-G3, LL-G4, LL-03, LL-05]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Lg2DenoiseDemo from '../../../../../components/mdx/Lg2DenoiseDemo.astro';
+import Lg2Chain from '../../../../../components/mdx/Lg2Chain.astro';
+import Lg2Schedule from '../../../../../components/mdx/Lg2Schedule.astro';
+import Lg2TrainStep from '../../../../../components/mdx/Lg2TrainStep.astro';
+import Lg2Pipeline from '../../../../../components/mdx/Lg2Pipeline.astro';
+import Lg2Guidance from '../../../../../components/mdx/Lg2Guidance.astro';
+
+On the main line we saw how an LLM produces text. In LL-01 the model predicted one token at a time, appended it to the text and repeated the same job. In LL-G1 we said that generative models learn the distribution of their data and draw new samples from it. You could try the same route for images and predict pixels one by one, left to right and top to bottom. That works, but a 512×512 image holds 786,432 numbers, so it’s painfully slow. That’s why Stable Diffusion, Flux and nearly every tool like them use a different idea. Instead of writing the image piece by piece, they produce the whole image at once, starting from noise and cleaning it up step by step.
+
+In this station we’ll build that idea from the ground up. I’ll assume you’ve never met it before, so every idea comes first with a small image and an animation, then in plain words, and the formulas come last, worked out by hand. By the end you’ll be able to answer three questions. How does a model get a meaningful image out of pure noise? What makes the model draw a red house when you type “a red house”? And what do the “steps”, “guidance scale” and “seed” settings in image tools actually change?
+
+## 1. The big idea: breaking is easy, fixing can be learned
+
+Picture a photo and sprinkle a little static over it. Then a little more, and a little more. Do that a few hundred times and nothing of the photo is left; you’re holding random noise, like the snow on an old TV. Going in this direction is easy, because adding noise doesn’t require any knowledge at all. You’re just rolling dice.
+
+Going the other way is hard. To look at a noisy image and say how much of it is noise and how much is picture, you need to know what images usually look like. If you know, for example, that skies tend to be smooth and blue and that houses have straight edges, you can call the specks that don’t fit those facts noise and wipe them away. That is exactly what a diffusion model does. We teach a neural network, over millions of images, to find the noise in a noisy image. Once training is done we hand the network pure noise and ask it to remove the noise step by step. At every step it cleans up a little of what it thinks “can’t belong to a real image”, and a few hundred steps later out comes an image that never existed but looks like a real one.
+
+You can watch both directions in the figure below. The “ADD NOISE” button destroys the image over 1,000 steps, and “REMOVE NOISE” starts from pure noise and brings the image back. You can also jump to any step with the slider. The two bars show how much image and how much noise is left at that step, and the caption at the bottom explains what’s happening at each stage.
+
+<Lg2DenoiseDemo
+  n={1}
+  label="Adding noise and removing it"
+  ui={{ fwd: 'ADD NOISE ▶', rev: '◀ REMOVE NOISE', stop: '❚❚ STOP', t: 'STEP t', signal: 'IMAGE SHARE', noise: 'NOISE SHARE', xt: 'CURRENT IMAGE', eps: 'NOISE ε', x0hat: 'MODEL’S GUESS' }}
+  say={[
+    { t: 0, f: 'This is our clean image, called x₀ in diffusion terms. A small 48×48 house, a hill and a sun. The middle square is the noise that will get mixed into the image during the forward process. Press a button or drag the slider to the right.', r: 'We’re there. The process that started from pure noise ends at this image. The guess on the right and the image on the left are now the same, because there is no noise left to remove.' },
+    { t: 60, f: 'The first steps add very little noise each time. The noise amount (β) at the first step is only 0.0001, so the image looks almost the same, with just a faint grain starting to show.', r: 'These are the last steps. The whole structure of the image is already in place, so the model is only cleaning up fine grain.' },
+    { t: 160, f: 'The noise share is growing and the edges of the house are getting grainy. You can still recognise the picture easily, because the image share is still bigger than the noise share.', r: 'Details arrive in this range. The sharp edges of the window, the door and the roof come into focus. The model laid down the rough structure earlier; now it’s doing the fine work.' },
+    { t: 260, f: 'Around step 260 the two bars are equal, and from here on the image holds more noise than picture. You can still make out the big colour regions, the blue sky and the green hill, but the details are gone.', r: 'The rough structure has appeared. The model has decided where the sky, the hill and the house go. The guess on the right is blurry, but the colour regions are in the right place.' },
+    { t: 500, f: 'The image has almost disappeared. At step 500 the image share is only 0.28 and everything else is noise. Your eye can barely see anything now, but a trace of the image is still there in the numbers.', r: 'The first hints are emerging from the noise. The model is starting to decide which regions will be bright and which dark. The guess on the right is still just a smudge of colour.' },
+    { t: 800, f: 'In the last steps almost nothing of the image remains. At step 1,000 the image share is 0.006, so what we have is pure Gaussian noise with mean 0 and variance 1.', r: 'The reverse process starts here, from pure noise. At every step the model predicts the noise in this square and removes part of it. On the right you see the model’s guess of the final image, and at this point that guess is just an average colour.' },
+  ]}
+  note="The noising is computed with the real DDPM schedule (β: 0.0001 → 0.02, T = 1,000). In the reverse direction I replay the same noise path backwards so you can follow it; real sampling draws fresh noise at every step. The “model’s guess” on the right is illustrative."
+/>
+
+Let’s put what the figure showed into words. A diffusion model has two processes. The first is the *forward process*, which turns the image into noise step by step. It is completely fixed and learns nothing; it’s just a formula and some random numbers. The second is the *reverse process*, which turns noise into an image step by step. A neural network drives this direction, and that network is the only part of a diffusion model that gets trained.
+
+I’d like you to notice the right-hand panel during the reverse process, because it shows very nicely how diffusion “thinks”. The model first commits to the rough structure, the colour regions and big shapes, and leaves details for the end. It’s like a painter who sketches first and then switches to a finer brush. That’s also why, in image tools, the picture first shows up as a blurry blob and then sharpens.
+
+<PullQuote>The image is carved out of the noise, one step at a time.</PullQuote>
+
+## 2. The forward process: breaking the image step by step
+
+Let’s first define the easy direction, adding noise, precisely. To a computer an image is just a table of numbers. In diffusion models every colour channel of every pixel is mapped to a number between −1 and 1. Our 48×48 image has 48 × 48 × 3 = 6,912 numbers, and adding noise to the image means adding a small random number to each of them.
+
+These random numbers are drawn from the *standard Gaussian distribution* (the normal distribution). Numbers drawn from it have mean 0, most fall between −1 and 1, and they rarely go beyond ±2. We’ll call them ε (epsilon). At each step the image is updated like this:
+
+```text
+x_t = √(1 − β_t) · x_(t−1)  +  √β_t · ε
+```
+
+Let’s read the formula in words. You take the previous image, multiply it by `√(1 − β_t)` to fade it slightly, and add fresh noise scaled by `√β_t`. Here `β_t` (beta) is a small number that sets how much noise is added at that step. The DDPM paper uses T = 1,000 steps, with `β` growing in a straight line from 0.0001 at the first step to 0.02 at the last. At the first step `√β = 0.01`, so almost nothing is added, but stack those tiny steps 1,000 times and the image is gone.
+
+You might wonder why we fade the image a little at every step. It keeps the numbers from getting out of hand. If we only added noise, the spread of the values would grow a bit every step and after 1,000 steps we’d have huge numbers. The two coefficients are chosen together to keep the total variance around 1, because their squares add up to `(1 − β) + β = 1`. So the process ends at almost exactly pure noise with mean 0 and variance 1, and the reverse process can always start from that known point.
+
+### The shortcut: jumping to any step at once
+
+The forward process has a very handy property. To get the image at step 500 you don’t need to add noise 500 times, because a sum of Gaussian noises is itself Gaussian noise. That lets you fold all the steps into a single formula:
+
+```text
+ᾱ_t = (1 − β_1) · (1 − β_2) · … · (1 − β_t)
+
+x_t = √ᾱ_t · x_0  +  √(1 − ᾱ_t) · ε
+```
+
+`ᾱ_t` (alpha bar) is the product of the fading factors of the first t steps, and it answers the question “how much of the original image is left at step t?” The orange bar in Figure 1 showed `√ᾱ_t` and the purple bar showed `√(1 − ᾱ_t)`. The formula says x_t is a mix of the clean image and pure noise in fixed proportions. As the steps go on, the image’s share shrinks and the noise’s share grows.
+
+Let’s work one pixel by hand. Say the pixel’s clean value is `x_0 = 0.8` and the drawn noise is `ε = −1.1`. In the DDPM schedule `ᾱ_500 ≈ 0.0786` at step 500, so `√ᾱ ≈ 0.280` and `√(1 − ᾱ) ≈ 0.960`:
+
+```text
+x_500 = 0.280 · 0.8  +  0.960 · (−1.1)
+      = 0.224 − 1.056
+      ≈ −0.83
+```
+
+A bright pixel (0.8) has become a dark one (−0.83), and almost all of that value comes from noise. Only a trace of 0.224 is left of the original. That calculation is why the image in Figure 1 is nearly invisible at step 500.
+
+The figure below shows the two processes as a chain. Orange arrows are the forward process, purple arrows the reverse process. Step through with NEXT or press PLAY.
+
+<Lg2Chain
+  n={2}
+  label="Forward and reverse process"
+  ui={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', fwd: 'FORWARD PROCESS q · fixed, no learning', rev: 'REVERSE PROCESS p_θ · learned', jump: 'SHORTCUT · from x₀ to x_t in one go', net: 'NEURAL NET ε_θ(x_t, t) · “what is the noise in this image?”' }}
+  frames={[
+    { on: ['imgs'], s: 'You’re looking at the same image at five different moments. x₀ is the clean image and x₁₀₀₀ is the pure noise left after 1,000 steps. Each image in between is the previous one with a bit more noise added.' },
+    { on: ['imgs', 'fwd'], s: 'The orange arrows are the forward process, written q in the literature. Each arrow adds a small amount of Gaussian noise to the image. Nothing is learned here; it’s just a fixed formula and dice rolls.' },
+    { on: ['imgs', 'fwd', 'jump'], s: 'The forward process has a handy property. To get the image at step 300 you don’t have to add noise 300 times; you can jump from x₀ to x₃₀₀ with a single formula. This shortcut is what makes training fast.' },
+    { on: ['imgs', 'rev'], s: 'The purple arrows are the reverse process, written p_θ. This direction is hard, because separating noise from a noisy image requires knowing what images generally look like.' },
+    { on: ['imgs', 'rev', 'net'], s: 'A neural network takes on this hard job. It looks at the noisy image and the step number and predicts the noise inside it. Removing part of the predicted noise takes you to the previous, slightly cleaner image. The θ stands for the network’s parameters, learned in training.' },
+  ]}
+  note="The thumbnails are drawn with the real DDPM schedule and the same noise sample. Each arrow stands for hundreds of steps in between."
+/>
+
+## 3. The noise schedule: how fast do we add noise?
+
+The list `β_1, β_2, …, β_T` that sets how much noise is added at each step is called the *noise schedule*. The linear schedule DDPM uses works, but it has a flaw. If you noticed in Figure 1, the image is almost completely gone by about step 500. That means roughly the second half of the 1,000 steps is spent in a pure-noise region with no trace of the image left. The model can’t learn much from those steps during training, because there’s no image left to learn from.
+
+In 2021 Alex Nichol and Prafulla Dhariwal proposed the *cosine schedule* to fix this. It defines `ᾱ_t` directly with a cosine curve, so information is destroyed at a more even pace. According to their paper the difference matters most for small images. The figure below shows how the two schedules change the share of the image left at each step (`√ᾱ_t`). Pick a step with the slider and compare how much each schedule has damaged the image at that same step.
+
+<Lg2Schedule
+  n={3}
+  label="Linear vs cosine schedule"
+  ui={{ t: 'STEP t', lin: 'LINEAR (DDPM)', cos: 'COSINE', yAxis: '↑ SHARE OF IMAGE LEFT · √ᾱ_t', say: 'At step {t} the linear schedule keeps {lin} of the image, the cosine schedule keeps {cos}. Because the cosine schedule destroys information more slowly, fewer steps are wasted in the image-free, pure-noise region.', sayEnd: 'At step 1,000 both schedules arrive at the same place and nothing of the image is left. In both cases the reverse process starts from here, from pure noise.' }}
+  note="Both curves are computed from their formulas: linear β 0.0001 → 0.02, cosine with s = 0.008. The thumbnails use the same noise sample."
+/>
+
+The choice of schedule decides how much practice the model gets at each noise level. That’s why the schedule used in training also has to be known at sampling time. In diffusers this information lives in an object called the *scheduler*, and when you download a model its scheduler settings come with it.
+
+## 4. The reverse process and training: predicting the noise
+
+Now we can move to the hard part, learning to remove noise. The first idea that comes to mind is to give the network a noisy image and ask it to predict the clean one. The DDPM paper suggested something that looks even simpler, and it remains one of the most common choices today. We give the network the noisy image and the step number and ask it to predict the noise that was added.
+
+The two tasks are actually equivalent. The shortcut formula in section 2 wrote x_t as a mix of the clean image and noise. If the network predicts the noise correctly, we can invert the formula and recover the clean image too:
+
+```text
+x̂_0 = ( x_t − √(1 − ᾱ_t) · ε̂ ) / √ᾱ_t
+```
+
+The “model’s guess” panel in Figure 1 stood for this calculation. Predicting the noise also has a practical advantage. The noise is the same kind of thing at every step, numbers with mean 0 and variance 1, so the network’s output stays at a similar scale at every step, which keeps training stable.
+
+### The training objective: mean squared error
+
+Scoring the network’s prediction is simple too. We added the noise ourselves, so we know the right answer. For every number we take the difference between the predicted noise (ε̂) and the real noise (ε), square it, and average over all the numbers. This measure is called *mean squared error* (MSE):
+
+```text
+loss = mean( (ε − ε_θ(x_t, t))² )
+
+ε        : the real noise we added to the image
+x_t      : √ᾱ_t · x_0 + √(1 − ᾱ_t) · ε   (the noisy image built with the shortcut)
+ε_θ(·)   : the network’s noise prediction, θ its parameters
+```
+
+In LL-01 we saw a language model trained with cross-entropy. There the model produced a probability distribution over the next token. Here the network predicts a number for every pixel, so the loss is MSE, which measures the gap between numbers. Everything else is the same. We compute the loss, use gradient descent to nudge the parameters in the direction that lowers it a little, and repeat millions of times.
+
+Let’s follow one training step with numbers, on a toy image of just 4 pixels. Step through with NEXT. Orange boxes are positive numbers, purple boxes negative.
+
+<Lg2TrainStep
+  n={4}
+  label="One training step, in numbers"
+  ui={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  rows={[
+    { k: 'CLEAN IMAGE x₀ · 4 PIXELS', v: [0.8, -0.6, 0.2, 1.0], at: 0 },
+    { k: 'STEP t = 250 · COEFFICIENTS', f: '√ᾱ₂₅₀ and √(1 − ᾱ₂₅₀)', v: [0.724, 0.690], at: 1, d: 3 },
+    { k: 'NOISE ε', f: 'drawn from a standard Gaussian', v: [0.5, -1.2, 1.5, -0.3], at: 2 },
+    { k: 'NOISY IMAGE x_t', f: '0.724 · x₀ + 0.690 · ε', v: [0.92, -1.26, 1.18, 0.52], at: 3 },
+    { k: 'NETWORK’S GUESS ε̂', f: 'ε_θ(x_t, t = 250)', v: [0.4, -1.0, 1.1, -0.2], at: 4 },
+    { k: 'SQUARED ERROR', f: '(ε − ε̂)²', v: [0.01, 0.04, 0.16, 0.01], at: 5 },
+    { k: 'LOSS · MEAN', f: '(0.01 + 0.04 + 0.16 + 0.01) / 4', v: [0.055], at: 6 },
+  ]}
+  stages={[
+    'We pick an image from the training data. So you can follow the arithmetic by hand, our image is just 4 pixels, which means 4 numbers. In real training it’s tens of thousands of numbers, and each step uses a batch of images rather than a single one.',
+    'We pick a random step between 1 and 1,000, and this time it’s 250. In the linear schedule this step’s coefficients are 0.724 and 0.690, so at this step the image and the noise have almost equal shares.',
+    'We draw one noise number per pixel from the standard Gaussian. Because we generated these numbers ourselves, we know the right answer, and these are exactly what we’ll ask the network to find.',
+    'We build the noisy image in one go with the shortcut formula. For the first pixel, 0.724 · 0.8 + 0.690 · 0.5 = 0.92. We didn’t add noise 250 times; the shortcut let us jump straight to this step.',
+    'We give the network the noisy image and the step number (250), and it returns its guess of the noise. The guess isn’t bad, but it isn’t perfect either; for the third pixel it said 1.1 instead of 1.5.',
+    'For every pixel we square the gap between the real noise and the guess. Squaring turns negative gaps positive and also punishes big mistakes more. The biggest error is the third pixel’s 0.4 gap, which squares to 0.16.',
+    'The mean of the squares is this step’s loss, 0.055. Gradient descent nudges the network’s parameters in the direction that lowers this number a little. Then the same thing repeats with a new image, a new t and new noise.',
+  ]}
+  note="The network’s guess is made up; every other number is computed with the real DDPM schedule. The first script in section 10 reproduces these rows with diffusers."
+/>
+
+This calculation has a nice side effect. If we turn the network’s noise guess into a clean-image guess, for the first pixel we get `(0.92 − 0.690 · 0.4) / 0.724 ≈ 0.89`. The true value is 0.8, so the network’s guess of the image isn’t bad either. In other words, the better the network predicts the noise, the better it has predicted the clean image.
+
+The whole training loop is just the four steps below. As you can see in “The Annotated Diffusion Model”, the code for this loop is only a few lines long.
+
+<Steps
+  n={5}
+  caption="The training loop of a diffusion model (DDPM paper, Algorithm 1)"
+  steps={[
+    { label: '1 · Pick', code: 'x₀, t ∈ 1…1000', note: 'Pick an image from the dataset and a random step.' },
+    { label: '2 · Corrupt', code: 'x_t = √ᾱ·x₀ + √(1−ᾱ)·ε', note: 'Draw Gaussian noise and build the noisy image with the shortcut.' },
+    { label: '3 · Predict', code: 'ε̂ = ε_θ(x_t, t)', note: 'Give the network the noisy image and the step number.' },
+    { label: '4 · Update', code: 'MSE(ε, ε̂) → ∇', note: 'Compute the loss and update the parameters with gradient descent.' },
+  ]}
+/>
+
+### How does the network know which step it’s on?
+
+The network has to work with nearly clean images (t = 10) and with nearly pure noise (t = 990), and the job is very different in those two cases. That’s why the step number t is also an input. The most common way to feed it in will look familiar. In DDPM the step number is turned into a vector with the same sinusoidal encoding we met in LL-03 for positions, and added into the network’s layers. The spinning clock hands that carried “which position is this token at?” there carry “how much noise is in this image?” here.
+
+In DDPM and in Stable Diffusion 1.x the network itself is a *U-Net*. A U-Net shrinks the image step by step to summarise it, then grows it back to produce an output for every pixel, with shortcut connections between layers of the same size. Having input and output of the same size suits this job perfectly, because it takes an image in and gives back a noise prediction for every pixel. In newer large models the U-Net is increasingly being replaced by a transformer, which we’ll see in section 7.
+
+## 5. The sampling loop: from pure noise to an image
+
+Once the network is trained, we generate a new image by running the reverse process. We start from pure noise, have the network predict the noise at each step, and clean the image by one step based on that prediction. DDPM’s sampling rule looks like this:
+
+```text
+x_T ~ pure Gaussian noise
+for t = T, T−1, …, 1:
+    ε̂      = ε_θ(x_t, t)
+    x_(t−1) = 1/√(1 − β_t) · ( x_t − β_t / √(1 − ᾱ_t) · ε̂ )  +  σ_t · z
+output: x_0
+```
+
+The formula looks intimidating, but it does two things. The part in parentheses removes from the image the small share of the predicted noise that belongs to this step. We don’t remove the whole predicted noise at once, because a single prediction, especially at high noise, is rough and often wrong. Taking a small step and looking at the new image again is much safer. The `σ_t · z` term at the end adds fresh noise. That may seem odd at first, but this bit of noise puts a slightly different image in front of the model at every step, which keeps sampling random and varied. In DDPM its size is chosen as `σ_t² = β_t`, and no noise is added at the very last step.
+
+We can draw an analogy with the language model from LL-01. There, the model picked one token at each step and extended the text by one, until the text was done. Here, the model cleans the whole image a little at each step, until the steps run out. A language model writes text from left to right; a diffusion model paints an image from coarse to fine.
+
+This is also where the seed comes in. The starting noise and the noise added at each step come from a random number generator. The seed is that generator’s starting value, so the same model, prompt, settings and seed give you the same image every time. Change the seed and you start from different noise, so you get a different image.
+
+## 6. Steps, quality and speed
+
+DDPM’s biggest problem was speed. Each step means running the network once, and 1,000 steps means running it 1,000 times. A language model also runs 1,000 times for a 1,000-token answer, but each run produces a single token and earlier computation can be cached. In diffusion the whole image is processed again at every step.
+
+So a big part of diffusion research went into one question: how do we get the same quality in fewer steps? The first big move was *DDIM* in 2020. DDIM uses the same trained model but changes the sampling formula so it can skip steps, and in the paper’s experiments it samples 10 to 50 times faster. Today diffusers ships many *schedulers* for this, and you can cut the step count just by swapping the scheduler, without retraining the model. Later came *distillation* methods, which train a new model to do in one or a few steps what a large, slow model did in many.
+
+| Method | Typical steps | Note |
+|---|---|---|
+| DDPM (2020) | 1,000 | Each step is one run of the network. |
+| DDIM and modern schedulers | 20–50 | Same model, different sampling formula. Diffusers defaults to 50 steps for Stable Diffusion 1.x. |
+| Latent Consistency Models (2023) | 2–8 | A model squeezed into few steps through distillation. |
+| SD-Turbo, SDXL-Turbo (2023) | 1–4 | Adversarial distillation. No guidance (scale = 0). |
+
+The link between step count and quality isn’t linear. Up to a point, more steps clearly improve the image; past that point the difference is hard to see but the time keeps growing. Where that point lies depends on your scheduler and your model.
+
+<Callout type="not">
+Classifier-free guidance, which we’ll see in the next section, runs the network twice per step, once with the prompt and once without. So a 50-step Stable Diffusion image is really 100 U-Net runs. In practice the two runs are done together in one batch, but the compute still doubles. This is one more advantage of the Turbo models that skip guidance.
+</Callout>
+
+## 7. Latent diffusion: shrink the image, then work
+
+So far we’ve thought of diffusion directly on pixels. That’s fine for our 48×48 image, but a 512×512 colour image holds 512 × 512 × 3 = 786,432 numbers, and the U-Net has to process all of them at every one of 50 steps. That costs a lot of memory and a lot of time.
+
+The *latent diffusion* paper published in 2022 by Robin Rombach and colleagues offered a very practical fix, and Stable Diffusion was built on it. The idea goes like this. Most of the numbers in an image are redundant. If a patch of sky is plain blue, there’s no need to store each of its hundreds of pixels separately. So let’s first train a model that compresses an image into a much smaller representation, and run diffusion on that small representation.
+
+The compression is done by a *VAE* (variational autoencoder). We’ll cover VAEs in detail in LL-G3; here it’s enough to know its two parts. The *encoder* squeezes the image into a small tensor and the *decoder* opens that tensor back into an image. In Stable Diffusion 1.x the encoder turns a 512×512×3 image into a 64×64×4 tensor. Height and width shrink by 8, and the 3 colour channels are replaced by 4 *latent channels*. This small tensor is called the *latent*, and the difference is huge:
+
+```text
+pixel image : 512 × 512 × 3 = 786,432 numbers
+latent      :  64 ×  64 × 4 =  16,384 numbers
+ratio       : 786,432 / 16,384 = 48 times fewer numbers
+```
+
+Diffusion itself doesn’t change. The forward process, the noise schedule, the network that predicts noise and the MSE training all still apply exactly as described. The only difference is that everything happens on the latent instead of on pixels. In training, the image goes through the encoder first, and the noise is added to the latent. In generation we start from a noisy latent, the U-Net cleans it step by step, and at the very end the decoder runs once to open the clean latent into an image.
+
+### Conditioning on text: telling the model what to draw
+
+The model we’ve described so far makes a random image, but we can’t choose which one. For “a red house” to produce a red house, the network has to look at the prompt while predicting the noise. So a third thing is added to its inputs:
+
+```text
+ε̂ = ε_θ(x_t, t, text)
+```
+
+The text has to be turned into numbers before it reaches the network, and a separate, pretrained *text encoder* does that. Stable Diffusion 1.x uses the text half of OpenAI’s CLIP model (ViT-L/14). CLIP was trained on image–caption pairs collected from the internet to work out which caption belongs to which image, so the vectors it produces are strongly tied to visual meaning. We’ll talk about CLIP more in LL-G4. The prompt is first split into tokens (LL-02), then passed through CLIP’s transformer, giving a 768-number contextual embedding for every token (LL-03). Short prompts are padded to 77 tokens with a special padding token, and long ones are cut at 77. In the end the U-Net receives a 77 × 768 table. The text encoder stays frozen during training, so only the U-Net learns. Newer models use stronger text encoders. Google’s Imagen used a large T5 language model to understand the text, and Stable Diffusion 3 uses two CLIP models together with T5.
+
+How the U-Net looks at that table will feel familiar from LL-05. *Cross-attention* layers are placed inside the U-Net. Attention had query, key and value vectors, and in self-attention all three came from the same sentence. In cross-attention the queries come from every position of the latent, while the keys and values come from the prompt’s tokens. So every region of the latent asks the prompt “which word am I about?” The region that will become the roof pays strong attention to the “red” and “house” tokens, while the sky region looks at “sun”. This happens at every step and in many layers of the U-Net.
+
+The figure below puts all these pieces together. Use NEXT to follow a prompt’s journey into an image step by step.
+
+<Lg2Pipeline
+  n={6}
+  label="The latent diffusion pipeline"
+  prompt="a small red house on a green hill, bright sun"
+  steps={50}
+  ui={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', step: 'step {k} / {n}' }}
+  boxes={{
+    prompt: { t: 'PROMPT', d: 'The sentence you typed.' },
+    enc: { t: 'TEXT ENCODER · CLIP', d: 'The prompt is split into tokens and run through a frozen CLIP text model.' },
+    emb: { t: 'TEXT EMBEDDINGS · 77 × 768', d: 'A 768-number vector per token. The U-Net will look at these through cross-attention.' },
+    noise: { t: 'NOISE LATENT · 4 × 64 × 64', d: 'Pure noise generated from the seed. The compressed image will take shape in this tensor.' },
+    unet: { t: 'U-NET · DENOISING LOOP', d: 'Predicts the noise at every step and the scheduler removes that much. It looks at the text again at every step.' },
+    lat: { t: 'CLEAN LATENT · 4 × 64 × 64', d: '16,384 numbers. All the information in the image sits in this small tensor.' },
+    dec: { t: 'VAE DECODER', d: 'Scales the latent up 8× back into pixels. Runs only once.' },
+    img: { t: 'IMAGE · 512 × 512 × 3', d: '786,432 numbers, 48 times more than the latent.' },
+  }}
+  stages={[
+    { on: ['prompt'], s: 'It all starts with a sentence. In our example the prompt is “a small red house on a green hill, bright sun”. The model can’t read it as is; it first has to become numbers.' },
+    { on: ['enc'], s: 'The prompt is split into tokens and passed through CLIP’s text encoder. Because CLIP was trained to match images with their captions, its vectors carry visual meaning. This encoder is never updated during diffusion training.' },
+    { on: ['emb'], s: 'The result is a table of 77 rows. Each row is a token’s 768-number contextual embedding, and short prompts are padded to 77 with padding tokens. It’s the same embedding idea from LL-03, now used to steer image generation.' },
+    { on: ['noise'], s: 'On the image side we work with a 4×64×64 latent instead of a 512×512 image, and we start it as pure noise. The grey squares are the latent’s 4 channels. The seed decides this starting noise; the same seed gives the same noise.' },
+    { on: ['unet', 'emb'], s: 'This is where the real work happens. The U-Net looks at the noisy latent and the step number and predicts the noise, and the scheduler cleans the latent by one step. Cross-attention layers inside the U-Net look at the text embeddings at every step. In this example the loop runs 50 times.' },
+    { on: ['lat'], s: 'When the loop ends we have a clean latent. The grey squares don’t tell us much, but all the information in the image is stored in these 16,384 numbers. All 50 expensive steps ran on this small tensor.' },
+    { on: ['dec', 'img'], s: 'In the last step the VAE decoder scales the latent up 8× into a 512×512-pixel image. The decoder runs only once in the whole process. This division of labour is what makes latent diffusion fast.' },
+  ]}
+  note="The latent channels are illustrative; the values here are derived in code. Sizes are those of Stable Diffusion 1.x."
+/>
+
+### From U-Net to transformer: DiT
+
+In recent years the noise-predicting network itself has started to change. In 2023 William Peebles and Saining Xie proposed *DiT* (Diffusion Transformer), which uses a transformer directly instead of a U-Net. DiT cuts the latent into small squares (patches), treats each square like a token, and runs them through the transformer blocks we saw in LL-04. So image patches attend to each other the way words in a sentence do. The paper’s main finding was that images kept getting better as the transformer got bigger. That scaling behaviour is the same one we saw in LLMs, and it’s why newer models such as Stable Diffusion 3, Flux and OpenAI’s video model Sora use transformer-based diffusion.
+
+<Callout type="not">
+Newer models such as Stable Diffusion 3 and Flux are technically trained with a closely related method called *rectified flow* or *flow matching*. There the path between noise and image is defined as a straight line, and the network predicts the velocity along that path instead of the noise. The core idea stays the same, though. You start from noise and move towards an image step by step with a learned network, so everything in this station carries over to those models.
+</Callout>
+
+## 8. Classifier-free guidance: how closely should the prompt be followed?
+
+A text-conditioned model does take the prompt into account, but in practice it often doesn’t do so strongly enough. The images come out washed-out and indecisive, and some details of the prompt get lost. The fix is *classifier-free guidance* (CFG), proposed by Jonathan Ho and Tim Salimans in 2022. The “guidance scale” or “CFG scale” setting in image tools is exactly this method’s knob.
+
+The first part of the method happens in training. During training a fraction of the prompts are randomly dropped and replaced with empty text. According to the Stable Diffusion 1.x model card, that fraction is 10%. So the same network learns two jobs at once: making a noise prediction that fits the prompt when one is given, and making a generic “any image” prediction when the prompt is empty.
+
+The second part happens in sampling. At every step we run the network twice, once with the prompt and once with the empty prompt. The difference between the two predictions shows which way the prompt pulls the image. Then we start from the unconditional prediction and add that difference, scaled up by `w`:
+
+```text
+ε̂ = ε_uncond + w · (ε_cond − ε_uncond)
+
+w = 0  →  unconditional prediction only, prompt ignored
+w = 1  →  plain conditional prediction, no guidance
+w > 1  →  the prompt’s effect is amplified
+```
+
+Let’s try a number. For one pixel, say the unconditional prediction is 0.20 and the prompted one is 0.30. With `w = 7.5` the result is `0.20 + 7.5 · (0.30 − 0.20) = 0.95`. The direction in which the prompt pushes this pixel has been stretched to 7.5 times the gap between the two predictions. In the figure below you can see that stretch in the arrow diagram and try the effect of the guidance scale with the slider.
+
+<Lg2Guidance
+  n={7}
+  label="Playing with the guidance scale"
+  ui={{ w: 'GUIDANCE SCALE w', uncond: 'uncond.', cond: 'prompted', guided: 'guided', result: 'RESULT (ILLUSTRATIVE)', prompt: 'a small red house on a green hill, bright sun' }}
+  say={[
+    { w: 0, s: 'At w = 0 the model ignores the prompt entirely and uses only the unconditional prediction. You get an image, but not the one you asked for; it comes out generic, blurry and random.' },
+    { w: 1, s: 'w = 1 means the plain conditional prediction, with no guidance at all. The house and the hill show up, but the image is washed-out and indecisive, because the model follows the prompt only as much as training taught it to.' },
+    { w: 3, s: 'As guidance grows, the purple arrow reaches further along the direction from the unconditional to the prompted prediction. The model starts emphasising what the prompt asks for and the image sharpens.' },
+    { w: 6, s: 'The diffusers default for Stable Diffusion 1.x is 7.5, and this range is often a good balance. The image is sharp and faithful to the prompt, and the colours still look natural.' },
+    { w: 10, s: 'At very high guidance the model overshoots. Colours get oversaturated, contrast blows out, and images from the same prompt start to look alike. Faithfulness to the prompt is now hurting quality.' },
+  ]}
+  note="Illustrative: the image on the right doesn’t come from a real model but from a simple formula that mimics the typical effect of guidance. The formula in the arrow diagram is the real CFG formula."
+/>
+
+Think of the guidance scale as a dial between quality and variety. At low values the model is freer and the results more varied, but they can drift from the prompt. At high values it sticks tightly to the prompt, but the images start to resemble each other and, past a point, look artificial. The right value depends on the model. For Stable Diffusion 1.x, 7.5 is a good start, while distilled Turbo models use a guidance of 0. One more note. The original paper writes the same formula slightly differently, and its `w` is one less than ours, so the paper’s `w = 0` corresponds to `w = 1` here. The `guidance_scale` parameter in diffusers uses the definition above.
+
+*Negative prompts* are a small variation on this formula. In the diffusers Stable Diffusion pipeline, when you give a negative prompt it takes the place of the empty text used for the unconditional prediction. Since the formula stays the same, the model is now pushed away from your negative prompt instead of away from the empty prompt. That’s why negative prompts like “blurry, low quality” work.
+
+## 9. Images, video, audio and beyond
+
+The basic diffusion recipe doesn’t care much about the type of data. If you can write your data as a tensor of numbers and add Gaussian noise to it, you can train a noise-predicting network and apply the same recipe. That’s why the same idea now shows up in very different areas.
+
+<KeyList
+  items={[
+    { k: 'IMAGE', t: 'Text-to-image, image editing.', d: 'Stable Diffusion, SDXL, SD3, Flux, Imagen. The same model can erase part of an image and fill it back in (inpainting) or restyle an image (img2img). In those tasks the process doesn’t start from pure noise but from a partly noised version of an existing image.' },
+    { k: 'VIDEO', t: 'Frames are a tensor too.', d: 'A video is a stack of images spread over time. Stable Video Diffusion and OpenAI’s Sora are diffusion-based. Sora’s technical report describes the model as a diffusion transformer that treats patches of video like tokens.' },
+    { k: 'AUDIO', t: 'Waveforms or spectrograms.', d: 'Models such as AudioLDM and Stable Audio turn sound into a latent or a spectrogram and use the same recipe to generate music and sound effects.' },
+    { k: 'TEXT', t: 'A new area of experiments.', d: 'Diffusion language models, where tokens are masked and then revealed step by step (for example LLaDA), are being researched. Instead of writing text left to right, they produce all tokens together over a few rounds. Most LLMs today, though, still run on the next-token prediction we saw in LL-06.' },
+  ]}
+/>
+
+## 10. Try it yourself
+
+There are two small experiments here. The first uses the diffusers DDPM scheduler without downloading any model and reproduces the numbers from Figure 4. The second generates a real image with SD-Turbo, a small and fast text-to-image model, and compares the same prompt at different step counts.
+
+```python title="forward_process.py"
+# pip install diffusers torch
+import torch
+from diffusers import DDPMScheduler
+
+# DDPM's linear schedule: β 0.0001 → 0.02 over 1000 steps
+sched = DDPMScheduler(num_train_timesteps=1000, beta_start=0.0001,
+                      beta_end=0.02, beta_schedule="linear")
+ab = sched.alphas_cumprod          # ᾱ_t; index 0 = step 1
+
+for t in [1, 100, 250, 500, 1000]:
+    a = ab[t - 1]
+    print(f"t={t:4d}  image share √ᾱ={a.sqrt():.3f}  noise share √(1-ᾱ)={(1 - a).sqrt():.3f}")
+
+# The toy image from Figure 4
+x0  = torch.tensor([[0.8, -0.6, 0.2, 1.0]])
+eps = torch.tensor([[0.5, -1.2, 1.5, -0.3]])
+xt  = sched.add_noise(x0, eps, torch.tensor([249]))   # t = 250
+print(xt)                          # expected: ≈ [0.92, -1.26, 1.18, 0.52]
+
+eps_hat = torch.tensor([[0.4, -1.0, 1.1, -0.2]])     # "network's guess" (made up)
+print(torch.nn.functional.mse_loss(eps_hat, eps))    # expected: 0.055
+```
+
+```python title="sd_turbo.py"
+# pip install diffusers transformers accelerate torch
+import torch
+from diffusers import AutoPipelineForText2Image
+
+device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+dtype = torch.float32 if device == "cpu" else torch.float16
+pipe = AutoPipelineForText2Image.from_pretrained("stabilityai/sd-turbo", torch_dtype=dtype).to(device)
+
+prompt = "a small red house on a green hill under a bright sun"
+for steps in [1, 2, 4]:
+    image = pipe(prompt, num_inference_steps=steps, guidance_scale=0.0,
+                 generator=torch.manual_seed(42)).images[0]
+    image.save(f"house_{steps}_steps.png")
+
+# Look at what the U-Net actually sees: a latent, not pixels
+latent = pipe(prompt, num_inference_steps=1, guidance_scale=0.0, output_type="latent").images
+print(latent.shape)                # guess: torch.Size([1, 4, 64, 64])
+```
+
+A few things to watch for when you run them.
+
+In the first script’s output you’ll see the image share drop to 0.724 at step 250, 0.280 at step 500 and 0.006 at step 1,000. These are the numbers behind the bars in Figure 1 and the hand calculation in section 2. Note that diffusers numbers steps from 0, so our step 250 is index `249` in code.
+
+The second script downloads the model on first run, which is a few GB. Without a GPU it also runs on CPU, just slowly. SD-Turbo was distilled to produce an image in a single step, so we set guidance to 0; this model doesn’t use CFG. Put the three images side by side and see the effect of the step count for yourself. Then try writing the prompt in another language. The model’s text encoder was trained mostly on English captions, so expect the result to get noticeably worse. Finally, `output_type="latent"` on the last line skips the decoder and returns the 4×64×64 latent the U-Net works on, so you can see section 7’s 48-fold shrink with your own eyes.
+
+<Callout type="hata">
+A common mistake is trying to fix quality problems by cranking up the guidance scale or the step count. Past a point, guidance makes the image oversaturated and artificial, and extra steps only make it slower. These settings are also model-specific. Using 50 steps and 7.5 guidance on a Turbo model doesn’t improve the image; it ruins it. Before you start using a model, check the step count and guidance value recommended on its model card.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What is the basic difference between the forward and reverse processes in a diffusion model?', a: 'The forward process adds Gaussian noise to the image step by step and is completely fixed; nothing is learned. The reverse process removes the noise step by step, and a trained neural network does that.' },
+    { q: 'Do you need to add noise 500 times to get the noisy image at step 500?', a: 'No. Because a sum of Gaussian noises is Gaussian, you can jump there in one go with x_t = √ᾱ_t · x₀ + √(1 − ᾱ_t) · ε. This shortcut is what makes training fast.' },
+    { q: 'What does the network predict in DDPM, and what loss trains it?', a: 'It predicts the noise (ε) that was added to the noisy image. The loss is the mean squared error (MSE) between the real noise and the prediction.' },
+    { q: 'Why is predicting the noise equivalent to predicting the clean image?', a: 'x_t is a mix of the clean image and the noise with known coefficients. If you know the noise you can compute the clean image as x̂₀ = (x_t − √(1 − ᾱ_t) · ε̂) / √ᾱ_t.' },
+    { q: 'How does the network know which noise level it’s working at?', a: 'The step number t is also an input. In DDPM it’s turned into a sinusoidal embedding, the same idea as the positional encoding in LL-03.' },
+    { q: 'What problem does the cosine schedule fix compared to the linear one?', a: 'With the linear schedule the image is almost gone halfway through, and many of the last steps are wasted in pure noise. The cosine schedule destroys information at a more even pace.' },
+    { q: 'Why is latent diffusion so much cheaper than diffusion in pixel space?', a: 'The VAE compresses a 512×512×3 image into a 64×64×4 latent, 48 times fewer numbers. All the denoising steps run on that small latent, and the decoder runs only once at the end.' },
+    { q: 'How does the prompt reach the U-Net?', a: 'The prompt is split into tokens and passed through a frozen text encoder (CLIP in SD 1.x), giving a 77 × 768 embedding table. In the U-Net’s cross-attention layers the queries come from the latent and the keys and values from this table.' },
+    { q: 'What happens as you raise the guidance scale from 1 to 15? How many network runs does CFG need per step?', a: 'In ε̂ = ε_uncond + w · (ε_cond − ε_uncond) the prompt’s effect is scaled by w. The image first gets sharper and more faithful to the prompt, then at very high values looks oversaturated and artificial. Each step needs two predictions, so the network runs twice.' },
+  ]}
+/>

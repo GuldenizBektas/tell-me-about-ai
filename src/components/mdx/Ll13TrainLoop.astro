@@ -1,0 +1,189 @@
+---
+// LL-13 · LoRA eğitim döngüsü, kare kare. Donmuş W (mor) ile eğitilen A, B (turuncu) ayrı yollarda.
+// frames: her kare için anlatım + hangi kutuların yandığı + ileri/geri akış + sayaçlar.
+//   on: ['x','W','A','B','plus','h','loss','file','merge'] içinden
+//   flow: 'fwd' | 'bwd' | undefined
+//   readouts: [etiket, değer][]  (sağ alttaki küçük tablo)
+import Figure from './Figure.astro';
+
+interface Frame { caption: string; on: string[]; flow?: 'fwd' | 'bwd'; readouts?: [string, string][]; bZero?: boolean; wHit?: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  frames: Frame[];
+  text: { prev: string; play: string; next: string; frozen: string; trainable: string; target: string; file: string; merge: string; noGrad: string };
+  note?: string;
+}
+const { n, label, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames });
+---
+
+<air-ll13-loop data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l13l-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <svg viewBox="0 0 560 300" role="img" aria-label={label} class="l13l-svg">
+      <defs>
+        <marker id="l13l-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="l13l-arh" />
+        </marker>
+      </defs>
+      <!-- ileri yollar -->
+      <g class="l13l-paths">
+        <path d="M66,150 L100,150 L100,75 L140,75" data-p="fwd" />
+        <path d="M66,150 L100,150 L100,225 L140,225" data-p="fwd" />
+        <path d="M260,75 L330,75 L330,134" data-p="fwd" />
+        <path d="M196,225 L218,225" data-p="fwd" />
+        <path d="M274,225 L330,225 L330,166" data-p="fwd" />
+        <path d="M346,150 L384,150" data-p="fwd" />
+        <path d="M432,150 L462,150" data-p="fwd" />
+      </g>
+      <!-- geri yollar (gradient) -->
+      <g class="l13l-back">
+        <path d="M462,170 L432,170" />
+        <path d="M384,170 L350,170 L350,245 L276,245" />
+        <path d="M218,245 L198,245" />
+        <path d="M340,128 L340,95 L264,95" class="l13l-blocked" />
+      </g>
+      <text x="296" y="102" class="l13l-x" data-wx>✕</text>
+
+      <g data-el="x"><rect x="20" y="130" width="46" height="40" class="l13l-box" /><text x="43" y="156" class="l13l-t" text-anchor="middle">x</text></g>
+      <g data-el="W">
+        <rect x="140" y="40" width="120" height="70" class="l13l-box l13l-frz" />
+        <text x="200" y="72" class="l13l-t" text-anchor="middle">W</text>
+        <text x="200" y="94" class="l13l-s" text-anchor="middle">{text.frozen}</text>
+      </g>
+      <g data-el="A">
+        <rect x="140" y="200" width="56" height="50" class="l13l-box l13l-trn" />
+        <text x="168" y="231" class="l13l-t" text-anchor="middle">A</text>
+      </g>
+      <g data-el="B">
+        <rect x="218" y="200" width="56" height="50" class="l13l-box l13l-trn" />
+        <text x="246" y="231" class="l13l-t" text-anchor="middle" data-btxt>B</text>
+      </g>
+      <text x="207" y="280" class="l13l-s l13l-or" text-anchor="middle">{text.trainable}</text>
+      <g data-el="plus"><circle cx="330" cy="150" r="16" class="l13l-box" /><text x="330" y="157" class="l13l-t" text-anchor="middle">+</text></g>
+      <g data-el="h"><rect x="384" y="130" width="48" height="40" class="l13l-box" /><text x="408" y="156" class="l13l-t" text-anchor="middle">h</text></g>
+      <g data-el="loss">
+        <rect x="462" y="125" width="92" height="50" class="l13l-box" />
+        <text x="508" y="148" class="l13l-s" text-anchor="middle">loss</text>
+        <text x="508" y="166" class="l13l-s l13l-xs" text-anchor="middle">{text.target}</text>
+      </g>
+      <g data-el="file"><rect x="400" y="30" width="142" height="40" class="l13l-box l13l-trn" /><text x="471" y="55" class="l13l-s" text-anchor="middle">{text.file}</text></g>
+      <g data-el="merge"><rect x="400" y="215" width="142" height="40" class="l13l-box l13l-frz" /><text x="471" y="240" class="l13l-s l13l-mg" text-anchor="middle">{text.merge}</text></g>
+    </svg>
+    <div class="l13l-read" data-read></div>
+    <div class="l13l-foot">
+      <span class="l13l-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l13l-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l13l-note">{note}</p>}
+  </Figure>
+</air-ll13-loop>
+
+<script>
+  type F = { caption: string; on: string[]; flow?: string; readouts?: [string, string][]; bZero?: boolean; wHit?: boolean };
+  class AirLl13Loop extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: F[] };
+      const els = [...this.querySelectorAll<SVGGElement>('[data-el]')];
+      const svg = this.querySelector('svg')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const read = this.querySelector('[data-read]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const btxt = this.querySelector('[data-btxt]')!;
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        els.forEach((g) => {
+          const id = g.dataset.el!;
+          const hidden = (id === 'file' || id === 'merge') && !f.on.includes(id);
+          g.classList.toggle('l13l-hide', hidden);
+          g.classList.toggle('l13l-on', f.on.includes(id));
+        });
+        svg.classList.toggle('l13l-fwd', f.flow === 'fwd');
+        svg.classList.toggle('l13l-bwd', f.flow === 'bwd');
+        svg.classList.toggle('l13l-whit', !!f.wHit);
+        btxt.textContent = f.bZero ? 'B=0' : 'B';
+        (btxt as SVGTextElement).style.fontSize = f.bZero ? '14px' : '';
+        read.innerHTML = '';
+        (f.readouts ?? []).forEach(([k, v]) => {
+          const d = document.createElement('div');
+          const s = document.createElement('span'); s.textContent = k;
+          const b = document.createElement('b'); b.textContent = v;
+          d.append(s, b); read.appendChild(d);
+        });
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll13-loop', AirLl13Loop);
+</script>
+
+<style>
+  .l13l-ctl { display: flex; gap: 6px; }
+  .l13l-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l13l-ctl .go { background: var(--ink); color: var(--cream); }
+  .l13l-svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l13l-box { fill: var(--paper); stroke: var(--ink); stroke-width: 2; transition: fill 0.4s, stroke-width 0.3s; }
+  .l13l-frz { fill: var(--lavender); }
+  .l13l-trn { fill: #F6D9BF; }
+  .l13l-t { font-family: var(--font-mono); font-size: 20px; font-weight: 700; fill: var(--ink); }
+  .l13l-s { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--ink); letter-spacing: 0.04em; }
+  .l13l-or { fill: var(--ll); }
+  .l13l-xs { font-size: 10px; letter-spacing: 0; }
+  [data-el] { transition: opacity 0.5s; opacity: 0.45; }
+  :global([data-el].l13l-on) { opacity: 1; }
+  :global([data-el].l13l-on) .l13l-box { stroke-width: 3.5; }
+  :global([data-el].l13l-on) .l13l-trn { fill: var(--ll); }
+  :global([data-el].l13l-hide) { opacity: 0; }
+  .l13l-paths path { fill: none; stroke: var(--ink); stroke-width: 2; stroke-opacity: 0.35; marker-end: url(#l13l-ar); }
+  .l13l-arh { fill: var(--ink); }
+  .l13l-back path { fill: none; stroke: #6A3FA3; stroke-width: 2.5; stroke-dasharray: 6 5; opacity: 0; transition: opacity 0.4s; marker-end: url(#l13l-ar); }
+  .l13l-x { font-family: var(--font-mono); font-size: 20px; font-weight: 700; fill: #B8323F; opacity: 0; transition: opacity 0.4s; }
+  :global(svg.l13l-fwd) .l13l-paths path { stroke: var(--ll); stroke-opacity: 1; stroke-dasharray: 7 5; animation: l13l-flow 0.9s linear infinite; }
+  :global(svg.l13l-bwd) .l13l-back path { opacity: 1; animation: l13l-flow 0.9s linear infinite; }
+  :global(svg.l13l-bwd) .l13l-back .l13l-blocked { opacity: 0.35; }
+  :global(svg.l13l-whit) .l13l-x { opacity: 1; }
+  @keyframes l13l-flow { to { stroke-dashoffset: -24; } }
+  .l13l-read { display: flex; flex-wrap: wrap; gap: 10px; min-height: 44px; }
+  .l13l-read :global(div) { display: flex; flex-direction: column; gap: 2px; border-left: 3px solid var(--ll); padding: 2px 10px; }
+  .l13l-read :global(span) { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); }
+  .l13l-read :global(b) { font-family: var(--font-mono); font-size: 14px; }
+  .l13l-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l13l-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l13l-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l13l-dots :global(i.on) { background: var(--ll); }
+  .l13l-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l13l-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { :global(svg.l13l-fwd) .l13l-paths path, :global(svg.l13l-bwd) .l13l-back path { animation: none; } }
+  @media (max-width: 520px) {
+    .l13l-foot { flex-direction: column; }
+    /* Dar ekranda SVG yarı ölçeğe iniyor; küçük etiketleri okunur tutmak için büyüt. */
+    .l13l-s { font-size: 15px; letter-spacing: 0; }
+    .l13l-xs { font-size: 11px; }
+    .l13l-mg { font-size: 12.5px; }
+  }
+</style>

@@ -1,0 +1,187 @@
+---
+// LL-G2 · Şekil: latent diffusion (Stable Diffusion tarzı) boru hattı, adım adım.
+// Metin yolu: prompt → text encoder → embedding'ler. Görüntü yolu: gürültü latent'i → U-Net döngüsü
+// (cross-attention ile metne bakar) → temiz latent → VAE decoder → görüntü.
+//   boxes: her kutunun başlığı (t) ve açıklaması (d); stages: [{ on: kutu id'leri, s: anlatım }]
+import Figure from './Figure.astro';
+
+type Id = 'prompt' | 'enc' | 'emb' | 'noise' | 'unet' | 'lat' | 'dec' | 'img';
+interface Props {
+  n?: number;
+  label?: string;
+  ui: { prev: string; play: string; next: string; step: string };
+  prompt: string;
+  steps?: number;
+  boxes: Record<Id, { t: string; d: string }>;
+  stages: { on: Id[]; s: string }[];
+  note?: string;
+}
+const { n, label, ui, prompt, steps = 50, boxes, stages, note } = Astro.props;
+const order: Id[] = ['prompt', 'enc', 'emb', 'noise', 'unet', 'lat', 'dec', 'img'];
+const data = JSON.stringify({ stages, steps, step: ui.step });
+---
+
+<lg2-pipeline data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="lg2p-ctl">
+      <button type="button" class="pxs" data-prev>{ui.prev}</button>
+      <button type="button" class="pxs" data-play>{ui.play}</button>
+      <button type="button" class="pxs go" data-next>{ui.next}</button>
+    </div>
+
+    <div class="lg2p-wrap"><div class="lg2p-grid">
+      {order.map((id) => (
+        <div class={`lg2p-box b-${id}`} data-box={id}>
+          <span class="lg2p-t">{boxes[id].t}</span>
+          {id === 'prompt' && <span class="lg2p-prompt">“{prompt}”</span>}
+          {id === 'emb' && <span class="lg2p-emb">{Array.from({ length: 12 }, (_, i) => <i style={`background:rgba(${i % 3 ? '217,115,31' : '106,63,163'},${(0.25 + 0.6 * Math.abs(Math.sin(i * 2.1))).toFixed(2)})`}></i>)}</span>}
+          {(id === 'noise' || id === 'unet' || id === 'lat') && (
+            <span class="lg2p-lat">{[0, 1, 2, 3].map((c) => <canvas data-lat={id} data-ch={c} width="12" height="12"></canvas>)}</span>
+          )}
+          {id === 'unet' && <code class="lg2p-count" data-count></code>}
+          {id === 'img' && <canvas class="lg2p-img" data-img width="24" height="24"></canvas>}
+          <span class="lg2p-d">{boxes[id].d}</span>
+        </div>
+      ))}
+    </div></div>
+
+    <div class="lg2p-foot">
+      <span class="lg2p-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="lg2p-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="lg2p-note">{note}</p>}
+  </Figure>
+</lg2-pipeline>
+
+<script>
+  import { baseImage, gaussian, alphaBarLinear, noisy, paint, paintGray, SIZE } from './Lg2Pixels';
+
+  // SIZE×SIZE resimden 4 kanallı, 12×12'lik temsili bir "latent" türet
+  function toLatent(img: Float32Array) {
+    const S = 12, out = new Float32Array(4 * S * S);
+    const lum = new Float32Array(S * S);
+    for (let y = 0; y < S; y++)
+      for (let x = 0; x < S; x++) {
+        let r = 0, g = 0, b = 0;
+        const f = SIZE / S, n = f * f;
+        for (let dy = 0; dy < f; dy++)
+          for (let dx = 0; dx < f; dx++) {
+            const i = ((f * y + dy) * SIZE + f * x + dx) * 3;
+            r += img[i] / n; g += img[i + 1] / n; b += img[i + 2] / n;
+          }
+        const p = y * S + x;
+        lum[p] = (r + g + b) / 3;
+        out[p] = lum[p];
+        out[S * S + p] = (r - g) * 1.4;
+        out[2 * S * S + p] = (b - (r + g) / 2) * 1.2;
+      }
+    for (let y = 0; y < S; y++)
+      for (let x = 0; x < S; x++) {
+        const p = y * S + x;
+        const nx = lum[y * S + Math.min(S - 1, x + 1)], ny = lum[Math.min(S - 1, y + 1) * S + x];
+        out[3 * S * S + p] = Math.max(-1, Math.min(1, (Math.abs(nx - lum[p]) + Math.abs(ny - lum[p])) * 3 - 0.6));
+      }
+    return out;
+  }
+
+  class Lg2Pipeline extends HTMLElement {
+    i = 0;
+    timer = 0;
+    anim = 0;
+    connectedCallback() {
+      const { stages, steps, step } = JSON.parse(this.dataset.demo!) as { stages: { on: string[]; s: string }[]; steps: number; step: string };
+      const img = baseImage();
+      const lat = toLatent(img);
+      const lnoise = gaussian(lat.length, 5);
+      const ab = alphaBarLinear();
+      paint(this.querySelector<HTMLCanvasElement>('[data-img]')!, img);
+      const chans = (id: string) => [...this.querySelectorAll<HTMLCanvasElement>(`canvas[data-lat="${id}"]`)];
+      const drawLat = (id: string, v: Float32Array) => chans(id).forEach((c, k) => paintGray(c, v.subarray(k * 144, (k + 1) * 144), 12));
+      drawLat('noise', lnoise);
+      drawLat('lat', lat);
+      drawLat('unet', lnoise);
+      const count = this.querySelector('[data-count]')!;
+      const setCount = (k: number) => (count.textContent = step.replace('{k}', String(k)).replace('{n}', String(steps)));
+      setCount(0);
+      const runUnet = () => {
+        cancelAnimationFrame(this.anim);
+        const t0 = performance.now(), dur = 3200;
+        const tick = (now: number) => {
+          const f = Math.min(1, (now - t0) / dur);
+          const k = Math.round(f * steps);
+          drawLat('unet', noisy(lat, lnoise, ab[Math.round(1000 * (1 - k / steps))]));
+          setCount(k);
+          if (f < 1) this.anim = requestAnimationFrame(tick);
+        };
+        this.anim = requestAnimationFrame(tick);
+      };
+      const boxes = [...this.querySelectorAll<HTMLElement>('[data-box]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const seen = (i: number) => new Set(stages.slice(0, i + 1).flatMap((s) => s.on));
+      const show = (i: number) => {
+        this.i = i;
+        const on = stages[i].on, done = seen(i);
+        boxes.forEach((b) => {
+          b.classList.toggle('in', done.has(b.dataset.box!));
+          b.classList.toggle('now', on.includes(b.dataset.box!));
+        });
+        const unetSeen = stages.slice(0, i).some((s) => s.on.includes('unet'));
+        if (on.includes('unet')) runUnet();
+        else { cancelAnimationFrame(this.anim); drawLat('unet', unetSeen ? lat : lnoise); setCount(unetSeen ? steps : 0); }
+        cap.textContent = stages[i].s;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); cancelAnimationFrame(this.anim); }
+  }
+  customElements.define('lg2-pipeline', Lg2Pipeline);
+</script>
+
+<style>
+  .lg2p-ctl { display: flex; gap: 6px; }
+  .lg2p-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .lg2p-ctl .go { background: var(--ink); color: var(--cream); }
+  .lg2p-grid { display: grid; grid-template-columns: 1fr; gap: 22px; }
+  .lg2p-box { position: relative; border: 2px solid var(--ink); background: var(--paper); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; opacity: 0.25; transition: opacity 0.4s, box-shadow 0.4s, background 0.4s; }
+  .lg2p-box.in { opacity: 1; }
+  .lg2p-box.now { box-shadow: 0 0 0 4px var(--ll); }
+  .b-unet.now { background: var(--lavender); }
+  .lg2p-box:not(.b-emb):not(.b-img)::after { content: '↓'; position: absolute; left: 50%; bottom: -22px; transform: translateX(-50%); font-weight: 700; font-size: 16px; color: var(--ink-2); }
+  .lg2p-t { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; }
+  .lg2p-d { font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+  .lg2p-prompt { font-size: 15px; font-weight: 600; }
+  .lg2p-emb { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 2px; max-width: 240px; }
+  .lg2p-emb i { height: 14px; border: 1px solid var(--ink); display: block; }
+  .lg2p-wrap { container-type: inline-size; }
+  .lg2p-lat { display: grid; grid-template-columns: repeat(4, minmax(0, 44px)); gap: 4px; }
+  .lg2p-lat canvas { width: 100%; aspect-ratio: 1; height: auto; }
+  .lg2p-lat canvas, .lg2p-img { width: 100%; max-width: 44px; image-rendering: pixelated; border: 2px solid var(--ink); display: block; }
+  .lg2p-img { max-width: 120px; aspect-ratio: 1; }
+  .lg2p-count { font-size: 12px; background: none; padding: 0; color: var(--ll); font-weight: 700; }
+  .lg2p-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .lg2p-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; flex-wrap: wrap; max-width: 60px; }
+  .lg2p-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .lg2p-dots :global(i.on) { background: var(--ll); }
+  .lg2p-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .lg2p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @container (min-width: 560px) {
+    .lg2p-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 40px; }
+    .b-prompt { grid-column: 1; grid-row: 1; } .b-enc { grid-column: 1; grid-row: 2; } .b-emb { grid-column: 1; grid-row: 3; }
+    .b-noise { grid-column: 2; grid-row: 2; } .b-unet { grid-column: 2; grid-row: 3; } .b-lat { grid-column: 2; grid-row: 4; }
+    .b-dec { grid-column: 2; grid-row: 5; } .b-img { grid-column: 2; grid-row: 6; }
+    .b-emb::after { content: '→'; position: absolute; right: -32px; top: 50%; transform: translateY(-50%); font-weight: 700; font-size: 20px; color: var(--ll); }
+  }
+</style>

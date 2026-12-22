@@ -1,0 +1,203 @@
+---
+// LL-10 · Context window'u bir çalışma masası gibi gösteren, kare kare ilerleyen animasyon.
+//   capacity: masanın token kapasitesi (oyuncak pencere)
+//   kinds: blok türleri → { name, color, ink? }  (lejant ve renk)
+//   frames: her kare için açıklama ve masadaki bloklar
+//     blocks: { id, k (tür), tok, t (etiket), st? }
+//       st: 'drop' → masadan atıldı (sayılmaz, "dışarıda" listesine gider)
+// Bütün metinler props'tan gelir; TR/EN MDX'te durur.
+import Figure from './Figure.astro';
+
+interface Block { id: string; k: string; tok: number; t: string; st?: 'drop' | 'sum' }
+interface Props {
+  n?: number;
+  label?: string;
+  capacity: number;
+  kinds: Record<string, { name: string; color: string; ink?: string }>;
+  frames: { caption: string; blocks: Block[] }[];
+  text: { prev: string; play: string; next: string; used: string; limit: string; over: string; free: string; out: string; tok: string };
+  note?: string;
+}
+const { n, label, capacity, kinds, frames, text, note } = Astro.props;
+const data = JSON.stringify({ capacity, kinds, frames, text });
+---
+
+<ll10-desk data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l10d-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="l10d-grid">
+      <div class="l10d-deskwrap">
+        <div class="l10d-desk" data-desk>
+          <div class="l10d-limit"><span>{text.limit} · <b data-cap></b></span></div>
+          <div class="l10d-spill"></div>
+        </div>
+      </div>
+      <div class="l10d-side">
+        <div class="l10d-meter">
+          <span class="l10d-k">{text.used}</span>
+          <b data-used></b>
+          <div class="l10d-bar"><i data-fill></i></div>
+          <span class="l10d-state" data-state></span>
+        </div>
+        <ul class="l10d-legend">
+          {Object.entries(kinds).map(([, v]) => (<li><i style={`background:${v.color}`}></i>{v.name}</li>))}
+        </ul>
+        <div class="l10d-outbox">
+          <span class="l10d-k">{text.out}</span>
+          <ul data-out></ul>
+        </div>
+      </div>
+    </div>
+    <div class="l10d-foot">
+      <span class="l10d-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l10d-cap" data-capn aria-live="polite"></p>
+    </div>
+    {note && <p class="l10d-note">{note}</p>}
+  </Figure>
+</ll10-desk>
+
+<script>
+  type Block = { id: string; k: string; tok: number; t: string; st?: string };
+  type D = { capacity: number; kinds: Record<string, { name: string; color: string; ink?: string }>; frames: { caption: string; blocks: Block[] }[]; text: Record<string, string> };
+
+  class Ll10Desk extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => Math.round(v).toLocaleString(lang);
+      const desk = this.querySelector<HTMLElement>('[data-desk]')!;
+      const usedEl = this.querySelector('[data-used]')!;
+      const fill = this.querySelector<HTMLElement>('[data-fill]')!;
+      const stateEl = this.querySelector('[data-state]')!;
+      const outEl = this.querySelector('[data-out]')!;
+      const capEl = this.querySelector('[data-capn]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      this.querySelector('[data-cap]')!.textContent = `${fmt(d.capacity)} ${d.text.tok}`;
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+
+      // Bütün karelerde geçen blokları bir kez oluştur.
+      const els = new Map<string, HTMLElement>();
+      d.frames.forEach((f) => f.blocks.forEach((b) => {
+        if (els.has(b.id)) return;
+        const el = document.createElement('div');
+        const kind = d.kinds[b.k];
+        el.className = 'l10d-blk';
+        el.style.background = kind.color;
+        el.style.color = kind.ink ?? '#1B1522';
+        el.innerHTML = '<span class="l10d-bt"></span><span class="l10d-bn"></span>';
+        desk.appendChild(el);
+        els.set(b.id, el);
+      }));
+
+      const show = (i: number) => {
+        this.i = i;
+        const f = d.frames[i];
+        const H = desk.clientHeight; // masanın kendisi = kapasite
+        const px = (tok: number) => (tok / d.capacity) * H;
+        let y = 0, used = 0;
+        const present = new Set<string>();
+        const out: Block[] = [];
+        f.blocks.forEach((b) => {
+          const el = els.get(b.id)!;
+          present.add(b.id);
+          el.querySelector('.l10d-bt')!.textContent = b.t;
+          el.querySelector('.l10d-bn')!.textContent = fmt(b.tok);
+          el.classList.toggle('sum', b.st === 'sum');
+          if (b.st === 'drop') {
+            out.push(b);
+            el.classList.add('gone');
+            el.style.height = '0px';
+            return;
+          }
+          el.classList.remove('gone');
+          const h = px(b.tok);
+          el.style.top = `${y}px`;
+          el.style.height = `${h}px`;
+          el.classList.toggle('over', y + h > H + 0.5);
+          y += h;
+          used += b.tok;
+        });
+        els.forEach((el, id) => { if (!present.has(id)) { el.classList.add('gone'); el.style.height = '0px'; } });
+        const over = used > d.capacity;
+        usedEl.textContent = `${fmt(used)} / ${fmt(d.capacity)}`;
+        fill.style.width = `${Math.min(100, (used / d.capacity) * 100)}%`;
+        this.classList.toggle('is-over', over);
+        stateEl.textContent = over
+          ? d.text.over.replace('{n}', fmt(used - d.capacity))
+          : d.text.free.replace('{n}', fmt(d.capacity - used));
+        outEl.innerHTML = '';
+        out.forEach((b) => { const li = document.createElement('li'); li.textContent = `${b.t} · ${fmt(b.tok)}`; outEl.appendChild(li); });
+        (outEl.parentElement as HTMLElement).hidden = out.length === 0;
+        capEl.textContent = f.caption;
+        dots.forEach((dd, j) => dd.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(d.frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= d.frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      new ResizeObserver(() => show(this.i)).observe(desk);
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll10-desk', Ll10Desk);
+</script>
+
+<style>
+  .l10d-ctl { display: flex; gap: 6px; }
+  .l10d-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l10d-ctl .go { background: var(--ink); color: var(--cream); }
+  .l10d-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 22px; align-items: start; }
+  .l10d-deskwrap { padding-bottom: 70px; }
+  .l10d-desk { position: relative; height: 340px; background: var(--paper); border: 2px solid var(--ink); background-image: repeating-linear-gradient(0deg, transparent 0 33px, rgba(27, 21, 34, 0.06) 33px 34px); }
+  .l10d-limit { position: absolute; left: -2px; right: -2px; bottom: -2px; height: 0; border-bottom: 3px dashed #B8323F; z-index: 3; pointer-events: none; }
+  .l10d-limit span { position: absolute; right: 0; top: 6px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: #B8323F; background: var(--cream); padding: 1px 6px; }
+  .l10d-spill { position: absolute; left: 0; right: 0; top: 100%; height: 70px; background: repeating-linear-gradient(135deg, rgba(184, 50, 63, 0.10) 0 8px, transparent 8px 16px); pointer-events: none; }
+  :global(.l10d-blk) { position: absolute; left: 6px; right: 6px; top: 0; height: 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 8px; overflow: hidden; border: 2px solid var(--ink); font-family: var(--font-mono); font-size: 11px; font-weight: 700; box-sizing: border-box; transition: top 0.9s cubic-bezier(0.45, 0, 0.2, 1), height 0.9s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.6s, transform 0.8s; z-index: 2; }
+  :global(.l10d-blk .l10d-bt) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :global(.l10d-blk .l10d-bn) { flex-shrink: 0; opacity: 0.85; }
+  :global(.l10d-blk.gone) { opacity: 0; transform: translateX(-40px); border-width: 0; }
+  :global(.l10d-blk.sum) { border-style: dashed; border-width: 2px; }
+  :global(.l10d-blk.over) { outline: 3px solid #B8323F; outline-offset: -3px; }
+  .l10d-side { display: flex; flex-direction: column; gap: 18px; }
+  .l10d-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l10d-meter { display: flex; flex-direction: column; gap: 6px; }
+  .l10d-meter b { font-family: var(--font-mono); font-size: 22px; }
+  .l10d-bar { height: 12px; border: 2px solid var(--ink); background: var(--paper); }
+  .l10d-bar i { display: block; height: 100%; width: 0; background: var(--ll); transition: width 0.9s, background 0.4s; }
+  :global(ll10-desk.is-over) .l10d-bar i { background: #B8323F; }
+  .l10d-state { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  :global(ll10-desk.is-over) .l10d-state { color: #B8323F; }
+  .l10d-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-family: var(--font-mono); font-size: 11px; }
+  .l10d-legend li { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .l10d-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; flex-shrink: 0; }
+  .l10d-outbox ul { list-style: none; margin: 6px 0 0; padding: 0; font-family: var(--font-mono); font-size: 11px; }
+  .l10d-outbox li { text-decoration: line-through; color: var(--ink-2); margin: 2px 0; }
+  .l10d-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l10d-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; flex-wrap: wrap; max-width: 120px; }
+  .l10d-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l10d-dots :global(i.on) { background: var(--ll); }
+  .l10d-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l10d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l10d-grid { grid-template-columns: 1fr; }
+    .l10d-desk { height: 300px; }
+    .l10d-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(.l10d-blk) { transition: none; } }
+</style>

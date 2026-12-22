@@ -4,5 +4,498 @@ code: "LL-20"
 line: "ll"
 order: 20
 shortName: "Benchmark"
+subtitle: Bir model MMLU’da %88 aldı. Bu sayı tam olarak neyi ölçtü ve senin işin için ne söylüyor?
+description: "Benchmark nedir (sabit sorular + sabit puanlama), MMLU, GSM8K, HumanEval, GPQA, SWE-bench ve Chatbot Arena aslında neyi ölçüyor, accuracy, pass@k ve Elo elle nasıl hesaplanıyor, contamination, saturation ve prompt formatı sayıları nasıl bozuyor ve kendi eval setin nasıl kurulur. Etkileşimli örneklerle."
 why: "Leaderboard’daki sayıların senin işin için ne anlama geldiği. Çoğu zaman sandığından az."
+quip: "Bir benchmark skoru, o soru setinde o formatta alınmış bir nottur. Fazlası değil."
+readingMinutes: 40
+practiceMinutes: 40
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: The LLM Evaluation Guidebook
+    source: Clémentine Fourrier · Hugging Face
+    note: Bu istasyonun ana kaynağı. Otomatik benchmark’lar, insan değerlendirmesi, LLM-as-a-judge ve sorun giderme bölümleri var. 5. ve 6. bölümlerden sonra oku.
+    url: https://huggingface.co/spaces/OpenEvals/evaluation-guidebook
+  - kind: BLOG
+    title: What’s going on with the Open LLM Leaderboard?
+    source: Hugging Face · blog
+    note: Aynı modelin MMLU skorunun farklı değerlendirme kodlarında nasıl 0,637’den 0,488’e düştüğünü adım adım anlatıyor. 5.3. bölümle birlikte oku.
+    url: https://huggingface.co/blog/open-llm-leaderboard-mmlu
+  - kind: BLOG
+    title: "Open-LLM performances are plateauing, let’s make the leaderboard steep again"
+    source: Hugging Face · blog
+    note: Open LLM Leaderboard’un neden benchmark’larını değiştirdiğini (saturation ve contamination) anlatıyor. 5.2. bölümle birlikte oku.
+    url: https://huggingface.co/spaces/open-llm-leaderboard/blog
+  - kind: REPO
+    title: lighteval
+    source: Hugging Face · GitHub
+    note: Hugging Face’in değerlendirme kütüphanesi. Hazır benchmark görevlerini kendi modelinle çalıştırmak ya da kendi görevini yazmak için.
+    url: https://github.com/huggingface/lighteval
+  - kind: REPO
+    title: lm-evaluation-harness
+    source: EleutherAI · GitHub
+    note: Makalelerde en sık kullanılan değerlendirme aracı. Görev tanımlarını okuyup prompt formatlarının ne kadar ayrıntılı sabitlendiğini görmek için iyi bir yer.
+    url: https://github.com/EleutherAI/lm-evaluation-harness
+papers:
+  - title: Measuring Massive Multitask Language Understanding
+    authors: Hendrycks ve ark.
+    year: 2020
+    note: MMLU. 57 konu, dört şıklı sorular. Giriş ve 3. bölüm yeter.
+    url: https://arxiv.org/abs/2009.03300
+  - title: Evaluating Large Language Models Trained on Code
+    authors: Chen ve ark. (OpenAI)
+    year: 2021
+    note: Codex ve HumanEval. pass@k’nin yansız tahmincisi 2.1. bölümde, bir sayfa.
+    url: https://arxiv.org/abs/2107.03374
+  - title: Training Verifiers to Solve Math Word Problems
+    authors: Cobbe ve ark. (OpenAI)
+    year: 2021
+    note: GSM8K’yı tanıtan makale.
+    url: https://arxiv.org/abs/2110.14168
+  - title: "GPQA: A Graduate-Level Google-Proof Q&A Benchmark"
+    authors: Rein ve ark.
+    year: 2023
+    note: Uzmanların bile zorlandığı, internette aranarak cevaplanamayan sorular.
+    url: https://arxiv.org/abs/2311.12022
+  - title: "SWE-bench: Can Language Models Resolve Real-World GitHub Issues?"
+    authors: Jimenez ve ark.
+    year: 2023
+    note: Gerçek GitHub issue’larından kurulan yazılım mühendisliği benchmark’ı.
+    url: https://arxiv.org/abs/2310.06770
+  - title: "Chatbot Arena: An Open Platform for Evaluating LLMs by Human Preference"
+    authors: Chiang ve ark.
+    year: 2024
+    note: İnsan oylarıyla model sıralaması ve arkasındaki istatistik.
+    url: https://arxiv.org/abs/2403.04132
+  - title: Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena
+    authors: Zheng ve ark.
+    year: 2023
+    note: LLM’i hakem olarak kullanmanın işe yaradığını ve hangi önyargıları taşıdığını gösteriyor.
+    url: https://arxiv.org/abs/2306.05685
+  - title: A Careful Examination of Large Language Model Performance on Grade School Arithmetic
+    authors: Zhang ve ark. (Scale AI)
+    year: 2024
+    note: GSM1k. GSM8K’ya benzeyen yeni sorularla contamination’ı ölçüyor.
+    url: https://arxiv.org/abs/2405.00332
+sideNote: Bu istasyonda “benchmark” herkesin aynı soru setiyle ölçtüğü ortak sınavı, “eval” ise daha genel olarak bir modeli ya da bir LLM uygulamasını ölçmek için kurduğun her türlü testi anlatıyor. Her benchmark bir eval sayılır, ama kendi ürünün için kurduğun eval çoğu zaman bir benchmark olmuyor.
+seeAlso: [LL-12, LL-19, LL-22, PR-19, RG-24, AG-19, PD-05]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll20BenchPipeline from '../../../../components/mdx/Ll20BenchPipeline.astro';
+import Ll20PassAtK from '../../../../components/mdx/Ll20PassAtK.astro';
+import Ll20EloDemo from '../../../../components/mdx/Ll20EloDemo.astro';
+import Ll20Contamination from '../../../../components/mdx/Ll20Contamination.astro';
+import Ll20EvalBuilder from '../../../../components/mdx/Ll20EvalBuilder.astro';
+
+Hattın buraya kadarki kısmında bir modelin içini açtık. LL-01’de modelin sıradaki token’ı tahmin eden bir fonksiyon olduğunu, LL-12’de bu tahminin neden bazen emin bir şekilde yanlış çıktığını, LL-17 ve LL-18’de ise açık, kapalı, büyük ve küçük modeller arasında nasıl seçim yapılacağını konuştuk. LL-19’da reasoning modellerin bazı işlerde neden daha iyi olduğunu gördük. Bütün bu istasyonlarda bir soru hep arka planda kaldı. Bir modelin “daha iyi” olduğunu nereden biliyoruz? Yeni bir model çıktığında duyurusunda mutlaka bir tablo oluyor ve o tabloda MMLU, GPQA, SWE-bench gibi isimlerin yanında yüzdeler yazıyor. Bu istasyonda o tabloyu okumayı öğreneceğiz.
+
+İstasyonun sonunda iki soruya cevap verebiliyor olacaksın. Birincisi, bir modelin MMLU’da %88 aldığını okuduğunda bu sayı tam olarak neyi ölçtü ve hangi durumlarda yanıltıcı olabilir? İkincisi, kendi işin için iki model ya da iki prompt arasında seçim yapman gerektiğinde bunu nasıl ölçersin? Birinci sorunun cevabı benchmark’ların nasıl çalıştığını anlamaktan geçiyor, ikinci sorunun cevabı ise kendi eval setini kurmaktan. LL-22’deki mini projede aynı soruyu üç modele soracaksın ve orada bu istasyonda kurduğun araçları doğrudan kullanacaksın.
+
+## 1. Benchmark nedir: sabit sorular, sabit puanlama
+
+Okulda girdiğin bir sınavı düşün. Herkese aynı sorular soruluyor, herkes aynı sürede cevaplıyor ve cevaplar aynı cevap anahtarıyla puanlanıyor. Bu kurallardan biri değişirse, örneğin bir sınıfa soruları önceden verirsen ya da bir öğrencinin kâğıdını daha yumuşak bir hocaya okutursan, iki öğrencinin notunu karşılaştırmanın bir anlamı kalmıyor. Bir benchmark da tam olarak böyle bir ortak sınav. İçinde sabit bir soru seti, soruların modele nasıl sorulacağını belirleyen sabit bir format ve cevapların nasıl puanlanacağını söyleyen sabit bir kural var. Bu üçü sabit kaldığı sürece farklı modellerin aldığı puanlar birbiriyle karşılaştırılabiliyor.
+
+Bunun pratikte nasıl işlediğini MMLU tarzı tek bir soru üzerinden izleyelim. Aşağıdaki animasyon bir sorunun veri setinden çıkıp bir puana dönüşene kadar geçtiği beş aşamayı gösteriyor. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp baştan sona izleyebilirsin. Her adımda ne olduğunu şeklin altındaki açıklama anlatıyor.
+
+<Ll20BenchPipeline
+  n={1}
+  label="Bir benchmark bir modeli nasıl puanlıyor"
+  stages={['SORU', 'PROMPT', 'MODEL', 'CEVABI AYIKLA', 'KARŞILAŞTIR']}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', tally: 'SKOR TABLOSU', acc: 'ACCURACY', ok: 'DOĞRU', bad: 'YANLIŞ' }}
+  frames={[
+    { stage: 0, title: 'VERİ SETİNDEKİ KAYIT', tally: '..........',
+      body: '{\n  "subject": "elementary_mathematics",\n  "question": "Aşağıdakilerden hangisi bir asal sayıdır?",\n  "choices": ["21", "27", "29", "33"],\n  "answer": 2        ← doğru cevap C (29)\n}',
+      caption: 'Her şey veri setindeki bir kayıtla başlıyor. Kayıtta soru, dört şık ve doğru cevabın sırası yazıyor. Doğru cevap modelden saklanıyor ve sadece en sonda, puanlama sırasında kullanılıyor.' },
+    { stage: 1, title: 'MODELE GİDEN METİN', tally: '..........',
+      body: 'Aşağıda temel matematikle ilgili çoktan seçmeli sorular var.\n\n[ … cevabıyla birlikte çözülmüş 5 örnek soru … ]\n\nSoru: Aşağıdakilerden hangisi bir asal sayıdır?\nA. 21\nB. 27\nC. 29\nD. 33\nCevap:',
+      caption: 'Kayıt, sabit bir şablonla modele gidecek metne çevriliyor. MMLU’nun orijinal kurulumunda sorudan önce aynı konudan cevabıyla birlikte beş örnek soru konuyor ve buna 5-shot deniyor. Şablondaki her kelime ve her satır sonu önemli, çünkü 5. bölümde göreceğimiz gibi şablon değişince puan da değişiyor.' },
+    { stage: 2, title: 'MODELİN SIRADAKİ TOKEN OLASILIKLARI', tally: '..........',
+      body: '“Cevap:” metninden sonraki token için:\n\n  " A"   0,08  ██\n  " B"   0,11  ███\n  " C"   0,71  ██████████████████\n  " D"   0,10  ██',
+      caption: 'Model metni okuyor ve LL-01’de gördüğümüz gibi sıradaki token için bir olasılık dağılımı üretiyor. Bu kurulumda modelin uzun bir cevap yazmasını beklemiyoruz, sadece dört harfin olasılığına bakıyoruz.' },
+    { stage: 3, title: 'MODELİN CEVABI', tally: '..........',
+      body: 'En yüksek olasılık: " C" (0,71)\n\nModelin cevabı → C',
+      caption: 'Dört harften olasılığı en yüksek olanı modelin cevabı sayılıyor. Model serbest metin üretseydi bu adımda cevabı metnin içinden ayıklamamız, örneğin “Cevap C’dir çünkü…” gibi bir cümleden C harfini çekip çıkarmamız gerekecekti. Bu ayıklama adımı, sessizce hata yapılan yerlerden biri.' },
+    { stage: 4, title: 'CEVAP ANAHTARIYLA KARŞILAŞTIRMA', tag: 'ok', tally: 'o.........',
+      body: 'Model:   C\nAnahtar: C\n\nC = C  →  1 puan',
+      caption: 'Modelin cevabı cevap anahtarıyla karşılaştırılıyor. İkisi aynı olduğu için bu soru 1 puan alıyor ve skor tablosundaki ilk kutu yeşile dönüyor. Kısmi puan yok, yani cevap ya tam doğru sayılıyor ya da yanlış.' },
+    { stage: 4, title: 'AYNI DÖNGÜ, DİĞER SORULAR', tag: 'bad', tally: 'ooxoooo...',
+      body: 'Soru 2: model B, anahtar B  → 1\nSoru 3: model A, anahtar D  → 0\nSoru 4: model C, anahtar C  → 1\n…',
+      caption: 'Aynı beş adım veri setindeki her soru için aynı şablonla tekrar ediliyor. Üçüncü soruda model A dedi ama doğru cevap D’ydi, bu yüzden o kutu kırmızı. Hiçbir soruda kural değişmiyor ve benchmark’ı adil kılan şey de bu.' },
+    { stage: 4, title: 'TEK BİR SAYI', tally: 'ooxoooooxo',
+      body: 'Doğru:  8\nToplam: 10\n\naccuracy = 8 / 10 = 0,80  →  %80',
+      caption: 'Bütün sorular bittiğinde doğru sayısı toplam soru sayısına bölünüyor ve ortaya tek bir sayı çıkıyor. Gerçek MMLU’nun test bölümünde 14.042 soru var ama hesap birebir aynı. Duyurulardaki tablolarda gördüğün yüzde, bu döngünün binlerce kez çalışmasının sonucu.' },
+  ]}
+  note="Soru ve olasılıklar temsili, MMLU tarzında ben yazdım. Şablon MMLU makalesindeki orijinal kuruluma benziyor; farklı değerlendirme araçları farklı şablonlar kullanıyor."
+/>
+
+Animasyonda olanı bir de düz bir dille anlatalım. Bir benchmark’ın dört parçası var ve bunların hepsi önceden sabitleniyor. İlki soru seti, yani modele sorulacak sorular ve doğru cevapları. İkincisi format, yani bir sorunun modele hangi metinle, kaç örnekle ve hangi talimatla gideceği. Üçüncüsü puanlama kuralı, yani modelin cevabının doğru sayılıp sayılmayacağına nasıl karar verildiği. Dördüncüsü ise toplama yöntemi, yani soru başına puanların tek bir sayıya nasıl indirildiği. Bir benchmark skoru bu dört parçanın birlikte ürettiği bir sayı ve parçalardan biri değiştiğinde sayı da değişiyor. İstasyonun geri kalanında bu cümleye birkaç kez döneceğiz, çünkü benchmark’larla ilgili yanılgıların çoğu bu dört parçadan birinin sessizce değişmesinden çıkıyor.
+
+## 2. Ünlü benchmark’lar aslında neyi ölçüyor?
+
+Model duyurularında sık gördüğün altı ismi tek tek açalım. Her birinin adının arkasında belirli bir soru türü ve belirli bir puanlama kuralı var. Bir benchmark’ın neyi ölçtüğünü anlamanın en iyi yolu, içinden tek bir soruya bakmak.
+
+**MMLU** (Massive Multitask Language Understanding), 2020’de Dan Hendrycks ve arkadaşlarının yayımladığı ve matematikten hukuka, tıptan tarihe kadar 57 konuyu kapsayan dört şıklı bir soru seti. Test bölümünde 14.042 soru var. Rastgele işaretleyen bir model ortalama %25 alıyor, çünkü her soruda dört şık var. Makale yayımlandığında en büyük GPT-3 modeli 5-shot kurulumda yaklaşık %44 almıştı. MMLU’nun ölçtüğü şey geniş bir genel kültür ve okul bilgisi. Bir modelin kod yazıp yazamadığını, uzun bir talimatı takip edip edemediğini ya da Türkçe bir müşteri e-postasına düzgün cevap verip veremediğini ölçmüyor.
+
+**GSM8K**, OpenAI’ın 2021’de yayımladığı ve yaklaşık 8.500 ilkokul düzeyi matematik problemi içeren bir veri seti. Test bölümünde 1.319 problem var ve her problem 2 ile 8 arasında aritmetik adımla çözülüyor. Problemler “Ayşe’nin 3 kutu kalemi var, her kutuda 12 kalem bulunuyor ve 5 kalemi arkadaşına veriyor. Ayşe’nin kaç kalemi kaldı?” tarzında sözel sorular. Model çözümünü serbestçe yazıyor ve puanlama yalnızca en sondaki sayıya bakıyor. Ara adımlar ne kadar güzel olursa olsun, son sayı yanlışsa soru 0 puan alıyor. Yani GSM8K çok adımlı basit aritmetiği ve cevabı doğru biçimde yazmayı ölçüyor.
+
+**HumanEval**, yine OpenAI’ın 2021’de Codex modeliyle birlikte yayımladığı 164 elle yazılmış Python problemi. Her problemde bir fonksiyon imzası ve açıklaması veriliyor, model fonksiyonun gövdesini yazıyor ve yazdığı kod gizli birim testleriyle çalıştırılıyor. Örneğin ilk problem `has_close_elements(numbers, threshold)` fonksiyonunu istiyor; fonksiyon, listedeki herhangi iki sayının farkı eşikten küçükse `True` döndürmeli. Burada puanlama metinleri karşılaştırarak yapılmıyor, kodun testleri geçip geçmediğine bakılıyor. Bu yüzden HumanEval kısa ve kendi içinde kapalı fonksiyonlar yazmayı ölçüyor; büyük bir kod tabanında hata bulmayı ölçmüyor. HumanEval’ın ölçüsü olan pass@k’yi 3. bölümde elle hesaplayacağız.
+
+**GPQA**, 2023’te yayımlanan ve biyoloji, fizik ve kimya alanlarında uzmanların yazdığı 448 çoktan seçmeli sorudan oluşan bir set. Adındaki “Google-proof” ifadesi, soruların internette arayarak cevaplanamayacak şekilde tasarlandığını anlatıyor. Makaledeki sonuçlar bunu çok iyi gösteriyor. Alanında doktora yapmış ya da yapmakta olan uzmanlar %65 doğruluk alırken, başka alanlardan çok yetenekli kişiler internete sınırsız erişimle ve soru başına ortalama 30 dakikadan fazla harcayarak sadece %34 alabilmiş. Bugün duyurularda sık gördüğün GPQA Diamond, bu setin en kaliteli 198 sorusundan oluşan alt kümesi.
+
+**SWE-bench**, 2023’te Princeton’dan çıkan ve 12 popüler Python projesindeki gerçek GitHub issue’larından kurulan 2.294 görevlik bir benchmark. Modele bir kod deposu ve bir issue veriliyor, model bir yama (patch) üretiyor ve yama, o issue’yu çözen gerçek pull request’in testleriyle sınanıyor. Makale yayımlandığında en iyi model olan Claude 2 görevlerin sadece %1,96’sını çözebilmişti. Bugün duyurularda gördüğün sayıların çoğu, OpenAI’ın insanlara tek tek kontrol ettirerek seçtiği 500 görevlik SWE-bench Verified alt kümesine ait. SWE-bench gerçek bir depoda gezinmeyi, hatayı bulmayı ve testleri geçen bir değişiklik yazmayı ölçtüğü için agent’ların da en çok takip edilen benchmark’larından biri.
+
+**Chatbot Arena** (önce LMArena adını aldı, Ocak 2026’dan beri de sadece Arena adıyla arena.ai adresinde çalışıyor) ise diğerlerinden çok farklı çalışıyor, çünkü sabit bir soru seti ve cevap anahtarı yok. Kullanıcı kendi sorusunu yazıyor, adı gizlenmiş iki model cevap veriyor ve kullanıcı hangisini daha iyi bulduğunu oyluyor. Çok sayıda oy toplandıktan sonra modeller satranç oyuncuları gibi bir puanla sıralanıyor. Arena gerçek kullanıcıların gerçek sorularında hangi cevabı tercih ettiğini ölçüyor, ama 4. bölümde göreceğimiz gibi tercih edilmek ile doğru olmak her zaman aynı şey anlamına gelmiyor.
+
+Aşağıdaki liste altısını yan yana özetliyor. Her satırda benchmark’ın neyi ölçtüğünü ve neyi ölçmediğini birlikte okumanı öneririm.
+
+<KeyList
+  items={[
+    { k: 'MMLU', t: '57 konuda dört şıklı soru.', d: 'Geniş okul ve meslek bilgisini ölçüyor. Puanlama şık harfiyle yapılıyor, rastgele taban %25. Kod, talimat takibi ya da uzun yazı ölçmüyor.' },
+    { k: 'GSM8K', t: 'İlkokul matematik problemleri.', d: '2–8 adımlı aritmetiği ölçüyor ve sadece son sayıya bakıyor. Bugün güçlü modellerin çoğu tavana çok yakın skor aldığı için ayırt ediciliği azaldı.' },
+    { k: 'HEVAL', t: 'HumanEval, 164 Python fonksiyonu.', d: 'Kısa fonksiyon yazmayı ölçüyor. Puanlama birim testleriyle ve pass@k ile yapılıyor.' },
+    { k: 'GPQA', t: 'Uzman düzeyi fen soruları.', d: 'Aranarak bulunamayan, uzmanların bile %65’te kaldığı sorular. Derin alan bilgisini ölçüyor.' },
+    { k: 'SWE', t: 'SWE-bench, gerçek GitHub issue’ları.', d: 'Gerçek bir depoda hatayı bulup testleri geçen bir yama yazmayı ölçüyor. Agent’lar için önemli.' },
+    { k: 'ARENA', t: 'Chatbot Arena (bugün Arena).', d: 'Kör karşılaştırmada insanların hangi cevabı tercih ettiğini ölçüyor. Cevap anahtarı yok, Elo tarzı bir puan var.' },
+  ]}
+/>
+
+## 3. Puanlama: accuracy, exact match ve pass@k
+
+Bir benchmark’ın sonucu genellikle tek bir sayı olarak yazılıyor, ama o sayının arkasında farklı ölçüler olabiliyor. En basiti 1. bölümde hesapladığımız *accuracy*, yani doğru cevaplanan soruların oranı. 10 sorudan 8’ini doğru cevaplayan bir model 8 / 10 = 0,80 alıyor. MMLU ve GPQA gibi çoktan seçmeli benchmark’ların neredeyse hepsi bu ölçüyü kullanıyor.
+
+Model serbest metin ürettiğinde işler biraz karışıyor, çünkü doğru cevap ile modelin yazdığı metni bir şekilde karşılaştırmamız gerekiyor. Bunun en katı yolu *exact match*, yani iki metnin harfi harfine aynı olmasını istemek. Ama doğru cevap “72” iken modelin “72.” ya da “Cevap 72’dir” yazması exact match’te yanlış sayılıyor. Bu yüzden pratikte metinler karşılaştırılmadan önce normalleştiriliyor; küçük harfe çevriliyor, noktalama işaretleri siliniyor ya da sadece son sayı alınıyor. GSM8K’nın çözümlerinde son cevap `#### 72` gibi özel bir işaretle yazıldığı için değerlendirme araçları bu işaretten sonraki sayıyı ayıklıyor. Normalleştirme kuralları küçük bir ayrıntı gibi görünüyor ama aynı modelin skorunu birkaç puan oynatabiliyor.
+
+### pass@k: k denemeden en az biri doğruysa
+
+Kod benchmark’larında durum biraz farklı. Bir modelden aynı problem için birden çok çözüm üretebiliyoruz ve gerçek hayatta da çoğu zaman öyle yapıyoruz. Diyelim ki modele aynı problem için 5 çözüm ürettiriyorsun ve birinin testleri geçmesi senin için yeterli. Bu durumda sorman gereken soru “modelin tek bir denemede doğru yazma ihtimali nedir?” olmaktan çıkıyor ve “5 denemeden en az birinin doğru olma ihtimali nedir?” sorusuna dönüşüyor. HumanEval makalesinin tanıttığı *pass@k* ölçüsü tam olarak bu ikinci soruyu cevaplıyor.
+
+Bunu bir örnekle kuralım. Modele aynı problem için n = 10 çözüm ürettirdiğini ve bunlardan c = 3 tanesinin testleri geçtiğini düşün. pass@1’i, yani tek denemede başarı ihtimalini tahmin etmek kolay, çünkü 10 çözümden 3’ü doğru ve pass@1 = 3 / 10 = 0,30 çıkıyor. pass@5’i tahmin etmek için ise şu soruyu soruyoruz. Bu 10 çözümün içinden rastgele 5 tanesini seçsek, seçtiğimiz 5 çözümün içinde en az bir doğru çözüm olma ihtimali nedir?
+
+Bu soruyu tersinden cevaplamak daha kolay. Seçtiğimiz 5 çözümün hepsinin yanlış olma ihtimalini bulup 1’den çıkarırsak aradığımız sayıyı buluruz. 10 çözümün 7’si yanlış olduğu için, 5 çözümün hepsinin yanlış olduğu seçimlerin sayısı 7’nin 5’li kombinasyonu, bütün olası seçimlerin sayısı ise 10’un 5’li kombinasyonu kadar.
+
+```text
+pass@k = 1 − C(n − c, k) / C(n, k)
+
+C(7, 5)  = 21     (hepsi yanlış olan 5’li seçimler)
+C(10, 5) = 252    (bütün olası 5’li seçimler)
+
+pass@5 = 1 − 21 / 252 = 1 − 0,083 = 0,917
+```
+
+Yani tek denemede %30 başarılı olan bu model, 5 deneme hakkı verildiğinde %92 ihtimalle en az bir doğru çözüm buluyor. Aşağıdaki hesaplayıcıda n, c ve k değerlerini değiştirip hesabın nasıl değiştiğini izleyebilirsin. Kutucuklar üretilen çözümleri, yeşil olanlar ise testleri geçenleri gösteriyor. “k ÖRNEK ÇEK” düğmesi rastgele k çözüm seçip içinde doğru bir tane olup olmadığına bakıyor. “100 KEZ ÇEK” düğmesi ise aynı çekilişi 100 kez yapıp sonucu formülün söylediği oranla karşılaştırıyor.
+
+<Ll20PassAtK
+  n={2}
+  label="pass@k hesaplayıcı"
+  start={{ n: 10, c: 3, k: 5 }}
+  text={{
+    n: 'ÜRETİLEN ÇÖZÜM (n)', c: 'TESTİ GEÇEN (c)', k: 'DENEME HAKKI (k)',
+    samples: 'ÜRETİLEN ÇÖZÜMLER · YEŞİL = TESTLERİ GEÇTİ',
+    draw: 'k ÖRNEK ÇEK', draw100: '100 KEZ ÇEK',
+    drawOk: 'Seçilen çözümlerin içinde en az bir doğru var, problem çözülmüş sayılıyor.',
+    drawBad: 'Seçilen çözümlerin hepsi yanlış, problem çözülememiş sayılıyor.',
+    freq: '100 çekilişin {h} tanesinde en az bir doğru çözüm çıktı. Formülün beklentisi {p}.',
+    work: 'Elle hesap:', naive: 'Karşılaştırma için kaba tahmin:', chart: 'k = 1, 2, … n İÇİN pass@k',
+    say: '{n} çözümün {c} tanesi doğruyken, rastgele seçilen {k} çözümden en az birinin doğru olma ihtimali {p}. Turuncu çubuk seçtiğin k değerini gösteriyor.',
+  }}
+  note="Son satırdaki kaba tahmin, her denemeyi c/n başarı ihtimaliyle bağımsız sayıyor. HumanEval makalesi bu kaba yöntemin yanlı (biased) olduğunu gösterip yukarıdaki kombinasyon formülünü öneriyor."
+/>
+
+Hesaplayıcıda k’yi büyüttükçe çubukların hızla yükseldiğini göreceksin. Bu yüzden pass@1 ile pass@100’ü karşılaştırmak elma ile armudu karşılaştırmaya benziyor. HumanEval makalesinde 12 milyar parametreli Codex modeli problemlerin %28,8’ini tek denemede çözüyordu, ama problem başına 100 çözüm üretildiğinde problemlerin %70,2’sinde en az bir doğru çözüm çıkıyordu. İki sayı da doğru, ama farklı soruların cevapları. Bir duyuruda “HumanEval %90” gördüğünde ilk bakman gereken şey, bunun pass@1 mi yoksa daha büyük bir k için mi olduğu.
+
+Formüldeki n’nin neden k’den büyük seçildiğini de merak edebilirsin. Makale, pass@k’yi tahmin etmek için tam k tane çözüm üretmek yerine daha fazla çözüm (örneğin n = 200) üretip yukarıdaki formülü kullanmayı öneriyor, çünkü böylece tahmin çok daha az oynak oluyor. Gerçek değerlendirmede bu hesap her problem için ayrı yapılıyor ve sonuçların ortalaması alınıyor.
+
+## 4. Chatbot Arena ve Elo: oylardan sıralamaya
+
+Çoktan seçmeli benchmark’ların ölçemediği bir şey var. Bir sohbet asistanının cevabı, tek bir doğru cevabı olmayan sorularda ne kadar işe yarıyor? “Bana kısa bir doğum günü mesajı yaz” isteğinin cevap anahtarı yok. LMSYS ekibinin 2023’te başlattığı Chatbot Arena bu sorunu insanlara sorarak çözüyor. Kullanıcı bir soru yazıyor, adı gizlenmiş iki model cevap veriyor, kullanıcı hangisini daha iyi bulduğunu oyluyor ve modellerin adları ancak oydan sonra açıklanıyor. 2024’te yayımlanan makale yazıldığında platform 240 binden fazla oy toplamıştı ve bugün Arena adıyla çalışan platformda bu sayı çok daha büyük.
+
+Toplanan oyları bir sıralamaya çevirmek için satrançtan gelen bir fikir kullanılıyor. Satrançta her oyuncunun bir Elo puanı var ve iki oyuncu karşılaştığında puanları maçın sonucuna göre güncelleniyor. Güncellemenin mantığı çok sezgisel. Puanı yüksek bir oyuncu puanı düşük birini yenerse bu beklenen bir sonuç olduğu için az puan kazanıyor. Puanı düşük oyuncu sürpriz yapıp kazanırsa çok puan kazanıyor. Yani sistem her maçta beklenti ile gerçekleşen sonuç arasındaki farka bakıyor.
+
+Hesabı iki adımda yapalım. Model A’nın puanı 1200, Model B’nin puanı 1000 olsun. İlk adımda A’nın bu maçı kazanma beklentisini hesaplıyoruz.
+
+```text
+E_A = 1 / (1 + 10^((R_B − R_A) / 400))
+    = 1 / (1 + 10^((1000 − 1200) / 400))
+    = 1 / (1 + 10^(−0,5))
+    = 1 / (1 + 0,316)
+    ≈ 0,76
+```
+
+Yani formül A’nın bu maçı %76 ihtimalle kazanmasını bekliyor, B’nin beklentisi de 1 − 0,76 = 0,24. İkinci adımda gerçek sonucu yazıyoruz. Kazanan için sonuç S = 1, kaybeden için S = 0, beraberlikte ise ikisi için de S = 0,5. Puan, sonuç ile beklenti arasındaki farkın K katı kadar değişiyor.
+
+```text
+R'_A = R_A + K × (S_A − E_A)
+
+A kazanırsa:  1200 + 32 × (1 − 0,76) ≈ 1200 + 7,7
+B kazanırsa:  1200 + 32 × (0 − 0,76) ≈ 1200 − 24,3
+```
+
+Buradaki K, tek bir maçın puanı en fazla ne kadar oynatabileceğini belirleyen bir sabit ve satrançta sık kullanılan değerlerden biri 32. A beklenen sonucu aldığında sadece 7,7 puan kazanıyor, ama B sürpriz yaptığında A tam 24,3 puan kaybediyor. B de A’nın kaybettiği puanı kazanıyor, çünkü iki modelin puanlarının toplamı her maçta sabit kalıyor. Aşağıdaki şekilde sonuç düğmelerine basarak bu güncellemeyi kendin izleyebilirsin. Her tıklamada üç adım sırayla oynuyor ve alttaki açıklama her adımı bir cümleyle anlatıyor.
+
+<Ll20EloDemo
+  n={3}
+  label="Elo güncellemesi, iki model arasında"
+  a={{ name: 'MODEL A', r: 1200 }}
+  b={{ name: 'MODEL B', r: 1000 }}
+  K={32}
+  text={{
+    winA: 'A KAZANDI', winB: 'B KAZANDI', draw: 'BERABERE', reset: 'BAŞTAN',
+    expect: 'MAÇTAN ÖNCEKİ KAZANMA BEKLENTİSİ (A | B)', track: 'PUAN ÇİZGİSİ', log: 'MAÇLAR',
+    resA: 'A kazandı', resB: 'B kazandı', resDraw: 'berabere',
+    hint: 'Bir sonuç seç. Önce beklentinin, sonra gerçek sonucun, en son da puan güncellemesinin nasıl hesaplandığını göreceksin.',
+    say1: 'Maçtan önce A’nın puanı {ra}, B’nin puanı {rb}. Aradaki {d} puanlık fark yüzünden formül A’nın kazanma beklentisini {ea}, B’ninkini {eb} olarak hesaplıyor.',
+    say2: 'Sonuç: {res}. A için gerçek skor S = {s}, beklenti E = {ea}, yani sonuç ile beklenti arasındaki fark S − E = {diff}.',
+    say3: 'Güncelleme K × (S − E) = {K} × ({diff}) ile yapılıyor. A’nın yeni puanı {ra2}, B’ninki {rb2}. Bir tarafın kazandığı {delta} puanı diğer taraf kaybediyor.',
+  }}
+  note="K = 32 ve başlangıç puanları temsili. Arena bugün oyları tek tek sırayla işlemek yerine bütün oyları birlikte Bradley–Terry modeliyle uyduruyor; sonuç aynı ölçekte bir puan veriyor ama oyların sırasından etkilenmiyor."
+/>
+
+Birkaç kez B’ye kazandırırsan iki işaretin puan çizgisinde birbirine yaklaştığını ve beklenti çubuğunun ortaya doğru kaydığını göreceksin. Bu, sistemin kendini düzelttiği anlamına geliyor. Puanlar gerçek güçten uzaktaysa sürpriz sonuçlar sık gelir ve puanlar büyük adımlarla düzelir. Puanlar doğru yere oturduğunda ise sonuçlar beklentiye uyar ve puanlar az oynar. Formüldeki 400 sayısı da ölçeği belirliyor; 400 puanlık bir fark, güçlü tarafın yaklaşık 10’a 1 kazanma beklentisi demek.
+
+Arena’nın büyük gücü, gerçek kullanıcıların gerçek sorularını kullanması ve sabit bir test seti olmadığı için ezberlenememesi. Zayıf noktası ise ölçtüğü şeyin insan tercihi olması. Zheng ve arkadaşlarının 2023 makalesi LLM hakemlerin daha uzun cevapları tercih etme eğiliminde olduğunu gösterdi ve Arena ekibinin kendi analizi de insan oylarının cevap uzunluğundan ve biçimlendirmeden (başlıklar, kalın yazılar, listeler) etkilendiğini ortaya koydu. Bu yüzden ekip Ağustos 2024’te bu etkileri istatistiksel olarak ayıran bir “style control” görünümü ekledi ve en büyük etkinin uzunluktan geldiğini gördü. Ayrıca oy verenlerin çoğu İngilizce ve genel amaçlı sorular soruyor. Yani Arena’da birinci olan bir model, senin Türkçe hukuk dokümanlarını özetleme işinde birinci olmak zorunda değil.
+
+## 5. Sayılar neden yanıltıyor?
+
+Buraya kadar benchmark’ların nasıl çalıştığını gördük. Şimdi aynı skorun neden sandığımızdan daha az şey söyleyebileceğine bakalım. Hugging Face’in değerlendirme rehberini yazan ve Open LLM Leaderboard’u yürüten ekipte yer alan Clémentine Fourrier’nin rehberi de bu konuda en çok dört soruna dikkat çekiyor. Bunlar contamination, saturation, formata duyarlılık ve skorun senin görevine taşınamaması ve aşağıda sırayla her birine bakacağız.
+
+### 5.1. Contamination: sorular eğitim verisine sızınca
+
+Okuldaki sınav benzetmesine dönelim. Sınav sorularını önceden görmüş bir öğrenci yüksek not alır, ama bu not onun konuyu ne kadar bildiğini göstermez. Benchmark’lar için de aynı tehlike var ve buna *contamination* (kirlenme ya da veri sızıntısı) deniyor. LL-07’de gördüğümüz gibi bugünkü modeller internetin çok büyük bir kısmıyla eğitiliyor. Bir benchmark’ın soruları ve cevapları internette açıkça durduğu için zamanla forumlara, çözüm sitelerine ve GitHub depolarına kopyalanıyor ve sonunda bir sonraki modelin eğitim verisine karışıyor. Aşağıdaki animasyon bu süreci adım adım gösteriyor.
+
+<Ll20Contamination
+  n={4}
+  label="Test soruları eğitim verisine nasıl sızıyor"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', test: 'TEST SETİ', web: 'WEB’DEN TOPLANAN EĞİTİM VERİSİ', model: 'MODEL VE SKORLAR', orig: 'orijinal test soruları', fresh: 'aynı zorlukta yeni sorular', untrained: 'henüz eğitilmedi' }}
+  frames={[
+    { leak: 0, hl: 'test',
+      caption: 'Bir benchmark yayımlanıyor. Mor kareler 20 test sorusunu gösteriyor. Soruların hem kendisi hem de doğru cevapları, herkes aynı sınavla ölçebilsin diye internette herkese açık duruyor.' },
+    { leak: 7, hl: 'web',
+      caption: 'Aylar geçtikçe bu soruların bazıları blog yazılarına, forum cevaplarına ve çözüm sitelerine kopyalanıyor. Kırmızı kareler, cevaplarıyla birlikte web’e karışan test sorularını gösteriyor. Bunun için kimsenin kötü niyetli olması gerekmiyor, sorular sadece çok paylaşılıyor.' },
+    { leak: 7, train: true, hl: 'model',
+      caption: 'Bir sonraki model web’den toplanan trilyonlarca token’la eğitiliyor. Eğitim verisi temizlenirken bu kopyaların hepsi yakalanamıyor, bu yüzden model bazı test sorularını cevaplarıyla birlikte eğitim sırasında görmüş oluyor.' },
+    { leak: 7, train: true, hl: 'model', scores: [88, null],
+      caption: 'Model benchmark’a sokuluyor ve orijinal test sorularında yüksek bir skor alıyor. Sadece bu sayıya bakan biri modelin bu tür problemleri çok iyi çözdüğünü düşünür, ama bu skorun ne kadarının beceri, ne kadarının ezber olduğunu henüz bilmiyoruz.' },
+    { leak: 7, train: true, hl: 'model', scores: [88, 79],
+      caption: 'Bunu anlamak için aynı zorlukta ama hiç yayımlanmamış yeni sorular yazılıyor. Model bu sorularda daha düşük bir skor alıyor. İki skor arasındaki fark, modelin orijinal soruları ne kadar ezberlediği hakkında bir fikir veriyor.' },
+  ]}
+  note="Skorlar temsili. Gerçek bir örnek için metindeki GSM1k çalışmasına bak."
+/>
+
+Animasyonun son adımı gerçek bir çalışmaya dayanıyor. Scale AI’dan bir ekip 2024’te GSM8K’nın tarzını ve zorluğunu taklit eden ama hiç yayımlanmamış yeni problemlerden oluşan GSM1k’yı hazırladı ve modelleri iki sette karşılaştırdı. Bazı modellerin yeni sorularda %8’e varan oranda daha düşük skor aldığını ve birkaç model ailesinin neredeyse bütün boyutlarda sistematik bir aşırı uyum (overfitting) izi taşıdığını buldular. Aynı çalışma, en güçlü modellerin çoğunda belirgin bir aşırı uyum izi görmediklerini de söylüyor. Yani contamination her modelde aynı ölçüde görülmüyor, ama skorları okurken hesaba katman gereken gerçek bir risk.
+
+Contamination’a karşı kullanılan birkaç yöntem var. Test sorularının bir kısmı hiç yayımlanmadan gizli tutulabiliyor, GPQA gibi bazı setler sorularına erişimi bir onaya bağlıyor ve bazı benchmark’lar düzenli olarak yeni sorularla yenileniyor. Bu yöntemler her benchmark’ta uygulanmadığı için, bir benchmark ne kadar eskiyse ve soruları ne kadar çok paylaşılmışsa, skoruna o kadar temkinli bakman gerekiyor.
+
+### 5.2. Saturation: herkes tam puan alınca
+
+İkinci sorun daha basit. Bir sınavda bütün öğrenciler 95 ile 100 arasında not alıyorsa, o sınav artık iyi öğrenciyi çok iyi öğrenciden ayıramıyor. Benchmark’larda buna *saturation* (doyma) deniyor. MMLU yayımlandığında en büyük model %44 alıyordu, bugün öncü modeller %90’ın üzerinde skorlar bildiriyor. GSM8K’da da benzer bir durum var. Skorlar tavana bu kadar yaklaştığında iki model arasındaki 1 puanlık fark, ölçümdeki gürültüden ve veri setindeki hatalardan ayırt edilemiyor.
+
+Bu hatalar sanıldığından fazla. 2024’te yayımlanan “Are We Done with MMLU?” makalesi, MMLU sorularının yaklaşık %6,5’inde hata olduğunu tahmin ediyor ve viroloji alt kümesinde incelenen soruların %57’sinin hatalı olduğunu buluyor. Cevap anahtarı yanlış olan bir soruda doğru cevabı veren model puan kaybediyor ve tavana yakın skorlarda bu tür sorular sıralamayı tek başına değiştirebiliyor.
+
+Hugging Face’in Open LLM Leaderboard’u bu iki sorun yüzünden 2024’te bütün benchmark’larını değiştirdi. Ekibin bu değişikliği anlatan yazısına göre modeller HellaSwag, MMLU ve ARC gibi setlerde insan seviyesine ulaşmıştı ve bazı modellerde contamination izleri görülüyordu. Yeni sürümde MMLU’nun yerini dört yerine on şıklı ve daha zor soruları olan MMLU-Pro aldı; GPQA, MATH’in en zor seviyesi, talimat takibini ölçen IFEval, çok adımlı akıl yürütme için BBH ve MuSR de listeye eklendi. Benchmark’ların bir ömrü var ve doyan bir benchmark’ın yerini daha zor bir tanesi alıyor.
+
+### 5.3. Format: aynı soru, farklı skor
+
+Üçüncü sorun en az bilineni ve bence en öğretici olanı. 1. bölümde bir benchmark’ın dört parçası olduğunu ve formatın da bunlardan biri olduğunu söylemiştik. 2023’te Hugging Face ekibi, Open LLM Leaderboard’daki bir modelin MMLU skorunun makalesinde yazandan neden çok farklı çıktığını araştırdı. Aynı model, aynı sorular ve aynı 5-shot kurulum için üç farklı değerlendirme kodunun üç farklı sonuç verdiğini buldular. Fark, kodların soruyu modele nasıl sorduğundan ve cevabı nasıl okuduğundan geliyordu.
+
+<Steps
+  n={5}
+  caption="Aynı MMLU sorusunu puanlamanın üç yolu (Hugging Face, 2023)"
+  steps={[
+    { label: 'Orijinal uygulama', code: '“Answer:” → A / B / C / D', note: 'Sadece dört harfin olasılığına bakılıyor ve en yüksek olan seçiliyor. Şekil 1’deki yöntem bu.' },
+    { label: 'HELM', code: 'model yazar → metin karşılaştırılır', note: 'Model cevabı üretiyor ve üretilen metin beklenen cevapla karşılaştırılıyor. Şıklar dışında bir şey yazarsa 0 puan alıyor.' },
+    { label: 'Harness (Ocak 2023)', code: 'P(“C. 29”) ile P(“A. 21”) …', note: 'Her şıkkın harfiyle birlikte tam metninin olasılığı hesaplanıyor ve en olası şık seçiliyor.' },
+  ]}
+/>
+
+Üç yöntem de makul görünüyor, ama sonuçlar arasındaki fark çok büyük. Blog yazısındaki tablodan iki modelin sonuçları şöyle:
+
+| Model | Orijinal | HELM | Harness (Ocak 2023) |
+|---|---|---|---|
+| LLaMA 65B | 0,636 | 0,637 | 0,488 |
+| Falcon 40B | 0,558 | 0,571 | 0,527 |
+
+LLaMA 65B’nin skoru, sadece puanlama yöntemi değiştiği için yaklaşık 15 puan düşüyor. Daha da önemlisi, iki model arasındaki fark da değişiyor. Orijinal kolonda LLaMA 65B, Falcon 40B’nin yaklaşık 8 puan önündeyken Harness kolonunda Falcon 40B öne geçiyor. Harness bu yazıdan sonra orijinal uygulamaya daha yakın olacak şekilde güncellendi, ama ders kalıcı. İki modelin skorunu karşılaştırmadan önce aynı araçla, aynı şablonla ve aynı puanlama kuralıyla ölçülüp ölçülmediklerini kontrol etmen gerekiyor.
+
+Formatın etkisi puanlama yöntemiyle de sınırlı kalmıyor. Sclar ve arkadaşlarının 2023 çalışması, anlamı hiç değiştirmeyen biçim değişikliklerinin, örneğin ayırıcı işaretleri, büyük küçük harfleri ya da boşlukları değiştirmenin, LLaMA-2-13B’nin few-shot doğruluğunu 76 puana kadar oynatabildiğini gösterdi. Bu yüzden bir modelin senin prompt’unla neden kötü çalıştığını sorgularken bazen cevabı formatta bulabiliyorsun.
+
+<Callout type="uyari">
+Duyurulardaki tablolar çoğu zaman modeli yapan şirketin kendi ölçümleri. Sayılar dürüstçe ölçülmüş olabilir, ama her şirket kendi modeli için en uygun kurulumu seçmiş olabilir. Farklı sayıda örnek (0-shot ya da 5-shot), farklı bir şablon, chain-of-thought’un açık ya da kapalı olması, birden çok denemenin en iyisinin alınması gibi seçimler skoru değiştiriyor. Tablonun dipnotlarını okumadan iki şirketin sayılarını yan yana koyma.
+</Callout>
+
+### 5.4. Leaderboard’daki sıra, senin görevindeki sıra olmayabilir
+
+Dördüncü sorun en pratik olanı ve istasyonun başındaki iddianın asıl sebebi. Bir benchmark kendi soru setindeki performansı ölçüyor ve bu performansın senin görevine ne kadar taşındığı belli değil. MMLU’da birinci olan bir model, senin şirketinin iade politikasını müşterilere doğru anlatma işinde ortalama kalabilir. Bunun birkaç sebebi var. Senin verin başka bir alandan geliyor, başka bir dilde yazılmış ve başka bir uzunlukta. Senin için önemli olan şey belki belirli bir formatta JSON üretmek, kısa cevap vermek ya da bilmediğinde “bilmiyorum” demek. Ayrıca gerçek hayatta maliyet ve gecikme de önemli ve benchmark tabloları bunları göstermiyor. LL-16’da gördüğümüz ilk token süresi ya da LL-18’deki küçük modellerin ucuzluğu, birkaç puanlık benchmark farkından daha önemli olabiliyor.
+
+Bu sorunun bir de teşvik tarafı var. Bir ölçü hedef haline geldiğinde iyi bir ölçü olmaktan çıkıyor ve bu gözleme Goodhart yasası deniyor. Bir benchmark ne kadar çok takip edilirse model geliştiricileri de o benchmark’ta iyi görünmek için o kadar çok çalışıyor ve skor, ölçmesi gereken genel yeteneği o kadar az yansıtıyor. Bu yüzden benchmark skorlarını aday modelleri elemek için iyi bir ilk filtre olarak kullanmanı, ama son kararı kendi eval setinle vermeni öneriyorum.
+
+<PullQuote>Bir benchmark skoru, o soru setinde o formatta alınmış bir nottur. Fazlası değil.</PullQuote>
+
+## 6. Kendi eval setini kurmak
+
+Kendi eval setini kurmak kulağa büyük bir iş gibi geliyor ama aslında küçük başlıyor. Hugging Face rehberi de, PR-19 ve RG-24’te göreceğin değerlendirme pratikleri de aynı fikre dayanıyor. Kendi görevinden alınmış ve iyi cevabı önceden belli birkaç düzine örnek, leaderboard’daki herhangi bir sayıdan daha çok şey söylüyor.
+
+### Golden örnekler
+
+Eval setinin kalbi *golden örnekler*, yani girdisi gerçek kullanımdan alınmış ve iyi bir cevabın neye benzediği önceden yazılmış örnekler. Bir müşteri destek asistanı yazıyorsan, gerçek müşteri sorularından 30–50 tanesini seç ve her biri için iyi bir cevabın içermesi gereken bilgiyi yaz. Bu örnekleri seçerken sadece kolay soruları almamalı, asistanının zorlandığı, kenarda kalan ve geçmişte hata yaptığı durumları da eklemelisin. Örneğin politikada geçmeyen bir soru, iki konuyu birden soran bir mesaj ya da kullanıcının yanlış bir bilgiyle geldiği bir durum. Eval setinin değeri, gerçek kullanımı ne kadar iyi temsil ettiğine bağlı.
+
+### Cevabı nasıl kontrol edeceksin?
+
+Her golden örnek için bir kontrol kuralı yazman gerekiyor ve bu kural, benchmark’lardaki puanlama kuralının senin görevindeki karşılığı. En ucuz ve en güvenilir kontroller kodla yapılanlar. Cevapta belirli bir ifade geçiyor mu, cevap geçerli bir JSON mı, cevap 100 kelimeden kısa mı, üretilen kod testleri geçiyor mu? Bu kontroller her seferinde aynı sonucu veriyor ve maliyetleri sıfıra yakın. Bu yüzden bir kontrolü kodla yazabiliyorsan önce onu yazmanı öneririm.
+
+Bazı özellikler ise kodla kontrol edilemiyor. “Cevap kibar mı?” ya da “Özet, metindeki önemli noktaları kaçırmış mı?” gibi sorular için bir LLM’i hakem olarak kullanabiliyorsun ve buna *LLM-as-a-judge* deniyor. Zheng ve arkadaşları 2023’te güçlü bir LLM hakemin (GPT-4) insan tercihleriyle %80’in üzerinde uyuştuğunu gösterdi, bu da iki insanın kendi arasındaki uyuşma oranıyla aynı seviyede. Ama aynı makale hakemin üç önyargısını da belgeledi ve bunları bilmeden LLM hakem kullanmak yanıltıcı sonuçlar verebiliyor.
+
+<KeyList
+  items={[
+    { k: 'SIRA', t: 'Pozisyon önyargısı.', d: 'İki cevabı karşılaştıran hakem, içerikten bağımsız olarak ilk ya da ikinci sıradaki cevabı tercih etmeye eğilimli. Çözüm, her karşılaştırmayı sırayı değiştirip iki kez yapmak ve iki sonuç çelişirse berabere saymak.' },
+    { k: 'UZUN', t: 'Uzunluk önyargısı.', d: 'Hakem daha uzun ve daha ayrıntılı görünen cevabı, fazladan bilgi taşımasa bile tercih etme eğiliminde. Çözüm, kısalığı değerlendirme kriterlerine açıkça eklemek ya da uzunluğu ayrıca ölçmek.' },
+    { k: 'KENDİ', t: 'Kendini kayırma.', d: 'Bir model, kendi ürettiği cevapları daha yüksek puanlayabiliyor. Çözüm, karşılaştırdığın modellerden farklı bir hakem kullanmak.' },
+  ]}
+/>
+
+LLM hakemi kullanırken en önemli adım, hakemin kendisini de ölçmek. 20–30 örneği önce kendin puanla, sonra aynı örnekleri hakeme puanlat ve kaçında anlaştığınıza bak. Uyuşma düşükse hakemin prompt’unu daha net bir puanlama kriteriyle yeniden yaz. Hakeme “bu cevap 1 ile 10 arasında kaç puan?” diye sormak yerine, “cevap iade süresini doğru söylüyor mu, evet mi hayır mı?” gibi tek bir şeyi soran ikili sorular sormak çoğu zaman çok daha tutarlı sonuç veriyor.
+
+### Regresyon testi
+
+Eval setinin asıl değeri bir şeyi değiştirdiğinde ortaya çıkıyor. Diyelim ki prompt’u değiştirdin, modeli daha ucuz bir modelle değiştirdin ya da RAG sistemine yeni dokümanlar ekledin. Değişiklik bazı cevapları düzeltmiş olabilir, ama daha önce doğru olan bazı cevapları da bozmuş olabilir. Daha önce geçen bir testin yeni sürümde kalmasına *regresyon* deniyor ve bunu yakalamanın tek güvenilir yolu, her değişiklikten sonra aynı eval setini iki sürümle de çalıştırıp satır satır karşılaştırmak. Toplam skorun artmış olması yeterli sayılmaz, çünkü toplam skor artarken tek tek önemli satırlar bozulmuş olabilir.
+
+Aşağıdaki tabloda bir kargo şirketinin destek asistanı için kurulmuş beş satırlık küçük bir eval seti var. Her satırda müşterinin sorusu, iyi bir cevapta mutlaka geçmesi gereken ifade ve asistanın iki farklı prompt sürümüyle (v1 ve v2) verdiği cevaplar duruyor. ÇALIŞTIR düğmesine bas ve kontrolün satır satır nasıl yapıldığını izle. Sonra “BEKLENEN” hücrelerini değiştirerek ya da alttaki formla kendi satırını ekleyerek sonucun nasıl değiştiğine bak. Birden çok ifadeyi virgülle ayırırsan hepsinin cevapta geçmesi gerekiyor.
+
+<Ll20EvalBuilder
+  n={6}
+  label="Mini eval seti ve regresyon kontrolü"
+  rows={[
+    { q: 'Kargom ne zaman gelir?', expect: 'takip numara', v1: 'Takip numaranızla web sitemizden kargonuzun durumunu görebilirsiniz.', v2: 'Kargonuzun durumunu takip numaranızla sorgulayabilirsiniz. Teslimat genellikle 1–3 iş günü sürüyor.' },
+    { q: 'İade süresi kaç gün?', expect: '14 gün', v1: 'Ürünü teslim aldıktan sonra 14 gün içinde iade edebilirsiniz.', v2: 'İade işlemleri için müşteri hizmetlerimizle iletişime geçebilirsiniz.' },
+    { q: 'Hasarlı paket geldi, ne yapmalıyım?', expect: 'hasar tespit', v1: 'Lütfen bize yazın, yardımcı olalım.', v2: 'Paketi teslim alırken kuryeye hasar tespit tutanağı tutturun ve fotoğrafını çekin.' },
+    { q: 'Hafta sonu teslimat var mı?', expect: 'cumartesi', v1: 'Cumartesi günleri teslimat yapıyoruz, pazar günleri yapmıyoruz.', v2: 'Cumartesi teslimat var, pazar yok.' },
+    { q: 'Adresimi değiştirebilir miyim?', expect: 'dağıtıma çıkmadan', v1: 'Kargo dağıtıma çıkmadan önce adresinizi uygulamadan değiştirebilirsiniz.', v2: 'Evet, kargo dağıtıma çıkmadan önce uygulamadan değiştirebilirsiniz.' },
+  ]}
+  text={{
+    q: 'SORU', expect: 'BEKLENEN (İÇERMELİ)', v1: 'v1 CEVABI', v2: 'v2 CEVABI',
+    run: 'ÇALIŞTIR ▶', add: 'SATIR EKLE', del: 'Satırı sil', pass: 'geçti', fail: 'kaldı',
+    hint: 'ÇALIŞTIR’a bas. Her satırda iki cevabın da beklenen ifadeyi içerip içermediği kontrol edilecek.',
+    say: '{i}. satır: cevapta “{e}” geçmeli. v1 bu kontrolden {r1}, v2 {r2}.',
+    regTag: 'v1’de geçen bu satır v2’de kaldı, yani bu bir regresyon.',
+    sum: 'Sonuç: v1 {a}/{n}, v2 {b}/{n}.',
+    reg: 'Regresyon olan satırlar: {list}. Toplam skor iyileşse bile bu satırlara bakmadan v2’ye geçme.',
+    noReg: 'Regresyon yok.',
+    addQ: 'Soru', addE: 'Beklenen ifade', addV1: 'v1 cevabı', addV2: 'v2 cevabı',
+  }}
+  note="Kontrol, küçük harfe çevrilmiş cevapta beklenen ifadenin geçip geçmediğine bakıyor. Gerçek bir eval setinde bunun yanına JSON, uzunluk ya da LLM hakem kontrolleri de eklenir."
+/>
+
+Tabloyu çalıştırdığında v2’nin toplamda v1’den iyi olmadığını, ikisinin de 4/5 aldığını göreceksin. Ama bu eşitlik yanıltıcı, çünkü iki sürüm farklı satırlarda kalıyor. v2 hasarlı paket sorusunu düzeltmiş, buna karşılık v1’in doğru cevapladığı iade süresi sorusunu bozmuş. Sadece toplam skora bakan biri iki sürümü eşit sayardı ve v2’yi yayına aldığında müşteriler iade süresini öğrenemezdi. Regresyon testinin bütün amacı bu tür satırları yayına çıkmadan önce yakalamak.
+
+Bir başka ayrıntı da kontrolün kendisiyle ilgili. Hafta sonu sorusunda beklenen ifade “cumartesi” ve kontrol büyük küçük harfe bakmadığı için iki cevap da geçiyor. Beklenen ifadeyi “cumartesi günleri” gibi daha katı bir şeye çevirirsen v2 kalıyor, oysa v2’nin cevabı da doğru. Türkçede bir tuzak daha var. Hasarlı paket satırında beklenen ifadeyi “tutanak” yaparsan v2 yine kalıyor, çünkü cevapta kelime “tutanağı” olarak geçiyor ve ünsüz yumuşaması yüzünden “tutanak” harf dizisi metinde hiç bulunmuyor. Kontrol kuralını yazmak eval kurmanın en çok emek isteyen kısmı ve kuralın kendisi de hata yapabiliyor. Bu yüzden kalan her satıra bakarken “model mi yanlış, yoksa kuralım mı?” diye sormanı öneririm. Aşağıdaki dört adım bu döngünün iskeletini gösteriyor.
+
+<Steps
+  n={7}
+  caption="Kendi eval döngün"
+  steps={[
+    { label: '1 · Topla', code: 'gerçek girdiler', note: 'Gerçek kullanımdan 30–50 örnek seç. Zor ve kenar durumları da ekle.' },
+    { label: '2 · Tanımla', code: 'iyi cevap + kural', note: 'Her örnek için iyi cevabın neyi içermesi gerektiğini ve bunun nasıl kontrol edileceğini yaz.' },
+    { label: '3 · Çalıştır', code: 'v1 ile v2', note: 'Her değişiklikten sonra iki sürümü aynı setle çalıştır ve satır satır karşılaştır.' },
+    { label: '4 · Büyüt', code: 'yeni hata → yeni satır', note: 'Canlıda gördüğün her yeni hatayı sete ekle ki bir daha sessizce geri gelmesin.' },
+  ]}
+/>
+
+Son adımı özellikle önemsiyorum. Canlıda karşılaştığın her hata, eval setine eklenmeyi bekleyen yeni bir satır. Zamanla setin, ürününün geçmişte düştüğü bütün çukurların bir haritasına dönüşüyor ve yeni bir model ya da yeni bir prompt denediğinde bu haritayı birkaç dakikada kontrol edebiliyorsun. Agent’lar için bu döngünün nasıl genişlediğini AG-19’da, RAG sistemleri içinse RG-24’te göreceğiz.
+
+## 7. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki hiçbir kütüphane gerektirmiyor ve bu istasyonda elle yaptığımız üç hesabı, yani pass@k’yi, Elo güncellemesini ve regresyon kontrolünü kodla tekrar ediyor. İkincisi küçük bir açık modeli kendi bilgisayarında çalıştırıp beş soruluk bir golden setle üç farklı prompt şablonunu karşılaştırıyor.
+
+```python title="eval_hesaplari.py"
+# pip gerekmez, sadece Python 3.8+
+from math import comb
+
+def pass_at_k(n, c, k):
+    """n çözümün c tanesi doğruysa, rastgele k çözümden en az birinin doğru olma ihtimali."""
+    if n - c < k:
+        return 1.0
+    return 1 - comb(n - c, k) / comb(n, k)
+
+print(round(pass_at_k(10, 3, 1), 3))   # 0.3
+print(round(pass_at_k(10, 3, 5), 3))   # 0.917
+
+def elo(ra, rb, sonuc_a, K=32):
+    """sonuc_a: A kazandıysa 1, kaybettiyse 0, berabereyse 0.5"""
+    ea = 1 / (1 + 10 ** ((rb - ra) / 400))
+    degisim = K * (sonuc_a - ea)
+    return round(ra + degisim, 1), round(rb - degisim, 1)
+
+print(elo(1200, 1000, 1))   # A kazanırsa
+print(elo(1200, 1000, 0))   # B kazanırsa
+
+golden = [
+    {"soru": "İade süresi kaç gün?", "beklenen": "14 gün"},
+    {"soru": "Hasarlı paket geldi?", "beklenen": "hasar tespit"},
+]
+v1 = ["14 gün içinde iade edebilirsiniz.", "Bize yazın."]
+v2 = ["Müşteri hizmetlerini arayın.", "Kuryeye hasar tespit tutanağı tutturun."]
+
+for i, ornek in enumerate(golden):
+    g1 = ornek["beklenen"] in v1[i].lower()
+    g2 = ornek["beklenen"] in v2[i].lower()
+    uyari = "  <- REGRESYON" if g1 and not g2 else ""
+    print(f"{ornek['soru']:<25} v1={'geçti' if g1 else 'kaldı'}  v2={'geçti' if g2 else 'kaldı'}{uyari}")
+```
+
+```python title="format_hassasiyeti.py"
+# pip install transformers torch
+from transformers import pipeline
+
+gen = pipeline("text-generation", model="Qwen/Qwen2.5-0.5B-Instruct")
+
+golden = [
+    {"soru": "Türkiye’nin başkenti neresidir?", "beklenen": "ankara"},
+    {"soru": "12 ile 12’nin çarpımı kaçtır?", "beklenen": "144"},
+    {"soru": "Suyun kimyasal formülü nedir?", "beklenen": "h2o"},
+    {"soru": "Bir haftada kaç gün vardır?", "beklenen": "7"},
+    {"soru": "Güneş sistemindeki en büyük gezegen hangisidir?", "beklenen": "jüpiter"},
+]
+
+sablonlar = {
+    "çıplak": "{soru}",
+    "kısa": "Soru: {soru}\nTek kelimeyle cevap ver.",
+    "ingilizce talimat": "Answer in Turkish with one word only.\nQuestion: {soru}",
+}
+
+def normal(metin):
+    return metin.replace("İ", "i").lower().replace("ı", "i")
+
+for ad, sablon in sablonlar.items():
+    dogru = 0
+    for ornek in golden:
+        mesaj = [{"role": "user", "content": sablon.format(soru=ornek["soru"])}]
+        cikti = gen(mesaj, max_new_tokens=40, do_sample=False)
+        cevap = cikti[0]["generated_text"][-1]["content"]
+        dogru += normal(ornek["beklenen"]) in normal(cevap)
+    print(f"{ad:<20} accuracy = {dogru}/{len(golden)}")
+```
+
+Kodu çalıştırdığında ilk dosyada pass@k sonuçlarının 3. bölümdeki elle hesapla, Elo sonuçlarının da 4. bölümdeki hesapla aynı çıkması gerekiyor. A kazandığında (1207.7, 992.3), B kazandığında ise (1175.7, 1024.3) görmelisin. Regresyon döngüsünde de iade sorusunun yanında REGRESYON uyarısı çıkacak.
+
+İkinci dosyada model örnekleme yapmadan (`do_sample=False`) çalıştığı için her seferinde aynı cevabı veriyor, yani şablonlar arasındaki fark tesadüf sayılmaz. Üç şablonun aynı skoru vermesi de mümkün, farklı skorlar vermesi de. Sonuç ne olursa olsun önce kalan satırlara tek tek bak. Model mi yanlış cevap verdi, yoksa “Jüpiter” yerine “Jupiter” yazdığı için kontrol kuralın mı onu kaçırdı? Kodda Türkçe “ı” ve “İ” harflerini “i”ye çevirmemin sebebi de bu tür küçük farkları yakalamak. Bu küçük deney 5.3. bölümdeki dersin minyatürü, çünkü aynı model ve aynı sorular, sadece şablon ve kontrol kuralı değiştiğinde farklı bir sayı üretebiliyor.
+
+<Callout type="hata">
+Sık yapılan hata, eval setini bir kez kurup bir kenara koymak ya da sadece toplam skora bakmak. Toplam skor iki sürüm arasında aynı kalırken farklı satırlar bozulup düzelmiş olabilir. Her değişiklikte satır satır karşılaştırma yap, kalan her satırda önce kontrol kuralından şüphelen ve canlıda gördüğün her yeni hatayı sete ekle. Bir de eval setindeki örnekleri prompt’una few-shot örneği olarak koyma, çünkü bu, kendi eval setini kendi elinle kirletmek anlamına geliyor ve 5.1’deki contamination’ın küçük bir versiyonu.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Bir benchmark skorunu belirleyen dört parça nedir?', a: 'Soru seti (sorular ve doğru cevaplar), format (soruyu modele götüren şablon, örnek sayısı, talimat), puanlama kuralı (cevabın doğru sayılıp sayılmadığına nasıl karar verildiği) ve toplama yöntemi (soru başına puanların tek sayıya indirilmesi). Biri değişince skor da değişiyor.' },
+    { q: 'MMLU’da rastgele işaretleyen bir model ortalama kaç alır, neden?', a: 'Yaklaşık %25, çünkü her soruda dört şık var ve rastgele seçim dörtte bir ihtimalle doğruya denk geliyor. On şıklı MMLU-Pro’da bu taban %10’a iniyor.' },
+    { q: 'n = 10 çözümün c = 3 tanesi testleri geçiyor. pass@1 ve pass@5 kaç?', a: 'pass@1 = 3/10 = 0,30. pass@5 = 1 − C(7,5)/C(10,5) = 1 − 21/252 ≈ 0,917. Rastgele seçilen 5 çözümün hepsinin yanlış olma ihtimalini 1’den çıkarıyoruz.' },
+    { q: 'Bir duyuruda “HumanEval %90” yazıyor. İlk neyi kontrol etmelisin?', a: 'Bunun pass@1 mi yoksa daha büyük bir k için mi olduğunu. pass@k, k büyüdükçe hızla artıyor; Codex’te pass@1 %28,8 iken problem başına 100 örnekle %70,2’ydi.' },
+    { q: '1200 puanlı A, 1000 puanlı B’ye kaybederse K = 32 ile A’nın yeni puanı ne olur?', a: 'A’nın beklentisi E = 1 / (1 + 10^(−0,5)) ≈ 0,76 ve sonuç S = 0. Değişim 32 × (0 − 0,76) ≈ −24,3, yani A ≈ 1175,7 olur. B de aynı 24,3 puanı kazanıp ≈ 1024,3’e çıkar.' },
+    { q: 'Contamination nedir ve nasıl fark edilebilir?', a: 'Benchmark sorularının cevaplarıyla birlikte modelin eğitim verisine karışması. Fark etmenin bir yolu, aynı zorlukta ama hiç yayımlanmamış yeni sorular yazıp skoru karşılaştırmak (GSM1k’nın yaptığı gibi). Belirgin bir düşüş ezbere işaret ediyor.' },
+    { q: 'LLaMA 65B’nin MMLU skoru bir araçta 0,637, diğerinde 0,488 çıktı. Model mi değişti?', a: 'Hayır. Model ve sorular aynı, sadece puanlama yöntemi farklı. Biri yalnızca A/B/C/D harflerinin olasılığına bakıyor, diğeri her şıkkın tam metninin olasılığına. Karşılaştırma yapmadan önce iki skorun aynı araç ve şablonla ölçüldüğünden emin olmak gerekiyor.' },
+    { q: 'LLM-as-a-judge’ın üç önyargısı nedir ve pozisyon önyargısına karşı ne yaparsın?', a: 'Pozisyon (ilk ya da ikinci sıradakini tercih etme), uzunluk (uzun cevabı tercih etme) ve kendini kayırma (kendi ürettiği cevapları tercih etme). Pozisyon önyargısına karşı her karşılaştırmayı sırayı değiştirerek iki kez yapar, çelişen sonuçları berabere sayarsın.' },
+    { q: 'Yeni prompt’un toplam skoru eskisiyle aynı ya da daha yüksek. Hemen yayına almalı mısın?', a: 'Önce satır satır bakmalısın. Toplam skor aynı kalırken ya da artarken eskiden geçen bazı satırlar kalmış olabilir (regresyon). Bu satırların ne kadar önemli olduğuna ve kalmanın sebebinin model mi kontrol kuralı mı olduğuna bakmadan yayına alma.' },
+  ]}
+/>

@@ -4,6 +4,433 @@ code: "LL-10"
 line: "ll"
 order: 10
 shortName: "Context window"
+subtitle: Model aynı anda ne kadarını görebiliyor ve masa dolunca ne oluyor?
+description: "Context window nedir, token’larla nasıl ölçülür, sistem prompt’u, sohbet geçmişi, dokümanlar ve cevap bu alanı nasıl paylaşıyor, pencere dolunca ne oluyor (kırpma, özetleme), uzun context neden pahalı (attention’ın n² maliyeti, KV cache), “lost in the middle” ve needle-in-a-haystack, RoPE ölçekleme ile pencere nasıl uzatılıyor. Etkileşimli örneklerle."
 why: "Modelin aynı anda görebildiği alan. Prompt hattının son durağı, context engineering, burada bağlanıyor."
+quip: "Pencerenin büyüklüğü değil, içine ne koyduğun önemli."
 transfer: ["PR-20"]
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: DOCS
+    title: Context windows
+    source: Anthropic · Claude dokümantasyonu
+    note: Neyin pencereye sayıldığını (sistem prompt’u, araç tanımları, thinking, çıktı), pencere aşılınca API’nin ne yaptığını ve “context rot” kavramını resmi kaynaktan okumak için. 1. ve 2. bölümlerle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/context-windows
+  - kind: BLOG
+    title: Effective context engineering for AI agents
+    source: Anthropic · engineering blog
+    note: Context’i sınırlı bir kaynak gibi yönetmenin pratik yolları. Bu istasyonun 8. bölümünden ve PR-20’den sonra oku.
+    url: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
+  - kind: DOCS
+    title: OpenAI model sayfaları
+    source: OpenAI · platform docs
+    note: Her modelin sayfasında context window ve en fazla çıktı token sayısı yazıyor. Model seçerken bu iki sayıya birlikte bak.
+    url: https://platform.openai.com/docs/models
+  - kind: BLOG
+    title: Extending the RoPE
+    source: EleutherAI · blog
+    note: RoPE ile eğitilmiş bir modelin penceresinin nasıl uzatıldığını (position interpolation, NTK-aware ölçekleme, YaRN) adım adım anlatıyor. 7. bölümden sonra oku.
+    url: https://blog.eleuther.ai/yarn/
+  - kind: BLOG
+    title: "Context Rot: How Increasing Input Tokens Impacts LLM Performance"
+    source: Chroma · teknik rapor
+    note: Güncel modellerde girdi uzadıkça performansın nasıl düştüğünü needle-in-a-haystack’ten daha zor testlerle ölçüyor. 6. bölümle birlikte oku.
+    url: https://research.trychroma.com/context-rot
+  - kind: REPO
+    title: LLMTest_NeedleInAHaystack
+    source: Greg Kamradt · GitHub
+    note: Needle-in-a-haystack testinin orijinal kodu. Kendi modelini test etmek istersen buradan başla.
+    url: https://github.com/gkamradt/LLMTest_NeedleInAHaystack
+  - kind: BLOG
+    title: "Hugging Face Reads, Feb. 2021: Long-range Transformers"
+    source: Hugging Face · blog
+    note: Attention’ın n² maliyetini azaltmaya çalışan ilk nesil yöntemlerin (Longformer, BigBird ve diğerleri) toplu özeti. Tarihi eski ama 5. bölümdeki fikirlerin kökenini görmek için iyi.
+    url: https://huggingface.co/blog/long-range-transformers
+papers:
+  - title: "Lost in the Middle: How Language Models Use Long Contexts"
+    authors: Liu ve ark.
+    year: 2023
+    note: U eğrisinin kaynağı. Şekil 4’teki sayılar bu makalenin 20 dokümanlı deneyinden.
+    url: https://arxiv.org/abs/2307.03172
+  - title: "RULER: What’s the Real Context Size of Your Long-Context Language Models?"
+    authors: Hsieh ve ark.
+    year: 2024
+    note: Needle-in-a-haystack’i geçen modellerin daha zor görevlerde uzun context’te nasıl zorlandığını gösteriyor.
+    url: https://arxiv.org/abs/2404.06654
+  - title: Extending Context Window of Large Language Models via Positional Interpolation
+    authors: Chen ve ark.
+    year: 2023
+    note: Position interpolation. RoPE’lu bir modeli 32.768 token’a kısa bir fine-tune ile uzatıyor.
+    url: https://arxiv.org/abs/2306.15595
+  - title: "YaRN: Efficient Context Window Extension of Large Language Models"
+    authors: Peng ve ark.
+    year: 2023
+    note: RoPE’un hızlı ve yavaş dönen boyutlarını farklı ölçekleyen uzatma yöntemi.
+    url: https://arxiv.org/abs/2309.00071
+  - title: Mistral 7B
+    authors: Jiang ve ark.
+    year: 2023
+    note: Sliding window attention’ı büyük bir açık modelde kullanan makale. Şekil 3’teki fikir burada.
+    url: https://arxiv.org/abs/2310.06825
+  - title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"
+    authors: Dao ve ark.
+    year: 2022
+    note: Attention’ı aynı sonucu verecek şekilde çok daha az bellek trafiğiyle hesaplıyor. Uzun context’in pratikte mümkün olmasının sebeplerinden biri.
+    url: https://arxiv.org/abs/2205.14135
+sideNote: Bu istasyondaki model boyutları 2026 sonu itibarıyla geçerli. Pencere boyutları hızla değiştiği için bir model seçmeden önce sayıyı her zaman sağlayıcının güncel dokümantasyonundan kontrol et.
+seeAlso: [LL-03, LL-05, LL-15, PR-20]
 ---
+
+import { SpaceStory, KeyList, Callout, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Ll10ContextDesk from '../../../../components/mdx/Ll10ContextDesk.astro';
+import Ll10Budget from '../../../../components/mdx/Ll10Budget.astro';
+import Ll10SlidingWindow from '../../../../components/mdx/Ll10SlidingWindow.astro';
+import Ll10LostMiddle from '../../../../components/mdx/Ll10LostMiddle.astro';
+
+Şimdiye kadar hattın istasyonlarında bir metnin modelin içinden nasıl geçtiğini parça parça izledik. LL-02’de metnin token’lara bölündüğünü, LL-03’te her token’ın bir vektöre çevrilip pozisyon bilgisiyle işaretlendiğini, LL-05’te ise attention sayesinde her token’ın diğer token’lara baktığını gördük. Bu istasyonda bir adım geri çekilip hepsini birleştiren bir soruya bakacağız: model bu token’ların aynı anda en fazla kaç tanesini görebiliyor? Bu sınırın adı *context window* ve LLM’lerle çalışırken karşına en sık çıkan teknik kısıtlardan biri.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, uzun bir sohbetin sonunda model neden ilk mesajlarında söylediğin şeyi “unutuyor”? İkincisi, bir milyon token’lık penceresi olan bir model, önüne koyduğun bir dokümanın ortasındaki tek bir cümleyi neden bazen kaçırıyor? Üçüncüsü, uzun bir prompt neden hem daha yavaş hem daha pahalı? Her fikri önce bir animasyonla göstereceğim, sonra düz bir dille anlatacağım, formüller ve hesaplar en sona kalacak.
+
+## 1. Context window: modelin çalışma masası
+
+Context window’u bir çalışma masası gibi düşünebilirsin. Model bir cevap yazarken sadece o anda masasının üzerinde duran kâğıtlara bakabiliyor. Masanın dışında kalan hiçbir şeyi göremiyor, hatırlayamıyor ve kullanamıyor. Masanın büyüklüğü de token cinsinden ölçülüyor, yani bir modelin “128K context window’u var” demek, masasına aynı anda yaklaşık 128.000 token sığıyor demek.
+
+Burada ilk bakışta gözden kaçan önemli bir ayrıntı var. Masaya sadece senin yazdığın son mesaj konmuyor. Anthropic’in dokümantasyonu neyin pencereye sayıldığını tek tek listeliyor: sistem prompt’u, sohbetteki bütün önceki mesajlar, araç (tool) tanımları, araçlardan dönen sonuçlar, eklediğin dokümanlar ve görseller. Üstelik modelin yazacağı cevap da aynı masada yer kaplıyor, çünkü LL-01’de gördüğümüz gibi model cevabı token token üretiyor ve ürettiği her token bir sonraki adımda girdinin bir parçası oluyor. Yani girdi ve çıktı aynı bütçeyi paylaşıyor.
+
+Bir de şu var. LLM’in sohbetler arasında bir hafızası yok. Sohbet uygulamaları her yeni mesajında bütün konuşmayı baştan modele gönderiyor ve model her seferinde masayı sıfırdan, o anda üzerinde ne varsa ona bakarak okuyor. Sohbet uzadıkça masa da doluyor. Aşağıdaki animasyonda 8.000 token’lık oyuncak bir masanın bir sohbet boyunca nasıl dolduğunu ve dolunca ne olduğunu izleyebilirsin.
+
+<Ll10ContextDesk
+  n={1}
+  label="Masa doluyor"
+  capacity={8000}
+  kinds={{
+    sys: { name: 'Sistem prompt’u', color: '#6A3FA3', ink: '#FBF8F2' },
+    user: { name: 'Senin mesajların', color: '#DCD3EE' },
+    asst: { name: 'Modelin önceki cevapları', color: '#F2C79E' },
+    docs: { name: 'Getirilen dokümanlar (RAG)', color: '#2A5BA8', ink: '#FBF8F2' },
+    out: { name: 'Yazılacak cevap için ayrılan yer', color: '#D9731F' },
+    sum: { name: 'Özet', color: '#C9A227' },
+  }}
+  frames={[
+    { caption: 'Masa boş ve 8.000 token’lık yer var. Bu oyuncak bir boyut, gerçek modellerde masa çok daha büyük, ama dolma mantığı birebir aynı. Masanın altındaki kırmızı kesikli çizgi pencerenin sınırı.', blocks: [] },
+    { caption: 'Masaya ilk gelen şey, sen daha bir şey yazmadan konan sistem prompt’u. Uygulamayı yapan kişi buraya modelin rolünü, kurallarını ve kullanabileceği araçları yazıyor. Sen görmesen de bu 800 token’lık blok her mesajda masada duruyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'Sistem prompt’u' }] },
+    { caption: 'İlk mesajını yazdın ve model cevap verdi. İkisi de masaya eklendi. Model bir sonraki mesajında bu cevabı hatırlıyorsa, bunun tek sebebi cevabın masada hâlâ duruyor olması.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'Sistem prompt’u' }, { id: 'u1', k: 'user', tok: 400, t: 'Mesaj 1: “Kampanya maili yazar mısın?”' }, { id: 'a1', k: 'asst', tok: 900, t: 'Cevap 1: ilk taslak' }] },
+    { caption: 'İkinci tur da eklendi ve masada artık iki mesaj ile iki cevap var. Sohbetin her turu masaya yeni bloklar ekliyor, ama eski bloklar kendiliğinden kalkmıyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'Sistem prompt’u' }, { id: 'u1', k: 'user', tok: 400, t: 'Mesaj 1: “Kampanya maili yazar mısın?”' }, { id: 'a1', k: 'asst', tok: 900, t: 'Cevap 1: ilk taslak' }, { id: 'u2', k: 'user', tok: 500, t: 'Mesaj 2: “Daha kısa olsun”' }, { id: 'a2', k: 'asst', tok: 1100, t: 'Cevap 2: ikinci taslak' }] },
+    { caption: 'Üçüncü mesajında fiyatları da istedin. Uygulama bir RAG sistemiyle ürün sayfasını, fiyat listesini ve SSS’yi bulup masaya koydu. Üç doküman toplam 2.400 token tuttu ve masadaki toplam 6.500 token’a çıktı.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'Sistem prompt’u' }, { id: 'u1', k: 'user', tok: 400, t: 'Mesaj 1: “Kampanya maili yazar mısın?”' }, { id: 'a1', k: 'asst', tok: 900, t: 'Cevap 1: ilk taslak' }, { id: 'u2', k: 'user', tok: 500, t: 'Mesaj 2: “Daha kısa olsun”' }, { id: 'a2', k: 'asst', tok: 1100, t: 'Cevap 2: ikinci taslak' }, { id: 'd1', k: 'docs', tok: 800, t: 'Doküman: ürün sayfası' }, { id: 'd2', k: 'docs', tok: 800, t: 'Doküman: fiyat listesi' }, { id: 'd3', k: 'docs', tok: 800, t: 'Doküman: SSS' }, { id: 'u3', k: 'user', tok: 400, t: 'Mesaj 3: “Fiyatları da ekle”' }] },
+    { caption: 'Model yazmaya başlamadan önce cevap için de yer ayrılması gerekiyor, çünkü cevap da aynı masada duruyor. 2.000 token’lık bir cevap için yer ayırınca toplam 8.500 token’a çıkıyor ve masa 500 token taşıyor. Bu noktada bir şeyin masadan kalkması gerekiyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'Sistem prompt’u' }, { id: 'u1', k: 'user', tok: 400, t: 'Mesaj 1: “Kampanya maili yazar mısın?”' }, { id: 'a1', k: 'asst', tok: 900, t: 'Cevap 1: ilk taslak' }, { id: 'u2', k: 'user', tok: 500, t: 'Mesaj 2: “Daha kısa olsun”' }, { id: 'a2', k: 'asst', tok: 1100, t: 'Cevap 2: ikinci taslak' }, { id: 'd1', k: 'docs', tok: 800, t: 'Doküman: ürün sayfası' }, { id: 'd2', k: 'docs', tok: 800, t: 'Doküman: fiyat listesi' }, { id: 'd3', k: 'docs', tok: 800, t: 'Doküman: SSS' }, { id: 'u3', k: 'user', tok: 400, t: 'Mesaj 3: “Fiyatları da ekle”' }, { id: 'out', k: 'out', tok: 2000, t: 'Cevap 3 için ayrılan yer' }] },
+    { caption: 'Birinci çözüm kırpmak. Birçok sohbet uygulaması “ilk giren ilk çıkar” mantığıyla en eski mesajları masadan atıyor. Sistem prompt’u ve son mesaj kalıyor, ilk tur gidiyor ve masa 7.200 token’a iniyor. Bedeli ise şu: model artık ilk mesajında ne istediğini göremediği için onu gerçekten unutmuş oluyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'Sistem prompt’u' }, { id: 'u1', k: 'user', tok: 400, t: 'Mesaj 1', st: 'drop' }, { id: 'a1', k: 'asst', tok: 900, t: 'Cevap 1', st: 'drop' }, { id: 'u2', k: 'user', tok: 500, t: 'Mesaj 2: “Daha kısa olsun”' }, { id: 'a2', k: 'asst', tok: 1100, t: 'Cevap 2: ikinci taslak' }, { id: 'd1', k: 'docs', tok: 800, t: 'Doküman: ürün sayfası' }, { id: 'd2', k: 'docs', tok: 800, t: 'Doküman: fiyat listesi' }, { id: 'd3', k: 'docs', tok: 800, t: 'Doküman: SSS' }, { id: 'u3', k: 'user', tok: 400, t: 'Mesaj 3: “Fiyatları da ekle”' }, { id: 'out', k: 'out', tok: 2000, t: 'Cevap 3 için ayrılan yer' }] },
+    { caption: 'İkinci çözüm özetlemek. İlk iki turu atmak yerine onları 500 token’lık kısa bir özete çeviriyoruz. Masa 6.100 token’a iniyor ve “kampanya maili, kısa olsun” bilgisi özetin içinde kalıyor. Bu kez bedel ayrıntı, çünkü ilk taslağın tam metni artık masada yok. Anthropic API’sindeki compaction özelliği bu işi otomatik olarak yapıyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'Sistem prompt’u' }, { id: 'sum', k: 'sum', tok: 500, t: 'Özet: tur 1 ve 2', st: 'sum' }, { id: 'd1', k: 'docs', tok: 800, t: 'Doküman: ürün sayfası' }, { id: 'd2', k: 'docs', tok: 800, t: 'Doküman: fiyat listesi' }, { id: 'd3', k: 'docs', tok: 800, t: 'Doküman: SSS' }, { id: 'u3', k: 'user', tok: 400, t: 'Mesaj 3: “Fiyatları da ekle”' }, { id: 'out', k: 'out', tok: 2000, t: 'Cevap 3 için ayrılan yer' }] },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', used: 'MASADA KULLANILAN', limit: 'SINIR', over: '{n} token taşıyor', free: '{n} token boş', out: 'MASADAN ATILANLAR', tok: 'token' }}
+  note="Token sayıları temsili ve okunabilsin diye yuvarlak seçildi. Blokların yüksekliği kapladıkları token sayısıyla orantılı."
+/>
+
+Animasyonda olanı bir de yazıyla özetleyelim. Masaya konan her şey aynı bütçeden harcıyor ve bu bütçeyi tek bir kalem tüketmiyor. Sistem prompt’u her mesajda baştan masaya konuyor, sohbet geçmişi her turda biraz daha uzuyor, RAG ile getirilen dokümanlar bir anda büyük bir yer kaplıyor ve en sonunda cevap için de yer kalması gerekiyor. Bu kalemlerin toplamı pencereyi aştığında bir şeyin feda edilmesi gerekiyor.
+
+Burada bir yanlış inancı da düzeltmek istiyorum. Uzun bir sohbetin sonunda model ilk söylediğini hatırlamıyorsa, bu genellikle modelin “aptallaştığı” anlamına gelmiyor. Çoğu zaman o bilgi masadan çoktan kalkmış oluyor, ya da 6. bölümde göreceğimiz gibi masada durduğu halde kalabalığın içinde gözden kaçıyor.
+
+## 2. Masa dolunca ne oluyor?
+
+Pencereyi aşan bir istekle karşılaşıldığında ne olacağı, modeli nasıl kullandığına göre değişiyor. Sohbet uygulamalarında bu işi genellikle uygulama senin yerine hallediyor. Anthropic’in dokümantasyonu da claude.ai gibi sohbet arayüzlerinin pencereyi ilk giren ilk çıkar mantığıyla yönetebildiğini belirtiyor, yani en eski mesajlar sessizce masadan kalkabiliyor.
+
+Modeli doğrudan API üzerinden kullandığında ise kontrol sende. Claude API’sinde girdinin tek başına pencereyi aştığı bir istek “prompt is too long” hatasıyla reddediliyor. Girdi sığıyor ama cevap yazılırken pencerenin sonuna gelinirse, üretim orada duruyor ve cevap yarıda kalıyor. Claude’un yeni modellerinde bu durum `model_context_window_exceeded` adlı bir stop reason ile bildiriliyor. Yani API senin yerine bir şey atmıyor ve neyin masada kalacağına sen karar veriyorsun. Bunun için kullanılan üç temel yol var.
+
+<KeyList
+  items={[
+    { k: 'KIRP', t: 'Kırpma (truncation).', d: 'En eski mesajları atıyorsun. Ucuz ve basit, ama atılan bilgi tamamen kayboluyor. Sistem prompt’unu ve son mesajı her zaman korumak gerekiyor.' },
+    { k: 'ÖZET', t: 'Özetleme (summarization, compaction).', d: 'Eski kısmı modele kısa bir özete çevirtiyor ve özeti eski mesajların yerine koyuyorsun. Ana fikir kalıyor, ama ayrıntılar ve tam ifadeler gidiyor.' },
+    { k: 'SEÇ', t: 'Seçerek getirme (retrieval).', d: 'Her şeyi masaya koymak yerine o soru için gereken parçaları bulup getiriyorsun. RAG hattının konusu tam olarak bu.' },
+  ]}
+/>
+
+Bu üç yolun hiçbiri bedava değil ve hangisinin seçileceği işin türüne bağlı. Bir müşteri destek sohbetinde kullanıcının adını ve sipariş numarasını kaybetmek kabul edilemez, ama ilk selamlaşma mesajları rahatlıkla atılabilir. Bir kod asistanında ise eski araç çıktıları, yani okunmuş dosyaların tam metinleri, genellikle masadaki en büyük ve en kolay atılabilecek kalem oluyor.
+
+## 3. Token bütçesini hesaplamak
+
+Masanın dolup dolmayacağını önceden tahmin etmek için basit bir toplama yapmak yetiyor. Bir isteğin kaplayacağı yer, kalemlerin toplamına eşit:
+
+```text
+toplam = sistem prompt’u + (tur sayısı × tur başına token) + (doküman sayısı × doküman boyu) + cevap payı
+```
+
+Bunu bir örnekle elle hesaplayalım. Sistem prompt’un 2.000 token, sohbet 40 tur sürmüş ve her tur ortalama 600 token tutuyor. Her soruda RAG ile 800’er token’lık 10 parça getiriyorsun ve cevap için 4.000 token ayırıyorsun:
+
+```text
+2.000 + (40 × 600) + (10 × 800) + 4.000
+= 2.000 + 24.000 + 8.000 + 4.000
+= 38.000 token
+```
+
+Bu istek 128K’lık bir pencerenin yaklaşık %30’unu kaplıyor, yani rahatça sığıyor. Aynı istek 8K’lık bir pencerenin ise neredeyse beş katı. Aşağıdaki hesaplayıcı bu örnekle başlıyor. Önce pencere boyutunu 8K’ya çevirip ne olduğuna bak, sonra kaydırıcılarla oynayarak hangi kalemin bütçeyi en hızlı tükettiğini bulmaya çalış.
+
+<Ll10Budget
+  n={2}
+  label="Token bütçesi hesaplayıcısı"
+  windows={[{ name: '8K', tok: 8000 }, { name: '128K', tok: 128000 }, { name: '200K', tok: 200000 }, { name: '1M', tok: 1000000 }]}
+  init={{ w: 1, sys: 2000, turns: 40, perTurn: 600, docs: 10, docSize: 800, out: 4000 }}
+  text={{
+    window: 'PENCERE BOYUTU', sys: 'SİSTEM PROMPT’U', turns: 'TUR SAYISI', perTurn: 'TUR BAŞINA TOKEN', docs: 'DOKÜMAN SAYISI', docSize: 'DOKÜMAN BOYU', out: 'CEVAP PAYI',
+    segSys: 'Sistem prompt’u', segHist: 'Sohbet geçmişi', segDocs: 'Dokümanlar', segOut: 'Cevap payı', free: 'Boş', tok: 'token',
+    sayOk: 'Toplam {total} token, yani {win} pencerenin %{pct} kadarı. Geriye {free} token boş yer kalıyor ve istek rahatça sığıyor.',
+    sayTight: 'Toplam {total} token, yani {win} pencerenin %{pct} kadarı. İstek sığıyor ama sınıra çok yakın, sohbet birkaç tur daha uzarsa masa taşacak.',
+    sayOver: 'Toplam {total} token ve {win} pencereyi {over} token aşıyor. Bu istek olduğu gibi gönderilemez, bu yüzden eski turları kırpman, özetlemen ya da daha az doküman getirmen gerekiyor.',
+    quad: 'Girdi şu an {n} token. Attention her katmanda ve her head’de n × n boyutunda bir skor tablosu hesaplıyor, yani tablo başına {sq} skor. Bu, 8.000 token’lık bir girdinin {ratio} katı.',
+    mil: 'milyon', bil: 'milyar', tril: 'trilyon',
+  }}
+  note="Pencere boyutları yuvarlanmış. Gerçek bir uygulamada araç tanımları ve görseller de pencereye sayılıyor; kesin sayı için sağlayıcının token sayma aracını kullan."
+/>
+
+Hesaplayıcıyla biraz oynadıysan iki şey dikkatini çekmiş olmalı. Birincisi, sohbet geçmişi tur sayısıyla birlikte doğrusal olarak büyüyor ve uzun sohbetlerde genellikle en büyük kalem oluyor. İkincisi, alttaki mor kutudaki attention skor sayısı girdi token’larının, yani cevap payı dışındaki her şeyin toplamının karesiyle büyüyor. Girdiyi iki katına çıkardığında skor sayısı dört katına çıkıyor. Bunun neden önemli olduğunu 5. bölümde göreceğiz.
+
+<Callout type="not">
+Token sayısını kelime sayısından tahmin etmek riskli. OpenAI’ın verdiği kaba kurala göre İngilizce bir metinde bir token ortalama dört karakter, yani bir kelimenin dörtte üçü kadar. LL-02’de gördüğümüz gibi Türkçe metinler aynı tokenizer’la genellikle daha fazla token’a bölünüyor. Kesin sayı için kullandığın modelin tokenizer’ını ya da sağlayıcının token sayma API’sini kullan.
+</Callout>
+
+## 4. Gerçek modellerde pencere ne kadar büyük?
+
+Context window son birkaç yılda çok hızlı büyüdü. LL-03’te GPT-2’nin 1.024 token’dan uzun bir metni göremediğini, çünkü pozisyon tablosunun 1.024 satırdan oluştuğunu görmüştük. Aşağıdaki tablo, o günden bugüne pencerenin nasıl büyüdüğünü birkaç bilinen model üzerinden gösteriyor.
+
+| Model | Çıkış | Context window |
+|---|---|---|
+| GPT-2 | 2019 | 1.024 token |
+| GPT-3 | 2020 | 2.048 token |
+| GPT-4 (ilk sürüm) | 2023 | 8.192 ve 32.768 token’lık iki sürüm |
+| Llama 2 | 2023 | 4.096 token |
+| Claude 2.1 | 2023 | 200K token |
+| GPT-4 Turbo | 2023 | 128K token |
+| Llama 3 / Llama 3.1 | 2024 | 8.192 token / 128K token |
+| Gemini 1.5 Pro | 2024 | 1M token, daha sonra 2M |
+| Güncel Claude modelleri | 2026 sonu | Çoğunda 1M token, tek cevapta en fazla 128K token |
+
+Bir milyon token kabaca birkaç kalın kitaba ya da orta boy bir kod tabanına denk geliyor. Bu kadar büyük bir masa kulağa her sorunu çözecekmiş gibi geliyor, ama tablodaki sayılar sadece masaya sığabilecek en fazla miktarı söylüyor. Masanın her köşesinin eşit dikkatle okunduğunu söylemiyor. Ayrıca çıktı sınırı genellikle pencereden çok daha küçük. Örneğin pencere 1M olsa bile tek bir cevap en fazla 128K token olabiliyor.
+
+<Callout type="uyari">
+Pencere boyutları sık değişiyor ve aynı modelin farklı sağlayıcılardaki sürümlerinde bile farklı olabiliyor. Bu tablodaki güncel satırlar 2026 sonu itibarıyla geçerli. Bir proje için model seçerken hem pencereyi hem en fazla çıktı sınırını sağlayıcının güncel model sayfasından kontrol et.
+</Callout>
+
+## 5. Uzun context neden pahalı?
+
+LL-05’te attention’ın her token için diğer bütün token’larla bir skor hesapladığını gördük. Bu, n token’lık bir girdide n × n boyutunda bir skor tablosu demek. Tablonun büyüklüğü token sayısının karesiyle büyüdüğü için attention’ın hesap maliyetine *O(n²)* deniyor. Sayılarla bakınca bunun ne demek olduğu daha net görülüyor:
+
+```text
+n = 1.000 token    → 1.000 × 1.000       = 1 milyon skor
+n = 10.000 token   → 10.000 × 10.000     = 100 milyon skor
+n = 100.000 token  → 100.000 × 100.000   = 10 milyar skor
+```
+
+Token sayısını 10 katına çıkarınca skor sayısı 100 katına çıkıyor. Üstelik bu tablo modelin her katmanında ve her attention head’inde ayrı ayrı hesaplanıyor. Uzun context’in maliyeti bu yüzden pencere büyüdükçe orantısız artıyor.
+
+İkinci maliyet bellek. LL-15’te ayrıntısıyla göreceğimiz KV cache, model cevabı token token yazarken her token’ın key ve value vektörlerini saklıyor ki aynı hesabı her adımda baştan yapmasın. Bu cache token sayısıyla doğrusal büyüyor, ama başlangıç noktası büyük. Llama 3 8B’yi örnek alalım. Modelde 32 katman, 8 KV head ve her head’de 128 boyut var ve sayılar 16 bitle, yani 2 baytla saklanıyor:
+
+```text
+token başına KV cache = 2 (key + value) × 32 katman × 8 head × 128 boyut × 2 bayt
+                      = 131.072 bayt = 128 KiB
+
+8.000 token   → yaklaşık 1 GiB
+128.000 token → yaklaşık 15,6 GiB (≈ 16,8 GB)
+```
+
+Yani tek bir kullanıcının 128K’lık sohbeti için tutulan KV cache yaklaşık 16,8 GB ediyor ve bu, modelin kendi ağırlıklarından (yaklaşık 8 milyar parametre × 2 bayt ≈ 16 GB, yani yaklaşık 15 GiB) bile biraz fazla. Sağlayıcıların uzun girdiler için daha fazla ücret alabilmesinin ve uzun prompt’larda ilk cevabın daha geç gelmesinin arkasında bu iki maliyet var.
+
+Bu maliyeti azaltmak için geliştirilen fikirlerden biri *sliding window attention*, yani kayan pencereli attention. Bu yöntemde her token önceki bütün token’lara değil, sadece kendisinden önceki sabit sayıda token’a bakıyor. Aşağıdaki şekilde satırlar bakan token’ları, sütunlar ise bakılan token’ları gösteriyor. Turuncu bir hücre, o satırdaki token’ın o sütundaki token’a bakabildiği anlamına geliyor. Önce tam attention’a bak, sonra kayan pencereye geçip kaydırıcıyla farklı token’ları seç.
+
+<Ll10SlidingWindow
+  n={3}
+  label="Tam attention ve kayan pencere"
+  tokens={['Dün', ' akşam', ' kedim', ' mutfakta', ' süt', ' şişesini', ' devirdi', ' ve', ' sonra', ' kanepede', ' uyudu', '.']}
+  w={4}
+  text={{
+    full: 'TAM ATTENTION', slide: 'KAYAN PENCERE (W = 4)', stack: 'İKİ KATMAN ÜST ÜSTE', row: 'SEÇİLİ TOKEN', keys: 'BAKILAN', queries: 'BAKAN',
+    count: '{n} token doğrudan görülüyor · tabloda {total} hücreden {cells} tanesi dolu (%{pct})',
+    sayFull: '“{tok}” token’ı kendisi dahil önceki {n} token’ın hepsine bakabiliyor. Tam attention’da satırlar aşağı indikçe uzuyor, bu yüzden dolu hücre sayısı token sayısının karesiyle büyüyor.',
+    saySlide: '“{tok}” artık sadece kendisi dahil son {w} token’a bakabiliyor. Her satırda en fazla {w} hücre dolu olduğu için hesap token sayısıyla doğrusal büyüyor. Pencerenin dışındaki token’lar bu katmanda görünmüyor.',
+    sayStack: 'Açık turuncu hücreler ikinci katmanda dolaylı olarak ulaşılan token’lar. “{tok}” penceresindeki komşulara bakıyor ve o komşular da bir önceki katmanda kendi pencerelerine bakmıştı. Böylece iki katmanda {reach} token’lık bir alana ulaşılıyor ve k katman sonra bu alan kabaca k × {w} oluyor.',
+  }}
+  note="Temsili: 12 token ve 4 token’lık pencere. Mistral 7B’de pencere 4.096 token ve model 32 katmanlı."
+/>
+
+Kayan pencerede her satırda en fazla W hücre dolduğu için hesap n × n yerine n × W kadar oluyor ve W sabit kaldıkça maliyet token sayısıyla doğrusal büyüyor. Peki pencerenin dışında kalan bilgi tamamen kayboluyor mu? Şekildeki “iki katman üst üste” modu bunun cevabını gösteriyor. Bir token kendi penceresindeki komşulara bakıyor, o komşular da bir önceki katmanda kendi pencerelerine bakmış oluyor. Bilgi bu şekilde katmandan katmana taşınıyor ve k katmandan sonra kabaca k × W token geriye ulaşılabiliyor. Mistral 7B makalesi bu hesabı kendi modeli için yapıyor: 4.096 token’lık pencere ve 32 katmanla teorik erişim yaklaşık 131K token’a çıkıyor.
+
+<Callout type="not">
+Bugünkü uzun context’li modellerin hepsi bu yolu seçmiyor. FlashAttention gibi yöntemler tam attention’ı aynı sonucu verecek şekilde, ama n × n’lik tabloyu bellekte hiç bütün halde tutmadan parça parça hesaplıyor. Bu bellek sorununu büyük ölçüde çözüyor, ama hesap miktarı yine n² ile büyüyor. Bazı açık modeller ise ikisini karıştırıyor. Örneğin Gemma 2, katmanlarının bir kısmında kayan pencere, bir kısmında tam attention kullanıyor.
+</Callout>
+
+## 6. Lost in the middle: masada olmak yetmiyor
+
+Diyelim ki pencere yeterince büyük ve bütün dokümanlar masaya sığdı. Model hepsini eşit dikkatle okuyor mu? 2023’te Nelson Liu ve arkadaşlarının yayımladığı “Lost in the Middle” makalesi bu soruyu çok basit bir deneyle test etti. Modele bir soru ve 20 doküman veriliyor. Dokümanlardan sadece biri sorunun cevabını içeriyor, diğer 19’u konuyla ilgili ama cevabı içermeyen dikkat dağıtıcı metinler. Araştırmacılar cevabı içeren dokümanın yerini 1. sıradan 20. sıraya kadar kaydırıp her konumda modelin doğruluğunu ölçtüler.
+
+Aşağıdaki şekildeki sayılar makalenin bu deneyinden alındı. OYNAT’a basarak cevabı içeren dokümanın (sarı kutu) yer değiştirmesini ve doğruluğun nasıl değiştiğini izleyebilirsin. Üstteki düğmelerle iki model arasında da geçiş yapabilirsin.
+
+<Ll10LostMiddle
+  n={4}
+  label="Ortada kaybolmak: U eğrisi"
+  docs={20}
+  series={[
+    { name: 'GPT-3.5-Turbo', closed: 56.1, oracle: 88.3, pts: [[1, 75.8], [5, 57.2], [10, 53.8], [15, 55.4], [20, 63.2]] },
+    { name: 'Claude 1.3', closed: 48.3, oracle: 76.1, pts: [[1, 59.9], [5, 55.9], [10, 56.8], [15, 57.2], [20, 60.1]] },
+  ]}
+  text={{
+    prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', x: 'CEVABIN BULUNDUĞU DOKÜMAN →', y: 'DOĞRULUK',
+    closed: 'dokümansız', oracle: 'tek doğru doküman', strip: 'MODELE VERİLEN 20 DOKÜMAN · SARI OLAN CEVABI İÇERİYOR',
+    sayTop: 'Cevabı içeren doküman {pos}. sırada. {name} en iyi sonucunu bu konumda veriyor ve doğruluk %{acc}. Karşılaştırma için, modele hiç doküman verilmediğinde doğruluk %{cb} idi.',
+    sayBelow: 'Doküman {pos}. sıraya, yani listenin ortasına kaydı ve doğruluk %{acc} seviyesine düştü. Bu, modele hiç doküman verilmediği durumdaki %{cb} değerinden bile düşük. Cevap gözünün önünde durduğu halde model, ezberinden cevap verdiğinden daha kötü bir sonuç çıkarıyor.',
+    sayAbove: 'Cevabı içeren doküman {pos}. sırada ve doğruluk %{acc}. Bu, en iyi konumdan {diff} puan daha düşük. Model bilgiyi kullanıyor, ama doküman başta ya da sondayken kullandığı kadar iyi kullanamıyor.',
+    pct: '%{v}',
+  }}
+  note="Kaynak: Liu ve ark. (2023), 20 dokümanlı soru-cevap deneyi, Tablo 1 ve Ek G. Ölçümler 1, 5, 10, 15 ve 20. konumlarda yapıldı; aradaki çizgiler sadece noktaları birleştiriyor. Mor kesikli çizgi hiç doküman verilmediği, yeşil noktalı çizgi sadece doğru dokümanın verildiği durum."
+/>
+
+Ortaya çıkan şekle *U eğrisi* deniyor. Model, bilgi girdinin en başındayken ve en sonundayken iyi çalışıyor, ortaya doğru ise belirgin şekilde kötüleşiyor. GPT-3.5-Turbo’da fark özellikle çarpıcı. Doküman ilk sıradayken doğruluk %75,8 iken 10. sıradayken %53,8’e düşüyor ve bu, modele hiç doküman verilmediği durumdaki %56,1’in bile altında. Makale ayrıca daha uzun pencereli sürümlerin (örneğin GPT-3.5-Turbo’nun 16K sürümünün) bu konuda kısa pencereli sürümlerden daha iyi olmadığını gösteriyor. Yani pencerenin büyümesi, içindekinin iyi kullanılacağı anlamına gelmiyor.
+
+Bunun tek bir kesin açıklaması yok, ama iki sezgi yardımcı oluyor. Birincisi, eğitim verisindeki metinlerde önemli bilgi genellikle başta (başlık, giriş) ya da sonda (soru, sonuç) duruyor ve model bu alışkanlığı öğreniyor. İkincisi, causal attention’da baştaki token’lar sonraki her token tarafından görülüyor, sondaki token’lar ise cevabın üretildiği yere en yakın olanlar. Ortadaki token’lar bu iki avantajdan da yararlanamıyor.
+
+<PullQuote>Pencerenin büyüklüğü değil, içine ne koyduğun önemli.</PullQuote>
+
+### Needle in a haystack ve sonrası
+
+Uzun context’i test etmenin en bilinen yolu *needle in a haystack*, yani samanlıkta iğne testi. 2023’te Greg Kamradt’ın yayımladığı bu testte uzun bir metnin (Paul Graham’ın denemeleri) içine alakasız tek bir cümle gizleniyor: “San Francisco’da yapılacak en güzel şey bir sandviç yiyip güneşli bir günde Dolores Park’ta oturmak.” Sonra modele bu cümle soruluyor. Test, iğnenin derinliğini ve metnin uzunluğunu değiştirerek bir ısı haritası çıkarıyor ve modelin hangi konumlarda iğneyi kaçırdığını gösteriyor.
+
+Güncel modellerin çoğu bu testi neredeyse mükemmel geçiyor, ama bu uzun context sorununun çözüldüğü anlamına gelmiyor. 2024’te NVIDIA’dan araştırmacıların yayımladığı RULER çalışması, iğne testini birden fazla iğne, iğneleri birbirine bağlayarak takip etme ve bilgileri toplama gibi daha zor görevlerle genişletti. Sonuç dikkat çekiciydi. Test edilen modellerin hepsi 32K ya da daha uzun bir pencereye sahip olduğunu söylüyordu, ama bunların sadece yarısı 32K uzunlukta tatmin edici bir performans gösterebildi. Anthropic’in dokümantasyonu da token sayısı arttıkça doğruluğun ve hatırlamanın düştüğünü belirtiyor ve bu duruma *context rot* diyor.
+
+Kısacası, bir modelin pencere boyutu ile o pencereyi ne kadar iyi kullanabildiği iki ayrı soru. Birincisinin cevabını model sayfasında bulursun, ikincisi içinse kendi verinle test yapman gerekir.
+
+## 7. Pencerenin sınırı nereden geliyor ve nasıl uzatılıyor?
+
+Pencerenin bir sınırı olmasının iki sebebi var. Birincisi az önce gördüğümüz maliyet, yani hesap ve bellek. İkincisi pozisyon kodlaması. LL-03’te GPT-2’nin öğrenilen pozisyon tablosunun 1.024 satır olduğunu ve 1.025. pozisyon için bir vektör bulunmadığını görmüştük. Bu tür bir modelde sınır kesin, çünkü tablonun dışına çıkmak mümkün değil.
+
+RoPE kullanan modellerde durum biraz farklı. LL-03’te RoPE’un her vektörü pozisyonuyla orantılı bir açıyla döndürdüğünü ve bu dönmenin her boyut çiftinde farklı hızda olduğunu görmüştük. Formülde bir tablo yok, yani teoride her pozisyon için bir açı hesaplanabiliyor. Ama model eğitim sırasında sadece belli bir uzunluğa kadar olan açıları görüyor. Eğitimde hiç görmediği açılarla karşılaştığında attention skorları anlamsızlaşıyor ve model hızla bozuluyor. Aşağıdaki animasyonda bu sorunu ve en bilinen çözümünü izleyebilirsin.
+
+<SpaceStory
+  n={5}
+  label="RoPE ile pencereyi uzatmak"
+  points={[
+    { w: '0', g: 0 }, { w: '512', g: 0 }, { w: '1.024', g: 0 }, { w: '1.536', g: 0 }, { w: '2.048', g: 0 },
+    { w: '2.560', g: 4 }, { w: '3.072', g: 4 }, { w: '3.584', g: 4 }, { w: '4.096', g: 4 },
+  ]}
+  frames={[
+    { caption: 'Bu model eğitim sırasında en fazla 2.048 token uzunluğunda metinler gördü. Yani RoPE’un döndürme açılarından sadece 0 ile 2.048 arasındaki pozisyonlara karşılık gelenleri tanıyor. Turuncu noktalar bu tanıdık bölgeyi gösteriyor.', x: 'POZİSYON →', yAxis: false,
+      pts: { '0': [0, 1.2], '512': [1.125, 2.4], '1.024': [2.25, 1.2], '1.536': [3.375, 2.4], '2.048': [4.5, 1.2] },
+      notes: [{ x: 0.3, y: 7.2, t: 'eğitimde görülen bölge' }] },
+    { caption: 'Şimdi modele 4.096 token’lık bir metin verelim. 2.048’den sonraki pozisyonlar (kırmızı) eğitimde hiç görülmemiş açılara denk geliyor, özellikle de yavaş dönen boyut çiftlerinde. Position interpolation makalesi bu durumda attention skorlarının aşırı büyüyüp mekanizmayı tamamen bozabildiğini gösteriyor.', x: 'POZİSYON →', yAxis: false,
+      pts: { '0': [0, 1.2], '512': [1.125, 2.4], '1.024': [2.25, 1.2], '1.536': [3.375, 2.4], '2.048': [4.5, 1.2], '2.560': [5.625, 3.8], '3.072': [6.75, 5.0], '3.584': [7.875, 3.8], '4.096': [9, 5.0] },
+      hl: ['2.560', '3.072', '3.584', '4.096'],
+      notes: [{ x: 0.3, y: 7.2, t: 'eğitimde görülen bölge' }, { x: 5.4, y: 7.2, t: 'hiç görülmemiş açılar' }] },
+    { caption: 'Position interpolation’ın çözümü çok basit. Pozisyonları pencerenin dışına taşırmak yerine, hepsini eski aralığın içine sıkıştırıyor. Burada her pozisyon 2.048 / 4.096 = 0,5 ile çarpılıyor, yani 4.096. token model için 2.048. pozisyonmuş gibi dönüyor. Artık bütün açılar tanıdık bölgede.', x: 'POZİSYON →', yAxis: false,
+      pts: { '0': [0, 1.2], '512': [0.5625, 2.4], '1.024': [1.125, 1.2], '1.536': [1.6875, 2.4], '2.048': [2.25, 1.2], '2.560': [2.8125, 3.8], '3.072': [3.375, 5.0], '3.584': [3.9375, 3.8], '4.096': [4.5, 5.0] },
+      labels: { '4.096': '4.096 → 2.048 gibi', '2.048': '2.048 → 1.024 gibi', '512': '', '1.024': '', '1.536': '', '2.560': '', '3.072': '', '3.584': '' },
+      notes: [{ x: 0.3, y: 7.2, t: 'hepsi tanıdık bölgede' }] },
+    { caption: 'Bunun bir bedeli var. Komşu token’lar artık yarım adım aralıkla duruyor ve model yakın token’ları ayırt etmekte biraz zorlanıyor. Bu yüzden sıkıştırmadan sonra kısa bir fine-tune yapılıyor. Makale LLaMA modellerini bu yolla 1.000 adımdan kısa bir eğitimle 32.768 token’a uzattı. YaRN gibi sonraki yöntemler hızlı dönen boyutlara dokunmayıp sadece yavaş dönenleri sıkıştırarak bu bedeli azaltıyor.', x: 'POZİSYON →', yAxis: false,
+      pts: { '0': [0, 1.2], '512': [0.5625, 2.4], '1.024': [1.125, 1.2], '1.536': [1.6875, 2.4], '2.048': [2.25, 1.2], '2.560': [2.8125, 3.8], '3.072': [3.375, 5.0], '3.584': [3.9375, 3.8], '4.096': [4.5, 5.0] },
+      lines: [['0', '512']],
+      labels: { '512': '512 → 256 gibi', '2.048': '', '4.096': '', '1.024': '', '1.536': '', '2.560': '', '3.072': '', '3.584': '' },
+      notes: [{ x: 0.3, y: 7.2, t: 'aralıklar yarıya indi' }] },
+  ]}
+  note="Temsili: tek bir eksende pozisyonlar. Gerçekte her boyut çifti farklı hızda dönüyor ve sorun en çok yavaş dönen çiftlerde ortaya çıkıyor."
+/>
+
+Animasyondaki fikir 2023’te Meta’dan Shouyuan Chen ve arkadaşlarının yayımladığı *position interpolation* makalesinden geliyor. Makale, pozisyonları pencerenin dışına taşırmak (extrapolation) yerine eski aralığa sıkıştırmanın (interpolation) çok daha kararlı olduğunu gösteriyor. Hesap şu kadar basit:
+
+```text
+yeni pozisyon = pozisyon × (eğitim uzunluğu / hedef uzunluk)
+
+eğitim 2.048, hedef 4.096 → ölçek 0,5
+3.000. token → 3.000 × 0,5 = 1.500 gibi döndürülüyor
+```
+
+Sonraki yöntemler bu fikri inceltti. LL-03’teki saat benzetmesine dönersek, hızlı dönen saniye kolları zaten eğitimde defalarca tam tur attığı için onları sıkıştırmaya gerek yok, sorun sadece hiç tam tur atmamış yavaş akrep kollarında. *NTK-aware* ölçekleme ve *YaRN* bu yüzden her boyut çiftini farklı oranda ölçekliyor. Bir başka yaygın yol da RoPE formülündeki taban sayıyı (LL-03’teki 10000) büyütmek, çünkü taban büyüdükçe bütün kollar yavaşlıyor ve aynı açılar daha uzun mesafelere yayılıyor. Meta bu tabanı Code Llama’da 1.000.000’a, Llama 3’te ise 500.000’e çıkardı. Bu yüzden “8K ile eğitildi, 128K’ya uzatıldı” gibi cümleler gördüğünde, arkasında genellikle RoPE’a yapılmış bu tür bir ayar ve ardından uzun metinlerle yapılmış ek bir eğitim bulunuyor.
+
+## 8. Pratik ipuçları
+
+Context window’un sınırlı ve eşit okunmayan bir kaynak olduğunu kabul edince, onu nasıl dolduracağın bir mühendislik problemine dönüşüyor. Prompt hattının son durağı olan PR-20’nin konusu tam olarak bu ve oradaki *context engineering* fikri bu istasyonun üzerine kurulu. Aşağıdaki liste bu istasyonda gördüklerimizden çıkan en pratik kuralları topluyor.
+
+<KeyList
+  items={[
+    { k: 'SAY', t: 'Önce say, sonra gönder.', d: 'Token sayısını tahmin etme, tokenizer’la ya da sağlayıcının token sayma API’siyle ölç. Cevap için de yer ayırmayı unutma.' },
+    { k: 'BAŞ', t: 'Önemli olanı başa ve sona koy.', d: 'U eğrisini hatırla. Talimatları başa, uzun dokümanları ortaya, asıl soruyu en sona koymak genellikle daha iyi sonuç veriyor.' },
+    { k: 'AZ', t: 'Az ve ilgili, çok ve karışıktan iyidir.', d: 'Her şeyi masaya dökmek yerine soruyla en ilgili birkaç parçayı getir. Fazladan her doküman hem maliyeti artırıyor hem asıl bilgiyi ortaya itiyor.' },
+    { k: 'ÖZET', t: 'Uzun sohbetleri özetle.', d: 'Geçmiş büyüdükçe eski turları özetle ve eski araç çıktılarını temizle. Önemli kararları ve kimlik bilgilerini özetin içinde açıkça koru.' },
+    { k: 'TEST', t: 'Kendi verinle test et.', d: 'Pencere boyutu bir üst sınır. Modelin senin uzunluğundaki girdilerde gerçekten iyi çalışıp çalışmadığını kendi örneklerinle ölç.' },
+    { k: 'CACHE', t: 'Değişmeyen kısmı sabit tut.', d: 'Sistem prompt’u ve sabit dokümanlar her istekte aynı sırada kalırsa prompt caching ile ucuzluyor. Ayrıntısı LL-15’te.' },
+  ]}
+/>
+
+## 9. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki bir sohbet geçmişinin token bütçesini gerçek bir tokenizer’la hesaplıyor ve pencereye sığana kadar en eski mesajları atıyor, yani Şekil 1’deki kırpma stratejisinin küçük bir uygulaması. İkincisi ise 5. bölümdeki KV cache ve n² hesaplarını farklı uzunluklar için tekrarlıyor.
+
+```python title="token_butcesi.py"
+# pip install tiktoken
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")   # GPT-4o’nun tokenizer’ı (LL-02)
+def say(metin): return len(enc.encode(metin))
+
+PENCERE = 4_096       # Llama 2 boyutunda bir pencere
+CEVAP_PAYI = 1_500    # cevap da aynı pencereye sığmalı
+
+sistem = "Sen kısa ve net cevap veren bir pazarlama asistanısın."
+gecmis = [
+    ("user", "Yeni kahve makinemiz için bir kampanya maili yazar mısın? " * 40),
+    ("assistant", "Tabii, işte ilk taslak: Sabahlarınızı değiştirecek bir fincan. " * 120),
+    ("user", "Biraz daha kısa olsun ve indirim kodunu ekle. " * 30),
+    ("assistant", "Kısaltılmış taslak: KAHVE20 koduyla yüzde yirmi indirim. " * 100),
+    ("user", "Son olarak konu satırı için üç öneri ver."),
+]
+
+def butce(sistem, gecmis):
+    return say(sistem) + sum(say(m) for _, m in gecmis) + CEVAP_PAYI
+
+print("toplam:", butce(sistem, gecmis), "/", PENCERE)
+
+# Sığana kadar en eski mesajları at; sistem prompt’u ve son mesaj kalsın.
+kirpilmis = list(gecmis)
+while butce(sistem, kirpilmis) > PENCERE and len(kirpilmis) > 1:
+    rol, mesaj = kirpilmis.pop(0)
+    print(f"atıldı: {rol} mesajı ({say(mesaj)} token)")
+print("kırpıldıktan sonra:", butce(sistem, kirpilmis), "/", PENCERE)
+```
+
+```python title="uzun_context_maliyeti.py"
+# Ek kütüphane gerekmiyor.
+# Llama 3 8B: 32 katman, 8 KV head, head boyutu 128, 16 bit (2 bayt)
+katman, kv_head, head_boyut, bayt = 32, 8, 128, 2
+token_basina = 2 * katman * kv_head * head_boyut * bayt   # key + value
+print("token başına KV cache:", token_basina // 1024, "KiB")
+
+for n in [8_000, 128_000, 1_000_000]:
+    gib = n * token_basina / 2**30
+    print(f"{n:>9,} token → KV cache ≈ {gib:.1f} GiB · skor tablosu n² = {n * n:.1e}")
+```
+
+İlk dosyayı çalıştırdığında toplamın pencereyi aştığını ve kodun önce ilk kullanıcı mesajını, sonra ilk asistan cevabını attığını göreceksin. Asistan cevabının kullanıcı mesajından çok daha fazla token tuttuğuna dikkat et. Gerçek sohbetlerde de genellikle böyle oluyor, bu yüzden kırpma yaparken en çok yer açan kalem çoğu zaman modelin kendi eski cevapları. Ardından `PENCERE` değerini büyütüp küçülterek kaç mesajın atıldığına bak. Bir adım ileri gitmek istersen, atılan mesajları silmek yerine tek bir “özet” mesajıyla değiştiren bir fonksiyon yazmayı dene. Bu da Şekil 1’in son karesindeki özetleme stratejisi olur.
+
+İkinci dosyada KV cache’in token sayısıyla doğrusal, skor tablosunun ise karesiyle büyüdüğünü yan yana göreceksin. 1M token için çıkan KV cache sayısı, tek bir isteğin bile neden birden fazla GPU’ya yayılması gerekebildiğini açıklıyor.
+
+<Callout type="hata">
+Sık yapılan hata, “model uzun context’i destekliyor” bilgisini “her şeyi prompt’a koyabilirim” diye okumak. Bu iki sebepten yanlış. Birincisi, maliyet ve gecikme girdiyle birlikte artıyor ve her turda geçmişin tamamı yeniden gönderiliyor. İkincisi, 6. bölümde gördüğümüz gibi model masadaki her şeyi eşit dikkatle okumuyor ve alakasız her metin asıl bilgiyi ortaya iterek gözden kaçma ihtimalini artırıyor. Büyük bir pencere sana hata payı verir, ama context’i seçerek doldurma ihtiyacını ortadan kaldırmaz.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Context window’a hangi şeyler sayılır?', a: 'Sistem prompt’u, sohbetteki bütün önceki mesajlar, araç tanımları ve araç sonuçları, eklenen dokümanlar ve görseller, bir de modelin yazacağı cevap. Girdi ve çıktı aynı bütçeyi paylaşıyor.' },
+    { q: 'Uzun bir sohbetin sonunda model ilk mesajını neden “unutabilir”?', a: 'Modelin sohbetler arası bir hafızası yok ve her turda bütün konuşma yeniden gönderiliyor. Pencere dolunca uygulama en eski mesajları atıyor ya da özetliyor. Atılan mesaj artık masada olmadığı için model onu göremiyor.' },
+    { q: 'Sistem prompt’u 2.000, geçmiş 30 tur × 500 token, 6 doküman × 1.000 token ve cevap payı 3.000 token. Toplam kaç token eder ve 16K’lık bir pencereye sığar mı?', a: '2.000 + 15.000 + 6.000 + 3.000 = 26.000 token. 16K’lık pencereyi yaklaşık 10.000 token aşıyor, yani sığmaz.' },
+    { q: 'Girdi 10 katına çıktığında attention’ın skor sayısı ne kadar artar? Neden?', a: '100 katına çıkar. Her token diğer her token’la bir skor hesapladığı için tablo n × n boyutunda ve maliyet O(n²).' },
+    { q: 'KV cache neden uzun context’te bir bellek sorunu?', a: 'Her token için her katmanda key ve value vektörleri saklanıyor. Llama 3 8B’de bu token başına 128 KiB ediyor, yani 128K token’lık bir sohbet yaklaşık 16,8 GB (15,6 GiB) tutuyor, bu da modelin yaklaşık 16 GB’lık ağırlıklarından biraz fazla.' },
+    { q: 'Sliding window attention maliyeti nasıl azaltıyor? Uzak bilgi tamamen kayboluyor mu?', a: 'Her token sadece son W token’a baktığı için hesap n × W olur ve doğrusal büyür. Uzak bilgi kaybolmuyor, katmanlar üst üste bindikçe dolaylı olarak taşınıyor ve k katmandan sonra kabaca k × W token geriye ulaşılabiliyor.' },
+    { q: '“Lost in the Middle” deneyinde ne bulundu?', a: 'Cevabı içeren doküman girdinin başında ya da sonundayken doğruluk en yüksek, ortadayken en düşük çıkıyor (U eğrisi). GPT-3.5-Turbo’da ortadaki doğruluk, hiç doküman verilmediği durumun bile altına düştü.' },
+    { q: 'Bir model needle-in-a-haystack testini mükemmel geçiyor. Bu, uzun context’i iyi kullandığını kanıtlar mı?', a: 'Hayır. Bu test tek bir cümleyi bulmayı ölçüyor. RULER gibi daha zor testlerde, 32K ve üzeri pencereyi destekleyen modellerin yalnızca yarısı 32K’da tatmin edici performans gösterebildi.' },
+    { q: 'Position interpolation, RoPE kullanan bir modelin penceresini nasıl uzatıyor?', a: 'Pozisyonları eğitimde görülen aralığın dışına taşırmak yerine o aralığın içine sıkıştırıyor (örneğin 0,5 ile çarparak). Böylece bütün döndürme açıları tanıdık kalıyor ve ardından kısa bir fine-tune yapılıyor.' },
+  ]}
+/>

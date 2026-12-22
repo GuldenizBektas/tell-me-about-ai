@@ -1,0 +1,129 @@
+---
+// LL-13 · Eğitim eğrileri kare kare: train loss, validation loss ve genel yetenek skoru.
+// series: her biri 0–1 arası değer listesi (hepsi aynı uzunlukta), axis: 'loss' (aşağı iyi) ya da 'score'.
+// frames: upto (kaçıncı noktaya kadar çizilsin), caption, mark (dikey çizgi konacak nokta, isteğe bağlı)
+import Figure from './Figure.astro';
+
+interface Series { name: string; color: string; v: number[]; dash?: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  series: Series[];
+  xLabel: string;
+  yLabel: string;
+  frames: { upto: number; caption: string; mark?: number; markLabel?: string }[];
+  text: { prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, series, xLabel, yLabel, frames, text, note } = Astro.props;
+const W = 560, H = 280, PL = 40, PR = 20, PT = 20, PB = 40;
+const N = series[0].v.length;
+const X = (i: number) => PL + (i / (N - 1)) * (W - PL - PR);
+const Y = (v: number) => PT + (1 - v) * (H - PT - PB);
+const paths = series.map((s) => s.v.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' '));
+const data = JSON.stringify({ frames, N, PL, PR, W });
+---
+
+<air-ll13-curves data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l13c-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="l13c-legend">
+      {series.map((s) => <span><i style={`background:${s.color}`}></i>{s.name}</span>)}
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} class="l13c-svg">
+      <defs><clipPath id={`l13c-clip-${n ?? 0}`}><rect x="0" y="0" height={H} width={PL} data-clip /></clipPath></defs>
+      <line x1={PL} y1={H - PB} x2={W - PR} y2={H - PB} class="l13c-ax" />
+      <line x1={PL} y1={PT} x2={PL} y2={H - PB} class="l13c-ax" />
+      <text x={W - PR} y={H - 12} text-anchor="end" class="l13c-axl">{xLabel}</text>
+      <text x={PL + 6} y={PT + 4} class="l13c-axl">{yLabel}</text>
+      <g clip-path={`url(#l13c-clip-${n ?? 0})`}>
+        {series.map((s, i) => <path d={paths[i]} class="l13c-ln" style={`stroke:${s.color}`} stroke-dasharray={s.dash ? '7 5' : undefined} />)}
+      </g>
+      <g data-mark class="l13c-mark"><line y1={PT} y2={H - PB} /><text y={PT + 14}></text></g>
+    </svg>
+    <div class="l13c-foot">
+      <span class="l13c-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l13c-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l13c-note">{note}</p>}
+  </Figure>
+</air-ll13-curves>
+
+<script>
+  type Fr = { upto: number; caption: string; mark?: number; markLabel?: string };
+  class AirLl13Curves extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, N, PL, PR, W } = JSON.parse(this.dataset.demo!) as { frames: Fr[]; N: number; PL: number; PR: number; W: number };
+      const X = (i: number) => PL + (i / (N - 1)) * (W - PL - PR);
+      const clip = this.querySelector<SVGRectElement>('[data-clip]')!;
+      const mark = this.querySelector<SVGGElement>('[data-mark]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        clip.style.width = `${X(f.upto) + 2}px`;
+        if (f.mark !== undefined) {
+          const x = X(f.mark);
+          mark.style.opacity = '1';
+          mark.querySelector('line')!.setAttribute('x1', String(x));
+          mark.querySelector('line')!.setAttribute('x2', String(x));
+          const t = mark.querySelector('text')!;
+          t.setAttribute('x', String(x > W * 0.65 ? x - 6 : x + 6));
+          t.setAttribute('text-anchor', x > W * 0.65 ? 'end' : 'start');
+          t.textContent = f.markLabel ?? '';
+        } else mark.style.opacity = '0';
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll13-curves', AirLl13Curves);
+</script>
+
+<style>
+  .l13c-ctl { display: flex; gap: 6px; }
+  .l13c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l13c-ctl .go { background: var(--ink); color: var(--cream); }
+  .l13c-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-family: var(--font-mono); font-size: 11px; }
+  .l13c-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l13c-legend i { width: 14px; height: 4px; display: inline-block; }
+  .l13c-svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l13c-ax { stroke: var(--ink); stroke-width: 2; }
+  .l13c-axl { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--ink-2); letter-spacing: 0.06em; }
+  .l13c-ln { fill: none; stroke-width: 3; stroke-linejoin: round; }
+  [data-clip] { transition: width 1.2s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l13c-mark { transition: opacity 0.4s; }
+  .l13c-mark line { stroke: #B8323F; stroke-width: 2; stroke-dasharray: 4 4; }
+  .l13c-mark text { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: #B8323F; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  .l13c-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l13c-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l13c-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l13c-dots :global(i.on) { background: var(--ll); }
+  .l13c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l13c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { [data-clip] { transition: none; } }
+  @media (max-width: 520px) { .l13c-foot { flex-direction: column; } }
+</style>

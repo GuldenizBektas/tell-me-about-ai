@@ -1,0 +1,161 @@
+---
+// LL-20: İki model arasında Elo güncellemesi, üç adımda anlatılarak.
+//   1) beklenti: E_A = 1 / (1 + 10^((R_B − R_A)/400))   2) sonuç: S = 1 / 0 / 0,5   3) R' = R + K·(S − E)
+// Bir sonuç düğmesine basınca adımlar sırayla oynar; puan çizgisinde iki işaret kayar.
+//   text.say1 / say2 / say3: {a} {b} {ra} {rb} {d} {ea} {eb} {res} {s} {diff} {K} {delta} {ra2} {rb2}
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  a: { name: string; r: number };
+  b: { name: string; r: number };
+  K?: number;
+  text: {
+    winA: string; winB: string; draw: string; reset: string;
+    expect: string; track: string; log: string;
+    resA: string; resB: string; resDraw: string;
+    hint: string; say1: string; say2: string; say3: string;
+  };
+  note?: string;
+}
+const { n, label, a, b, K = 32, text, note } = Astro.props;
+const data = JSON.stringify({ a, b, K, text });
+---
+
+<ll20-elo data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l20e-btns">
+      <button type="button" class="pxs a" data-r="1">{text.winA}</button>
+      <button type="button" class="pxs" data-r="0.5">{text.draw}</button>
+      <button type="button" class="pxs b" data-r="0">{text.winB}</button>
+      <button type="button" class="pxs ghost" data-reset>{text.reset}</button>
+    </div>
+    <div class="l20e-cards">
+      <div class="l20e-card a"><span>{a.name}</span><b data-ra></b><em data-da></em></div>
+      <div class="l20e-card b"><span>{b.name}</span><b data-rb></b><em data-db></em></div>
+    </div>
+    <div>
+      <span class="l20e-lab">{text.expect}</span>
+      <div class="l20e-bal"><i class="a" data-ea></i><i class="b" data-eb></i></div>
+    </div>
+    <div>
+      <span class="l20e-lab">{text.track}</span>
+      <div class="l20e-track" data-track>
+        <span class="l20e-mk a" data-ma>A</span>
+        <span class="l20e-mk b" data-mb>B</span>
+        <span class="l20e-tk" style="left:0%">800</span>
+        <span class="l20e-tk" style="left:50%">1200</span>
+        <span class="l20e-tk" style="left:100%">1600</span>
+      </div>
+    </div>
+    <ol class="l20e-say" data-say aria-live="polite"><li class="on">{text.hint}</li></ol>
+    <div class="l20e-log"><span class="l20e-lab">{text.log}</span><span class="l20e-chips" data-log></span></div>
+    {note && <p class="l20e-note">{note}</p>}
+  </Figure>
+</ll20-elo>
+
+<script>
+  class Ll20Elo extends HTMLElement {
+    timers: number[] = [];
+    connectedCallback() {
+      const { a, b, K, text } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const f = (v: number, d = 1) => v.toLocaleString(lang, { maximumFractionDigits: d, minimumFractionDigits: d, useGrouping: false });
+      const sg = (v: number, d = 1) => (v >= 0 ? '+' : '−') + f(Math.abs(v), d);
+      const $ = (s: string) => this.querySelector<HTMLElement>(s)!;
+      let ra = a.r, rb = b.r;
+      const pos = (r: number) => `${Math.max(0, Math.min(100, ((r - 800) / 800) * 100))}%`;
+      const E = (x: number, y: number) => 1 / (1 + Math.pow(10, (y - x) / 400));
+      const paint = () => {
+        $('[data-ra]').textContent = f(ra); $('[data-rb]').textContent = f(rb);
+        $('[data-ma]').style.left = pos(ra); $('[data-mb]').style.left = pos(rb);
+        const ea = E(ra, rb);
+        $('[data-ea]').style.width = `${ea * 100}%`; $('[data-eb]').style.width = `${(1 - ea) * 100}%`;
+        $('[data-ea]').textContent = f(ea, 2); $('[data-eb]').textContent = f(1 - ea, 2);
+      };
+      const fill = (t: string, m: Record<string, string>) => t.replace(/\{(\w+)\}/g, (_, k) => m[k] ?? `{${k}}`);
+      const say = $('[data-say]');
+      const log = $('[data-log]');
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-r]')];
+      const clear = () => { this.timers.forEach(clearTimeout); this.timers = []; };
+      btns.forEach((btn) => btn.addEventListener('click', () => {
+        clear();
+        const s = +btn.dataset.r!;
+        const ea = E(ra, rb);
+        const diff = s - ea, delta = K * diff;
+        const ra2 = ra + delta, rb2 = rb - delta;
+        const m = {
+          a: a.name, b: b.name, ra: f(ra), rb: f(rb), d: f(Math.abs(ra - rb), 0), ea: f(ea, 2), eb: f(1 - ea, 2),
+          res: s === 1 ? text.resA : s === 0 ? text.resB : text.resDraw, s: f(s, 1), diff: sg(diff, 2), K: String(K),
+          delta: f(Math.abs(delta)), ra2: f(ra2), rb2: f(rb2),
+        };
+        say.innerHTML = '';
+        [text.say1, text.say2, text.say3].forEach((t, i) => {
+          this.timers.push(window.setTimeout(() => {
+            [...say.children].forEach((li) => li.classList.remove('on'));
+            const li = document.createElement('li');
+            li.className = 'on';
+            li.textContent = fill(t, m);
+            say.appendChild(li);
+            if (i === 1) this.querySelectorAll('.l20e-card').forEach((c, j) => c.classList.toggle('win', (j === 0 && s === 1) || (j === 1 && s === 0)));
+            if (i === 2) {
+              ra = ra2; rb = rb2;
+              $('[data-da]').textContent = sg(delta); $('[data-db]').textContent = sg(-delta);
+              paint();
+              const chip = document.createElement('span');
+              chip.textContent = `${s === 1 ? 'A' : s === 0 ? 'B' : '½'} ${sg(delta)}`;
+              log.appendChild(chip);
+            }
+          }, i * 1700));
+        });
+      }));
+      $('[data-reset]').addEventListener('click', () => {
+        clear(); ra = a.r; rb = b.r; log.innerHTML = '';
+        $('[data-da]').textContent = ''; $('[data-db]').textContent = '';
+        this.querySelectorAll('.l20e-card').forEach((c) => c.classList.remove('win'));
+        say.innerHTML = `<li class="on"></li>`; say.firstElementChild!.textContent = text.hint;
+        paint();
+      });
+      paint();
+    }
+    disconnectedCallback() { this.timers.forEach(clearTimeout); }
+  }
+  customElements.define('ll20-elo', Ll20Elo);
+</script>
+
+<style>
+  .l20e-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l20e-btns button { border: 2px solid var(--ink); min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l20e-btns .a { background: #D9731F; color: #1E1726; }
+  .l20e-btns .b { background: #6A3FA3; color: #FBF8F2; }
+  .l20e-btns .ghost { background: transparent; }
+  .l20e-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .l20e-card { border: 2px solid var(--ink); background: var(--paper); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; transition: box-shadow 0.4s; }
+  .l20e-card span { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  .l20e-card b { font-family: var(--font-mono); font-size: 26px; }
+  .l20e-card.a b { color: #D9731F; }
+  .l20e-card.b b { color: #6A3FA3; }
+  .l20e-card em { font-style: normal; font-family: var(--font-mono); font-size: 12px; min-height: 1.3em; }
+  .l20e-card.win { box-shadow: 0 0 0 4px var(--ll); }
+  .l20e-lab { display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); margin-bottom: 6px; }
+  .l20e-bal { display: flex; height: 30px; border: 2px solid var(--ink); }
+  .l20e-bal i { display: flex; align-items: center; justify-content: center; font-style: normal; font-family: var(--font-mono); font-size: 12px; font-weight: 700; transition: width 0.8s; overflow: hidden; }
+  .l20e-bal i.a { background: #D9731F; color: #1E1726; }
+  .l20e-bal i.b { background: #6A3FA3; color: #FBF8F2; }
+  .l20e-track { position: relative; height: 54px; margin: 0 14px; border-bottom: 2px solid var(--ink); }
+  .l20e-mk { position: absolute; top: 2px; transform: translateX(-50%); width: 26px; height: 26px; border: 2px solid var(--ink); display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 12px; font-weight: 700; transition: left 1s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l20e-mk.a { background: #D9731F; color: #1E1726; }
+  .l20e-mk.b { background: #6A3FA3; color: #FBF8F2; top: 22px; }
+  .l20e-tk { position: absolute; bottom: -20px; transform: translateX(-50%); font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); }
+  .l20e-say { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-height: 7em; }
+  .l20e-say :global(li) { margin: 0; font-size: 15px; line-height: 1.55; padding-left: 12px; border-left: 3px solid var(--rule); opacity: 0.6; animation: l20e-in 0.5s both; }
+  .l20e-say :global(li.on) { border-left-color: var(--ll); opacity: 1; }
+  @keyframes l20e-in { from { opacity: 0; transform: translateY(4px); } }
+  .l20e-log { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .l20e-log .l20e-lab { margin: 0 6px 0 0; }
+  .l20e-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .l20e-chips :global(span) { font-family: var(--font-mono); font-size: 11px; border: 1px solid var(--ink); padding: 2px 6px; }
+  .l20e-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .l20e-mk, .l20e-bal i { transition: none; } }
+</style>

@@ -4,5 +4,352 @@ code: "LL-15"
 line: "ll"
 order: 15
 shortName: "KV cache"
+subtitle: Does the model reread the whole text for every new token? It doesn’t, because it keeps a note of everything it has already computed.
+description: "What the KV cache is, which repeated work it saves during generation, how prefill and decode differ, how much GPU memory the cache takes (worked by hand for Llama 3 8B), how MQA and GQA shrink it, what PagedAttention does, and why prompt caching in APIs is cheap. With interactive examples."
 why: "Why long conversations can stay fast, and why prompt caching is cheap."
+quip: "Compute it once, then just read it."
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: "KV Caching Explained: Optimizing Transformer Inference Efficiency"
+    source: Hafedh Hichri · Hugging Face blog
+    note: Explains the KV cache with short code and a with/without cache comparison. Read it alongside sections 1–3 of this station.
+    url: https://huggingface.co/blog/not-lain/kv-caching
+  - kind: DOCS
+    title: Cache strategies
+    source: Hugging Face Transformers · docs
+    note: The cache classes in Transformers (DynamicCache, StaticCache, quantized and offloaded caches) and an example of prefilling the cache for a shared prefix.
+    url: https://huggingface.co/docs/transformers/kv_cache
+  - kind: BLOG
+    title: "vLLM: Easy, Fast, and Cheap LLM Serving with PagedAttention"
+    source: vLLM team · blog
+    note: A visual walkthrough of PagedAttention. Read it after section 7.
+    url: https://vllm.ai/blog/2023-06-20-vllm
+  - kind: DOCS
+    title: Prompt caching
+    source: Anthropic · Claude API docs
+    note: Marking a cache breakpoint with cache_control, cache lifetime and billing. Read it with section 8.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+  - kind: DOCS
+    title: Prompt caching
+    source: OpenAI · API docs
+    note: How prompt caching kicks in on OpenAI and the rules for prefix matching.
+    url: https://platform.openai.com/docs/guides/prompt-caching
+papers:
+  - title: "Fast Transformer Decoding: One Write-Head is All You Need"
+    authors: Noam Shazeer
+    year: 2019
+    note: Multi-query attention (MQA). The idea of all query heads sharing a single K/V head.
+    url: https://arxiv.org/abs/1911.02150
+  - title: "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints"
+    authors: Ainslie et al.
+    year: 2023
+    note: Grouped-query attention. The middle ground between MHA and MQA; most open models today, Llama 3 included, use it.
+    url: https://arxiv.org/abs/2305.13245
+  - title: Efficient Memory Management for Large Language Model Serving with PagedAttention
+    authors: Kwon et al.
+    year: 2023
+    note: The vLLM paper (SOSP 2023). Splits the KV cache into blocks, like paged memory in an operating system.
+    url: https://arxiv.org/abs/2309.06180
+sideNote: In this station’s memory math I use power-of-two units, KiB (1,024 bytes) and GiB (1,024³ bytes), because KV cache sizes come out much cleaner that way. One GiB is about 1.074 GB. That’s why the 16-bit weights of an 8-billion-parameter model, the same 16 GB you see in other stations, show up here as about 15 GiB.
+seeAlso: [LL-05, LL-06, LL-10, LL-14, LL-16]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll15CacheRun from '../../../../../components/mdx/Ll15CacheRun.astro';
+import Ll15MemCalc from '../../../../../components/mdx/Ll15MemCalc.astro';
+import Ll15HeadShare from '../../../../../components/mdx/Ll15HeadShare.astro';
+import Ll15Paged from '../../../../../components/mdx/Ll15Paged.astro';
+import Ll15PrefixCache from '../../../../../components/mdx/Ll15PrefixCache.astro';
+
+In LL-06 we saw that a language model doesn’t write its answer in one go. It produces it in a loop: it predicts the next token, appends it to the text, and feeds the longer text back into the model. In LL-05 we met the attention mechanism that runs at every step of that loop, where each token produces three vectors called query, key and value and uses them to look at the tokens before it. In this station we’ll put those two facts side by side, because together they reveal a huge amount of wasted work, and the KV cache is exactly the idea that removes it.
+
+By the end of this station you’ll be able to answer three questions. First, why does a chatbot pause for a moment before the first word appears, and then stream the rest at a steady pace? Second, why does a 128K-token context window eat so much GPU memory, and what formula tells you how much? Third, why do providers like Anthropic and OpenAI bill “cached” input tokens at a much lower price than regular input? All three answers rest on the same mechanism.
+
+## 1. A quick recap: K and V in attention
+
+To understand the KV cache we only need to keep one idea from LL-05 fresh. Every token that enters an attention layer turns its own vector into three new vectors. It does this by multiplying with three different weight matrices, and the results are called the *query* (q), the *key* (k) and the *value* (v). You can think of the query as the token’s question, “what should I be looking at?”. The key is the label each token hangs on itself saying “here’s the kind of information I have”, and the value is the actual content behind that label.
+
+Take the prompt “My cat loves”. When the model predicts the next token, it takes the query of the last token, “loves”, and compares it with the keys of all the tokens using a dot product. As we saw in LL-03, the bigger the dot product, the more the two vectors point the same way. These scores are turned into weights with softmax, and the values are added up using those weights. Written compactly, the computation looks like this:
+
+```text
+q, k, v  = x·W_Q,  x·W_K,  x·W_V          (for every token)
+scores   = q_last · [k_1, k_2, ..., k_n] / √d
+weights  = softmax(scores)
+output   = weight_1·v_1 + weight_2·v_2 + ... + weight_n·v_n
+```
+
+The whole story of this station rests on one observation, so I’d like you to read it carefully. In text-generating models like GPT, Llama or Claude, every token can only look at the tokens before it. This rule is called the *causal mask*, and in LL-05 we saw it as the upper-right triangle of the attention matrix being blocked out. It has an important consequence. When a new token is appended to the end of the text, none of the old tokens look at it. So the key and value vectors of “My” never change, no matter how many tokens come after it. Because they don’t change in the first layer, the vectors built on top of them in the second layer don’t change either, and the same holds all the way up through every layer.
+
+## 2. The problem: redoing the same work at every step
+
+Now let’s think about the generation loop from LL-06 with that observation in mind. In its simplest form, the loop feeds the whole text into the model from scratch at every step. The model processes “My cat loves” and produces “warm”. Then it processes “My cat loves warm” from scratch and produces “milk”. In this second step, the keys and values computed for “My”, “cat” and “loves” are exactly the same as the ones from the first step. In other words, the model is redoing a calculation whose result it already knows, and this happens again at every single step.
+
+In the animation below you can follow the generation of the same sentence by two models, one above the other. The top panel shows a model without a cache, the bottom panel a model with a KV cache. Each cell is the key or value vector computed for one token in a single layer. Purple cells are vectors computed for the first time at that step, orange cells are ones recomputed for nothing, and lavender cells are read from the cache. The counter above each panel adds up how many tokens have had their K/V computed so far.
+
+<Ll15CacheRun
+  n={1}
+  label="Generation with and without a cache"
+  tokens={['My', 'cat', 'loves', 'warm', 'milk', '.']}
+  promptLen={3}
+  text={{ noCache: 'NO CACHE', withCache: 'WITH KV CACHE', k: 'K', v: 'V', fresh: 'computed for the first time', recomputed: 'recomputed (wasted)', reused: 'read from the cache', counter: 'token K/V computations', q: 'Q', prompt: 'prompt token', gen: 'token generated by the model' }}
+  frames={[
+    { phase: 'idle', upto: 3, caption: 'We gave the model a three-token prompt, “My cat loves”. Nothing has been computed yet, so the K and V cells in both panels are empty. The faded tokens on the right are the words the model is about to generate.' },
+    { phase: 'prefill', upto: 3, caption: 'In the first step the model processes all three prompt tokens at once and computes a key and a value vector for each. This first step is called prefill. Both models do the same work here, and both reach their first prediction, “warm”, with 3 computations. The bottom model writes those three K/V pairs down.' },
+    { phase: 'decode', upto: 4, caption: '“warm” has been appended and the model is looking for the next token. The model without a cache recomputes the keys and values of “My cat loves”, even though they’re identical to the previous step. The cached model computes a new K/V pair only for “warm” and reads the rest from the cache. The Q tag marks the query of “warm”; it looks at all four keys and picks “milk”.' },
+    { phase: 'decode', upto: 5, caption: '“milk” has been appended. The uncached model computes five tokens this time, four of which it had already computed in earlier steps, and its total climbs to 12. The cached model again does a single computation and its total stays at 5. The gap widens at every step, because the uncached model’s work per step grows as the text gets longer.' },
+    { phase: 'decode', upto: 6, caption: 'The final token, the full stop, has been added. The uncached model computed six tokens in this step and reached a total of 18. The cached model stopped at 6, which means it computed each token’s K and V exactly once in its lifetime.' },
+    { phase: 'hold', caption: 'Without a cache, step n costs n tokens of work, so the total grows like 1 + 2 + ... + n, while with a cache every step costs a single token. And this drawing shows just one layer. In a real model the same saving happens separately in each of its 32 or 80 layers.' },
+  ]}
+  note="Simplified: tokens are shown as whole words. In a real model each cell is a 128-number vector for every K/V head in that layer."
+/>
+
+Let’s scale up what you just saw, because in a tiny example the gap between 18 and 6 looks harmless. If the model writes a 1,000-token answer, an uncached loop has to process 1,000 tokens in its last step, 999 in the step before, and so on, so the total work is the sum of the numbers from 1 to 1,000. A cached loop computes each token only once.
+
+```text
+no cache:   1 + 2 + 3 + ... + 1,000 = 1,000 × 1,001 / 2 = 500,500 token computations
+with cache: 1 + 1 + 1 + ... + 1     = 1,000 token computations
+```
+
+So in this example the uncached loop does about 500 times more work, and that ratio keeps growing as the answer gets longer. In math terms, the total cost of uncached generation grows with the square of the number of generated tokens (n²), while cached generation grows linearly (n). One detail is worth making precise here. The uncached loop doesn’t just recompute K and V; it pushes the old tokens through every layer of the model again, MLPs included. With a cache, old tokens never go through the model again, and each step processes only the new token.
+
+## 3. What exactly does the KV cache store?
+
+The KV cache is a region of memory that holds the key and value vectors computed for every token in every layer. When the model processes a new token, it computes that token’s key and value, appends them to the cache, and uses all the keys and values in the cache for the attention calculation. If you think of it as code, the loop works roughly like this:
+
+```text
+cache = empty                                # a separate K list and V list for every layer
+prefill: process all prompt tokens, write K and V into the cache in every layer
+loop:
+    x = last generated token
+    in every layer:
+        q, k, v = compute from x
+        cache[layer].K.append(k);  cache[layer].V.append(v)
+        output = attention(q, cache[layer].K, cache[layer].V)
+    pick the next token, stop if it is the stop token
+```
+
+You might wonder why only K and V are stored. There’s no need for the query, because an old token’s query was only used while that token was being processed, in its own prediction step. At a new step the only token asking a question is the newest one, and its query is computed right then. The keys and values of old tokens, on the other hand, are needed again at every step, because every new query looks back over the whole history. That’s why it’s called a KV cache, a key-value cache.
+
+<Callout type="not">
+In Hugging Face Transformers, `model.generate()` uses the KV cache by default. According to the library’s documentation the default class is `DynamicCache`, which grows as generation goes on. If you pass `use_cache=False` the cache is switched off, and you can measure the waste from section 2 on your own machine. The code in section 9 does exactly that.
+</Callout>
+
+## 4. Prefill and decode: two speeds of the same model
+
+The cache splits the generation of an answer into two phases that behave very differently. In the first phase all the prompt tokens are known, so the model can process them in a single forward pass, in parallel. This phase is called *prefill*, and it both fills the cache and produces the first token. In the second phase the model can only produce one token per step, because it can’t move on to the token after next without knowing the next one. This phase is called *decode*.
+
+<Steps
+  n={2}
+  caption="The two phases of an answer"
+  steps={[
+    { label: '1 · Prefill', code: 'prompt → cache + first token', note: 'All prompt tokens are processed together and the GPU’s compute is used to the full. It takes longer as the prompt grows, and it sets the time to the first token (TTFT).' },
+    { label: '2 · Decode', code: 'last token + cache → new token', note: 'Each step processes a single token. There’s little compute, but every step reads all the model weights and the whole cache from memory. Its speed is measured in tokens per second.' },
+    { label: '3 · Repeat', code: 'until the stop token', note: 'Every new token adds a row to the cache. The cache grows through the answer and is freed when the request ends.' },
+  ]}
+/>
+
+This answers the first question from the start of the station. When you paste a long document into a chatbot, the first word takes a moment to appear, because the model first processes the whole document in the prefill phase and fills the cache. The following words flow more smoothly, because each one needs computation for just one token while the history is read from the cache. We’ll come back to these two numbers in LL-16 under the names *time to first token* (TTFT) and *tokens per second*.
+
+The two phases also hit different bottlenecks. In prefill, thousands of tokens are processed at once, so the GPU’s multiply units run at full capacity and speed depends on how much computation the GPU can do. In decode, each step computes just one token, but that small computation requires reading all the model weights and the whole cache from memory. So decode speed usually depends less on compute and more on how fast data can be read from memory (memory bandwidth). As the cache grows, there’s more data to read at every step. That leads to the next question, which is how much space this cache actually takes.
+
+## 5. How much space does the cache take?
+
+The KV cache has a price, because we pay for the time saved on computation with memory. To work out how much memory, we just count what the cache holds. For every token, in every layer, for every K/V head, there is one key vector and one value vector, and each vector has `head_dim` numbers. How many bytes each number takes depends on the number format. Models today mostly run with 16-bit numbers (fp16 or bf16), so that’s 2 bytes. Multiply it all together and you get this formula:
+
+```text
+per token = 2 × layers × kv_heads × head_dim × bytes
+total     = per token × tokens × batch
+```
+
+The 2 at the front is there because we store two vectors, a key and a value. Now let’s work the formula by hand for a real model. The configuration file of Llama 3 8B lists 32 layers, 8 K/V heads and a `head_dim` of 128.
+
+```text
+per token = 2 × 32 × 8 × 128 × 2 bytes = 131,072 bytes = 128 KiB
+
+8,192 tokens   × 128 KiB = 1 GiB
+131,072 tokens × 128 KiB = 16 GiB      (one 128K conversation)
+32 users × 8,192 tokens × 128 KiB = 32 GiB
+```
+
+To see what these numbers mean, let’s compare them with the model itself. The roughly 8 billion parameters of Llama 3 8B take about 15 GiB (16 GB in decimal units) as 16-bit numbers. The cache is 16 GiB, or about 17.2 GB. So the cache for a single 128K-token conversation takes slightly more room than all of the model’s weights. That’s the answer to the second question from the start. One thing that makes long context expensive is the attention computation we saw in LL-05; the other is this cache kept for every token.
+
+You can try the formula yourself in the calculator below. Pick a model, then use the sliders to change the number of tokens and the number of users served at the same time (the batch). The formula line is rewritten with your values every time, and the bars at the bottom compare the cache with the model’s weights.
+
+<Ll15MemCalc
+  n={3}
+  label="KV cache memory calculator"
+  models={[
+    { name: 'Llama 3 8B', layers: 32, kvHeads: 8, headDim: 128, params: 8.03 },
+    { name: 'Llama 2 7B', layers: 32, kvHeads: 32, headDim: 128, params: 6.74 },
+    { name: 'Llama 3 70B', layers: 80, kvHeads: 8, headDim: 128, params: 70.6 },
+  ]}
+  text={{
+    model: 'MODEL', seq: 'TOKENS', batch: 'BATCH (USERS)', dtype: 'NUMBER FORMAT', d16: '16-BIT · 2 BYTES', d8: '8-BIT · 1 BYTE',
+    perToken: 'PER TOKEN', total: 'TOTAL KV CACHE', cache: 'KV CACHE', weights: 'WEIGHTS (16-BIT)', tokens: 'tokens',
+    say: 'With these settings {name} holds {kv} of cache for {tok} tokens in total. That’s about {ratio} of the model’s {w} of weights, so the cache is still in the weights’ shadow.',
+    sayMore: 'With these settings {name} holds {kv} of cache for {tok} tokens in total, which is {ratio} times the model’s {w} of weights. At this point the cache, not the model, is what fills the GPU.',
+  }}
+  note="Configuration values come from the models’ config files on Hugging Face. Weights are always counted at 16 bits; the 8-bit option only affects the cache. GiB = 1,024³ bytes, KiB = 1,024 bytes."
+/>
+
+If you pick Llama 2 7B in the calculator, you’ll notice something interesting. Llama 2 7B is a slightly smaller model than Llama 3 8B, yet its cache per token is 512 KiB instead of 128 KiB, four times bigger. The two models have the same number of layers and the same `head_dim`, so the only thing making the difference is the number of K/V heads. Llama 2 7B has 32 of them, Llama 3 8B has 8. In the next section we’ll see why that number was cut and how that’s possible.
+
+<PullQuote>Compute it once, then just read it.</PullQuote>
+
+## 6. MQA and GQA: when heads share K and V
+
+In LL-05 we saw that attention doesn’t run just once but in parallel across many *heads*. Each head produces its own query, key and value, which lets different heads look at different relationships in the sentence. This arrangement from the original transformer is called *multi-head attention* (MHA), and in it every query head has a K/V head of its own. Since the cache stores separate vectors for every K/V head, the cache in MHA grows in direct proportion to the number of heads.
+
+In 2019 Noam Shazeer proposed letting all query heads share a single K/V head instead. This arrangement is called *multi-query attention* (MQA). Each head still asks its own question, but they all look at the same list of keys and values. The cache shrinks by a factor equal to the number of heads, but because the model loses some of its capacity, quality can drop. In 2023 Ainslie and colleagues at Google proposed a path between the two. In *grouped-query attention* (GQA), the query heads are split into groups and each group shares its own K/V head. In the figure below you can switch between the three arrangements and see which query reads which keys and values.
+
+<Ll15HeadShare
+  n={4}
+  label="MHA, GQA and MQA"
+  modes={[
+    { btn: 'MHA · 8 K/V', kv: 8, caption: 'Multi-head attention. Every query head has its own K/V head, so 8 query heads mean 8 separate K/V pairs written to the cache. This is the most flexible arrangement for quality, but the cache is at its largest. Llama 2 7B uses this arrangement with 32 heads.' },
+    { btn: 'GQA · 2 K/V', kv: 2, caption: 'Grouped-query attention. The query heads are split into groups of four and each group shares one K/V head, so the cache shrinks four times. Llama 3 8B uses exactly this ratio, since it has 8 K/V heads for its 32 query heads and each K/V head is shared by 4 query heads.' },
+    { btn: 'MQA · 1 K/V', kv: 1, caption: 'Multi-query attention. All eight query heads look at the same single K/V head, and the cache shrinks eight times. This is the most memory-efficient arrangement, but because every head has to read the same keys and values, quality can drop.' },
+  ]}
+  text={{ q: 'QUERY HEADS', kv: 'K/V HEADS (IN THE CACHE)', cache: 'CACHE SIZE', cacheOf: '{kv} / {q}' }}
+  note="I drew 8 query heads so it stays readable. Real models have 32, 64 or more. Press PLAY to step through the three arrangements."
+/>
+
+The GQA paper has one more contribution. The authors showed that an existing model trained with MHA can be converted to GQA with extra training of about 5% of the original pre-training compute. According to the paper, GQA models obtained this way reach quality close to MHA while running at a speed close to MQA. Today most open models, such as Llama 3, Mistral and Qwen, use GQA. That’s also why, in the calculator from the previous section, Llama 3 70B has a smaller cache per token than Llama 2 7B despite its 80 layers.
+
+There are other ways to shrink the cache, and they’re worth knowing briefly. The first is to store the numbers in the cache at 8 bits or lower instead of 16. You can try this with the 8-BIT button in the calculator; it’s really the quantization idea from LL-14 applied to the cache. The second is *sliding window attention*, used in some layers of some models, where each token may only look at the last few thousand tokens. In those layers the cache of tokens that fall outside the window can be thrown away. The list below sums up these options.
+
+<KeyList
+  items={[
+    { k: 'GQA', t: 'Share the heads.', d: 'The number of query heads stays the same while the number of K/V heads drops. That’s why Llama 3 8B’s cache is 4 times smaller than it would be with MHA.' },
+    { k: 'MQA', t: 'One K/V head.', d: 'All query heads share one K/V head, so the cache is as small as it gets, but the risk of quality loss is also the highest.' },
+    { k: 'FP8', t: 'Quantize the cache.', d: 'Each number takes 1 byte instead of 2, so the cache halves, in exchange for a small loss of precision.' },
+    { k: 'SWA', t: 'Limit it with a window.', d: 'In sliding-window layers each token only looks at the last W tokens, so only their cache is kept.' },
+  ]}
+/>
+
+## 7. PagedAttention: splitting the cache into pages
+
+So far we’ve talked about the cache of a single conversation. A server, though, serves dozens of users at once, and each user’s cache grows at a different pace. There’s an annoying problem here, because the server can’t know in advance how many tokens an answer will take. Older systems therefore reserved one contiguous chunk of memory for each request, sized for the worst case, the longest answer allowed. When the answer turned out short, most of that chunk went unused. According to the vLLM team’s blog post, systems at the time wasted 60–80% of KV cache memory to this kind of fragmentation and over-reservation.
+
+The vLLM paper, published in 2023 by Kwon and colleagues at Berkeley, solved this with an idea borrowed from operating systems. An operating system doesn’t hand a program memory in one piece; it hands it out in small pages, as needed. *PagedAttention* likewise splits the KV cache into fixed-size blocks (say, 16 tokens per block) and gives a request any free block whenever it needs a new one. A block table keeps track of which blocks belong to which request. In the animation below you can watch the difference on a toy memory of 24 cells.
+
+<Ll15Paged
+  n={5}
+  label="Contiguous allocation versus paged allocation"
+  names={{ a: 'Request A', b: 'Request B', c: 'Request C', s: 'Shared system prompt' }}
+  text={{ used: 'used', reserved: 'reserved but empty (wasted)', free: 'free', waste: 'CELLS RESERVED FOR NOTHING:' }}
+  frames={[
+    { block: 12, slots: 'aaaAAAAAAAAAbbBBBBBBBBBB', caption: 'With the old approach the server reserved a contiguous 12-cell region for each of requests A and B, sized for the longest possible answer. So far A has written 3 tokens and B has written 2. The hatched cells are reserved but empty, and since memory looks full, request C waits in the queue.' },
+    { block: 12, slots: 'aaaaaaAAAAAAbbbbbBBBBBBB', caption: 'A finished its answer at 6 tokens and B at 5. More than half of the reserved space was never used, yet no other request could touch those cells until the answers were done. In the end 13 of the 24 cells went to waste.' },
+    { block: 4, paged: true, slots: 'aaaabbbbcccCaaAAbBBB....', caption: 'With PagedAttention, memory is split into 4-cell blocks and each request takes a new block only when it needs one. A’s blocks don’t have to sit next to each other, because the block table records which block belongs to whom. Waste is limited to each request’s last block, and C now finds room too.' },
+    { block: 4, paged: true, slots: 'ssssssssaaAAbBBBcccC....', caption: 'Because blocks can be shared, there’s one more win. If A and B start with the same system prompt, the blocks for that part (purple) are written once and both requests point to them. That’s one reason prompt caching, in section 8, can be so cheap on the server side.' },
+  ]}
+  note="Simplified. In real systems a block is usually around 16 tokens and memory holds thousands of blocks, so the waste in the last block is tiny compared with the total."
+/>
+
+According to the paper’s abstract, vLLM brings KV cache waste close to zero and, at the same latency, serves 2–4 times more throughput than systems of the time such as FasterTransformer and Orca. Less waste means more requests fit on the same GPU, and a bigger batch means more tokens per second. Today nearly every widely used serving engine manages the KV cache in blocks or pages in a similar way.
+
+## 8. Prompt caching in APIs: keeping the cache between requests
+
+The cache we’ve discussed so far lives only as long as a single answer. When the answer ends the cache is freed, and the next request starts prefill from scratch. Yet in real applications many requests start the same way. A customer support bot sends the same 2,000-token system prompt with every request, a coding assistant puts the same files into the context for every question, and the cache for that shared beginning is recomputed every time.
+
+*Prompt caching* removes that waste. The provider keeps the KV cache for the shared beginning of a request, its *prefix*, for a while after the answer is done. When a new request arrives with the same prefix, prefill for that part is skipped entirely, the cache is read directly, and only the new part is processed. In the animation below you can follow four requests that arrive with the same system prompt.
+
+<Ll15PrefixCache
+  n={6}
+  label="Caching a shared system prompt"
+  text={{ computed: 'COMPUTED (PREFILL)', reused: 'READ FROM CACHE', tok: 'tokens' }}
+  frames={[
+    { caption: 'The first request arrives. The provider doesn’t have a cache for this system prompt yet, so the 2,000-token system prompt and the user’s 12-token question are computed from scratch. Once the answer is done, the system prompt’s K/V vectors are kept for a while.',
+      rows: [{ label: 'REQUEST 1', segs: [{ t: 'System prompt: “You are the assistant of a delivery company…”', len: 2000, st: 'new' }, { t: '“Where is my order?”', len: 12, st: 'new' }] }] },
+    { caption: 'The second request starts with the same system prompt. Since the prefix is identical, the K/V vectors for those 2,000 tokens are read from the cache and prefill runs only on the 15 tokens of the new question. The user also sees the first token much sooner.',
+      rows: [
+        { label: 'REQUEST 1', segs: [{ t: 'System prompt', len: 2000, st: 'new' }, { t: '“Where is my order?”', len: 12, st: 'new' }] },
+        { label: 'REQUEST 2', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“How do I return an item?”', len: 15, st: 'new' }] },
+      ] },
+    { caption: 'The same happens with the third request. Across three requests, 6,000 tokens of system prompt were sent, but only 2,000 of them were computed. That’s why providers bill cached tokens at a lower price, since no prefill computation was done on the GPU for them.',
+      rows: [
+        { label: 'REQUEST 1', segs: [{ t: 'System prompt', len: 2000, st: 'new' }, { t: '“Where is my order?”', len: 12, st: 'new' }] },
+        { label: 'REQUEST 2', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“How do I return an item?”', len: 15, st: 'new' }] },
+        { label: 'REQUEST 3', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“How much is shipping?”', len: 14, st: 'new' }] },
+      ] },
+    { caption: 'In the fourth request the developer added the current time to the very start of the system prompt. Because the first token is different, the prefix match broke at the very first token and all 2,010 tokens were recomputed. The cache only helps with identical beginnings, because, as we saw in section 1, every token’s K/V depends on all the tokens before it.',
+      rows: [
+        { label: 'REQUEST 1', segs: [{ t: 'System prompt', len: 2000, st: 'new' }, { t: '“Where is my order?”', len: 12, st: 'new' }] },
+        { label: 'REQUEST 2', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“How do I return an item?”', len: 15, st: 'new' }] },
+        { label: 'REQUEST 3', segs: [{ t: 'System prompt', len: 2000, st: 'hit' }, { t: '“How much is shipping?”', len: 14, st: 'new' }] },
+        { label: 'REQUEST 4', segs: [{ t: '“It is 2:32 pm.” + system prompt', len: 2004, st: 'new' }, { t: '“My parcel is late”', len: 6, st: 'new' }] },
+      ] },
+  ]}
+  note="Token counts are illustrative. In real APIs a prefix has to reach a minimum length before it can be cached. That limit depends on the provider and the model, and it is usually 1,024 tokens or more."
+/>
+
+The rule in the last frame is the most important rule of prompt caching, and we already know why from section 1. Because of causal attention, a token’s key and value vectors depend on every token before it. Add a single token at the start and the K/V vectors of every token after it change, so no row in the cache is valid anymore. That’s why prompt caching only works on the part that is identical from the very beginning.
+
+Providers expose this mechanism in different ways. In Anthropic’s Claude API you mark a cache breakpoint in the request with `cache_control`, and everything up to that point is cached. According to the documentation the cache lives for 5 minutes by default, the timer is refreshed every time it’s used, and a 1-hour option is available at extra cost. Writing to the cache costs a bit more than regular input, while reading from it costs a small fraction of the regular input price. On OpenAI, prompt caching is on by default for supported models and, again, only works on identical prefixes. Exact multipliers, lifetimes and minimum lengths vary by model and change over time, so I’d recommend checking the documentation pages in the resources list before you design an application around them.
+
+Where the discount comes from should no longer be a surprise. For a token read from the cache, the provider does no prefill computation; it just reads the K/V vectors it stored earlier. With no computation, cost goes down and the first token arrives sooner. In applications that send a long system prompt, tool definitions or a large document over and over, the difference shows up very clearly in both the bill and the latency.
+
+<Callout type="hata">
+A common mistake is putting something that changes with every request at the very start of the prompt. If the date, the time, the user’s name or a random request ID sits on the first line of the system prompt, the prefix is different every time and the cache never hits. The rule is simple. Put what stays the same first and what changes last. Keep tool definitions, the system prompt and fixed documents at the start, and anything specific to the user or the moment at the end. You can check whether the cache actually hit in the usage field of the API response. In Anthropic’s API these fields are called `cache_creation_input_tokens` and `cache_read_input_tokens`.
+</Callout>
+
+## 9. Try it yourself
+
+There are two small experiments in this section. The first computes the formula from section 5 without downloading any model, just by reading a model’s configuration file. The second generates the same text with a small model with and without a cache, and compares the timings.
+
+```python title="kv_memory.py"
+# pip install transformers
+from transformers import AutoConfig
+
+cfg = AutoConfig.from_pretrained("Qwen/Qwen2.5-0.5B")   # only config.json is downloaded
+head_dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
+
+per_token = 2 * cfg.num_hidden_layers * cfg.num_key_value_heads * head_dim * 2  # 16-bit = 2 bytes
+print("layers:", cfg.num_hidden_layers, "| query heads:", cfg.num_attention_heads,
+      "| K/V heads:", cfg.num_key_value_heads, "| head_dim:", head_dim)
+print(f"per token: {per_token:,} bytes")
+
+for n in [4_096, 32_768]:
+    print(f"{n:>6} tokens: {per_token * n / 1024**3:.2f} GiB")
+```
+
+```python title="cache_speed.py"
+# pip install transformers torch
+import time
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+inputs = tok("The cat sat on the mat and", return_tensors="pt")
+
+for cache in [True, False]:
+    t0 = time.perf_counter()
+    out = model.generate(**inputs, max_new_tokens=300, min_new_tokens=300, do_sample=False,
+                         use_cache=cache, pad_token_id=tok.eos_token_id)
+    secs = time.perf_counter() - t0
+    print(f"use_cache={cache}: {secs:.1f} s, {300 / secs:.0f} tokens/s")
+```
+
+In the first file you read the configuration of Qwen2.5-0.5B. This model has 24 layers, 14 query heads and only 2 K/V heads, so it uses GQA and each K/V head is shared by 7 query heads. The result should be 12,288 bytes, or 12 KiB, per token. If you like, swap in another model you have access to and compare the result with the calculator.
+
+In the second file both runs produce the same text, because with `do_sample=False` the model picks the most likely token at every step, and the cache doesn’t change the result, only shortens the computation. The uncached run will come out several times slower, depending on your machine. Then raise `max_new_tokens` and `min_new_tokens` from 300 to 600 and run it again. You should see the cached time roughly double while the uncached time grows faster, because, as we saw in section 2, one grows linearly and the other with the square.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why don’t the key and value vectors of old tokens change during generation?', a: 'Because of the causal mask, every token only looks at the tokens before it. A new token appended at the end never enters the computation of the old ones, so their K and V stay the same in every layer and can be computed once and stored.' },
+    { q: 'Why aren’t queries cached too?', a: 'An old token’s query was only used in its own prediction step. At a new step the only token asking a question is the newest one, and its query is computed right then. The keys and values of old tokens are looked at by every new query, so those are the ones worth keeping.' },
+    { q: 'Roughly how many token computations does generating 1,000 tokens take in one layer without a cache? With one?', a: 'Without a cache every step reprocesses the whole text, so 1 + 2 + ... + 1,000 = 500,500 token computations. With a cache each token is processed once, so 1,000.' },
+    { q: 'What’s the difference between prefill and decode, and which one sets the time to the first token?', a: 'Prefill processes all prompt tokens in parallel, fills the cache and produces the first token; it sets the TTFT. Decode processes one token per step, its speed mostly depends on memory bandwidth, and it’s measured in tokens per second.' },
+    { q: 'Why is Llama 3 8B’s KV cache 128 KiB per token?', a: '2 (K and V) × 32 layers × 8 K/V heads × 128 head_dim × 2 bytes = 131,072 bytes = 128 KiB. For a 128K-token conversation that adds up to 16 GiB, slightly more than the model’s weights (about 15 GiB, or 16 GB).' },
+    { q: 'Llama 2 7B is a smaller model, so why is its cache per token four times that of Llama 3 8B?', a: 'Llama 2 7B uses multi-head attention with 32 K/V heads. Llama 3 8B uses GQA with 8 K/V heads. The number of layers and head_dim are the same, so the whole difference comes from the number of K/V heads.' },
+    { q: 'What problem does PagedAttention solve?', a: 'Older systems reserved one contiguous chunk of memory per request, sized for the worst case, and the unused part was wasted. PagedAttention splits the cache into small blocks handed out as needed; waste drops to the last block, blocks for the same prefix can be shared between requests, and more requests fit on the same GPU.' },
+    { q: 'Why are cached input tokens cheaper?', a: 'For those tokens the provider does no prefill computation; it reads the K/V vectors it stored earlier. With no computation, the cost drops and the first token arrives sooner.' },
+    { q: 'Why does putting the current date on the first line of the system prompt break prompt caching?', a: 'The cache only works on identical prefixes. When the first token changes, the K/V vectors of every token after it change too, because each one depends on the tokens before it. Information that changes belongs at the end of the prompt.' },
+  ]}
+/>

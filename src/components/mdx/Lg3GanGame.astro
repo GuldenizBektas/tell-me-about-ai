@@ -1,0 +1,219 @@
+---
+// LL-G3: 1 boyutlu GAN oyunu, kare kare. Mor eğri gerçek veri, turuncu eğri ve noktalar generator’ın ürettikleri,
+// kesikli çizgi discriminator’ın D(x) puanı. Alttaki gri noktalar gürültü (z); ince çizgiler G’nin z’yi x’e taşıdığını gösterir.
+// D(x), Goodfellow 2014’teki optimal discriminator formülüyle hesaplanır: D*(x) = p_gerçek / (p_gerçek + p_üretilen).
+//   real: gerçek dağılım (gaussian karışımı)
+//   frames[].gen: generator dağılımı (her karede aynı sayıda bileşen olmalı, ara geçiş için)
+//   frames[].dFor: D’nin en son hangi generator’a karşı eğitildiği (verilmezse gen; “D geride kaldı” anlarını göstermek için)
+import Figure from './Figure.astro';
+
+type G = { m: number; s: number; w: number };
+interface Props {
+  n?: number;
+  label?: string;
+  real: G[];
+  range?: [number, number];
+  frames: { caption: string; gen: G[]; dFor?: G[]; showD?: boolean }[];
+  text: { prev: string; play: string; next: string; real: string; gen: string; d: string; noise: string; dReal: string; dFake: string };
+  note?: string;
+}
+const { n, label, real, range = [0, 10], frames, text, note } = Astro.props;
+const data = JSON.stringify({ real, range, frames: frames.map((f) => ({ ...f, dFor: f.dFor ?? f.gen, showD: f.showD !== false })) });
+---
+
+<air-lg3-gan data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="lg3g-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="lg3g-legend">
+      <span><i class="r"></i>{text.real}</span>
+      <span><i class="g"></i>{text.gen}</span>
+      <span><i class="d"></i>{text.d}</span>
+      <span><i class="z"></i>{text.noise}</span>
+    </div>
+    <svg viewBox="0 0 560 330" role="img" aria-label={label} data-svg></svg>
+    <div class="lg3g-stats">
+      <span>{text.dReal} <b data-dr>–</b></span>
+      <span>{text.dFake} <b data-df>–</b></span>
+    </div>
+    <div class="lg3g-foot">
+      <span class="lg3g-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="lg3g-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="lg3g-note">{note}</p>}
+  </Figure>
+</air-lg3-gan>
+
+<script>
+  type G = { m: number; s: number; w: number };
+  type Fr = { caption: string; gen: G[]; dFor: G[]; showD: boolean };
+  const NS = 'http://www.w3.org/2000/svg';
+  const W = 560, L = 30, R = 530, TOP = 20, BASE = 200, ZY = 300;
+  const N = 36;
+
+  // Acklam’ın ters normal CDF yaklaşımı
+  function ninv(p: number) {
+    const a = [-39.6968302866538, 220.946098424521, -275.928510446969, 138.357751867269, -30.6647980661472, 2.50662827745924];
+    const b = [-54.4760987982241, 161.585836858041, -155.698979859887, 66.8013118877197, -13.2806815528857];
+    const c = [-0.00778489400243029, -0.322396458041136, -2.40075827716184, -2.54973253934373, 4.37466414146497, 2.93816398269878];
+    const d = [0.00778469570904146, 0.32246712907004, 2.445134137143, 3.75440866190742];
+    const pl = 0.02425;
+    if (p < pl) { const q = Math.sqrt(-2 * Math.log(p)); return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+    if (p > 1 - pl) { const q = Math.sqrt(-2 * Math.log(1 - p)); return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+    const q = p - 0.5, r = q * q;
+    return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+  }
+  const pdf = (mix: G[], x: number) => mix.reduce((s, g) => s + (g.w * Math.exp(-0.5 * ((x - g.m) / g.s) ** 2)) / (g.s * Math.sqrt(2 * Math.PI)), 0);
+  // Generator: sıralı gürültü değerlerini karışımın parçalı ters CDF’iyle x’e taşıyan monoton bir fonksiyon
+  const samples = (mix: G[]) => {
+    const tot = mix.reduce((s, g) => s + g.w, 0);
+    return Array.from({ length: N }, (_, i) => {
+      const u = (i + 0.5) / N;
+      let acc = 0;
+      for (const g of mix) {
+        const w = g.w / tot;
+        if (u < acc + w || g === mix[mix.length - 1]) return g.m + g.s * ninv(Math.min(0.995, Math.max(0.005, (u - acc) / Math.max(w, 1e-6))));
+        acc += w;
+      }
+      return 0;
+    });
+  };
+  const lerpMix = (a: G[], b: G[], t: number) => a.map((g, i) => ({ m: g.m + (b[i].m - g.m) * t, s: g.s + (b[i].s - g.s) * t, w: g.w + (b[i].w - g.w) * t }));
+
+  class AirLg3Gan extends HTMLElement {
+    i = 0; timer = 0; raf = 0;
+    cur: { gen: G[]; dFor: G[]; dOp: number } | null = null;
+    connectedCallback() {
+      const { real, range, frames } = JSON.parse(this.dataset.demo!) as { real: G[]; range: [number, number]; frames: Fr[] };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+      const svg = this.querySelector<SVGSVGElement>('[data-svg]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const dr = this.querySelector('[data-dr]')!, df = this.querySelector('[data-df]')!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const X = (x: number) => L + ((x - range[0]) / (range[1] - range[0])) * (R - L);
+      const zX = (z: number) => X(range[0] + ((z + 3) / 6) * (range[1] - range[0]));
+      const realMax = Math.max(...Array.from({ length: 200 }, (_, k) => pdf(real, range[0] + (k / 199) * (range[1] - range[0]))));
+      const yScale = (BASE - TOP - 40) / realMax;
+      const el = (tag: string, attrs: Record<string, string | number>, parent: Element = svg) => {
+        const e = document.createElementNS(NS, tag);
+        Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, String(v)));
+        parent.appendChild(e);
+        return e;
+      };
+      const xs = Array.from({ length: 141 }, (_, k) => range[0] + (k / 140) * (range[1] - range[0]));
+      const curve = (mix: G[]) => 'M' + xs.map((x) => `${X(x).toFixed(1)},${(BASE - Math.min(pdf(mix, x) * yScale, BASE - TOP)).toFixed(1)}`).join('L');
+      const dOf = (gen: G[], x: number) => { const pr = pdf(real, x), pg = pdf(gen, x), e = 1e-4; return (pr + e / 2) / (pr + pg + e); };
+
+      // sabit katmanlar
+      const gGrid = el('g', {});
+      el('line', { x1: L, y1: BASE, x2: R, y2: BASE, class: 'lg3g-ax' }, gGrid);
+      el('line', { x1: L, y1: ZY, x2: R, y2: ZY, class: 'lg3g-zax' }, gGrid);
+      el('line', { x1: L, y1: (BASE + TOP) / 2, x2: R, y2: (BASE + TOP) / 2, class: 'lg3g-half' }, gGrid);
+      const t1 = el('text', { x: R, y: (BASE + TOP) / 2 - 5, class: 'lg3g-lab', 'text-anchor': 'end' }, gGrid); t1.textContent = `D = ${(0.5).toLocaleString(lang)}`;
+      const t2 = el('text', { x: L, y: TOP + 2, class: 'lg3g-lab' }, gGrid); t2.textContent = 'D = 1';
+      const t3 = el('text', { x: L, y: ZY + 20, class: 'lg3g-lab' }, gGrid); t3.textContent = 'z ~ N(0, 1)';
+      const t4 = el('text', { x: R, y: BASE + 18, class: 'lg3g-lab', 'text-anchor': 'end' }, gGrid); t4.textContent = 'x';
+      const realPath = el('path', { d: curve(real) + `L${X(range[1])},${BASE}L${X(range[0])},${BASE}Z`, class: 'lg3g-real' });
+      const genPath = el('path', { class: 'lg3g-gen' });
+      const dPath = el('path', { class: 'lg3g-d' });
+      const links = el('g', { class: 'lg3g-links' });
+      const genDots = el('g', {});
+      const zs = Array.from({ length: N }, (_, i) => ninv((i + 0.5) / N));
+      const linkEls = zs.map(() => el('line', {}, links));
+      const dotEls = zs.map(() => el('circle', { r: 4, class: 'lg3g-gdot' }, genDots));
+      zs.forEach((z) => el('circle', { cx: zX(z), cy: ZY, r: 3, class: 'lg3g-zdot' }));
+      void realPath;
+
+      const draw = (gen: G[], dFor: G[], dOp: number) => {
+        genPath.setAttribute('d', curve(gen));
+        const dD = 'M' + xs.map((x) => `${X(x).toFixed(1)},${(BASE - dOf(dFor, x) * (BASE - TOP)).toFixed(1)}`).join('L');
+        dPath.setAttribute('d', dD);
+        dPath.style.opacity = String(dOp);
+        const s = samples(gen);
+        s.forEach((x, k) => {
+          const cx = Math.max(L - 6, Math.min(R + 6, X(x)));
+          dotEls[k].setAttribute('cx', cx.toFixed(1)); dotEls[k].setAttribute('cy', String(BASE + 12));
+          Object.entries({ x1: zX(zs[k]), y1: ZY - 4, x2: cx, y2: BASE + 16 }).forEach(([a, v]) => linkEls[k].setAttribute(a, String(v)));
+        });
+        // ortalama D puanları: gerçek örneklerde ve üretilenlerde
+        const rs = samples(real);
+        const mr = rs.reduce((a, x) => a + dOf(dFor, x), 0) / N;
+        const mf = s.reduce((a, x) => a + dOf(dFor, x), 0) / N;
+        dr.textContent = dOp > 0.5 ? fmt(mr) : '–';
+        df.textContent = dOp > 0.5 ? fmt(mf) : '–';
+      };
+
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const target = { gen: f.gen, dFor: f.dFor, dOp: f.showD ? 1 : 0 };
+        const from = this.cur ?? target;
+        cancelAnimationFrame(this.raf);
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const t0 = performance.now(), dur = reduce ? 0 : 1100;
+        const step = (now: number) => {
+          let t = dur ? Math.min(1, (now - t0) / dur) : 1;
+          const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+          const c = { gen: lerpMix(from.gen, target.gen, e), dFor: lerpMix(from.dFor, target.dFor, e), dOp: from.dOp + (target.dOp - from.dOp) * e };
+          this.cur = c;
+          draw(c.gen, c.dFor, c.dOp);
+          if (t < 1) this.raf = requestAnimationFrame(step);
+        };
+        this.raf = requestAnimationFrame(step);
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      this.cur = { gen: frames[0].gen, dFor: frames[0].dFor, dOp: frames[0].showD ? 1 : 0 };
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); cancelAnimationFrame(this.raf); }
+  }
+  customElements.define('air-lg3-gan', AirLg3Gan);
+</script>
+
+<style>
+  .lg3g-ctl { display: flex; gap: 6px; }
+  .lg3g-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .lg3g-ctl .go { background: var(--ink); color: var(--cream); }
+  .lg3g-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-family: var(--font-mono); font-size: 11px; }
+  .lg3g-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .lg3g-legend i { width: 14px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .lg3g-legend .r { background: rgba(106, 63, 163, 0.35); border-color: #6A3FA3; }
+  .lg3g-legend .g { background: var(--ll); }
+  .lg3g-legend .d { border: 0; border-top: 3px dashed var(--ink); height: 0; }
+  .lg3g-legend .z { background: var(--rule); border-radius: 50%; width: 10px; height: 10px; }
+  air-lg3-gan svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); display: block; }
+  air-lg3-gan :global(.lg3g-ax) { stroke: var(--ink); stroke-width: 2; }
+  air-lg3-gan :global(.lg3g-zax) { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.4; }
+  air-lg3-gan :global(.lg3g-half) { stroke: var(--ink); stroke-opacity: 0.18; stroke-dasharray: 2 4; }
+  air-lg3-gan :global(.lg3g-lab) { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-2); }
+  air-lg3-gan :global(.lg3g-real) { fill: rgba(106, 63, 163, 0.22); stroke: #6A3FA3; stroke-width: 2.5; }
+  air-lg3-gan :global(.lg3g-gen) { fill: none; stroke: var(--ll); stroke-width: 3; }
+  air-lg3-gan :global(.lg3g-d) { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-dasharray: 7 5; }
+  air-lg3-gan :global(.lg3g-links line) { stroke: var(--ll); stroke-opacity: 0.22; stroke-width: 1; }
+  air-lg3-gan :global(.lg3g-gdot) { fill: var(--ll); stroke: var(--ink); stroke-width: 1.2; }
+  air-lg3-gan :global(.lg3g-zdot) { fill: var(--rule); stroke: var(--ink-2); stroke-width: 1; }
+  .lg3g-stats { display: flex; flex-wrap: wrap; gap: 8px 22px; font-family: var(--font-mono); font-size: 12px; }
+  .lg3g-stats b { color: var(--ll); font-size: 14px; }
+  .lg3g-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .lg3g-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; flex-wrap: wrap; max-width: 90px; }
+  .lg3g-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .lg3g-dots :global(i.on) { background: var(--ll); }
+  .lg3g-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .lg3g-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

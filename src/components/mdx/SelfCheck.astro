@@ -23,9 +23,10 @@ const { t } = i18n(Astro.url);
   details:last-child { border-bottom: 1px solid var(--ink); }
   summary { list-style: none; cursor: pointer; min-height: 44px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
   summary::-webkit-details-marker { display: none; }
-  .q { font-size: 19px; font-weight: 600; line-height: 1.4; }
+  .q { font-size: 19px; font-weight: 600; line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
   .tog { flex: none; font-family: var(--font-mono); font-size: 11px; font-weight: 700; border: 2px solid var(--ink); padding: 6px 10px; }
   summary:hover .tog { background: var(--lavender); }
+  .a { overflow-wrap: anywhere; }
   .open { display: none; }
   details[open] .open { display: inline; }
   details[open] .closed { display: none; }

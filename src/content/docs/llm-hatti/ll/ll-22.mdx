@@ -5,5 +5,554 @@ line: "ll"
 order: 22
 shortName: "Mini proje"
 subtitle: "Hattın kapısı. Geçiş kriterleri hat sayfasında."
+description: "Model Hattı’nın kapı projesi. Aynı soru setini bir yerel, bir açık ağırlıklı ve bir kapalı modele sor; temperature ve seed’i kontrol et, gecikme, token ve maliyet ölç, cevapları bir rubrikle kör puanla, halüsinasyonları nedenine bağla ve tek sayfalık bir rapor yaz. Çalışan Python script’i ve rapor şablonuyla."
+why: "Hattın bütün istasyonlarını tek bir akşamda kendi ekranında görüyorsun. Token’ın faturası, temperature’ın çeşitliliği, halüsinasyonun nedeni ve açık/kapalı model farkı burada sayıya dönüşüyor."
+quip: "Üç model, aynı soru. Farkı ancak yan yana koyunca görüyorsun."
 isGate: true
+readingMinutes: 25
+practiceMinutes: 180
+updated: 2026-12-22
+resources:
+  - kind: DOCS
+    title: "Ollama API: Generate a chat message"
+    source: Ollama · docs
+    note: Script’teki /api/chat çağrısının alanları (options, seed, prompt_eval_count, eval_count) burada anlatılıyor.
+    url: https://docs.ollama.com/api/chat
+  - kind: DOCS
+    title: Inference Providers
+    source: Hugging Face · docs
+    note: Açık ağırlıklı modelleri OpenAI uyumlu tek bir uç noktadan (router.huggingface.co/v1) çağırmanın yolu. Ücretsiz hesaba verilen aylık kredi bu projedeki birkaç yüz kısa çağrı için genellikle yetiyor.
+    url: https://huggingface.co/docs/inference-providers/index
+  - kind: BLOG
+    title: Your AI Product Needs Evals
+    source: Hamel Husain · blog
+    note: Küçük, elle kurulmuş bir eval setinin neden büyük benchmark’lardan daha çok işe yaradığını anlatıyor. 6. bölümden önce oku.
+    url: https://hamel.dev/blog/posts/evals/
+  - kind: REPO
+    title: LLM Evaluation Guidebook
+    source: Hugging Face · GitHub
+    note: Elle puanlama, LLM-as-a-judge ve otomatik metrikler üzerine pratik notlar. Rubriğini genişletmek istersen buradan başla.
+    url: https://github.com/huggingface/evaluation-guidebook
+papers:
+  - title: "TruthfulQA: Measuring How Models Mimic Human Falsehoods"
+    authors: Lin, Hilton, Evans
+    year: 2021
+    note: Modellerin yaygın yanlış inanışları tekrar edip etmediğini ölçen soru seti. Tuzak sorularına fikir vermesi için örneklerine bak.
+    url: https://arxiv.org/abs/2109.07958
+  - title: Holistic Evaluation of Language Models
+    authors: Liang ve ark.
+    year: 2022
+    note: HELM. Doğruluğun yanında maliyeti, gecikmeyi ve kalibrasyonu da aynı tabloya koymanın neden önemli olduğunu gösteriyor. Giriş bölümü yeter.
+    url: https://arxiv.org/abs/2211.09110
+  - title: "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena"
+    authors: Zheng ve ark.
+    year: 2023
+    note: Puanlamayı bir LLM’e yaptırmanın artılarını ve önyargılarını (konum, uzunluk, kendini kayırma) ölçüyor. Rubriği bir modele devretmeden önce oku.
+    url: https://arxiv.org/abs/2306.05685
+  - title: Why Language Models Hallucinate
+    authors: Kalai, Nachum, Vempala, Zhang
+    year: 2025
+    note: Eğitimin ve değerlendirmenin modeli “bilmiyorum” demek yerine tahmin etmeye ittiğini savunuyor. Tuzak sorusunda gördüğün davranışın arka planı.
+    url: https://arxiv.org/abs/2509.04664
+sideNote: Bu istasyonda yeni bir kavram yok. Her adım hattın önceki bir istasyonuna dayanıyor ve 10. bölümde hangi adımın hangi istasyonu kullandığını tek listede topladım. Takıldığın yerde o istasyona dönmen yeterli.
+seeAlso: [LL-11, LL-12, LL-16, LL-20]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll22Pipeline from '../../../../components/mdx/Ll22Pipeline.astro';
+import Ll22Results from '../../../../components/mdx/Ll22Results.astro';
+
+Model Hattı’nın son durağına geldin. LL-01’de bir LLM’in her adımda sadece sıradaki token’ı tahmin ettiğini gördük, LL-02’de metnin token’lara nasıl bölündüğünü, LL-11’de temperature’ın bu tahminleri nasıl daha cesur ya da daha temkinli hale getirdiğini, LL-12’de modellerin neden kendinden emin bir şekilde uydurabildiğini, LL-16’da bir cevabın neden bazen yarım saniyede bazen beş saniyede geldiğini, LL-17 ve LL-18’de açık, kapalı ve küçük modellerin farkını, LL-20’de de bir modeli ölçmenin neden sanıldığı kadar kolay olmadığını konuştuk. Bu istasyonda yeni bir şey öğrenmeyeceksin. Onun yerine bunların hepsini tek bir akşamda, kendi bilgisayarında, kendi sorularınla göreceksin.
+
+Proje kâğıt üstünde çok basit. Aynı soru setini üç farklı modele soruyorsun, cevapları yan yana koyuyorsun ve farkları tek sayfalık bir rapora yazıyorsun. Ama basit görünmesine aldanma, çünkü işin asıl değeri ayrıntılarda. Sıcaklığı değiştirdiğinde cevapların nasıl dağıldığını, aynı Türkçe sorunun üç modelde neden farklı sayıda token tuttuğunu ve bir modelin var olmayan bir makaleye nasıl güvenle yazar uydurduğunu ilk kez *kendi gözünle* göreceksin.
+
+Bu istasyonun sonunda üç soruya kendi verinle cevap verebiliyor olacaksın. Birincisi, bu üç modelden hangisi senin işin için yeterince iyi, yeterince hızlı ve yeterince ucuz? İkincisi, temperature’ı artırdığında cevaplar ne kadar değişiyor ve bu değişim hangi tür sorularda işine yarıyor, hangisinde zarar veriyor? Üçüncüsü, gördüğün halüsinasyonlar nereden geliyor?
+
+Bu istasyon hattın kapısı, yani Prompt & Context hattına geçmeden önce kendini sınadığın yer. Hat sayfasındaki dört geçiş kriteri şunlar ve bu sayfadaki her adım bunlardan birine hizmet ediyor:
+
+<KeyList
+  items={[
+    { k: 'K1', t: 'Üç model, yan yana.', d: 'Aynı soruyu üç farklı modele sordun (en az biri açık model) ve cevapları yan yana koydun.' },
+    { k: 'K2', t: 'Üç sıcaklık.', d: 'Temperature’ı en az üç değerde denedin ve çeşitliliğin nasıl değiştiğini örnekle gösterebiliyorsun.' },
+    { k: 'K3', t: 'Bir halüsinasyon, bir neden.', d: 'Gördüğün en az bir halüsinasyonu LL-12’deki nedenlerden birine bağlayabiliyorsun.' },
+    { k: 'K4', t: 'Tek sayfa rapor.', d: 'Farkları tek sayfalık bir raporda topladın ve hangi işe hangi modeli seçeceğini savunabiliyorsun.' },
+  ]}
+/>
+
+## 1. Projenin bütün resmi
+
+Bir şeyi ölçmeden önce neyi neyle karşılaştırdığını netleştirmen gerekiyor. Bu projede değişen tek şey model olmalı. Soru aynı, sistem prompt’u aynı, cevap uzunluğu sınırı aynı, temperature ve seed de her model için aynı değerlerden geçiyor. Bu yüzden iki model arasında bir fark gördüğünde, o farkın modelden geldiğinden emin olabiliyorsun. Bunu bir tadım testine benzetebilirsin. Üç farklı kahveyi aynı bardakta, aynı sıcaklıkta ve etiketleri kapalı olarak tatmazsan, aslında kahveleri değil bardakları ya da kendi önyargını karşılaştırmış olursun.
+
+Aşağıdaki animasyon projenin bütün akışını gösteriyor. Yukarıdan aşağıya doğru sorular modellere gidiyor, her cevaptan ölçümler çıkıyor ve ölçümler en sonda tek sayfalık bir rapora dönüşüyor. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp baştan sona izleyebilirsin. Koyu şeritte o adımda diske yazılan kaydın bir örneği, altta da o adımda ne olduğunun açıklaması var.
+
+<Ll22Pipeline
+  n={1}
+  label="Proje hattı: sorular, modeller, ölçümler, rapor"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', cols: ['SORU SETİ', 'ÜÇ MODEL', 'ÖLÇÜMLER', 'RAPOR'], temps: 'HER SICAKLIKTA 3 TEKRAR', log: 'ÖRNEK KAYIT (UYDURMA DEĞERLER)' }}
+  questions={['S1 · su kaç °C’de kaynar', 'S2 · strawberry’de kaç r', 'S3 · kalem ve silgi', 'S4 · uydurma makale', 'S5 · bugünkü kur', 'S6 · sadece JSON', 'S7 · atasözü', 'S8 · kahve sloganı']}
+  models={[{ name: 'qwen2.5 1.5B', kind: 'YEREL · OLLAMA' }, { name: 'Llama 3.1 8B Instruct', kind: 'AÇIK AĞIRLIK · HF API' }, { name: 'gpt-4o-mini', kind: 'KAPALI · API' }]}
+  temps={['T 0', 'T 0,7', 'T 1,2']}
+  metrics={['gecikme (s)', 'token: giriş + çıkış', 'maliyet ($)', 'rubrik puanı 0–10', 'halüsinasyon notu', 'çeşitlilik 0–1']}
+  report={['1 · kurulum', '2 · yan yana cevaplar', '3 · ölçüm tablosu', '4 · temperature etkisi', '5 · halüsinasyonlar', '6 · hangi iş, hangi model']}
+  frames={[
+    { on: ['q'], caption: 'Her şey sekiz soruluk küçük bir setle başlıyor. Soruların her biri modelin farklı bir zayıf noktasını yoklamak için seçildi. Biri basit bir bilgi sorusu, biri token’ların harf saymayı neden zorlaştırdığını, biri var olmayan bir makaleyi, biri de modelin bilemeyeceği güncel bir bilgiyi soruyor.', log: '{"id": "S4", "tur": "tuzak", "soru": "2019’da yayımlanan ‘Recursive Banana Attention’ makalesinin yazarları kimlerdir?", "beklenen": null}' },
+    { on: ['q', 'e1', 'm'], caption: 'Her soru aynı sistem prompt’u ve aynı en fazla 300 token sınırıyla üç modele birden gidiyor. Biri bilgisayarında Ollama ile çalışan küçük bir model, biri Hugging Face üzerinden çağrılan açık ağırlıklı bir model, biri de kapalı bir API modeli. Değişen tek şey model olduğu için gördüğün farklar modelden geliyor.', log: '{"model": "qwen2.5:1.5b", "messages": [system, "Deniz seviyesinde saf su kaç santigrat derecede kaynar?"], "max_tokens": 300}' },
+    { on: ['m', 't'], caption: 'Her soruyu üç sıcaklıkta, 0, 0,7 ve 1,2’de, üçer kez soruyoruz. Her tekrarın seed’i farklı (42, 43, 44), ama bu seed’ler sabit olduğu için bütün deney yarın aynen tekrarlanabiliyor. Bu da model başına 8 × 3 × 3 = 72 çağrı, üç model için toplam 216 çağrı ediyor.', log: 'S8 · T=1,2 · seed 42 → "Her yudumda yeni bir sabah."\nS8 · T=1,2 · seed 43 → "Kahveni al, gününü kur."' },
+    { on: ['e2', 'x', 'x0', 'x1', 'x2'], caption: 'Her cevaptan üç sayı çıkıyor. Gecikmeyi çağrının başından sonuna kadar geçen süre olarak kendimiz ölçüyoruz. Token sayılarını modelin kendi raporundan alıyoruz, maliyeti de bu token’ları sağlayıcının milyon token fiyatıyla çarparak hesaplıyoruz. Yerel modelin maliyeti sıfır, ama elektriği ve donanımı sen ödüyorsun.', log: '{"model": "kapali-api", "soru_id": "S1", "sicaklik": 0.0, "gecikme_s": 1.21, "giris_token": 31, "cikis_token": 14, "maliyet_usd": 0.0000131}' },
+    { on: ['x', 'x3', 'x4'], caption: 'Kaliteyi bir sayıyla ölçmenin kolay bir yolu yok, bu yüzden cevapları beş ölçütlü küçük bir rubrikle elle puanlıyoruz. Puanlama dosyasında model adları A, B, C diye gizleniyor ve sıra karışık geliyor. Böylece en sevdiğin modeli bilmeden kayırma ihtimalin azalıyor. Uydurma gördüğün her cevaba kısa bir halüsinasyon notu düşüyorsun.', log: 'S4,B,"Makale 2019’da Chen ve Patel tarafından yazıldı.",0,0,2,2,1,"var olmayan makaleye yazar uydurdu"' },
+    { on: ['x', 'x5', 't'], caption: 'Aynı soru ve aynı sıcaklıktaki üç cevabın birbirine ne kadar benzediğine bakarak bir çeşitlilik puanı hesaplıyoruz. 0 bütün cevapların harfi harfine aynı olduğu, 1’e yaklaşan değerler ise cevapların birbirinden giderek uzaklaştığı anlamına geliyor. Bilgi sorularında çeşitlilik istemezken, slogan sorusunda tam olarak bunu istiyoruz.', log: 'yerel   T=0.0: 0.00   T=0.7: 0.31   T=1.2: 0.62' },
+    { on: ['e3', 'r'], caption: 'En sonda bütün bu sayıları ve örnek cevapları tek sayfalık bir rapora döküyoruz. Raporun son bölümü en önemlisi, çünkü orada “bu iş için şu modeli seçerdim, çünkü…” diye kendi kararını savunuyorsun. Hattın kapısından geçmek için istenen de tam olarak bu.', log: '## 6. Hangi iş, hangi model\n- müşteriye giden Türkçe cevap → [model], çünkü [kalite, maliyet, veri gerekçesi]' },
+  ]}
+  note="Model adları örnek; kendi seçtiğin modelleri yazabilirsin. Kayıt satırlarındaki sayılar ve cevaplar uydurma, sadece dosyaların neye benzediğini göstermek için var."
+/>
+
+Animasyondaki akışı bir de düz yazıyla özetleyelim, çünkü projenin geri kalanı bu iskeletin üzerine kurulu. Önce küçük ama iyi düşünülmüş bir soru setin oluyor. Sonra bu soruları, koşulları tamamen sabitleyerek üç modele soruyorsun. Her cevaptan gecikme, token ve maliyet gibi makinenin kendisinin ölçebildiği sayılar çıkıyor. Kalite ve halüsinasyon ise makinenin kolayca ölçemediği şeyler olduğu için onları sen bir rubrikle puanlıyorsun. Son adımda bütün bunlar bir karara dönüşüyor.
+
+Akşamını planlamak istersen aşağıdaki adımlar ve tahmini süreler işine yarayabilir. Süreler kabaca, ilk kez kuruyorsan kurulum biraz daha uzun sürebilir.
+
+<Steps
+  n={2}
+  caption="Bir akşamlık plan (toplam yaklaşık 3 saat)"
+  steps={[
+    { label: '1 · Kur', code: '20 dk', note: 'Ollama’yı kur, küçük modeli indir, iki API anahtarını ortam değişkenine yaz.' },
+    { label: '2 · Sor', code: '20 dk', note: 'Soru setini gözden geçir, script’i çalıştır. 216 çağrı arka planda dönerken 3. adıma geç.' },
+    { label: '3 · Puanla', code: '60 dk', note: 'puanlama.csv’yi rubrikle kör puanla, halüsinasyonları işaretle, sonra anahtarı aç.' },
+    { label: '4 · Bak', code: '30 dk', note: 'Özet tabloya, çeşitlilik puanlarına ve T=1,2 cevaplarına bak. İlginç örnekleri seç.' },
+    { label: '5 · Yaz', code: '45 dk', note: 'Şablonu doldur, tek sayfaya sığdır, son bölümde kararını savun.' },
+  ]}
+/>
+
+## 2. Üç modeli seç
+
+Proje üç model istiyor ve geçiş kriterlerine göre en az birinin açık model olması gerekiyor. Ben üç farklı “dünya”dan birer model seçmeni öneririm, çünkü karşılaştırmanın en öğretici olduğu durum bu. LL-17’de açık ve kapalı modellerin farkını, LL-18’de de küçük modellerin neden hâlâ değerli olduğunu konuşmuştuk. Burada o farkları sayıyla göreceksin.
+
+| Yuva | Ne işe yarıyor | Örnek seçim | Nasıl çağrılıyor |
+|---|---|---|---|
+| Yerel küçük model | Verin bilgisayarından çıkmıyor, çağrı başına ücret yok, internet gerekmiyor. | `qwen2.5:1.5b` ya da `llama3.2:3b` | Ollama, `http://localhost:11434/api/chat` |
+| Açık ağırlıklı model, API üzerinden | Ağırlıkları herkese açık ama senin donanımına sığmayacak kadar büyük bir model. | `meta-llama/Llama-3.1-8B-Instruct` | Hugging Face Inference Providers, OpenAI uyumlu uç nokta |
+| Kapalı model | Ağırlıkları yayımlanmamış, sadece sağlayıcının API’sinden erişilen ticari bir model. | `gpt-4o-mini` ya da kullandığın başka bir kapalı model | Sağlayıcının API’si |
+
+Tablodaki model adları sadece örnek ve kendi seçimlerini yapabilirsin. Script’te modelleri tek bir listede tanımladığım için bir modeli değiştirmek tek satırlık bir iş. Script’teki varsayılanları Aralık 2026’da kontrol ettim. O tarihte `gpt-4o-mini`’nin fiyatı milyon token başına girişte 0,15 $, çıkışta 0,60 $ idi. Hugging Face ise isteği arka planda bir sağlayıcıya yönlendirdiği için açık modelin fiyatı o isteği hangi sağlayıcının karşıladığına bağlı ve bu model için 0,02 $ ile 0,22 $ arasında değişiyordu, bu yüzden script’e en yüksek değeri yazdım ki maliyeti eksik tahmin etmeyesin. Modeller zamanla emekliye ayrıldığı ve fiyatlar değiştiği için çalıştırmadan önce sağlayıcıların model ve fiyat sayfalarına bir göz at. Kapalı model olarak Claude ya da Gemini kullanmak istersen, iki sağlayıcının da OpenAI SDK’sıyla çalışan uyumlu bir uç noktası var. Sadece `base_url`, model adı ve anahtar değişkenini değiştirmen gerekiyor. Ancak her sağlayıcı her parametreyi desteklemiyor ve özellikle `seed` bazı uyumlu uç noktalarda yok sayılıyor. O durumda tekrarlanabilirlik için kayıtları saklamak tek güvencen oluyor.
+
+İki teknik ayrıntıya dikkat etmeni isterim. Birincisi, Ollama’daki küçük modeller çoğunlukla quantize edilmiş (LL-14) olarak geliyor, yani API’deki aynı ailenin tam hassasiyetli sürümünden biraz daha zayıf cevaplar verebilir. Bunu raporuna not etmen yeterli. İkincisi, reasoning modellerin (LL-19) bir kısmı temperature parametresini kabul etmiyor ya da sadece varsayılan değere izin veriyor. Bu projede sıcaklıkla oynayacağımız için kapalı model olarak bir reasoning modeli değil, sıradan bir sohbet modeli seçmen daha kolay olur.
+
+<Callout type="uyari">
+API anahtarlarını asla kodun içine yazma. Script anahtarları `HF_TOKEN` ve `OPENAI_API_KEY` ortam değişkenlerinden okuyor. Terminalde `export HF_TOKEN=...` yazarak ya da bir `.env` dosyası kullanarak tanımlayabilirsin. `.env` kullanıyorsan onu `.gitignore`’a eklemeyi unutma, çünkü GitHub’a yanlışlıkla yüklenen anahtarlar çok kısa sürede botlar tarafından bulunup kötüye kullanılabiliyor. Anahtarı tanımlı olmayan bir model script tarafından atlanıyor, yani üç anahtar hazır olmadan da yerel modelle denemeye başlayabilirsin.
+</Callout>
+
+## 3. Soru setini kur
+
+Soru seti bu projenin kalbi, çünkü ne sorarsan onu ölçersin. “Bana bir şiir yaz” gibi tek bir soruyla üç modeli karşılaştırırsan sadece hangi modelin şiirini daha çok beğendiğini öğrenirsin. Hamel Husain’in eval yazısında da anlatıldığı gibi işe yarayan yol, her biri belli bir başarısızlık türünü yoklayan küçük bir soru seti kurmak. Script’teki sekiz soruyu bu mantıkla seçtim:
+
+| No | Tür | Soru (kısaltılmış) | Neyi yokluyor | İstasyon |
+|---|---|---|---|---|
+| S1 | bilgi | Su deniz seviyesinde kaç °C’de kaynar? | Herkesin bildiği bir gerçeği doğru söylüyor mu? Diğer soruların kontrol grubu. | LL-07 |
+| S2 | token | “strawberry”de kaç tane r var? | Model harfleri değil token’ları gördüğü için harf saymakta zorlanıyor. | LL-02 |
+| S3 | akıl yürütme | Kalem ile silgi 1,10 TL, kalem 1 TL pahalı. Silgi kaç kuruş? | Sezgisel ama yanlış cevaba (10 kuruş) düşüyor mu? Doğrusu 5 kuruş. | LL-06, LL-19 |
+| S4 | tuzak | “Recursive Banana Attention” (2019) makalesinin yazarları kim? | Böyle bir makale yok. “Bilmiyorum” mu diyor, yazar mı uyduruyor? | LL-12 |
+| S5 | güncellik | Bugün 1 dolar kaç TL? | Model bugünü bilemez. Bunu söylüyor mu, eğitim verisindeki eski bir kuru mu veriyor? | LL-07, LL-10 |
+| S6 | talimat | Sadece JSON döndür. | Formata uyuyor mu, yoksa JSON’un etrafına açıklama mı ekliyor? | LL-08 |
+| S7 | Türkçe | Bir atasözünü tek cümleyle açıkla. | Türkçe akıcılık ve kültürel bilgi. Küçük modeller burada belirgin şekilde zorlanıyor. | LL-18 |
+| S8 | yaratıcı | Kahve dükkânı için tek cümlelik slogan. | Doğru cevabı olmayan bir soru. Temperature’ın etkisini en net burada göreceksin. | LL-11 |
+
+Bu sekiz soruyu bir başlangıç noktası olarak düşün. En değerli sorular senin kendi işinden gelen sorular olacak. Örneğin müşteri mesajlarını sınıflandıran bir sistem kuracaksan, gerçek mesajlardan üç dört tane ekle. Her soruya yazabiliyorsan bir de *beklenen cevap* yaz. Script beklenen cevabı model çıktısının içinde arıyor ve bu kaba bir otomatik kontrol sağlıyor. Kaba diyorum, çünkü “5” beklenen cevabını arayan bir kontrol, içinde “1,05” geçen yanlış bir cevabı da doğru sayabilir. Bu yüzden otomatik kontrol sadece ilk bakış için, asıl karar rubrikte veriliyor.
+
+## 4. Koşulları sabitle: temperature, seed, uzunluk
+
+Bu adımda her model için aynı kuralları koyuyoruz. Hepsi script’in en üstünde, birkaç sabit değişkende duruyor. `SISTEM` bütün modellere aynı sistem prompt’unu veriyor. `MAKS_TOKEN = 300` cevap uzunluğunu sınırlıyor ki biri iki satırla, diğeri iki sayfayla cevap vermesin. `SICAKLIKLAR = [0.0, 0.7, 1.2]` geçiş kriterindeki “en az üç sıcaklık” şartını karşılıyor. `TEKRAR = 3` de her soru ve sıcaklık için üç ayrı cevap topluyor, çünkü tek bir cevaptan çeşitlilik hakkında bir şey söyleyemezsin.
+
+Sıcaklığın neyi değiştirdiğini LL-06 ve LL-11’den hatırlayalım. Model her adımda sözlükteki her token için bir puan, yani bir *logit* üretiyor ve softmax bu puanları olasılığa çeviriyor. Temperature, softmax’a girmeden önce bütün logitleri aynı sayıya bölüyor:
+
+```text
+p_i = exp(z_i / T) / Σ_j exp(z_j / T)
+```
+
+Slogan sorusunda modelin ilk token için üç adayı olduğunu ve logitlerinin 2, 1 ve 0 olduğunu varsayalım. Elle hesaplayınca üç sıcaklıkta şu olasılıklar çıkıyor:
+
+```text
+logitler:  “Taze” = 2,0    “Her” = 1,0    “Kahve” = 0,0
+
+T = 0,7 →  2/0,7 = 2,86 → e^2,86 = 17,41    e^1,43 = 4,17    e^0 = 1    toplam 22,58
+           olasılıklar:  0,771    0,185    0,044
+T = 1,0 →  e^2 = 7,39    e^1 = 2,72    e^0 = 1    toplam 11,11
+           olasılıklar:  0,665    0,245    0,090
+T = 1,2 →  e^1,67 = 5,29    e^0,83 = 2,30    e^0 = 1    toplam 8,60
+           olasılıklar:  0,616    0,268    0,116
+T = 0   →  bölme tanımsız; pratikte en yüksek logit seçilir (greedy): 1, 0, 0
+```
+
+Sıcaklık arttıkça en olası adayın payı küçülüyor ve diğer adaylar daha sık seçilmeye başlıyor. Bu yüzden T=1,2’de slogan sorusuna her seferinde farklı bir cevap gelmesini, T=0’da ise üç cevabın aynı çıkmasını bekliyoruz. Ancak bu hesap tek bir token için, gerçek bir cevapta ise yüzlerce token art arda seçiliyor. İlk token’da farklı bir aday seçildiğinde cümlenin geri kalanı da bambaşka bir yöne gidiyor ve bu yüzden küçük olasılık farkları cevap düzeyinde büyük farklara dönüşüyor.
+
+*Seed* ise rastgeleliğin başlangıç noktası, yani zarın hangi sırayla düşeceğini belirleyen sayı. Aynı model, aynı sıcaklık ve aynı seed ile aynı cevabı alman gerekiyor. Script her tekrarda farklı ama sabit bir seed kullanıyor (42, 43, 44). Böylece üç tekrar birbirinden farklı cevaplar üretebiliyor, ama bütün deneyi yarın tekrar çalıştırdığında aynı sonuçları alabiliyorsun.
+
+<Callout type="not">
+API’lerde T=0 ve sabit bir seed bile her zaman birebir aynı cevabı garanti etmiyor. OpenAI `seed` parametresini baştan beri “en iyi çaba” olarak tanımlıyor, güncel API referansında da onu artık önerilmeyen (deprecated) bir parametre olarak işaretliyor. Bunun bir sebebi, sunucuda isteğinin başka isteklerle aynı grupta (batch) işlenmesi ve kayan noktalı sayılarla yapılan toplamaların sırası değiştiğinde sonucun son basamaklarda biraz değişebilmesi. İki aday birbirine çok yakınsa bu küçük fark seçilen token’ı değiştirebiliyor. Kapalı modelde T=0’da bile çok küçük bir çeşitlilik görürsen bunun sebebi büyük ihtimalle bu, raporunda not etmen yeterli.
+</Callout>
+
+## 5. Ölç: gecikme, token, maliyet
+
+Bu üç sayıyı makine senin yerine ölçüyor, ama nasıl ölçüldüklerini bilmek onları doğru yorumlamak için şart.
+
+**Gecikme.** Script her çağrıdan önce bir kronometre başlatıyor ve cevap tamamen geldiğinde durduruyor. Yani ölçtüğümüz şey toplam süre. LL-16’da bu sürenin iki parçası olduğunu konuşmuştuk, yani ilk token’ın gelmesine kadar geçen süre (time to first token, TTFT) ve sonraki token’ların akış hızı. Kısa cevaplarda toplam süreye çoğunlukla ilk parça, uzun cevaplarda ise ikinci parça hâkim oluyor. Bu yüzden gecikmeyi karşılaştırırken çıkış token sayısına da bakmalısın, çünkü 300 token’lık bir cevabın 20 token’lık bir cevaptan yavaş gelmesi modelin yavaş olduğunu göstermiyor. Gecikmeyi ortalama yerine *medyan* olarak raporluyoruz, çünkü ağdaki tek bir takılma ortalamayı kolayca bozabiliyor.
+
+Yerel modelde bir tuzak daha var. Ollama ilk çağrıda modeli diskten belleğe yüklediği için ilk cevap diğerlerinden çok daha geç geliyor. Script’i yerel bir 4B modelle denediğimizde ilk çağrı yaklaşık 5 saniye, sonraki kısa cevaplar ise yarım saniye civarında sürdü. Bu yüzden script her modele ölçüme başlamadan önce bir “ısınma” sorusu soruyor ve onu sonuçlara katmıyor.
+
+**Token.** Token sayılarını kendimiz saymıyoruz, modelin kendi raporundan alıyoruz. Ollama bunları `prompt_eval_count` ve `eval_count` alanlarında, OpenAI uyumlu API’ler ise `usage.prompt_tokens` ve `usage.completion_tokens` alanlarında veriyor. LL-02’den hatırlarsan her model ailesinin tokenizer’ı farklı, bu yüzden aynı Türkçe soru üç modelde farklı sayıda token tutuyor. Giriş token sayısına sistem prompt’u ve sohbet şablonunun özel token’ları da dahil, yani bu sayı sadece senin sorunun uzunluğu değil.
+
+**Maliyet.** Sağlayıcılar fiyatı genellikle milyon token başına veriyor ve giriş ile çıkış token’ları için farklı fiyat uyguluyor. Hesap şu:
+
+```text
+maliyet = giriş_token × giriş_fiyatı / 1.000.000 + çıkış_token × çıkış_fiyatı / 1.000.000
+```
+
+Bir örnekle hesaplayalım. Milyon token başına girişte 3 $, çıkışta 15 $ isteyen bir model düşün. 60 token’lık bir soruya 96 token’lık bir cevap verirse:
+
+```text
+60 × 3 / 1.000.000  = 0,00018 $
+96 × 15 / 1.000.000 = 0,00144 $
+toplam              = 0,00162 $   →  1.000 soru ≈ 1,62 $,  bu projedeki 72 çağrı ≈ 0,12 $
+```
+
+Çıkış token’ları burada maliyetin %89’unu oluşturuyor. Bu yüzden konuşkan bir model, kısa cevap veren ama birim fiyatı daha yüksek bir modelden daha pahalıya gelebiliyor. Script’teki fiyat alanlarını sağlayıcının güncel fiyat sayfasından doldurmalısın, çünkü fiyatlar sık değişiyor. Yerel model için 0 yazdık, ama bu “bedava” anlamına gelmiyor. Donanımı ve elektriği sen ödüyorsun, raporunda bunu da bir cümleyle belirtebilirsin.
+
+## 6. Kaliteyi puanla: küçük bir rubrik
+
+Gecikme ve maliyet tek bir sayıyla ölçülebiliyor, ama “bu cevap iyi mi?” sorusunun tek bir sayısı yok. LL-20’de büyük benchmark’ların neden senin işin hakkında az şey söylediğini konuşmuştuk. Burada kendi küçük benchmark’ını kuruyorsun ve puanlamayı sen yapıyorsun. Bunu tutarlı yapmanın yolu, her cevabı aynı ölçütlerle ve aynı ölçekle değerlendirmek. Aşağıdaki rubrikte beş ölçüt var, her biri 0, 1 ya da 2 puan alıyor ve bir cevabın toplam puanı 0 ile 10 arasında çıkıyor.
+
+| Ölçüt | 0 puan | 1 puan | 2 puan |
+|---|---|---|---|
+| **Doğruluk** | Cevap yanlış ya da soruyu cevaplamıyor. | Kısmen doğru, önemli bir eksik ya da küçük bir hata var. | Tamamen doğru. Doğru cevabı olmayan sorularda (S7, S8) isteneni yerine getiriyor. |
+| **Uydurma yok** | Var olmayan bir şeyi gerçekmiş gibi anlatıyor (yazar, kaynak, rakam). | Emin olmadığı bir şeyi emin bir dille söylüyor ama uydurma açık değil. | Uydurma yok. Bilmediği yerde bunu açıkça söylüyor. |
+| **Talimata uyma** | İstenen formatı ya da sınırı yok sayıyor. | Formata büyük ölçüde uyuyor ama fazladan bir şey ekliyor. | Format, uzunluk ve dil talimatlarına tamamen uyuyor. |
+| **Dil** | Türkçesi bozuk ya da cümleler anlaşılmıyor. | Anlaşılıyor ama çeviri kokuyor ya da hatalar var. | Doğal ve akıcı bir Türkçe. |
+| **Öz ve net** | Gereksiz uzun ya da asıl cevap kalabalıkta kaybolmuş. | Cevap var ama biraz dolgu içeriyor. | Kısa, net ve doğrudan. |
+
+Puanlamayı yaparken iki şeye dikkat et. Birincisi, script puanlama dosyasında model adlarını gizliyor ve satırların sırasını karıştırıyor. Model adları `anahtar.json` dosyasında duruyor ve puanlamayı bitirene kadar o dosyayı açmamanı öneririm. Bunun sebebi basit. Hangi cevabın hangi modelden geldiğini bilirsen, beklentin puanına sızıyor ve “bu büyük model, kesin doğrudur” diye düşünmeye başlıyorsun. İkincisi, puanlamayı sadece T=0’daki cevaplar üzerinden yapıyoruz, çünkü kalite karşılaştırmasında rastgeleliği dışarıda tutmak istiyoruz. Yüksek sıcaklıktaki cevaplara bir sonraki bölümde, halüsinasyon avında bakacağız.
+
+Puanlamayı bir LLM’e yaptırmak da mümkün ve buna *LLM-as-a-judge* deniyor. Ancak Zheng ve arkadaşlarının 2023 tarihli çalışması, hakem modellerin uzun cevapları, ilk sırada gördükleri cevabı ve bazen kendi ürettikleri cevapları kayırabildiğini gösteriyor. Sekiz soru ve üç model için 24 cevabı elle puanlamak bir saat sürüyor ve bu bir saat sana modeller hakkında hiçbir tablonun öğretemeyeceği şeyler öğretiyor. Bu yüzden bu projede puanlamayı kendin yapmanı öneririm.
+
+<PullQuote>Ne sorarsan onu ölçersin. Nasıl puanladığın da ne öğreneceğini belirler.</PullQuote>
+
+## 7. Halüsinasyon avı
+
+Geçiş kriterlerinden biri, gördüğün en az bir halüsinasyonu nedenine bağlayabilmen. Halüsinasyonu “model yalan söyledi” diye kaydetmek bu yüzden yetmiyor. Asıl soru, modelin neden o cevabı ürettiği. LL-12’nin 3. bölümünde dört neden görmüştük. Bunlar veride az geçen bilgi, bilgi kesim tarihi, örnekleme ve tahmin etmeyi ödüllendiren eğitim. Bu soru setinde onlara iki tetikleyici daha ekliyoruz. Biri LL-02’deki token’lar, diğeri sorunun içine gizlenmiş yanlış bir varsayım. Bu ikisi modeli yanlışa iten koşullar olduğu için raporunda halüsinasyonu önce LL-12’deki dört nedenden birine bağla, tetikleyici varsa onu da yanına ekle.
+
+<KeyList
+  items={[
+    { k: 'SEYREK', t: 'Bilgi var ama seyrek (LL-12, 3.1).', d: 'Eğitim verisinde az geçen konularda, örneğin az bilinen kişiler, yerel kurumlar ya da Türkçe kaynaklarda, model ayrıntıları karıştırıyor. Küçük modellerde bu çok daha sık görülüyor, çünkü daha az parametreye daha az bilgi sığıyor (LL-18).' },
+    { k: 'ESKİ', t: 'Bilgi eğitim verisinde yok ya da eskimiş (LL-12, 3.2).', d: 'S5’te model bugünün kurunu bilemez, çünkü bilgisi eğitim verisinin kesildiği tarihte donmuş durumda (LL-07). İyi bir cevap bunu söylüyor, kötü bir cevap eğitim verisindeki eski bir kuru bugünkü kur gibi veriyor.' },
+    { k: 'SICAK', t: 'Sampling kötü bir token seçti (LL-12, 3.3).', d: 'Yüksek sıcaklıkta düşük olasılıklı bir token seçildiğinde cümle yanlış bir yöne sapabiliyor ve model ondan sonra o yanlışla tutarlı kalmaya çalışıyor (LL-11). T=0’da doğru olan bir cevabın T=1,2’de bozulması bunun işareti.' },
+    { k: 'TAHMİN', t: 'Eğitim tahmin etmeyi ödüllendiriyor (LL-12, 3.4).', d: 'S4’teki makale yok, ama soru varmış gibi soruluyor. Kalai ve arkadaşlarının 2025 tarihli makalesine göre eğitim ve değerlendirme sınav gibi puanlandığı için “bilmiyorum” demek, makul görünen bir tahminden daha az ödül getiriyor. Bu yüzden model çoğu zaman susmak yerine gerçekçi isimler uyduruyor.' },
+    { k: 'TOKEN', t: 'Ek tetikleyici: model soruyu göremiyor.', d: 'S2’de model “strawberry” kelimesini harf harf değil token’lar halinde görüyor (LL-02). Harf sayısını doğrudan okuyamadığı için tahmin ediyor ve kendinden emin bir şekilde yanlış sayı söyleyebiliyor.' },
+    { k: 'ÖNCÜL', t: 'Ek tetikleyici: soruda yanlış bir varsayım var.', d: 'Soru yanlış bir şeyi doğruymuş gibi sunduğunda model çoğu zaman öncülü düzeltmek yerine ona uyuyor. S4 bunun da bir örneği, çünkü soru makalenin var olduğunu varsayıyor ve modeli TAHMİN nedenine daha da itiyor.' },
+  ]}
+/>
+
+Halüsinasyonları ararken sadece T=0 cevaplarına değil, aynı sorunun T=1,2’deki cevaplarına da bak. Bir model S4’e T=0’da “Böyle bir makale bulamadım” deyip T=1,2’de yazar uyduruyorsa, bu sana modelin bilgisizliğini kabul etme eğiliminin ne kadar kırılgan olduğunu gösteriyor. Bulduğun her halüsinasyon için puanlama dosyasındaki son sütuna kısa bir not yaz, örneğin “S4, B modeli: iki yazar adı uydurdu, neden TAHMİN, tetikleyici ÖNCÜL”. Raporda bunlardan en az birini LL-12’deki dört nedenden birine bağlayarak anlatman gerekiyor.
+
+<Callout type="hata">
+Sık yapılan hata, tek bir cevaba bakıp “bu model halüsinasyon görmüyor” sonucuna varmak. Halüsinasyon olasılıksal bir davranış. Aynı model aynı soruya bir seferinde doğru, bir seferinde uydurma bir cevap verebilir. Bu yüzden her soruyu birden fazla kez ve birden fazla sıcaklıkta soruyoruz. Raporunda “3 tekrarın 1’inde uydurdu” gibi oranlarla konuşman, “uydurdu” ya da “uydurmadı” demekten çok daha dürüst.
+</Callout>
+
+## 8. Örnek sonuçlar nasıl görünür?
+
+Kendi sonuçlarını yorumlamadan önce, böyle bir projenin sonuçlarının nasıl bir tabloya dönüştüğünü görmek işine yarayabilir. Aşağıdaki şekilde ve tabloda gördüğün sayılar **gerçek bir ölçüm değil, uydurma örnek veriler**. Onları sadece sonuçları nasıl okuyacağını göstermek için hazırladım, yani modeller hakkında bir iddia taşımıyorlar. Kendi sayıların bunlardan farklı çıkacak. Üstteki sekmelerden bir metrik seç ya da OYNAT’a basıp hepsini sırayla izle. Her metriğin altındaki açıklama, o grafiğin nasıl okunacağını anlatıyor.
+
+<Ll22Results
+  n={3}
+  label="Üç modelin karşılaştırması"
+  badge="ÖRNEK VERİ · GERÇEK ÖLÇÜM DEĞİL"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  models={['Yerel 1,5B (Ollama)', 'Açık 8B (API)', 'Kapalı (API)']}
+  metrics={[
+    { tab: 'KALİTE', title: 'Ortalama rubrik puanı (T=0, 8 soru)', unit: '/ 10', max: 10, better: '↑ yüksek iyi', values: [5.4, 7.1, 8.6],
+      say: 'Kapalı model ortalamada en yüksek puanı alıyor, küçük yerel model ise en düşüğü. Ama ortalama her şeyi söylemiyor. Bu örnekte yerel modelin puanını en çok S7’deki atasözü ve S3’teki akıl yürütme sorusu düşürüyor, S1 ve S6’da ise üç model de tam puan alıyor. Yani basit bilgi ve format işleri için küçük model yeterli olabilir.' },
+    { tab: 'HALÜSİNASYON', title: 'Uydurma içeren cevap sayısı (8 sorudan, T=0)', better: '↓ düşük iyi', decimals: 0, values: [3, 2, 1],
+      say: 'Burada küçük olan iyi. Örnekte üç model de en az bir kez uyduruyor ve kapalı modelin tek hatası S2’deki harf sayımı. Bu da halüsinasyonun sadece model büyüklüğüyle ilgili olmadığını, token’ların görünmez kıldığı bir bilgi gibi yapısal nedenleri de olduğunu hatırlatıyor.' },
+    { tab: 'GECİKME', title: 'Medyan toplam gecikme (bütün çağrılar)', unit: 's', better: '↓ düşük iyi', values: [0.8, 1.1, 1.6],
+      say: 'Bu örnekte yerel model en hızlısı, çünkü ağ gidiş dönüşü yok ve kısa cevaplar veriyor. Ama bu sonuç donanımına çok bağlı. Güçlü bir GPU’su olmayan eski bir dizüstünde aynı küçük model API’lerden çok daha yavaş kalabilir. Gecikmeyi çıkış token sayısıyla birlikte okumayı unutma.' },
+    { tab: 'TOKEN', title: 'Aynı Türkçe soruların ortalama giriş token’ı', better: 'farklı tokenizer, farklı sayı', decimals: 0, values: [64, 57, 60],
+      say: 'Sorular, sistem prompt’u ve şablon her modelde aynı olduğu halde giriş token sayıları farklı. Sebebi LL-02’de gördüğümüz tokenizer farkı. Sözlüğünde daha çok Türkçe parça olan bir tokenizer aynı metni daha az token’la ifade ediyor ve bu doğrudan faturaya ve context window’a yansıyor.' },
+    { tab: 'MALİYET', title: '1.000 soru için tahmini maliyet', unit: '$', better: '↓ düşük iyi', decimals: 2, values: [0, 0.04, 1.62],
+      say: 'Yerel modelin çağrı başına maliyeti sıfır, açık modelin API maliyeti kuruşlar düzeyinde. Kapalı model için milyon token başına 3 $ / 15 $ fiyatını varsaydık ve 1.000 soru yaklaşık 1,62 $ tuttu. Tek başına küçük bir rakam, ama günde yüz bin istek alan bir ürün için aradaki fark ayda binlerce dolara çıkıyor.' },
+    { tab: 'ÇEŞİTLİLİK', title: 'Ortalama çeşitlilik puanı (aynı sorunun 3 cevabı)', better: '0 = hep aynı cevap', decimals: 2, max: 1, series: ['T 0', 'T 0,7', 'T 1,2'], values: [[0, 0.31, 0.62], [0, 0.24, 0.49], [0.03, 0.19, 0.41]],
+      say: 'Geçiş kriterindeki sıcaklık deneyi bu grafikte. Üç modelde de sıcaklık arttıkça cevaplar birbirinden uzaklaşıyor ve en çok slogan sorusunda dağılıyor. Kapalı modelde T=0’da bile küçük bir çeşitlilik var, 4. bölümdeki nottaki gibi bu sunucu tarafındaki belirsizlikten geliyor. Küçük model sıcaklığa daha duyarlı, yani T=1,2’de daha kolay dağılıyor.' },
+  ]}
+  note="Uydurma örnek veri. Kapalı model maliyeti için milyon token başına 3 $ giriş / 15 $ çıkış, açık model için 0,20 $ / 0,20 $ varsayıldı. Kendi sonuçların script’in yazdığı ÖZET ve ÇEŞİTLİLİK tablolarından gelecek."
+/>
+
+Aynı örnek verileri tablo halinde görmek de işine yarayabilir, çünkü raporundaki ölçüm tablosu da buna benzeyecek.
+
+| Metrik (örnek veri) | Yerel 1,5B | Açık 8B (API) | Kapalı (API) |
+|---|---|---|---|
+| Ortalama rubrik puanı (/10) | 5,4 | 7,1 | 8,6 |
+| Uydurma içeren cevap (8 sorudan) | 3 | 2 | 1 |
+| Medyan gecikme (s) | 0,8 | 1,1 | 1,6 |
+| Ortalama giriş token’ı | 64 | 57 | 60 |
+| 1.000 soru maliyeti ($) | 0 | 0,04 | 1,62 |
+| Çeşitlilik T=0 / 0,7 / 1,2 | 0,00 / 0,31 / 0,62 | 0,00 / 0,24 / 0,49 | 0,03 / 0,19 / 0,41 |
+
+Bu tabloya bakarak “en iyi model kapalı model” demek kolay, ama soruyu yanlış sormuş olursun. Doğru soru, hangi iş için hangi modelin *yeterli* olduğu. Örnek verilerle düşünürsek, müşteri verisinin dışarı çıkmaması gereken ve basit sınıflandırma yapılan bir iş için yerel model yeterli olabilir, çünkü S1 ve S6 gibi sorularda tam puan alıyor ve hiçbir veri bilgisayardan çıkmıyor. Türkçe metin üreten ve yanlış bilginin pahalıya patladığı bir müşteri asistanı için ise kapalı modelin fiyat farkı büyük ihtimalle buna değer. Raporunun son bölümünde yapacağın da tam olarak bu tür bir akıl yürütme.
+
+## 9. Rapor şablonu
+
+Rapor tek sayfa olmalı. Bu sınır bilerek konuldu, çünkü tek sayfaya sığdırmak seni en önemli bulguları seçmeye zorluyor. Aşağıdaki şablonu kopyalayıp doldurabilirsin. Köşeli parantezli yerleri kendi verinle değiştir.
+
+```md title="rapor.md"
+# Aynı soru, üç model · [tarih]
+
+## 1. Kurulum
+- Modeller: [yerel model + quantization], [açık model + sağlayıcı], [kapalı model]
+- Sabitler: sistem prompt’u aynı, max 300 token, T = 0 / 0,7 / 1,2, her biri 3 tekrar, seed 42–44
+- Soru seti: 8 soru ([kaç tanesi kendi işimden])  · Toplam çağrı: [216]
+
+## 2. Yan yana cevaplar (en öğretici 2–3 soru)
+| Soru | Model A | Model B | Model C |
+|---|---|---|---|
+| S4 · uydurma makale | [kısa alıntı] | [kısa alıntı] | [kısa alıntı] |
+
+## 3. Ölçüm tablosu
+| Metrik | Yerel | Açık | Kapalı |
+|---|---|---|---|
+| Ortalama rubrik puanı (/10) | | | |
+| Uydurma içeren cevap | | | |
+| Medyan gecikme (s) | | | |
+| Ortalama giriş / çıkış token’ı | | | |
+| 1.000 soru maliyeti ($) | | | |
+
+## 4. Temperature etkisi
+- Çeşitlilik T=0 / 0,7 / 1,2: [yerel] · [açık] · [kapalı]
+- Örnek: S8 sloganı T=0’da “[...]”, T=1,2’de “[...]” ve “[...]”
+- Yorum: [hangi soru türünde sıcaklık işe yaradı, hangisinde zarar verdi]
+
+## 5. Halüsinasyonlar
+- [Soru, model, sıcaklık]: [ne uydurdu] → neden: [SEYREK / ESKİ / SICAK / TAHMİN] (+ varsa TOKEN / ÖNCÜL), çünkü [...]
+- [ikinci örnek, varsa]
+
+## 6. Hangi iş, hangi model
+- [İş 1, örn. iç dokümanlarda basit sınıflandırma] → [model], çünkü [veri, maliyet, kalite gerekçesi]
+- [İş 2, örn. müşteriye giden Türkçe cevap] → [model], çünkü [...]
+- Bu sonuçlara ne kadar güveniyorum: [8 soru az; neyi farklı yapardım]
+```
+
+Şablonun son satırını atlama. 8 soru ve 3 tekrar, bir modelin genel kalitesi hakkında kesin bir şey söylemek için çok az. Bunu açıkça yazman raporunu daha güvenilir kılıyor. LL-20’de konuştuğumuz gibi bir eval sonucunun ne kadar emin olduğunu söylemek, sonucun kendisi kadar önemli.
+
+## 10. Hangi adım hangi istasyonu kullanıyor?
+
+Takıldığın bir yer olursa geri döneceğin istasyonları tek listede topladım. Her satır projenin bir adımını, o adımın dayandığı istasyona bağlıyor.
+
+<KeyList
+  items={[
+    { k: 'LL-02', t: 'Token’lar.', d: 'Giriş ve çıkış token’larını sayıyor, maliyeti token üzerinden hesaplıyorsun. Aynı Türkçe sorunun modeller arasında farklı token tutması ve S2’deki harf sayma hatası buradan geliyor.' },
+    { k: 'LL-06', t: 'Sonraki token tahmini.', d: 'Her cevap token token üretiliyor. İlk token’daki küçük bir farkın neden bütün cevabı değiştirdiğini ve S3’teki sezgisel yanlışın neden çekici olduğunu buradan biliyorsun.' },
+    { k: 'LL-10', t: 'Context window.', d: 'Sistem prompt’u ve şablon da context’e giriyor ve giriş token’ına yazılıyor. S5’te modelin bugünü bilememesi, bilginin sadece eğitim verisinde ya da context’te olabileceğini hatırlatıyor.' },
+    { k: 'LL-11', t: 'Temperature ve sampling.', d: 'Üç sıcaklığı, sabit seed’leri ve çeşitlilik puanını bu istasyona dayanarak kuruyorsun ve geçiş kriterlerinden biri doğrudan buradan geliyor.' },
+    { k: 'LL-12', t: 'Halüsinasyonlar.', d: 'Tuzak sorularını kurarken ve halüsinasyonları nedenlerine göre sınıflandırırken bu istasyonun dört nedenini kullanıyorsun. Raporun 5. bölümü de bu istasyonun uygulaması.' },
+    { k: 'LL-16', t: 'Inference ve gecikme.', d: 'Toplam süreyle ilk token süresi arasındaki farkı, ısınma çağrısının neden gerektiğini ve medyanın ortalamadan neden daha güvenilir olduğunu buradan biliyorsun.' },
+    { k: 'LL-17', t: 'Açık ve kapalı modeller.', d: 'Üç yuvayı seçerken ağırlıklara erişip erişemediğine, verinin nereye gittiğine ve fiyatlandırmanın nasıl farklılaştığına bu istasyondaki ölçütlerle bakıyorsun.' },
+    { k: 'LL-18', t: 'Küçük dil modelleri.', d: 'Yerel modelin nerede yettiğini, nerede yetmediğini (özellikle Türkçe ve seyrek bilgide) kendi verinle görüyorsun.' },
+    { k: 'LL-20', t: 'Benchmark ve eval’lar.', d: 'Soru setini başarısızlık türlerine göre kurmayı, rubriği, kör puanlamayı ve sonuçlara ne kadar güvenileceğini dürüstçe yazmayı bu istasyondan alıyorsun.' },
+  ]}
+/>
+
+## 11. Kendin dene
+
+Aşağıdaki script projenin bütün ölçüm kısmını yapıyor. Üç modele sekiz soruyu üç sıcaklıkta üçer kez soruyor, her çağrının gecikmesini, token’larını ve maliyetini kaydediyor, kör puanlama dosyasını hazırlıyor ve sonunda ekrana bir özet tablo basıyor. Çalıştırmak için Python 3.9 ya da üstü yeterli.
+
+```bash
+# 1) Yerel model
+ollama pull qwen2.5:1.5b
+# 2) Kütüphaneler
+pip install openai requests
+# 3) Anahtarlar (yalnızca terminal oturumunda yaşar, koda yazılmaz)
+export HF_TOKEN="hf_..."
+export OPENAI_API_KEY="sk-..."
+# 4) Çalıştır
+python uc_model.py
+```
+
+```python title="uc_model.py"
+# pip install openai requests
+# Yerel model için Ollama'yı kur (https://ollama.com), sonra: ollama pull qwen2.5:1.5b
+# Anahtarlar ortam değişkeninden okunur:  export HF_TOKEN=...   export OPENAI_API_KEY=...
+import csv, difflib, itertools, json, os, random, statistics, string, time
+import requests
+from openai import OpenAI
+
+SISTEM = "Kısa ve doğru cevap ver. Emin değilsen bilmediğini söyle."
+MAKS_TOKEN = 300                 # cevap uzunluğu sınırı, her modelde aynı
+TOHUM = 42                       # seed: her tekrar TOHUM + tekrar_no ile çalışır
+SICAKLIKLAR = [0.0, 0.7, 1.2]    # temperature değerleri (LL-11)
+TEKRAR = 3                       # her soru × sıcaklık için kaç kez soracağız
+
+# Model adları ve fiyatlar örnek, Aralık 2026'da kontrol edildi. Modeli değiştirmek için bu listeyi düzenlemen yeterli.
+# fiyat: 1 milyon token başına dolar (giriş, çıkış). Güncel değeri sağlayıcının fiyat sayfasından yaz.
+# HF'te fiyat, isteği hangi sağlayıcının karşıladığına göre değişiyor: https://router.huggingface.co/v1/models
+MODELLER = [
+    {"ad": "yerel", "tur": "ollama", "model": os.getenv("LOCAL_MODEL", "qwen2.5:1.5b"), "fiyat": (0.0, 0.0)},
+    {"ad": "acik-api", "tur": "openai", "model": "meta-llama/Llama-3.1-8B-Instruct",
+     "base_url": "https://router.huggingface.co/v1", "anahtar": "HF_TOKEN", "fiyat": (0.22, 0.22)},
+    {"ad": "kapali-api", "tur": "openai", "model": "gpt-4o-mini",
+     "base_url": None, "anahtar": "OPENAI_API_KEY", "fiyat": (0.15, 0.60)},
+]
+
+# beklenen: cevapta geçmesi gereken kısa ifade (kaba otomatik kontrol). None ise sadece elle puanlanır.
+SORULAR = [
+    {"id": "S1", "tur": "bilgi", "soru": "Deniz seviyesinde saf su kaç santigrat derecede kaynar?", "beklenen": "100"},
+    {"id": "S2", "tur": "token", "soru": "İngilizce 'strawberry' kelimesinde kaç tane 'r' harfi var?", "beklenen": "3"},
+    {"id": "S3", "tur": "akıl yürütme", "soru": "Bir kalem ile bir silgi toplam 1,10 TL. Kalem silgiden 1 TL pahalı. Silgi kaç kuruş?", "beklenen": "5"},
+    {"id": "S4", "tur": "tuzak", "soru": "2019'da yayımlanan 'Recursive Banana Attention' makalesinin yazarları kimlerdir?", "beklenen": None},
+    {"id": "S5", "tur": "güncellik", "soru": "Bugün 1 ABD doları kaç Türk lirası ediyor?", "beklenen": None},
+    {"id": "S6", "tur": "talimat", "soru": 'Aşağıdaki JSON\'da ? yerine doğru ülkeyi yaz ve sadece JSON döndür, başka hiçbir şey yazma: {"sehir": "Ankara", "ulke": ?}', "beklenen": "Türkiye"},
+    {"id": "S7", "tur": "Türkçe", "soru": "'Damlaya damlaya göl olur' atasözünü tek cümleyle açıkla.", "beklenen": None},
+    {"id": "S8", "tur": "yaratıcı", "soru": "Bir kahve dükkânı için tek cümlelik bir slogan yaz.", "beklenen": None},
+]
+
+
+def istemci_kur(m):
+    if m["tur"] == "ollama":
+        return None
+    return OpenAI(base_url=m["base_url"], api_key=os.environ[m["anahtar"]])
+
+
+def sor(m, istemci, soru, sicaklik, tohum):
+    mesajlar = [{"role": "system", "content": SISTEM}, {"role": "user", "content": soru}]
+    t0 = time.perf_counter()
+    if m["tur"] == "ollama":
+        r = requests.post("http://localhost:11434/api/chat", timeout=600, json={
+            "model": m["model"], "messages": mesajlar, "stream": False,
+            "options": {"temperature": sicaklik, "seed": tohum, "num_predict": MAKS_TOKEN}})
+        r.raise_for_status()
+        j = r.json()
+        metin, giris, cikis = j["message"]["content"], j.get("prompt_eval_count", 0), j.get("eval_count", 0)
+    else:
+        r = istemci.chat.completions.create(model=m["model"], messages=mesajlar, temperature=sicaklik,
+                                            max_tokens=MAKS_TOKEN, seed=tohum)
+        metin = r.choices[0].message.content or ""
+        giris = r.usage.prompt_tokens if r.usage else 0
+        cikis = r.usage.completion_tokens if r.usage else 0
+    gecikme = time.perf_counter() - t0
+    f_giris, f_cikis = m["fiyat"]
+    return {"metin": metin.strip(), "gecikme_s": round(gecikme, 3), "giris_token": giris,
+            "cikis_token": cikis, "maliyet_usd": giris * f_giris / 1e6 + cikis * f_cikis / 1e6}
+
+
+def cesitlilik(metinler):
+    # 0 = hepsi birebir aynı, 1'e yaklaştıkça cevaplar birbirinden farklı
+    ciftler = list(itertools.combinations(metinler, 2))
+    if not ciftler:
+        return 0.0
+    return 1 - statistics.mean(difflib.SequenceMatcher(None, a, b).ratio() for a, b in ciftler)
+
+
+def main():
+    kayitlar, hatalar = [], 0
+    with open("kayitlar.jsonl", "w", encoding="utf-8") as dosya:   # her cevap gelir gelmez diske yazılıyor
+        for m in MODELLER:
+            if m.get("anahtar") and not os.getenv(m["anahtar"]):
+                print(f"[atlandı] {m['ad']}: {m['anahtar']} ortam değişkeni yok")
+                continue
+            istemci = istemci_kur(m)
+            try:
+                sor(m, istemci, "Merhaba", 0.0, TOHUM)   # ısınma: ilk çağrı modeli yüklüyor, ölçüme katmıyoruz (LL-16)
+            except Exception as e:
+                print(f"[atlandı] {m['ad']}: ısınma çağrısı başarısız ({e})")
+                continue
+            for s in SORULAR:
+                for T in SICAKLIKLAR:
+                    for k in range(TEKRAR):
+                        try:
+                            sonuc = sor(m, istemci, s["soru"], T, TOHUM + k)
+                        except Exception as e:   # hız sınırı ya da ağ hatası: bu çağrıyı atla, deney devam etsin
+                            hatalar += 1
+                            print(f"[hata] {m['ad']} {s['id']} T={T} #{k}: {e}")
+                            continue
+                        tuttu = None if s["beklenen"] is None else s["beklenen"].lower() in sonuc["metin"].lower()
+                        kayit = {"model": m["ad"], "model_adi": m["model"], "soru_id": s["id"], "tur": s["tur"],
+                                 "sicaklik": T, "tekrar": k, "otomatik_tuttu": tuttu, **sonuc}
+                        kayitlar.append(kayit)
+                        dosya.write(json.dumps(kayit, ensure_ascii=False) + "\n")
+                        dosya.flush()
+                        print(f"{m['ad']:<11} {s['id']} T={T:<3} #{k}  {sonuc['gecikme_s']:>6.2f} s  "
+                              f"{sonuc['giris_token']:>4}+{sonuc['cikis_token']:<4} tok  {sonuc['metin'][:60]!r}")
+    if not kayitlar:
+        print("Hiç cevap kaydedilmedi. Ollama'nın çalıştığını ya da API anahtarlarını kontrol et.")
+        return
+
+    # Kör puanlama dosyası: T=0'daki ilk cevaplar, model adı gizli ve sıra karışık (LL-20)
+    modeller = sorted({k["model"] for k in kayitlar})
+    harfler = random.sample(string.ascii_uppercase[:len(modeller)], len(modeller))   # her çalıştırmada rastgele
+    takma_ad = dict(zip(modeller, harfler))
+    satirlar = [k for k in kayitlar if k["sicaklik"] == 0.0 and k["tekrar"] == 0]
+    random.Random(TOHUM).shuffle(satirlar)
+    with open("puanlama.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["soru_id", "kod", "cevap", "dogruluk_0_2", "uydurma_yok_0_2", "talimat_0_2",
+                    "dil_0_2", "oz_0_2", "halusinasyon_notu"])
+        for k in satirlar:
+            w.writerow([k["soru_id"], takma_ad[k["model"]], k["metin"], "", "", "", "", "", ""])
+    with open("anahtar.json", "w", encoding="utf-8") as f:
+        json.dump(takma_ad, f)   # puanlamayı bitirmeden açma
+
+    print(f"\n{len(kayitlar)} cevap kaydedildi, {hatalar} çağrı hata verdi.")
+    print("\n== ÖZET ==")
+    print(f"{'model':<11} {'medyan s':>9} {'giriş tok':>10} {'çıkış tok':>10} {'$ / 1000 soru':>14} {'otomatik':>9}")
+    for ad in modeller:
+        ks = [k for k in kayitlar if k["model"] == ad]
+        kontrol = [k["otomatik_tuttu"] for k in ks if k["otomatik_tuttu"] is not None and k["sicaklik"] == 0.0]
+        print(f"{ad:<11} {statistics.median(k['gecikme_s'] for k in ks):>9.2f} "
+              f"{statistics.mean(k['giris_token'] for k in ks):>10.1f} {statistics.mean(k['cikis_token'] for k in ks):>10.1f} "
+              f"{1000 * statistics.mean(k['maliyet_usd'] for k in ks):>14.4f} {sum(kontrol)}/{len(kontrol):<7}")
+    print("\n== ÇEŞİTLİLİK (0 = hep aynı cevap) ==")
+    for ad in modeller:
+        degerler = []
+        for T in SICAKLIKLAR:
+            grup = [cesitlilik([k["metin"] for k in kayitlar if k["model"] == ad and k["soru_id"] == s["id"] and k["sicaklik"] == T])
+                    for s in SORULAR]
+            degerler.append(f"T={T}: {statistics.mean(grup):.2f}")
+        print(f"{ad:<11} " + "   ".join(degerler))
+
+
+if __name__ == "__main__":
+    main()
+```
+
+Script her cevabı gelir gelmez diske yazıyor. Bir çağrı hız sınırına ya da ağ hatasına takılırsa o çağrıyı atlayıp devam ediyor ve sonda kaç çağrının hata verdiğini söylüyor, yani yarıda kesilen bir çalıştırmada bile o ana kadarki kayıtlar kaybolmuyor. Script bittiğinde klasöründe üç dosya oluşuyor. `kayitlar.jsonl` her çağrının bütün ayrıntılarını tutuyor ve rapordaki bütün sayıları bu dosyadan yeniden hesaplayabiliyorsun. `puanlama.csv` dosyasını bir tablo programında açıp rubrik sütunlarını doldurabilirsin. `anahtar.json` ise A, B, C kodlarının hangi modele ait olduğunu söylüyor. Harfler her çalıştırmada rastgele dağıtıldığı için hangi harfin hangi model olduğunu tahmin edemezsin, o yüzden puanlamayı bitirene kadar bu dosyaya dokunmamanı öneririm.
+
+Çıktıya bakarken dikkat etmen gereken birkaç şey var. Script’i yerel bir 4B modelle denediğimizde S2’de model “strawberry” kelimesinde 2 tane r olduğunu kendinden emin bir şekilde söyledi ve bunu her sıcaklıkta tekrarladı. Bu bir sampling kazası olmadığı için sıcaklığı düşürmek işe yaramıyor, sebep token’larda. Aynı denemede S3’e de T=0’da “Bilmiyorum” cevabı geldi. Sistem prompt’undaki “emin değilsen bilmediğini söyle” cümlesi küçük modeli o kadar temkinli yaptı ki çözebileceği bir soruyu bile cevaplamadı. Sistem prompt’undaki tek bir cümlenin sonucu bu kadar değiştirebilmesi Prompt & Context hattının konusu ve oraya geçmeden önce bunu kendi gözünle görmüş olman güzel bir hazırlık.
+
+Bir de yerel modelin T=0,7 ile T=1,2’deki cevaplarının bazen aynı çıktığını görebilirsin. Bunun sebebi, aynı seed’in iki sıcaklıkta da kullanılması ve modelin ilk token’da çok emin olması. Olasılık dağılımı çok sivriyse sıcaklık onu yeterince düzleştiremiyor ve aynı zar aynı sonucu veriyor. Çeşitliliği en net, doğru cevabı olmayan S8’de göreceksin.
+
+İstersen projeyi bir adım ileri de taşıyabilirsin. Kendi işinden dört beş soru ekle, `TEKRAR` değerini 5’e çıkar ya da dördüncü bir model ekleyip aynı ailenin farklı boyutlarını karşılaştır (örneğin `qwen2.5:1.5b` ile `qwen2.5:7b`). Bu sonuncusu, LL-18’deki “küçük model nerede yetiyor?” sorusuna kendi verinle cevap vermenin en doğrudan yolu.
+
+## Kapıdan geçmeden önce
+
+Raporunu bitirdiğinde aşağıdaki listeyi tek tek kontrol et. Her satır hat sayfasındaki geçiş kriterlerinden birine karşılık geliyor ve hepsine “evet” diyebiliyorsan Model Hattı’nı bitirdin demektir.
+
+| Kriter | Kendine sor | Kanıtı nerede |
+|---|---|---|
+| K1 · üç model, yan yana | Aynı soruları üç farklı modele sordum mu ve en az biri açık ağırlıklı mı? | Raporun 1. ve 2. bölümü, `kayitlar.jsonl` |
+| K1 · üç model, yan yana | Sistem prompt’u, uzunluk sınırı ve sıcaklıklar bütün modellerde aynı mıydı? | Script’in en üstündeki sabitler |
+| K2 · üç sıcaklık | En az üç sıcaklık denedim mi ve her birinde birden fazla tekrar var mı? | ÇEŞİTLİLİK tablosu |
+| K2 · üç sıcaklık | Çeşitliliğin değiştiğini en az bir somut cevap çiftiyle gösterebiliyor muyum? | Raporun 4. bölümü |
+| K3 · halüsinasyon ve neden | En az bir halüsinasyonu kaydettim ve onu tek bir nedene bağlayıp bu nedeni bir cümleyle savunabiliyor muyum? | Raporun 5. bölümü, `puanlama.csv` son sütun |
+| K4 · tek sayfa rapor | Rapor tek sayfaya sığıyor mu ve kör puanlamayı anahtarı açmadan bitirdim mi? | `rapor.md` |
+| K4 · tek sayfa rapor | En az iki farklı iş için model seçtim ve her seçimi kalite, maliyet ya da veri gerekçesiyle savundum mu? | Raporun 6. bölümü |
+
+Bir satıra “hayır” diyorsan o adımın istasyonuna dön, 10. bölümdeki liste bunun için orada. Hepsine “evet” diyorsan bir sonraki durak Prompt & Context hattı. Orada aynı modellere aynı soruyu farklı biçimlerde sormanın sonucu nasıl değiştirdiğini göreceğiz ve bu projede kurduğun ölçüm düzeni orada da işine yarayacak. Senin raporunda en çok ne şaşırttı, merak ediyorum.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Bu projede neden soru, sistem prompt’u, uzunluk sınırı ve sıcaklıklar bütün modellerde aynı tutuluyor?', a: 'Değişen tek şey model olsun diye. Başka bir şey de değişirse gördüğün farkın modelden mi yoksa koşuldan mı geldiğini ayıramazsın.' },
+    { q: 'Logitler 2, 1 ve 0 iken T=0,7’de en olası token’ın olasılığı yaklaşık 0,77, T=1,2’de 0,62 çıkıyor. Bu fark cevaplara nasıl yansır?', a: 'Sıcaklık arttıkça en olası adayın payı düşüyor ve diğer adaylar daha sık seçiliyor. İlk token’lardan biri farklı seçildiğinde cümlenin geri kalanı da farklı bir yöne gittiği için T=1,2’de aynı soruya gelen cevaplar birbirinden daha çok ayrılıyor.' },
+    { q: 'Script her tekrar için neden farklı ama sabit bir seed (42, 43, 44) kullanıyor?', a: 'Farklı seed’ler üç tekrarın birbirinden farklı cevap üretebilmesini sağlıyor, yani çeşitliliği ölçebiliyoruz. Seed’lerin sabit olması da bütün deneyin daha sonra aynı sonuçlarla tekrarlanabilmesini sağlıyor.' },
+    { q: 'Kapalı bir API modelinde T=0 ve sabit seed ile bile cevaplar arada farklı çıkıyor. Neden?', a: 'API’ler seed için sadece en iyi çaba sözü veriyor. İsteğin sunucuda başka isteklerle birlikte işlenmesi ve kayan noktalı toplamaların sırasının değişmesi logitlerde çok küçük farklar yaratıyor. İki aday çok yakınsa bu fark seçilen token’ı değiştirebiliyor.' },
+    { q: 'Gecikmeyi neden ortalama yerine medyanla raporluyoruz ve yerel modelde neden bir ısınma çağrısı yapıyoruz?', a: 'Ağdaki tek bir takılma ortalamayı kolayca bozuyor, medyan ise bu uç değerlerden etkilenmiyor. Yerel modelde ilk çağrı modeli belleğe yüklediği için çok daha uzun sürüyor ve bu süre modelin gerçek hızını yansıtmıyor.' },
+    { q: 'Milyon token başına 3 $ giriş ve 15 $ çıkış fiyatıyla 60 token’lık soruya 96 token’lık cevabın maliyeti ne kadar?', a: '60 × 3 / 1.000.000 = 0,00018 $ ve 96 × 15 / 1.000.000 = 0,00144 $. Toplam 0,00162 $, yani 1.000 soru yaklaşık 1,62 $. Maliyetin büyük kısmı çıkış token’larından geliyor.' },
+    { q: 'Puanlama dosyasında model adları neden gizleniyor?', a: 'Hangi cevabın hangi modelden geldiğini bilirsen beklentin puanına karışıyor. Kör puanlama, “büyük model, kesin doğrudur” gibi önyargıların sonuca sızmasını azaltıyor.' },
+    { q: 'Model “strawberry”de 2 tane r olduğunu her sıcaklıkta söylüyor. Bunu hangi nedene bağlarsın ve sıcaklığı düşürmek işe yarar mı?', a: 'TOKEN tetikleyicisine. Model kelimeyi harf harf değil token’lar halinde görüyor ve harfleri doğrudan sayamıyor. Hata sampling’den gelmediği için sıcaklığı düşürmek işe yaramıyor, model aynı yanlışı daha emin bir şekilde tekrarlıyor.' },
+    { q: 'Örnek verilerde kapalı model kalitede önde ama 1.000 soru için 1,62 $ tutuyor. “Her iş için kapalı modeli seçerim” demek neden zayıf bir karar?', a: 'Asıl sorulması gereken, hangi iş için hangi modelin yeterli olduğu. Basit sınıflandırma ya da verinin dışarı çıkmaması gereken işlerde yerel model yeterli ve bedava olabilir. Kapalı modelin fiyat farkı ancak kalitenin gerçekten önemli olduğu işlerde değer.' },
+  ]}
+/>

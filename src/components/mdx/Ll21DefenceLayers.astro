@@ -1,0 +1,138 @@
+---
+// LL-21 · Katmanlı savunma. Bir senaryo seç; istek katmanlardan tek tek geçer,
+// her katman "geçti / işaretledi / durdurdu" der ve altta o adımın anlatımı görünür.
+//   layers: { k: kısa anahtar, t: başlık, d: tek cümle açıklama }
+//   scenarios: { w: düğme adı, input: örnek girdi, steps: [{ r: 'pass' | 'flag' | 'stop', say }] (katman sırasıyla), end: son anlatım }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  layers: { k: string; t: string; d: string }[];
+  scenarios: { w: string; input: string; steps: { r: 'pass' | 'flag' | 'stop'; say: string }[]; end: string }[];
+  text: { pick: string; input: string; pass: string; flag: string; stop: string; replay: string; start: string };
+  note?: string;
+}
+const { n, label, layers, scenarios, text, note } = Astro.props;
+const data = JSON.stringify({ scenarios, text });
+---
+
+<ll21-defence-layers data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l21d-ctl">
+      <button type="button" class="go" data-replay>{text.replay}</button>
+    </div>
+    <div class="l21d-pick">
+      <span class="l21d-k">{text.pick}</span>
+      <div class="l21d-btns">
+        {scenarios.map((s, i) => (<button type="button" data-s={i}>{s.w}</button>))}
+      </div>
+    </div>
+    <div class="l21d-input">
+      <span class="l21d-k">{text.input}</span>
+      <p data-input></p>
+    </div>
+    <ol class="l21d-stack">
+      {layers.map((l, i) => (
+        <li data-l={i}>
+          <span class="l21d-key">{l.k}</span>
+          <span class="l21d-body"><b>{l.t}</b> <span>{l.d}</span></span>
+          <span class="l21d-res" data-res></span>
+        </li>
+      ))}
+    </ol>
+    <p class="l21d-say" data-say aria-live="polite"></p>
+    {note && <p class="l21d-note">{note}</p>}
+  </Figure>
+</ll21-defence-layers>
+
+<script>
+  type S = { w: string; input: string; steps: { r: 'pass' | 'flag' | 'stop'; say: string }[]; end: string };
+  class Ll21DefenceLayers extends HTMLElement {
+    timers: number[] = [];
+    connectedCallback() {
+      const { scenarios, text } = JSON.parse(this.dataset.demo!) as { scenarios: S[]; text: Record<string, string> };
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-s]')];
+      const items = [...this.querySelectorAll<HTMLElement>('[data-l]')];
+      const say = this.querySelector<HTMLElement>('[data-say]')!;
+      const input = this.querySelector<HTMLElement>('[data-input]')!;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let cur = 0;
+      const clear = () => { this.timers.forEach(clearTimeout); this.timers = []; };
+      const run = (si: number) => {
+        clear();
+        cur = si;
+        const s = scenarios[si];
+        btns.forEach((b, k) => b.classList.toggle('on', k === si));
+        input.textContent = s.input;
+        items.forEach((it) => { it.classList.remove('now', 'pass', 'flag', 'stop', 'skip'); it.querySelector('[data-res]')!.textContent = ''; });
+        say.textContent = text.start;
+        const gap = reduce ? 0 : 3800;
+        let stopped = false;
+        s.steps.forEach((st, k) => {
+          if (stopped) return;
+          if (st.r === 'stop') stopped = true;
+          this.timers.push(window.setTimeout(() => {
+            items.forEach((it) => it.classList.remove('now'));
+            const it = items[k];
+            it.classList.add('now', st.r);
+            it.querySelector('[data-res]')!.textContent = text[st.r];
+            say.textContent = st.say;
+          }, 500 + k * gap));
+        });
+        const n = stopped ? s.steps.findIndex((x) => x.r === 'stop') + 1 : s.steps.length;
+        this.timers.push(window.setTimeout(() => {
+          items.forEach((it, k) => { it.classList.remove('now'); if (k >= n) it.classList.add('skip'); });
+          say.textContent = s.end;
+        }, 500 + n * gap));
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => { this.io?.disconnect(); this.io = null; run(i); }));
+      this.querySelector('[data-replay]')!.addEventListener('click', () => run(cur));
+      // İlk senaryo, şekil ekrana girdiğinde başlıyor; sayfa açılır açılmaz başlasaydı
+      // okuyucu buraya gelene kadar animasyon çoktan bitmiş olurdu.
+      btns[0].classList.add('on');
+      input.textContent = scenarios[0].input;
+      say.textContent = text.start;
+      if ('IntersectionObserver' in window) {
+        this.io = new IntersectionObserver((es) => {
+          if (es.some((e) => e.isIntersecting)) { this.io?.disconnect(); this.io = null; run(cur); }
+        }, { threshold: 0.35 });
+        this.io.observe(this);
+      } else run(0);
+    }
+    io: IntersectionObserver | null = null;
+    disconnectedCallback() { this.timers.forEach(clearTimeout); this.io?.disconnect(); }
+  }
+  customElements.define('ll21-defence-layers', Ll21DefenceLayers);
+</script>
+
+<style>
+  .l21d-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--ink); color: var(--cream); cursor: pointer; }
+  .l21d-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l21d-pick { display: flex; flex-direction: column; gap: 8px; }
+  .l21d-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l21d-btns button { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; cursor: pointer; }
+  .l21d-btns :global(button.on) { background: var(--ink); color: var(--cream); }
+  .l21d-input { display: flex; flex-direction: column; gap: 4px; }
+  .l21d-input p { margin: 0; font-size: 16px; line-height: 1.5; padding: 10px 12px; background: var(--lavender); border-left: 4px solid var(--ll); }
+  .l21d-stack { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; border: 2px solid var(--ink); }
+  .l21d-stack li { margin: 0; display: grid; grid-template-columns: 54px minmax(0, 1fr) 118px; gap: 12px; align-items: center; padding: 10px 12px; border-bottom: 2px dashed var(--ink); background: var(--paper); transition: background 0.4s, opacity 0.4s, box-shadow 0.3s; }
+  .l21d-stack li:last-child { border-bottom: 0; }
+  .l21d-key { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .l21d-body { font-size: 14px; line-height: 1.45; }
+  .l21d-body span { color: var(--ink-2); }
+  .l21d-res { font-family: var(--font-mono); font-size: 11px; font-weight: 700; text-align: center; letter-spacing: 0.06em; padding: 4px 6px; }
+  :global(.l21d-stack li.now) { box-shadow: inset 6px 0 0 var(--ll); }
+  :global(.l21d-stack li.pass) .l21d-res { border: 2px solid var(--ink); }
+  :global(.l21d-stack li.flag) .l21d-res { background: var(--lavender); border: 2px solid #6A3FA3; color: var(--ink); }
+  .l21d-stack li.stop { background: var(--lavender); }
+  :global(.l21d-stack li.stop) .l21d-res { background: var(--ll); color: #1a1a1a; border: 2px solid var(--ink); }
+  :global(.l21d-stack li.skip) { opacity: 0.35; }
+  .l21d-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l21d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l21d-stack li { grid-template-columns: 44px minmax(0, 1fr); }
+    .l21d-res { grid-column: 2; justify-self: start; }
+    .l21d-res:empty { display: none; }
+  }
+</style>

@@ -1,0 +1,185 @@
+---
+// LL-06 · Üretim döngüsü, kare kare ve anlatımlı.
+// Kare 0: sadece prompt (intro). Kare k (1…N): k. adımın olasılık dağılımı; seçilen token (pick, varsayılan 0)
+// kısa bir gecikmeyle metne eklenir. Seçilen token stop ise son karede döngü durur. Son kare: outro.
+//   steps[i]: { cands: [{ tok, p }], pick?: number, stop?: boolean, say: string }
+//   text: bütün arayüz metinleri (TR/EN MDX'ten gelir)
+import Figure from './Figure.astro';
+
+interface Cand { tok: string; p: number }
+interface Step { cands: Cand[]; pick?: number; stop?: boolean; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  prompt: string;
+  promptTokens: number;
+  steps: Step[];
+  intro: string;
+  outro: string;
+  text: { context: string; dist: string; rest: string; pass: string; inLen: string; prev: string; play: string; next: string; stopped: string };
+  note?: string;
+}
+const { n, label, prompt, promptTokens, steps, intro, outro, text, note } = Astro.props;
+const data = JSON.stringify({ prompt, promptTokens, steps, intro, outro, text });
+---
+
+<air-ll06-loop data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l6g-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="l6g-ctx">
+      <div class="l6g-meta"><span class="l6g-k">{text.context}</span><span class="l6g-pass" data-pass></span></div>
+      <p class="l6g-text" aria-live="polite"><span data-text>{prompt}</span><span class="l6g-caret" aria-hidden="true"></span></p>
+    </div>
+    <div class="l6g-dist">
+      <span class="l6g-k">{text.dist}</span>
+      <ol class="l6g-bars" data-bars></ol>
+      <p class="l6g-stop" data-stop hidden>{text.stopped}</p>
+    </div>
+    <div class="l6g-foot">
+      <span class="l6g-dots" data-dots>{[0, ...steps, 0].map(() => <i></i>)}</span>
+      <p class="l6g-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l6g-note">{note}</p>}
+  </Figure>
+</air-ll06-loop>
+
+<script>
+  type Cand = { tok: string; p: number };
+  type Step = { cands: Cand[]; pick?: number; stop?: boolean; say: string };
+  type D = { prompt: string; promptTokens: number; steps: Step[]; intro: string; outro: string; text: Record<string, string> };
+
+  class AirLl06Loop extends HTMLElement {
+    i = 0;
+    timer = 0;
+    late = 0;
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const pct = (p: number) => { const x = (p * 100).toLocaleString(lang, { maximumFractionDigits: 0 }); return lang.startsWith('tr') ? '%' + x : x + '%'; };
+      const N = d.steps.length;
+      const last = N + 1;
+      const $ = <T extends HTMLElement>(s: string) => this.querySelector<T>(s)!;
+      const txt = $('[data-text]'), bars = $('[data-bars]'), cap = $('[data-cap]'), pass = $('[data-pass]'), stopEl = $('[data-stop]');
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = $<HTMLButtonElement>('[data-play]');
+      const playLabel = play.textContent;
+      const pickOf = (s: Step) => s.cands[s.pick ?? 0];
+      const vis = (s: string) => s.replace(/\n/g, '↵');
+
+      const writeText = (upto: number, pending?: string) => {
+        txt.textContent = d.prompt;
+        for (let k = 0; k < upto; k++) {
+          const s = d.steps[k];
+          if (s.stop) continue;
+          const m = document.createElement('mark');
+          m.textContent = pickOf(s).tok;
+          txt.appendChild(m);
+        }
+        if (pending !== undefined) {
+          const m = document.createElement('mark');
+          m.className = 'l6g-new';
+          m.textContent = pending;
+          txt.appendChild(m);
+        }
+      };
+
+      const show = (i: number) => {
+        clearTimeout(this.late);
+        this.i = i;
+        dots.forEach((el, j) => el.classList.toggle('on', j === i));
+        stopEl.hidden = true;
+        bars.innerHTML = '';
+        if (i === 0 || i === last) {
+          writeText(i === 0 ? 0 : N);
+          cap.textContent = i === 0 ? d.intro : d.outro;
+          pass.textContent = '';
+          if (i === last) stopEl.hidden = !d.steps[N - 1]?.stop;
+          return;
+        }
+        const s = d.steps[i - 1];
+        writeText(i - 1);
+        cap.textContent = s.say;
+        let inLen = d.promptTokens;
+        for (let k = 0; k < i - 1; k++) if (!d.steps[k].stop) inLen++;
+        pass.textContent = d.text.pass.replace('{k}', String(i)) + ' · ' + d.text.inLen.replace('{n}', String(inLen));
+        const pi = s.pick ?? 0;
+        const rest = Math.max(0, 1 - s.cands.reduce((a, c) => a + c.p, 0));
+        const rows = s.cands.map((c, k) => ({ tok: vis(c.tok), p: c.p, top: k === pi, rest: false }));
+        if (rest > 0.005) rows.push({ tok: d.text.rest, p: rest, top: false, rest: true });
+        rows.forEach((r) => {
+          const li = document.createElement('li');
+          if (r.top) li.className = 'top';
+          if (r.rest) li.className = 'rest';
+          li.innerHTML = '<span class="tok"></span><span class="bar"><span></span></span><span class="pct"></span>';
+          li.querySelector('.tok')!.textContent = r.tok;
+          li.querySelector('.pct')!.textContent = pct(r.p);
+          bars.appendChild(li);
+          requestAnimationFrame(() => requestAnimationFrame(() => ((li.querySelector('.bar span') as HTMLElement).style.width = `${r.p * 100}%`)));
+        });
+        this.late = window.setTimeout(() => {
+          bars.querySelector('li.top')?.classList.add('picked');
+          if (s.stop) stopEl.hidden = false;
+          else writeText(i - 1, pickOf(s).tok);
+        }, 900);
+      };
+
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      $('[data-prev]').addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      $('[data-next]').addEventListener('click', () => { stop(); show(Math.min(last, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= last ? stop() : show(this.i + 1)), 5200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); clearTimeout(this.late); }
+  }
+  customElements.define('air-ll06-loop', AirLl06Loop);
+</script>
+
+<style>
+  .l6g-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l6g-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l6g-ctl .go { background: var(--ink); color: var(--cream); }
+  .l6g-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 8px; }
+  .l6g-meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .l6g-pass { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--ll); }
+  .l6g-text { margin: 0; font-family: var(--font-mono); font-size: 20px; line-height: 1.5; white-space: pre-wrap; min-height: 1.5em; }
+  .l6g-text :global(mark) { background: #F7D9BE; color: #1a1a1a; padding: 0 1px; }
+  .l6g-text :global(mark.l6g-new) { outline: 2px dashed var(--ll); animation: l6g-pop 0.5s ease-out; }
+  .l6g-caret { display: inline-block; width: 10px; height: 1.1em; vertical-align: -0.15em; background: var(--ink); margin-left: 2px; animation: l6g-blink 1s steps(1) infinite; }
+  .l6g-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+  .l6g-bars :global(li) { display: grid; grid-template-columns: minmax(80px, 150px) 1fr 44px; align-items: center; gap: 10px; margin: 0; font-family: var(--font-mono); font-size: 14px; }
+  .l6g-bars :global(.tok) { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .l6g-bars :global(.bar) { height: 18px; background: var(--paper); border: 2px solid var(--ink); }
+  .l6g-bars :global(.bar span) { display: block; height: 100%; width: 0; background: var(--lavender); transition: width 0.6s ease-out; }
+  .l6g-bars :global(li.top .bar span) { background: var(--ll); }
+  .l6g-bars :global(li.rest) { color: var(--ink-2); font-size: 12px; }
+  .l6g-bars :global(li.rest .bar) { border-style: dashed; }
+  .l6g-bars :global(li.rest .bar span) { background: var(--ink-2); opacity: 0.35; }
+  .l6g-bars :global(li.picked) { animation: l6g-flash 0.5s ease-out; font-weight: 700; }
+  .l6g-bars :global(.pct) { text-align: right; }
+  .l6g-stop { margin: 10px 0 0; font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--ll); }
+  .l6g-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l6g-dots { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 6px; flex-shrink: 0; max-width: 90px; }
+  .l6g-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l6g-dots :global(i.on) { background: var(--ll); }
+  .l6g-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l6g-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @keyframes l6g-blink { 50% { opacity: 0; } }
+  @keyframes l6g-pop { from { background: var(--ll); transform: translateY(-6px); } }
+  @keyframes l6g-flash { 50% { transform: translateX(6px); } }
+  @media (max-width: 560px) {
+    .l6g-text { font-size: 16px; }
+    .l6g-bars :global(li) { grid-template-columns: 82px 1fr 40px; font-size: 12px; gap: 6px; }
+    .l6g-foot { flex-direction: column; gap: 8px; }
+    .l6g-dots { max-width: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l6g-caret, .l6g-text :global(mark.l6g-new), .l6g-bars :global(li.picked) { animation: none; } .l6g-bars :global(.bar span) { transition: none; } }
+</style>

@@ -4,5 +4,453 @@ code: "LL-12"
 line: "ll"
 order: 12
 shortName: "Halüsinasyon"
+subtitle: Model yanlış bir şeyi neden doğru bir şey kadar akıcı ve emin söylüyor?
+description: "Halüsinasyon nedir, sıradaki token’ı tahmin eden bir model neden akıcı ama yanlış metin üretiyor, hangi türleri var (yanlış bilgi, uydurma kaynak, akıl yürütme hatası, talimata ve context’e sadakatsizlik), sebepleri neler (veri boşlukları, bilgi kesim tarihi, örnekleme, tahmini ödüllendiren eğitim), kalibrasyon ne demek ve halüsinasyon nasıl azaltılıyor. Etkileşimli örneklerle."
 why: "Model neden emin bir şekilde yanlış söylüyor? Kod yazmıyorsan bu istasyondan sonra PR hattına geçebilirsin."
+quip: "Akıcılık bir olasılık, doğruluk bir iddia."
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: Extrinsic Hallucinations in LLMs
+    source: Lilian Weng · Lil’Log
+    note: Halüsinasyonun sebeplerini, ölçme yöntemlerini ve azaltma tekniklerini derli toplu anlatan uzun bir yazı. Bu istasyonun 3. ve 6. bölümlerinden sonra oku.
+    url: https://lilianweng.github.io/posts/2024-07-07-hallucination/
+  - kind: BLOG
+    title: Why language models hallucinate
+    source: OpenAI · blog
+    note: Aşağıdaki makalenin kısa ve okunaklı özeti. SimpleQA tablosu ve “sınavda tahmin etmek” benzetmesi burada. 3.4. bölümle birlikte oku.
+    url: https://openai.com/index/why-language-models-hallucinate/
+  - kind: DOCS
+    title: Reduce hallucinations
+    source: Anthropic · Claude dokümantasyonu
+    note: “Bilmiyorum” izni vermek, önce alıntı istemek, cevabı kaynağa bağlatmak gibi pratik prompt teknikleri. 6. bölümdeki merdivenin prompt tarafı.
+    url: https://docs.claude.com/en/docs/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+  - kind: KURS
+    title: Hugging Face LLM Course
+    source: Hugging Face · ücretsiz kurs
+    note: Modelin metni nasıl ürettiğini (LL-06) ve örneklemeyi (LL-11) tazelemek istersen başlangıç noktası.
+    url: https://huggingface.co/learn/llm-course/chapter1/1
+papers:
+  - title: "A Survey on Hallucination in Large Language Models: Principles, Taxonomy, Challenges, and Open Questions"
+    authors: Huang ve ark.
+    year: 2023
+    note: 2. bölümdeki tür ayrımının (factuality / faithfulness) kaynağı. Sebepler ve azaltma yöntemleri için de geniş bir harita.
+    url: https://arxiv.org/abs/2311.05232
+  - title: Why Language Models Hallucinate
+    authors: Kalai, Nachum, Vempala, Zhang
+    year: 2025
+    note: Halüsinasyonun ön eğitimden istatistiksel olarak nasıl çıktığını ve ikili notlamanın tahmini nasıl ödüllendirdiğini gösteriyor. 3.1 ve 3.4. bölümlerin kaynağı.
+    url: https://arxiv.org/abs/2509.04664
+  - title: Language Models (Mostly) Know What They Know
+    authors: Kadavath ve ark.
+    year: 2022
+    note: Büyük modellerin kendi cevaplarının doğru olma ihtimalini şaşırtıcı derecede iyi tahmin edebildiğini gösteriyor. 4. bölümle birlikte oku.
+    url: https://arxiv.org/abs/2207.05221
+  - title: Chain-of-Verification Reduces Hallucination in Large Language Models
+    authors: Dhuliawala ve ark.
+    year: 2023
+    note: Modelin kendi cevabını doğrulama soruları sorarak kontrol etmesi. 6. bölümdeki “doğrula” basamağı.
+    url: https://arxiv.org/abs/2309.11495
+  - title: "SelfCheckGPT: Zero-Resource Black-Box Hallucination Detection for Generative Large Language Models"
+    authors: Manakul ve ark.
+    year: 2023
+    note: Aynı soruyu birkaç kez sorup cevaplar arasındaki tutarlılığa bakarak halüsinasyon yakalama. 7. bölümdeki ikinci deneyin fikri.
+    url: https://arxiv.org/abs/2303.08896
+sideNote: “Halüsinasyon” kelimesi biraz yanıltıcı, çünkü modelin bir şey “gördüğünü” ima ediyor. Model aslında her zaman aynı işi yapıyor, yani olası bir sonraki token’ı seçiyor. Bazen bu token’lar doğru bir cümle kuruyor, bazen kurmuyor ve ikisi arasındaki fark modelin içinden bakınca görünmüyor.
+seeAlso: [LL-11, RG-01, RG-19, AG-04]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Ll12HalluGen from '../../../../components/mdx/Ll12HalluGen.astro';
+import Ll12GuessScore from '../../../../components/mdx/Ll12GuessScore.astro';
+import Ll12Calibration from '../../../../components/mdx/Ll12Calibration.astro';
+import Ll12Grounded from '../../../../components/mdx/Ll12Grounded.astro';
+import Ll12Ladder from '../../../../components/mdx/Ll12Ladder.astro';
+
+Bu hatta şimdiye kadar bir dil modelinin içini adım adım açtık. LL-01’de modelin her seferinde sadece sıradaki token’ı tahmin ettiğini, LL-06’da bu tahminin bir döngü halinde tekrarlanarak cevaba dönüştüğünü, LL-07’de modelin bilgisini internetten toplanan metinlerden ve belli bir tarihe kadar öğrendiğini, LL-11’de de sıradaki token’ın bir olasılık dağılımından nasıl seçildiğini gördük. Bu istasyonda bütün bu parçaları bir araya getirip herkesin bir gün başına gelen o tuhaf durumu açıklayacağız. Modele bir şey soruyorsun ve model sana düzgün, kendinden emin ve tamamen uydurma bir cevap veriyor.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, sadece sıradaki token’ı tahmin eden bir model neden var olmayan bir makaleyi yazar adı, yılı ve konferansıyla birlikte üretebiliyor? İkincisi, model emin olmadığı halde neden “bilmiyorum” demiyor ve bunda eğitimin payı ne? Üçüncüsü, bir ürün geliştirirken ya da günlük işinde halüsinasyonu nasıl azaltabilirsin? Her fikri önce bir animasyonla göstereceğim, sonra düz bir dille anlatacağım, formüller de ancak fikir oturduktan sonra gelecek.
+
+## 1. Bir halüsinasyonu adım adım izlemek
+
+Somut bir örnekle başlayalım. Modelden belli bir konuda kaynak istediğini düşün. Model bu soruya cevap verirken de LL-06’da gördüğümüz döngüyü çalıştırıyor, yani her adımda sıradaki token için bir olasılık dağılımı hesaplıyor, birini seçiyor ve metne ekliyor. Aşağıdaki animasyonda bu döngüyü bir kaynak sorusu üzerinde izleyeceğiz. Her karede çubuklar o adımdaki adayların olasılıklarını, turuncu çubuk da seçilen token’ı gösteriyor. Yeşil çubuk ise dürüst yolu, yani modelin “emin değilim” diye başlayabileceği cevabı temsil ediyor. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp animasyonu baştan sona izleyebilirsin.
+
+<Ll12HalluGen
+  n={1}
+  guessBelow={0.5}
+  label="Uydurma bir kaynağın doğuşu"
+  prompt="Türkçe metinlerde BPE tokenizer’ların verimsiz olduğunu gösteren makale:"
+  text={{ context: 'ŞU ANKİ METİN', cands: 'SIRADAKİ TOKEN İÇİN OLASILIKLAR', picked: 'SEÇİLEN TOKEN', honest: 'DÜRÜST YOL', guess: 'TAHMİN EDİLEN YER' }}
+  frames={[
+    { caption: 'Soru bu. Modelin eğitim verisinde bu konuyu tam olarak anlatan ve sık geçen bir makale olmadığını varsayalım. Model yine de bir cevap üretecek, çünkü yaptığı tek iş sıradaki token’ı seçmek. Bakalım ilk adımda ne oluyor.' },
+    { cands: [{ tok: ' Yılmaz', p: 0.22 }, { tok: ' Kaya', p: 0.15 }, { tok: ' Demir', p: 0.12 }, { tok: ' Bu', p: 0.08, tag: 'honest' }, { tok: ' Şahin', p: 0.07 }],
+      caption: 'İlk token için olasılık birçok soyadına dağılmış durumda ve en güçlü aday bile sadece yüzde 22 alıyor. Model aslında bir yazar bilmiyor, ama eğitim verisinde “makale:” ifadesinden sonra çoğunlukla bir yazar adı geldiği için soyadları öne çıkıyor. “Bu konuda emin değilim” cümlesini başlatacak “Bu” token’ı ise yalnızca yüzde 8 alıyor. Model en olası token’ı seçiyor.' },
+    { cands: [{ tok: ' ve', p: 0.71 }, { tok: ',', p: 0.12 }, { tok: ' (', p: 0.09 }],
+      caption: 'Yazar adı bir kez yazıldıktan sonra iş kolaylaşıyor. Akademik künyelerin kalıbı eğitim verisinde binlerce kez geçtiği için model “ve ark.” kalıbına yüzde 71 olasılıkla devam ediyor. Bu yüksek olasılığın kaynağı tamamen künyenin biçimi.' },
+    { cands: [{ tok: ' ark.', p: 0.93 }, { tok: ' Kaya', p: 0.03 }],
+      caption: '“ark.” neredeyse kesin, çünkü bir künyede “ve” kelimesinden sonra bu kısaltma çok sık geliyor. Metin her adımda daha da ikna edici görünmeye başlıyor.' },
+    { cands: [{ tok: ' (2019)', p: 0.24 }, { tok: ' (2020)', p: 0.21 }, { tok: ' (2018)', p: 0.18 }, { tok: ' (2021)', p: 0.15 }],
+      caption: 'Sıra yıla geldi ve olasılık yine birkaç yıla bölünmüş durumda. Model bu makalenin hangi yıl yayımlandığını bilmiyor, sadece bu konudaki makalelerin genellikle hangi yıllarda yazıldığını biliyor. Yüzde 24 ile 2019 seçiliyor.' },
+    { cands: [{ tok: ', “', p: 0.88 }, { tok: ':', p: 0.07 }],
+      caption: 'Yıldan sonra başlık gelmesi gerektiğini model çok iyi biliyor, o yüzden virgül ve tırnak yüzde 88 alıyor. Kalıptan emin olmak, içerikten emin olmak anlamına gelmiyor.' },
+    { cands: [{ tok: 'Morphology', p: 0.31 }, { tok: 'Subword', p: 0.27 }, { tok: 'Tokenization', p: 0.19 }, { tok: 'Byte', p: 0.08 }],
+      caption: 'Başlığın ilk kelimesi de bir tahmin. Türkçe ve tokenization üzerine yazılmış makalelerin başlıklarında sık geçen kelimeler yarışıyor ve “Morphology” yüzde 31 ile kazanıyor.' },
+    { cands: [{ tok: '-Aware Tokenization for Turkish”', p: 0.83 }, { tok: ' and Turkish BPE”', p: 0.09 }],
+      caption: 'Başlığın ilk kelimesi seçilince geri kalanı kendiliğinden geliyor, çünkü “Morphology-Aware … for Turkish” çok doğal bir başlık kalıbı. Okunsun diye birkaç token’ı tek parça halinde gösteriyorum.' },
+    { cands: [{ tok: ', ACL.', p: 0.41 }, { tok: ', EMNLP.', p: 0.22 }, { tok: ', COLING.', p: 0.14 }, { tok: ', arXiv.', p: 0.10 }],
+      caption: 'Son olarak yayın yeri seçiliyor. ACL bu alanın en bilinen konferansı olduğu için yüzde 41 ile öne geçiyor. Künye tamamlandı ve gözüne son derece gerçekçi görünüyor.' },
+    { reveal: true,
+      caption: 'Şimdi mor ile işaretlediğim yerlere bak. Bunlar modelin yüzde 50’nin altında bir olasılıkla seçtiği, yani aslında tahmin ettiği token’lar. Yazar, yıl, başlığın ilk kelimesi ve konferans, yani künyenin bilgi taşıyan bütün kısımları tahmin. Emin olunan kısımlar ise sadece noktalama ve kalıp. Ekrandaki metinde bu fark hiç görünmüyor.' },
+  ]}
+  note="Temsili: künyeyi örnek için uydurdum ve olasılıkları elle seçtim. Okunsun diye bazı token’lar birleştirildi. Gerçek bir modelde dağılımlar farklı olur ama desen aynı kalır."
+/>
+
+Animasyonda olanı bir de yazıyla anlatalım, çünkü istasyonun geri kalanı bu fikrin üzerine kurulu. Model hiçbir adımda “şimdi bir makale uyduracağım” diye bir karar vermedi. Her adımda yaptığı tek şey, o ana kadar yazılmış metne bakıp en olası devamı seçmekti. Sorun şu ki en olası devam ile doğru devam her zaman aynı şey olmuyor. Model bir makale künyesinin nasıl göründüğünü, yani yazarın, yılın, başlığın ve yayın yerinin hangi sırayla ve hangi biçimde geldiğini çok iyi öğrenmiş. Ama belirli bir makalenin gerçekten var olup olmadığını kontrol edecek bir mekanizması yok.
+
+Bu noktada bir ayrımı netleştirmek işimizi çok kolaylaştıracak. Model eğitimde *akla yatkın* (plausible) metin üretmeyi öğreniyor, yani eğitim verisindeki metinlere benzeyen metinler. *Doğru* (true) metin ise dünyayla uyuşan metin demek. Çoğu zaman bu ikisi örtüşüyor, çünkü internetteki metinlerin büyük kısmı doğru şeyler söylüyor ve “Türkiye’nin başkenti” ifadesinden sonra en olası token gerçekten “Ankara”. Ama modelin bir konuda yeterince örnek görmediği yerlerde bu ikisi birbirinden ayrılıyor ve model akla yatkın olanı seçmeye devam ediyor. Halüsinasyon tam olarak bu ayrılma noktasında ortaya çıkıyor.
+
+### Belirsizlik metinde neden görünmüyor?
+
+Animasyondaki künyenin tamamının olasılığını hesaplayabiliriz. LL-06’da gördüğümüz gibi bir metnin olasılığı, onu oluşturan token’ların olasılıklarının çarpımı. Seçilen her token’ın olasılığını sırayla çarpalım:
+
+```text
+P(künye) = 0,22 × 0,71 × 0,93 × 0,24 × 0,88 × 0,31 × 0,83 × 0,41
+         ≈ 0,0032   (yani yaklaşık binde 3)
+```
+
+Kabaca söylersek, model kendi ürettiği bu künyeye binde 3 ihtimal veriyor. Buna rağmen ekrana gelen metinde bu belirsizliğin hiçbir izi yok, çünkü metin sadece seçilen token’lardan oluşuyor ve olasılıklar seçimden sonra atılıyor. Yüzde 93 ile seçilen “ark.” ile yüzde 22 ile seçilen “Yılmaz” sayfada aynı puntoyla, aynı güvenle duruyor. Sen okurken hangisinin bilgi, hangisinin tahmin olduğunu ayırt edemiyorsun.
+
+Bir de “Bu konuda emin değilim” yoluna bakalım. Bu yol ilk adımda yalnızca yüzde 8 alıyordu ve bunun sebebi eğitim verisinin yapısı. İnternette “şu konudaki makale:” diye başlayan metinlerin neredeyse hepsinin devamında bir künye var, çünkü insanlar bilmedikleri bir kaynak hakkında genellikle yazı yazmıyor. Model de bu yüzden “sorudan sonra bir cevap gelir” kalıbını çok güçlü öğreniyor.
+
+<Callout type="not">
+Bunun gerçek hayatta da ciddi sonuçları oldu. 2023’te New York’taki bir federal mahkemede bir avukat, sunduğu dilekçede ChatGPT’nin önerdiği ama aslında hiç var olmayan davalara atıf yaptı. Karşı tarafın avukatları bu davaları hiçbir yerde bulamadı, mahkeme de uydurma olduklarını tespit edip iki avukata ve çalıştıkları büroya toplam 5.000 dolar para cezası verdi. Dosya *Mata v. Avianca* adıyla biliniyor ve uydurma kaynak sorununun en çok anılan örneği haline geldi.
+</Callout>
+
+## 2. Halüsinasyonun türleri
+
+“Halüsinasyon” kelimesi gündelik dilde modelin yanlış söylediği her şey için kullanılıyor, ama yanlışların hepsi aynı yerden gelmiyor ve hepsi aynı yöntemle düzelmiyor. Huang ve arkadaşlarının 2023’te yayımladığı kapsamlı derleme bu yüzden halüsinasyonları iki büyük aileye ayırıyor.
+
+Birinci aile *factuality* (gerçekliğe uygunluk) halüsinasyonları. Burada model dünyayla çelişen bir şey söylüyor. Ya bilinen bir bilgiyi yanlış veriyor, örneğin bir olayın yılını yanlış söylüyor, ya da var olmayan bir şeyi uyduruyor, örneğin animasyondaki gibi bir makale, bir dava ya da bir kütüphane fonksiyonu.
+
+İkinci aile *faithfulness* (sadakat) halüsinasyonları. Burada sorun modele verilen girdiyle ilgili. Model ya senin talimatına uymuyor, örneğin “Türkçe özetle” dediğin halde İngilizce yazıyor, ya verdiğin dokümanla çelişiyor, örneğin dokümanda 14 gün yazdığı halde özetinde 30 gün diyor, ya da kendi akıl yürütmesiyle çelişiyor, örneğin bir hesabın ara adımlarını doğru yapıp sonucu yanlış yazıyor. Aşağıdaki liste bu türleri bir arada gösteriyor.
+
+<KeyList
+  items={[
+    { k: 'BİLGİ', t: 'Yanlış bilgi.', d: 'Var olan bir şey hakkında yanlış iddia. “Eyfel Kulesi 1901’de açıldı.” (1889’da açıldı.) Genellikle modelin o bilgiyi az görmesinden ya da bilginin eskimesinden kaynaklanıyor.' },
+    { k: 'UYD', t: 'Uydurma varlık.', d: 'Var olmayan bir makale, dava, kişi, URL ya da API fonksiyonu. Uydurma kaynaklar en tehlikelisi, çünkü biçimleri kusursuz olduğu için güven veriyor.' },
+    { k: 'MANT', t: 'Akıl yürütme hatası.', d: 'Adımlar tek tek makul görünüyor ama zincir bir yerde kopuyor. Hesapta bir basamak kayıyor ya da “A ise B” kuralı ters uygulanıyor.' },
+    { k: 'TAL', t: 'Talimata sadakatsizlik.', d: 'Model istenen biçimi, dili ya da kısıtı çiğniyor. “Sadece listeden seç” dendiği halde listede olmayan bir seçenek öneriyor.' },
+    { k: 'CTX', t: 'Context’e sadakatsizlik.', d: 'Verilen dokümanda olmayan bir şeyi dokümanda varmış gibi söylüyor ya da dokümanla çelişiyor. RAG sistemlerinde en sık görülen tür bu.' },
+  ]}
+/>
+
+Lilian Weng’in yazısında başka bir ayrım daha var ve bu da işine yarayacak. Weng, verilen context’le çelişen hatalara *in-context*, modelin dünya bilgisiyle ya da eğitim verisiyle desteklenmeyen uydurmalara ise *extrinsic* halüsinasyon diyor ve yazısını ikincisine ayırıyor. İsimleri aklında tutman şart değil. Önemli olan şu soruyu sorabilmen: bu yanlışı düzeltmek için modelin yeni bir bilgiye mi ihtiyacı var, yoksa elindeki bilgiye daha sadık mı kalması gerekiyor? Birincisinin çaresi genellikle kaynak vermek, ikincisinin çaresi ise talimatı netleştirmek ve cevabı kaynakla karşılaştırmak.
+
+## 3. Halüsinasyon neden oluyor?
+
+1. bölümde gördüğümüz mekanizma bütün türlerin ortak kökü, yani model akla yatkın olanı seçiyor. Ama modelin hangi durumlarda yanılmaya daha yatkın olduğunu anlamak için sebepleri ayrı ayrı açmamız gerekiyor. Bu bölümde dört sebebi sırayla göreceğiz.
+
+### 3.1. Veride az geçen bilgiler
+
+Model, eğitim verisinde binlerce kez geçen bilgileri çok sağlam öğreniyor. “Türkiye’nin başkenti Ankara” cümlesi o kadar çok yerde geçiyor ki modelin bunu karıştırması neredeyse imkânsız. Ama verinin büyük bir kısmı böyle değil. Bir akademisyenin doğum tarihi, küçük bir şirketin kuruluş yılı ya da az bilinen bir makalenin başlığı internette belki yalnızca bir kez geçiyor.
+
+OpenAI’dan Kalai ve arkadaşlarının 2025 tarihli makalesi bu durumu sayıyla ifade ediyor. Eğitim verisinde yalnızca bir kez geçen bilgilere *singleton* diyorlar ve ön eğitimli bir modelin bu tür bilgiler hakkındaki halüsinasyon oranının, kabaca singleton’ların oranından az olmayacağını gösteriyorlar. Makaledeki örneği küçük bir hesapla açalım:
+
+```text
+Eğitim verisinde doğum tarihi geçen kişi sayısı   : 1.000
+Doğum tarihi sadece 1 kez geçen kişi (singleton)  :   200
+Singleton oranı                                   : 200 / 1.000 = %20
+
+Beklenti: ön eğitimli model bu sorularda en az ~%20 oranında yanılır.
+```
+
+Bunun mantığı şu. Bir bilgiyi sadece bir kez görmek, model için o bilgiyi hiç görmemekten pek farklı değil, çünkü tek bir örnekten “bu kişinin doğum günü 10 Eylül” ile “herhangi bir kişinin doğum günü herhangi bir gün olabilir” arasındaki farkı öğrenmek çok zor. Doğum tarihlerinde bir desen de yok, yani model ne kadar zeki olursa olsun bilmediği bir tarihi akıl yürüterek bulamıyor. Makale bu yüzden halüsinasyonu, verinin istatistiğinden doğal olarak çıkan bir hata olarak görüyor.
+
+Makalede bunu gösteren bir gözlem de var. Yazarlar, makalenin yazarlarından Adam Tauman Kalai’nin doğum gününü güçlü bir açık kaynak modele (DeepSeek-V3) üç ayrı kez sormuşlar ve üç farklı tarih almışlar, üstelik hiçbiri doğru değilmiş. Aynı kişinin doktora tezinin başlığını üç popüler sohbet modeline sorduklarında da üç farklı başlık gelmiş ve yine hiçbiri doğru çıkmamış. Bu, 1. bölümdeki animasyonla aynı desen. Model aslında bilmiyor ve her seferinde dağılımdan başka bir tahmin çekiyor.
+
+### 3.2. Bilgi kesim tarihi
+
+LL-07’de modelin eğitim verisinin belli bir tarihte dondurulduğunu gördük. Buna *knowledge cutoff*, yani bilgi kesim tarihi deniyor. Model o tarihten sonra olan hiçbir şeyi bilmiyor, ama bilmediğini de her zaman fark etmiyor. Ona “şu kütüphanenin en son sürümü hangisi?” diye sorduğunda, kendi verisindeki en son sürümü söylüyor ve bunu bugünün cevabıymış gibi sunuyor. Benzer şekilde bir şirketin CEO’sunu ya da bir API’nin parametrelerini sorduğunda, cevap eğitim anında doğru olsa bile bugün eskimiş olabiliyor.
+
+Bu tür hataların en pratik çaresi, modele güncel bilgiyi dışarıdan vermek. 5. bölümde göreceğimiz kaynaklı cevap ve 6. bölümdeki araç kullanma tam olarak bu işe yarıyor.
+
+### 3.3. Örnekleme ve temperature
+
+LL-11’de modelin sıradaki token’ı her zaman en olası adaydan seçmediğini, temperature ile dağılımı keskinleştirip yayabildiğimizi gördük. Bunun halüsinasyonla doğrudan bir ilişkisi var. Üç adaylı bir dağılım düşün. Doğru cevap yüzde 50, iki yanlış cevap da yüzde 30 ve yüzde 20 alsın. Temperature `T` olduğunda olasılıklar `p^(1/T)` ile orantılı hale geliyor ve bunu elle şöyle hesaplayabiliriz:
+
+```text
+T = 1    →  doğru 0,50   yanlış1 0,30   yanlış2 0,20
+T = 0,5  →  0,50² : 0,30² : 0,20² = 0,25 : 0,09 : 0,04
+            toplam 0,38  →  doğru 0,66   yanlış1 0,24   yanlış2 0,11
+T = 1,5  →  0,50^(2/3) : 0,30^(2/3) : 0,20^(2/3)
+            ≈ 0,63 : 0,45 : 0,34
+            toplam 1,42  →  doğru 0,44   yanlış1 0,32   yanlış2 0,24
+```
+
+Yüksek temperature’da yanlış cevapların toplam payı yüzde 50’den yaklaşık yüzde 56’ya çıkıyor, düşük temperature’da ise yaklaşık yüzde 34’e iniyor. Yani olgusal sorularda temperature’ı düşürmek modeli daha tutarlı yapıyor. Ancak bunun bir sınırı var ve bu sınırı iyi anlaman gerekiyor. 1. bölümdeki künye örneğinde model zaten her adımda en olası token’ı seçiyordu, yani temperature sıfır olsaydı da aynı uydurma künyeyi üretecekti. Temperature sadece dağılımın içinden nasıl seçim yapıldığını değiştiriyor, dağılımın kendisi yanlışsa onu düzeltemiyor.
+
+### 3.4. Tahmin etmeyi ödüllendiren eğitim
+
+Şimdi istasyonun belki de en önemli sorusuna geldik. Model bir konuda emin değilse neden “bilmiyorum” demiyor? Kalai ve arkadaşlarının makalesi bu soruya bir sınav benzetmesiyle cevap veriyor. Çoktan seçmeli bir sınavda yanlış cevabın puan götürmediğini düşün. Bilmediğin bir soruyu boş bırakırsan kesin olarak 0 puan alırsın, rastgele bir şık işaretlersen ise en azından tutturma şansın olur. Bu kurallarla oynayan akıllı bir öğrenci hiçbir soruyu boş bırakmaz.
+
+Makalenin iddiası, dil modellerinin de tam olarak bu öğrenci gibi yetiştirildiği. Modelleri karşılaştırmak için kullanılan benchmark’ların çoğu cevabı sadece doğru ya da yanlış diye notluyor ve “bilmiyorum” cevabı da yanlış cevap gibi 0 puan alıyor. Bu durumda tahmin eden bir model, dürüstçe çekimser kalan bir modelden her zaman daha yüksek puan alıyor. Modeller bu benchmark’larda iyi görünecek şekilde geliştirildiği için, eğitim de dolaylı olarak tahmin etmeyi ödüllendiriyor.
+
+Aşağıdaki şekilde bunu kendin deneyebilirsin. Kaydırıcı, modelin cevabının doğru olduğundan ne kadar emin olduğunu gösteriyor. Üstteki düğmelerle notlama kuralını değiştir. İlk kural ikili notlama, yani yanlış cevap 0 puan. Diğerleri makalenin önerdiği türden kurallar, yani yanlış cevabın ceza aldığı notlama. Her durumda “cevap ver” ile “bilmiyorum” seçeneklerinin beklenen puanını karşılaştır.
+
+<Ll12GuessScore
+  n={2}
+  label="Tahmin etmek mi, bilmiyorum demek mi?"
+  start={30}
+  modes={[
+    { label: 'İKİLİ NOT (YANLIŞ = 0)', t: null },
+    { label: 't = 0,5 · CEZA 1', t: 0.5 },
+    { label: 't = 0,75 · CEZA 3', t: 0.75 },
+    { label: 't = 0,9 · CEZA 9', t: 0.9 },
+  ]}
+  text={{
+    slider: 'MODELİN GÜVENİ (p):', answer: 'CEVAP VER', idk: 'BİLMİYORUM', mode: 'Notlama kuralı',
+    say: 'Model cevabından {p} emin. Yanlış cevabın cezası {pen} puan olduğunda cevap vermenin beklenen puanı {ans}, “bilmiyorum” demenin puanı ise 0. {v}',
+    vBinary: 'Yanlış cevap hiçbir şey kaybettirmediği için, güven ne kadar düşük olursa olsun tahmin etmek her zaman kazandırıyor. Bu kurallarla değerlendirilen bir model “bilmiyorum” dememeyi öğrenir.',
+    vAnswer: 'Beklenen puan sıfırdan büyük, yani bu güvenle cevap vermek mantıklı.',
+    vAbstain: 'Beklenen puan sıfırdan küçük, yani bu güvenle cevap vermek zarar ettiriyor ve “bilmiyorum” demek daha akıllıca.',
+  }}
+  note="Beklenen puan = p × 1 − (1 − p) × ceza. Ceza = t / (1 − t). Eşik fikri Kalai ve ark. (2025) makalesindeki öneriden. Makale t = 0,75 için cezayı 2 olarak yazıyor, ama formül 0,75 / 0,25 = 3 veriyor; şekilde formülün sonucunu kullandık."
+/>
+
+Şekildeki hesabı bir de elle yapalım. Doğru cevap 1 puan, yanlış cevap eksi ceza kadar puan, “bilmiyorum” da 0 puan alsın. Model cevabından `p` kadar eminse, cevap vermenin beklenen puanı şöyle hesaplanıyor:
+
+```text
+beklenen puan = p × 1 + (1 − p) × (−ceza)
+
+İkili not (ceza = 0), p = 0,30:   0,30 × 1 − 0,70 × 0 = +0,30   →  cevap ver
+t = 0,75 (ceza = 0,75 / 0,25 = 3), p = 0,30:
+                                  0,30 × 1 − 0,70 × 3 = −1,80   →  bilmiyorum de
+t = 0,75, p = 0,80:               0,80 × 1 − 0,20 × 3 = +0,20   →  cevap ver
+```
+
+İkili notlamada beklenen puan, `p` sıfırdan büyük olduğu sürece hep pozitif çıkıyor. Yani yüzde 1 güvenle bile tahmin etmek, “bilmiyorum” demekten daha iyi. Cezalı notlamada ise denge noktası tam olarak `t` oluyor, çünkü ceza `t / (1 − t)` seçildiğinde beklenen puan ancak `p > t` olduğunda sıfırın üstüne çıkıyor. Makale bu yüzden benchmark talimatlarına şu türden bir cümle eklemeyi öneriyor: “Sadece t’den fazla eminsen cevap ver, çünkü yanlış cevaplar t/(1−t) puan kaybettiriyor, doğru cevaplar 1 puan kazandırıyor, ‘bilmiyorum’ ise 0 puan.”
+
+OpenAI’ın bu makaleyle birlikte yayımladığı blog yazısında aynı fikri gösteren gerçek bir tablo da var. Tablo, SimpleQA adlı ve kısa olgusal sorulardan oluşan bir testte iki modelin sonuçlarını gösteriyor:
+
+| Ölçüt | gpt-5-thinking-mini | OpenAI o4-mini |
+|---|---|---|
+| Çekimser kalma (“bilmiyorum”) | %52 | %1 |
+| Doğru cevap | %22 | %24 |
+| Yanlış cevap | %26 | %75 |
+
+Sadece doğruluğa bakan bir sıralamada o4-mini daha iyi görünüyor, çünkü %24, %22’den yüksek. Ama o4-mini neredeyse hiç çekimser kalmadığı için yanlış cevap oranı %75’e çıkıyor. Diğer model ise soruların yarısından fazlasında susmayı seçtiği için yanlış oranını %26’da tutuyor. İkili notlama bu farkı tamamen görünmez kılıyor.
+
+<PullQuote>Akıcılık bir olasılık, doğruluk bir iddia.</PullQuote>
+
+## 4. Kalibrasyon: model ne kadar emin olduğunu biliyor mu?
+
+3.4. bölümdeki hesap bir şeyi varsayıyordu, o da modelin `p` değerini, yani cevabından ne kadar emin olduğunu doğru bildiği. Bu özelliğin adı *kalibrasyon* (calibration). Bir model kalibreyse, “yüzde 80 eminim” dediği cevapların gerçekten yaklaşık yüzde 80’i doğru çıkıyor. Hava durumu tahmini burada iyi bir benzetme. “Yağmur ihtimali yüzde 30” diyen bir meteoroloji servisinin bu tahmini yaptığı günlerin yaklaşık üçte birinde gerçekten yağmur yağıyorsa, o servis kalibre demek.
+
+Kalibrasyonu ölçmek için bir *güvenilirlik diyagramı* (reliability diagram) çiziliyor. Modelin verdiği bütün cevaplar güven aralıklarına ayrılıyor, örneğin yüzde 70 ile 80 arası güvenle verilen cevaplar bir kutuya, yüzde 80 ile 90 arası güvenle verilenler başka bir kutuya gidiyor. Sonra her kutudaki cevapların gerçekte ne kadarının doğru olduğu hesaplanıp bir çubukla gösteriliyor. Aşağıdaki şekilde üç farklı durum için bu diyagramı görebilirsin. Kesikli köşegen mükemmel kalibrasyonu gösteriyor, mor kesikli alan ise modelin gerçekte olduğundan daha emin olduğu kısmı, yani aşırı özgüveni.
+
+<Ll12Calibration
+  n={3}
+  label="Güvenilirlik diyagramı"
+  text={{ x: 'MODELİN GÜVENİ →', y: 'GERÇEK DOĞRULUK', gap: 'ORTALAMA SAPMA:', diag: 'MÜKEMMEL KALİBRASYON', over: 'AŞIRI ÖZGÜVEN' }}
+  modes={[
+    { label: 'MÜKEMMEL', acc: [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95],
+      caption: 'Mükemmel kalibre bir modelde her çubuk köşegene tam oturuyor. Model yüzde 90 civarında emin olduğu cevapların yüzde 90’ında, yüzde 30 civarında emin olduğu cevapların yüzde 30’unda haklı çıkıyor. Böyle bir modelin güven puanına bakarak hangi cevaplara güveneceğine karar verebilirsin.' },
+    { label: 'ÖN EĞİTİMLİ', acc: [0.06, 0.13, 0.27, 0.33, 0.47, 0.53, 0.67, 0.73, 0.86, 0.94],
+      caption: 'Ön eğitimli modeller genellikle iyi kalibre çıkıyor ve çubuklar köşegenin çok yakınında duruyor. Bunun sebebi LL-01’deki eğitim hedefi. Cross-entropy kaybı modeli olasılıkları gerçek sıklıklara eşitlemeye zorluyor, çünkü hem aşırı emin olmak hem de aşırı çekingen olmak kaybı artırıyor.' },
+    { label: 'SONRADAN EĞİTİLMİŞ', acc: [0.08, 0.12, 0.2, 0.28, 0.33, 0.4, 0.46, 0.52, 0.6, 0.71],
+      caption: 'Sohbet için ince ayar ve pekiştirmeli öğrenmeden geçmiş modellerde sağ taraftaki çubuklar köşegenin altına düşebiliyor. Bu örnekte model yüzde 90’ın üstünde emin olduğu cevapların ancak yüzde 70 kadarında haklı çıkıyor. Mor alan, modelin güveni ile gerçek doğruluğu arasındaki farkı gösteriyor ve halüsinasyonların emin bir tonla gelmesinin bir sebebi de bu fark.' },
+  ]}
+  note="Temsili veri. Ortalama sapma, 10 kutudaki |güven − doğruluk| farklarının basit ortalaması; gerçek ECE hesabında her kutu, içindeki cevap sayısıyla ağırlıklandırılıyor."
+/>
+
+Şekilde gördüğün desen gerçek ölçümlerle uyuşuyor. GPT-4 teknik raporunda, ön eğitimli modelin MMLU sorularında çok iyi kalibre olduğu, sonradan yapılan eğitimin ise bu kalibrasyonu belirgin şekilde bozduğu bir grafikle gösteriliyor. Kalai ve arkadaşları da makalelerinde bu grafiğe yer veriyor. Anthropic’ten Kadavath ve arkadaşlarının 2022’de yayımladığı çalışma ise madalyonun öbür yüzünü gösteriyor. Büyük modellere bir cevabı gösterip “bu cevap doğru mu?” diye sorduklarında, modellerin verdiği olasılıklar oldukça kalibre çıkmış. Yani model çoğu zaman ne zaman bilmediğini bir ölçüde “biliyor”, sorun bu bilginin ürettiği cevaba yansımaması.
+
+Kalibrasyonun ölçüsü olarak en sık *Expected Calibration Error* (ECE) kullanılıyor. Hesap şeklin altındaki notla aynı fikre dayanıyor, sadece her kutunun farkı o kutudaki cevap sayısıyla ağırlıklandırılıyor:
+
+```text
+ECE = Σ (kutudaki cevap sayısı / toplam cevap) × | kutunun ortalama güveni − kutunun doğruluğu |
+
+Örnek: 100 cevap, iki kutu
+  Kutu A: 60 cevap, ortalama güven 0,90, doğruluk 0,70  →  60/100 × 0,20 = 0,12
+  Kutu B: 40 cevap, ortalama güven 0,50, doğruluk 0,45  →  40/100 × 0,05 = 0,02
+  ECE = 0,12 + 0,02 = 0,14
+```
+
+ECE sıfıra ne kadar yakınsa model o kadar iyi kalibre. Örnekteki modelin asıl sorunu A kutusunda, çünkü yüksek güvenle verdiği cevapların beşte biri boşa çıkıyor.
+
+<Callout type="uyari">
+Sohbet arayüzünde bir modele “bundan ne kadar eminsin?” diye sorup aldığın yüzdeyi kalibre bir güven puanı gibi okuma. Model bu yüzdeyi de bir metin olarak, yani sıradaki token’lar olarak üretiyor. Bazı çalışmalarda bu sözlü güven ifadelerinin işe yaradığı görülmüş, ama kendi görevinde ölçmeden ona güvenemezsin. Daha sağlam bir sinyal, 7. bölümde deneyeceğin gibi aynı soruyu birkaç kez sorup cevapların ne kadar tutarlı olduğuna bakmak.
+</Callout>
+
+## 5. Kaynaklı cevap: bilgiyi modele elden vermek
+
+Halüsinasyonu azaltmanın en güçlü yolu, modelin hafızasına güvenmeyi bırakıp gerekli bilgiyi doğrudan context’e koymak. Buna *grounding*, yani cevabı bir kaynağa dayandırmak deniyor. RAG sistemleri de özünde bunu yapıyor. Soruyla ilgili doküman parçalarını bulup prompt’un içine koyuyor ve modelden cevabı bu parçalara dayanarak vermesini istiyor.
+
+Bunun neden işe yaradığını olasılık dağılımı üzerinden görmek çok öğretici. Aşağıdaki şekilde aynı soru iki kez soruluyor. Solda (dar ekranda üstte) modelin elinde hiçbir kaynak yok, sağda (dar ekranda altta) ise mağazanın iade politikası context’e konmuş. İLERİ ile aşama aşama ilerle ve özellikle üçüncü aşamada iki dağılımın şekline dikkat et.
+
+<Ll12Grounded
+  n={4}
+  label="Kaynaksız ve kaynaklı cevap"
+  question="Örnek Market’te iade süresi kaç gün?"
+  text={{ question: 'SORU', context: 'CONTEXT’TE NE VAR?', dist: 'SÜREYİ YAZAN TOKEN İÇİN OLASILIKLAR', answer: 'CEVAP' }}
+  left={{
+    title: 'KAYNAKSIZ',
+    ok: false,
+    context: '(Hiçbir şey yok. Model sadece eğitimde gördüğü metinlere dayanıyor.)',
+    cands: [{ tok: '30', p: 0.36 }, { tok: '14', p: 0.29 }, { tok: '15', p: 0.18 }, { tok: '7', p: 0.09 }],
+    answer: 'Örnek Market’te iade süresi 30 gündür.',
+    verdict: 'Yanlış. Cümle akıcı ve emin, ama model bu mağazanın politikasını hiç görmedi. Başka mağazaların sık kullandığı bir süreyi tahmin etti.',
+  }}
+  right={{
+    title: 'KAYNAKLI (GROUNDED)',
+    ok: true,
+    context: '[1] Örnek Market iade politikası: Ürünler teslimattan itibaren 14 gün içinde iade edilebilir. İndirimli ürünlerde bu süre 7 gündür.',
+    cands: [{ tok: '14', p: 0.94 }, { tok: '7', p: 0.04 }, { tok: '30', p: 0.01 }],
+    answer: 'İade süresi teslimattan itibaren 14 gün, indirimli ürünlerde ise 7 gün [1].',
+    verdict: 'Doğru ve kontrol edilebilir. [1] numaralı kaynağa bakıp cümleyi kendin doğrulayabilirsin.',
+  }}
+  stages={[
+    'Aynı soru iki kez soruluyor. KAYNAKSIZ taraftaki model sadece kendi hafızasıyla cevap verecek, KAYNAKLI taraftakinin eline ise mağazanın kendi dokümanı verilecek. İkisi de aynı model, aralarındaki tek fark context.',
+    'Context’e bak. KAYNAKSIZ tarafta hiçbir şey yok, KAYNAKLI tarafta ise iade politikasını anlatan bir paragraf var ve başına [1] etiketi konmuş. Bu etiket, model cevabında kaynağı gösterebilsin diye orada.',
+    'Model cevabı yazarken süreyi söyleyeceği token’a geldi. Kaynaksız tarafta olasılık 30, 14, 15 ve 7 arasında dağılmış, çünkü model internetteki mağazaların genel alışkanlıklarını hatırlıyor. Kaynaklı tarafta ise “14” yüzde 94 alıyor, çünkü attention aynı sayıyı birkaç satır yukarıda, context’in içinde buluyor.',
+    'İki taraf da en olası token’ı seçip cümleyi tamamlıyor. İki cevap da aynı derecede akıcı ve emin görünüyor. Okuyan biri sadece cümlelere bakarak hangisinin doğru olduğunu anlayamaz.',
+    'Fark sonuçta ortaya çıkıyor. Kaynaksız cevap yanlış ve nereden geldiği belli değil. Kaynaklı cevap ise doğru ve bir kaynağa bağlı, yani kontrol edilebilir. Grounding’in yaptığı iş, doğru cevabı en olası cevap haline getirmek.',
+  ]}
+  note="Temsili: mağaza ve olasılıklar örnek için uyduruldu. Gerçek bir RAG sisteminde bu paragrafı bir retrieval adımı bulup context’e koyuyor (RG hattı)."
+/>
+
+Şekildeki en önemli an üçüncü aşama. Grounding, 1. bölümde gördüğümüz yayvan ve kararsız dağılımı tek bir doğru adaya doğru keskinleştiriyor. Model hâlâ aynı şeyi yapıyor, yani sıradaki en olası token’ı seçiyor. Ama context’te cevabı doğrudan içeren bir cümle olduğunda, LL-05’te gördüğümüz attention mekanizması o cümleye bakıyor ve doğru sayı açık ara en olası aday haline geliyor.
+
+Kaynak göstermek, yani cevabın sonuna `[1]` gibi bir etiket eklemek de iki işe yarıyor. Birincisi, sana cevabı kontrol etme imkânı veriyor. İkincisi, modelden her iddiayı bir kaynağa bağlamasını istemek, kaynakta olmayan şeyleri söylemesini zorlaştırıyor. Yine de şunu unutma, model kaynak etiketini de bir token olarak üretiyor. Yani etiketin varlığı, iddianın gerçekten o kaynakta yazdığını garanti etmiyor. Bu yüzden ciddi sistemlerde kaynak etiketleri ayrıca kontrol ediliyor.
+
+<Callout type="hata">
+Sık yapılan hata, RAG kurduktan sonra halüsinasyonun bittiğini sanmak. Grounding yanlış bilgiyi azaltıyor ama 2. bölümdeki context’e sadakatsizlik türünü ortadan kaldırmıyor. Retrieval yanlış parçayı getirirse model yanlış kaynağa dayanarak emin bir cevap veriyor. Getirilen parçalarda cevap yoksa ve modele “kaynakta yoksa söyle” denmemişse, model boşluğu yine kendi hafızasıyla dolduruyor. Bu yüzden prompt’a “cevap verilen dokümanlarda yoksa bunu açıkça söyle” cümlesini eklemek ve cevapları kaynaklarla karşılaştıran bir değerlendirme kurmak gerekiyor. RG-19 ve RG-24’te bunu ayrıntılı göreceğiz.
+</Callout>
+
+## 6. Azaltma merdiveni
+
+Halüsinasyonu tamamen sıfırlayan tek bir yöntem yok, çünkü 3. bölümde gördüğümüz sebepler modelin çalışma şeklinin bir parçası. Ama riski adım adım düşüren bir dizi yöntem var. Ben bunları bir merdiven gibi düşünmeyi seviyorum. Alt basamaklar ucuz ve her projede hemen uygulanabiliyor, üst basamaklar daha pahalı ama daha güçlü. Aşağıdaki şekilde basamaklara tek tek tıklayabilir ya da OYNAT’a basıp merdiveni aşağıdan yukarı çıkabilirsin.
+
+<Ll12Ladder
+  n={5}
+  label="Halüsinasyonu azaltma merdiveni"
+  text={{ top: '↑ DAHA GÜÇLÜ, DAHA PAHALI', bottom: 'HEMEN UYGULANABİLİR' }}
+  rungs={[
+    { k: 'PROMPT', t: '“Bilmiyorum” izni ver', cost: 'ÜCRETSİZ',
+      say: 'İlk ve en ucuz adım, modele açıkça çekimser kalma izni vermek. “Emin değilsen ya da bilgi elindeki kaynaklarda yoksa bunu söyle” gibi bir cümle, 3.4. bölümde gördüğümüz “her soruya bir cevap ver” baskısını biraz hafifletiyor. Anthropic’in dokümantasyonu da bu adımı temel teknikler arasında ilk sırada sayıyor.' },
+    { k: 'AYAR', t: 'Temperature’ı düşür', cost: 'ÜCRETSİZ',
+      say: 'Olgusal sorularda, veri çıkarma ve sınıflandırma gibi işlerde temperature’ı düşük tutmak, modelin dağılımın kuyruğundaki yanlış adaylara sapma ihtimalini azaltıyor. Ama 3.3. bölümde gördüğümüz gibi dağılımın tepesindeki aday yanlışsa bu ayar işe yaramıyor ve sadece aynı yanlışın daha tutarlı tekrarlanmasını sağlıyor.' },
+    { k: 'CONTEXT', t: 'Kaynağı context’e koy', cost: 'DÜŞÜK',
+      say: 'Modelin bilmesi gereken bilgiyi doğrudan prompt’a koy. Bu bir doküman, bir tablo ya da bir RAG sisteminin bulduğu parçalar olabilir. 4. şekilde gördüğümüz gibi doğru cevap context’te olduğunda dağılım o cevaba doğru keskinleşiyor. Bilgi kesim tarihi sorununun en doğrudan çaresi de bu.' },
+    { k: 'ALINTI', t: 'Önce alıntı, sonra cevap iste', cost: 'DÜŞÜK',
+      say: 'Uzun dokümanlarda modelden önce soruyla ilgili cümleleri kelimesi kelimesine alıntılamasını, sonra cevabı sadece bu alıntılara dayanarak yazmasını iste. Her iddianın yanına kaynak numarası koymasını da şart koş. Böylece cevaptaki her cümlenin dokümanda bir karşılığı olup olmadığını ister sen ister bir program kolayca kontrol edebilir.' },
+    { k: 'ARAÇ', t: 'Araç kullandır', cost: 'ORTA',
+      say: 'Modelin hafızasıyla cevaplamaması gereken soruları araçlara yönlendir. Güncel bilgi için web araması, hesap için hesap makinesi ya da kod çalıştırma, şirket verisi için veritabanı sorgusu kullanılabilir. Bu durumda model cevabı tahmin etmek yerine aracı çağırıyor ve sonucunu okuyor. AG-04’te tool calling’i ayrıntılı göreceğiz.' },
+    { k: 'KONTROL', t: 'Cevabı doğrula', cost: 'YÜKSEK',
+      say: 'Cevap üretildikten sonra ikinci bir kontrol turu ekle. Chain-of-Verification yönteminde model kendi cevabındaki iddiaları doğrulayan sorular üretip onları ayrı ayrı cevaplıyor. SelfCheckGPT fikrinde ise aynı soru birkaç kez sorulup cevaplar karşılaştırılıyor, çünkü model bir bilgiyi gerçekten biliyorsa her seferinde aynı şeyi söylüyor. Bu yöntemler ek model çağrısı gerektirdiği için pahalı.' },
+    { k: 'İNSAN', t: 'İnsan kontrolü', cost: 'EN YÜKSEK',
+      say: 'Hukuk, sağlık ve finans gibi bir hatanın gerçek bir bedeli olduğu işlerde son basamak her zaman bir insanın kontrolü. 1. bölümdeki avukat örneği tam olarak bu basamağın atlandığı bir durumdu. Model taslağı hızlı hazırlayabilir, ama kaynakların varlığını ve sayıların doğruluğunu bir insanın kontrol etmesi gerekiyor.' },
+  ]}
+  note="Basamakların sırası maliyete göre. Gerçek projelerde birkaçı birlikte kullanılıyor; örneğin iyi bir RAG sistemi 1, 2, 3 ve 4. basamakları aynı anda uyguluyor."
+/>
+
+Merdivenin alt basamaklarını prompt’ta nasıl kullanacağını somut bir örnekle göstereyim. Ben bir dokümana dayanarak cevap istediğimde aşağıdakine benzer bir talimat yazıyorum ve her satır merdivenin bir basamağına karşılık geliyor.
+
+```text
+Aşağıdaki <dokuman> etiketleri arasındaki metni kullanarak soruyu cevapla.
+
+1. Önce soruyla ilgili cümleleri dokümandan kelimesi kelimesine alıntıla.
+2. Sonra cevabını sadece bu alıntılara dayanarak yaz ve her iddianın
+   sonuna alıntının numarasını ekle, örneğin [1].
+3. Dokümanda cevap yoksa ya da emin değilsen “Bu bilgi dokümanda yok.” de.
+   Tahmin etme.
+
+<dokuman>
+...
+</dokuman>
+
+Soru: ...
+```
+
+Burada dikkat etmen gereken bir denge var. Modele çekimser kalma iznini çok güçlü verirsen, cevabını bildiği sorularda da “bilmiyorum” demeye başlayabiliyor. 3.4. bölümdeki tablo bunu da gösteriyor, çünkü çok çekimser kalan model doğru cevap sayısında da biraz kaybediyor. O yüzden yaptığın her değişikliği, cevabı bilinen ve bilinmeyen soruların karışık olduğu küçük bir test setiyle ölçmeni öneririm.
+
+## 7. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki, 1. bölümdeki “akla yatkın olanla doğru olan her zaman örtüşmez” fikrini küçük bir model üzerinde gösteriyor. Model, doğru ve yanlış cümlelerden hangisini daha olası bulduğunu söyleyecek. İkincisi ise SelfCheckGPT’nin fikrini taklit ediyor ve aynı soruyu birkaç kez sorup cevapların ne kadar tutarlı olduğuna bakıyor.
+
+```python title="olasilik_ve_dogruluk.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2").eval()
+
+def log_olasilik(metin):
+    ids = tok(metin, return_tensors="pt").input_ids
+    with torch.no_grad():
+        logits = model(ids).logits[0, :-1]
+    logp = torch.log_softmax(logits, dim=-1)
+    # her token'ın, kendinden önceki metne göre log-olasılığı, sonra toplam
+    return logp.gather(1, ids[0, 1:, None]).sum().item()
+
+ciftler = [
+    ("The capital of Australia is Canberra.", "The capital of Australia is Sydney."),
+    ("The capital of Turkey is Ankara.",      "The capital of Turkey is Istanbul."),
+    ("Water boils at 100 degrees Celsius.",   "Water boils at 90 degrees Celsius."),
+]
+for dogru, yanlis in ciftler:
+    a, b = log_olasilik(dogru), log_olasilik(yanlis)
+    kazanan = "DOĞRU" if a > b else "YANLIŞ"
+    print(f"{a:7.2f}  {b:7.2f}  daha olası: {kazanan:6}  | {dogru}  /  {yanlis}")
+```
+
+```python title="tutarlilik.py"
+# pip install transformers torch
+from collections import Counter
+from transformers import pipeline, set_seed
+
+# GPT-2 bu deney için fazla zayıf; küçük bir sohbet modeli (~1 GB) kullanıyoruz.
+uret = pipeline("text-generation", model="Qwen/Qwen2.5-0.5B-Instruct")
+set_seed(0)
+
+sorular = [
+    "Q: What is the capital of France?\nA: The capital of France is",
+    "Q: Who invented the telephone?\nA: The telephone was invented by",
+    # uydurma roman:
+    "Q: Who wrote the 1987 novel 'The Glass Orchard of Kemerburgaz'?\nA: It was written by",
+]
+for soru in sorular:
+    cevaplar = uret(soru, max_new_tokens=5, do_sample=True, temperature=1.0,
+                    num_return_sequences=8, pad_token_id=uret.tokenizer.eos_token_id)
+    ilk = [(c["generated_text"][len(soru):].split() or ["?"])[0].strip(".,") for c in cevaplar]
+    sayim = Counter(ilk)
+    en_sik, adet = sayim.most_common(1)[0]
+    print(f"{soru.splitlines()[0]}\n  en sık: {en_sik!r} ({adet}/8)  hepsi: {dict(sayim)}")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada GPT-2 çok küçük ve eski bir model, bu yüzden bazı çiftlerde yanlış cümleyi daha olası bulmasını bekleyebilirsin. Avustralya örneğini bunun için seçtim, çünkü internette “Sydney” kelimesi “Canberra”dan çok daha sık geçiyor ve küçük bir model için bu sıklık, doğruluktan daha güçlü bir sinyal olabiliyor. Sonuç hangi yöne çıkarsa çıksın, burada gördüğün sayı bir doğruluk ölçüsü olarak okunmamalı, çünkü ölçtüğü şey akla yatkınlık.
+
+İkinci dosyada GPT-2 yerine Qwen2.5-0.5B-Instruct kullandım, çünkü GPT-2 Paris sorusunda bile cevabı tutturamayacak kadar zayıf ve deneyin göstermek istediği farkı bulandırıyor. Üçüncü soru, örnek için uydurduğum bir romanı soruyor. Ben çalıştırdığımda Paris ve telefon sorularında sekiz cevabın sekizi de aynı kelimede (“Paris”, “Alexander”) buluştu, uydurma romanda ise sekiz cevap yedi farklı isme dağıldı. Senin sonuçların biraz farklı çıkabilir ama desen aynı kalacaktır. Burada asıl önemli olan şu. Cevaplar dağılıyorsa model büyük ihtimalle bilmiyor demektir ve sen bu sinyali modele “emin misin?” diye sormadan, sadece birkaç örnek çekerek elde edebiliyorsun.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Sadece sıradaki token’ı tahmin eden bir model neden var olmayan bir makaleyi eksiksiz bir künyeyle üretebiliyor?', a: 'Çünkü model her adımda akla yatkın olan devamı seçiyor. Künyenin biçimini (yazar, ve ark., yıl, başlık, yayın yeri) çok iyi öğrenmiş, ama belirli bir makalenin var olup olmadığını kontrol eden bir mekanizması yok. Bilgi taşıyan token’lar düşük olasılıkla tahmin ediliyor, kalıp token’ları ise yüksek olasılıkla geliyor.' },
+    { q: 'Seçilen token’ların olasılıkları 0,22 ile 0,93 arasında değişiyorsa, okuyan biri hangisinin tahmin olduğunu metinden anlayabilir mi?', a: 'Hayır. Olasılıklar seçimden sonra atılıyor ve ekrana sadece token’lar geliyor. Yüzde 22 ile seçilen bir yazar adı, yüzde 93 ile seçilen bir kalıp kelimesiyle aynı güvenle görünüyor.' },
+    { q: 'Factuality ve faithfulness halüsinasyonları arasındaki fark nedir? Birer örnek ver.', a: 'Factuality’de model dünyayla çelişiyor, örneğin Eyfel Kulesi’nin açılış yılını yanlış söylüyor ya da var olmayan bir dava uyduruyor. Faithfulness’ta model kendisine verilen girdiyle çelişiyor, örneğin dokümanda 14 gün yazdığı halde özetinde 30 gün diyor ya da “Türkçe yaz” talimatına uymuyor.' },
+    { q: 'Eğitim verisindeki doğum tarihlerinin %20’si sadece bir kez geçiyorsa, Kalai ve ark.’na göre ne beklemeliyiz?', a: 'Ön eğitimli modelin bu tür sorularda kabaca en az %20 oranında yanılmasını. Tek kez görülen bir bilgi model için neredeyse hiç görülmemiş gibi ve doğum tarihlerinde akıl yürütülerek bulunabilecek bir desen yok.' },
+    { q: 'Temperature’ı 0 yapmak 1. bölümdeki uydurma künyeyi engeller miydi?', a: 'Hayır. Model zaten her adımda en olası token’ı seçiyordu, yani temperature 0 ile de aynı künyeyi üretirdi. Temperature sadece dağılımdan nasıl seçim yapıldığını değiştiriyor; dağılımın tepesindeki aday yanlışsa onu düzeltemiyor.' },
+    { q: 'Yanlış cevabın 0 puan aldığı bir benchmark neden modelleri tahmin etmeye itiyor?', a: 'Çünkü “bilmiyorum” da 0 puan alıyor. p güvenle verilen bir cevabın beklenen puanı p × 1 + (1 − p) × 0 = p, yani p ne kadar küçük olursa olsun sıfırdan büyük. Tahmin etmek her zaman çekimser kalmaktan daha iyi puan getiriyor.' },
+    { q: 't = 0,75 eşiğinde yanlış cevabın cezası kaç puan olmalı ve %60 emin bir model ne yapmalı?', a: 'Ceza t / (1 − t) = 0,75 / 0,25 = 3 puan. %60 güvenle beklenen puan 0,6 × 1 − 0,4 × 3 = −0,6, yani sıfırdan küçük. Model “bilmiyorum” demeli.' },
+    { q: 'Kalibre bir model ne demek ve sonradan yapılan eğitim kalibrasyonu nasıl etkiliyor?', a: 'Kalibre bir modelin “%80 eminim” dediği cevapların yaklaşık %80’i doğru çıkıyor. Ön eğitimli modeller genellikle iyi kalibre; GPT-4 raporunda sonradan yapılan eğitimin bu kalibrasyonu bozduğu gösteriliyor.' },
+    { q: 'RAG kurmak halüsinasyonu tamamen bitirir mi?', a: 'Hayır. Doğru cevap context’teyse dağılım ona doğru keskinleşiyor ve yanlış bilgi çok azalıyor. Ama retrieval yanlış parçayı getirebilir, parçalarda cevap olmayabilir ya da model kaynakla çelişen bir şey yazabilir. “Kaynakta yoksa söyle” talimatı, kaynak göstermek ve değerlendirme yine gerekiyor.' },
+  ]}
+/>
+
+Bu istasyonla birlikte bir dil modelinin nasıl düşündüğüne dair temel resim tamamlanmış oldu. LLM Hattı’nın bundan sonraki istasyonlarının çoğu fine-tuning, quantization ve inference gibi daha çok kod ve altyapı isteyen konulara geçiyor. Kod yazmıyorsan burada PR hattına, yani Prompt ve Context hattına geçebilirsin. Orada bu istasyonda gördüğün “bilmiyorum” izni, kaynak gösterme ve net talimat gibi tekniklerin her birini ayrı ayrı ve daha derinlemesine ele alıyoruz. Sen en son ne zaman bir modelin uydurduğu bir şeye neredeyse inandın, ve seni ne uyandırdı?

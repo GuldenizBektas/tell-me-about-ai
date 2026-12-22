@@ -1,0 +1,137 @@
+---
+// LL-11: kare kare ilerleyen çubuk grafiği. Her karede aynı token’lar için bir değer sütunu (logit, e^z, olasılık…)
+// ve karenin anlatımı var. Logit → softmax, temperature ve ceza (penalty) örneklerinde kullanılıyor.
+//   frames[i]: { caption, head, rows: [{ t, v, note?, s? }], fmt?: 'num' | 'pct', digits?, formula? }
+//     s: 'hl' (turuncu vurgu), 'out' (elendi, soluk), 'pick' (seçilen token)
+//   text: { prev, play, next } düğme etiketleri (TR/EN MDX’ten gelir)
+import Figure from './Figure.astro';
+
+interface Row { t: string; v: number; note?: string; s?: 'hl' | 'out' | 'pick' }
+interface Frame { caption: string; head: string; rows: Row[]; fmt?: 'num' | 'pct'; digits?: number; formula?: string }
+interface Props {
+  n?: number;
+  label?: string;
+  frames: Frame[];
+  text: { prev: string; play: string; next: string; token: string };
+  note?: string;
+}
+const { n, label, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames });
+---
+
+<ll11-bar-story data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l11b-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="l11b-top">
+      <span class="l11b-k">{text.token}</span>
+      <span class="l11b-k" data-head></span>
+    </div>
+    <ol class="l11b-bars" data-bars>
+      {frames[0].rows.map((r) => (
+        <li><span class="l11b-tok">{r.t}</span><span class="l11b-bar"><span></span></span><span class="l11b-val"></span></li>
+      ))}
+    </ol>
+    <pre class="l11b-formula" data-formula hidden></pre>
+    <div class="l11b-foot">
+      <span class="l11b-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l11b-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l11b-note">{note}</p>}
+  </Figure>
+</ll11-bar-story>
+
+<script>
+  type Row = { t: string; v: number; note?: string; s?: string };
+  type Frame = { caption: string; head: string; rows: Row[]; fmt?: string; digits?: number; formula?: string };
+
+  class Ll11BarStory extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const frames: Frame[] = JSON.parse(this.dataset.demo!).frames;
+      const lang = document.documentElement.lang || 'tr';
+      const lis = [...this.querySelectorAll<HTMLElement>('[data-bars] li')];
+      const cap = this.querySelector('[data-cap]')!;
+      const head = this.querySelector('[data-head]')!;
+      const formula = this.querySelector<HTMLElement>('[data-formula]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const pct = f.fmt === 'pct';
+        const d = f.digits ?? (pct ? 1 : 2);
+        const max = pct ? Math.max(...f.rows.map((r) => r.v), 0.0001) : Math.max(...f.rows.map((r) => Math.abs(r.v)), 0.0001);
+        const nf = new Intl.NumberFormat(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+        f.rows.forEach((r, k) => {
+          const li = lis[k];
+          if (!li) return;
+          li.className = r.s ? `is-${r.s}` : '';
+          li.querySelector('.l11b-tok')!.textContent = r.t;
+          const bar = li.querySelector<HTMLElement>('.l11b-bar span')!;
+          bar.style.width = `${(Math.abs(r.v) / max) * 100}%`;
+          bar.classList.toggle('neg', r.v < 0);
+          const val = pct ? `%${nf.format(r.v * 100)}` : nf.format(r.v);
+          li.querySelector('.l11b-val')!.textContent = (lang.startsWith('en') && pct ? `${nf.format(r.v * 100)}%` : val) + (r.note ? `  ${r.note}` : '');
+        });
+        head.textContent = f.head;
+        formula.hidden = !f.formula;
+        formula.textContent = f.formula ?? '';
+        cap.textContent = f.caption;
+        dots.forEach((dd, j) => dd.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll11-bar-story', Ll11BarStory);
+</script>
+
+<style>
+  .l11b-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l11b-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l11b-ctl .go { background: var(--ink); color: var(--cream); }
+  .l11b-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l11b-top { display: flex; justify-content: space-between; gap: 10px; }
+  .l11b-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+  .l11b-bars li { display: grid; grid-template-columns: minmax(70px, 120px) 1fr minmax(64px, auto); align-items: center; gap: 10px; margin: 0; font-family: var(--font-mono); font-size: 14px; transition: opacity 0.4s; }
+  .l11b-tok { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .l11b-bar { height: 20px; background: var(--paper); border: 2px solid var(--ink); }
+  .l11b-bar span { display: block; height: 100%; background: var(--lavender); transition: width 0.6s ease; }
+  .l11b-bar span.neg { background: #6A3FA3; }
+  .l11b-val { text-align: right; white-space: pre; font-size: 13px; }
+  .l11b-bars li.is-hl .l11b-bar span { background: var(--ll); }
+  .l11b-bars li.is-hl .l11b-tok { font-weight: 700; }
+  .l11b-bars li.is-out { opacity: 0.35; }
+  .l11b-bars li.is-out .l11b-tok { text-decoration: line-through; }
+  .l11b-bars li.is-pick .l11b-bar span { background: var(--ll); }
+  .l11b-bars li.is-pick .l11b-tok { font-weight: 700; }
+  .l11b-bars li.is-pick .l11b-tok::before { content: '▶ '; color: var(--ll); }
+  .l11b-formula { margin: 0; padding: 10px 12px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; background: var(--paper); color: var(--ink); border: 2px dashed var(--ink); white-space: pre-wrap; }
+  .l11b-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l11b-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l11b-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l11b-dots :global(i.on) { background: var(--ll); }
+  .l11b-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l11b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l11b-bars li { grid-template-columns: 74px 1fr minmax(54px, auto); gap: 6px; font-size: 12px; }
+    .l11b-val { font-size: 11px; }
+    .l11b-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l11b-bar span { transition: none; } }
+</style>

@@ -1,0 +1,169 @@
+---
+// LL-06 · Logit → softmax → seçim, sütun sütun ve anlatımlı.
+// Adımlar: 0 logit'ler, 1 en büyüğü çıkar (z − max), 2 üstel (e^…) ve toplam, 3 toplama böl (olasılık), 4 greedy seçim.
+// Bütün sayılar tarayıcıda logit'lerden hesaplanır, dil ayarına göre biçimlenir.
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  tokens: { tok: string; z: number }[];
+  text: { tok: string; logit: string; shifted: string; exp: string; prob: string; sum: string; pick: string; prev: string; play: string; next: string };
+  stages: string[];
+  note?: string;
+}
+const { n, label, tokens, text, stages, note } = Astro.props;
+const data = JSON.stringify({ tokens, stages, pick: text.pick });
+---
+
+<air-ll06-softmax data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l6s-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="l6s-scroll">
+      <table class="l6s-tab">
+        <thead>
+          <tr>
+            <th>{text.tok}</th>
+            <th data-c="0">{text.logit}<br /><code>z</code></th>
+            <th data-c="1"><code>z − max</code></th>
+            <th data-c="2"><code>e^(z − max)</code></th>
+            <th data-c="3">{text.prob}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tokens.map((t) => (
+            <tr>
+              <td class="l6s-tok">{t.tok.replace(/ /g, '␣')}</td>
+              <td data-c="0"><span class="l6s-num" data-v="z"></span><span class="l6s-bar zb"><i></i></span></td>
+              <td data-c="1"><span class="l6s-num" data-v="s"></span></td>
+              <td data-c="2"><span class="l6s-num" data-v="e"></span><span class="l6s-bar eb"><i></i></span></td>
+              <td data-c="3"><span class="l6s-num" data-v="p"></span><span class="l6s-bar pb"><i></i></span></td>
+            </tr>
+          ))}
+          <tr class="l6s-sum">
+            <td>{text.sum}</td>
+            <td data-c="0"></td>
+            <td data-c="1"></td>
+            <td data-c="2"><span class="l6s-num" data-sum="e"></span></td>
+            <td data-c="3"><span class="l6s-num" data-sum="p"></span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="l6s-pick" data-pickline></p>
+    <div class="l6s-foot">
+      <span class="l6s-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="l6s-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l6s-note">{note}</p>}
+  </Figure>
+</air-ll06-softmax>
+
+<script>
+  class AirLl06Softmax extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { tokens, stages, pick: pickTpl } = JSON.parse(this.dataset.demo!) as { tokens: { tok: string; z: number }[]; stages: string[]; pick: string };
+      const lang = document.documentElement.lang || 'tr';
+      const f = (v: number, d = 2) => v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+      const pc = (x: string) => (lang.startsWith('tr') ? '%' + x : x + '%');
+      const zs = tokens.map((t) => t.z);
+      const mx = Math.max(...zs);
+      const es = zs.map((z) => Math.exp(z - mx));
+      const S = es.reduce((a, b) => a + b, 0);
+      const ps = es.map((e) => e / S);
+      const best = ps.indexOf(Math.max(...ps));
+      const rows = [...this.querySelectorAll<HTMLTableRowElement>('tbody tr:not(.l6s-sum)')];
+      rows.forEach((tr, k) => {
+        tr.querySelector('[data-v="z"]')!.textContent = f(zs[k], 1);
+        tr.querySelector('[data-v="s"]')!.textContent = f(zs[k] - mx, 1).replace('-', '−');
+        tr.querySelector('[data-v="e"]')!.textContent = f(es[k], 3);
+        tr.querySelector('[data-v="p"]')!.textContent = pc(f(ps[k] * 100, 1));
+        (tr.querySelector('.zb i') as HTMLElement).dataset.w = String((zs[k] / mx) * 100);
+        (tr.querySelector('.eb i') as HTMLElement).dataset.w = String(es[k] * 100);
+        (tr.querySelector('.pb i') as HTMLElement).dataset.w = String(ps[k] * 100);
+      });
+      this.querySelector('[data-sum="e"]')!.textContent = f(S, 3);
+      this.querySelector('[data-sum="p"]')!.textContent = pc(f(100, 1));
+      const pickLine = this.querySelector<HTMLElement>('[data-pickline]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const cells = [...this.querySelectorAll<HTMLElement>('[data-c]')];
+
+      const show = (i: number) => {
+        this.i = i;
+        cells.forEach((c) => {
+          const col = Number(c.dataset.c);
+          c.classList.toggle('in', col <= i);
+          c.classList.toggle('now', col === i);
+          c.querySelectorAll<HTMLElement>('.l6s-bar i').forEach((b) => (b.style.width = col <= i ? `${b.dataset.w}%` : '0'));
+        });
+        rows.forEach((tr, k) => tr.classList.toggle('best', i >= 4 && k === best));
+        pickLine.textContent = i >= 4 ? pickTpl.replace('{tok}', tokens[best].tok.trim()).replace('{p}', pc(f(ps[best] * 100, 1))) : '';
+        cap.textContent = stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll06-softmax', AirLl06Softmax);
+</script>
+
+<style>
+  .l6s-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l6s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l6s-ctl .go { background: var(--ink); color: var(--cream); }
+  .l6s-scroll { overflow-x: auto; container-type: inline-size; }
+  .l6s-tab { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 14px; margin: 0; display: table; }
+  .l6s-tab th { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); text-align: left; padding: 6px 8px; border-bottom: 2px solid var(--ink); vertical-align: bottom; background: none; }
+  .l6s-tab th code { font-size: 11px; background: none; padding: 0; }
+  .l6s-tab td { padding: 7px 8px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); vertical-align: middle; white-space: nowrap; }
+  .l6s-tok { font-weight: 700; }
+  [data-c] { transition: opacity 0.5s; }
+  :global(air-ll06-softmax [data-c]:not(.in)) { opacity: 0.08; }
+  :global(air-ll06-softmax td.now) { background: color-mix(in srgb, var(--ll) 14%, transparent); }
+  .l6s-num { display: inline-block; min-width: 4.2em; }
+  .l6s-bar { display: inline-block; width: 70px; height: 12px; border: 2px solid var(--ink); background: var(--paper); vertical-align: middle; margin-left: 6px; }
+  .l6s-bar i { display: block; height: 100%; width: 0; background: var(--lavender); transition: width 0.7s ease-out; }
+  .pb i { background: var(--ll); }
+  .l6s-sum td { font-weight: 700; border-bottom: 0; border-top: 2px solid var(--ink); }
+  :global(air-ll06-softmax tr.best td) { background: color-mix(in srgb, var(--ll) 22%, transparent); }
+  .l6s-pick { margin: 0; min-height: 1.4em; font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--ll); }
+  .l6s-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l6s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l6s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l6s-dots :global(i.on) { background: var(--ll); }
+  .l6s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l6s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  /* Makale sütunu ~490px: çubuklar ve boşluklar daralınca olasılık sütunu da sığıyor. */
+  @container (max-width: 640px) {
+    .l6s-bar { width: 36px; margin-left: 4px; }
+    .l6s-num { min-width: 3.4em; }
+    .l6s-tab td, .l6s-tab th { padding-left: 5px; padding-right: 5px; }
+  }
+  @media (max-width: 560px) {
+    .l6s-tab { font-size: 12px; }
+    .l6s-bar { display: none; }
+    .l6s-tab td, .l6s-tab th { padding: 6px 4px; }
+    .l6s-num { min-width: 0; }
+    .l6s-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l6s-bar i, [data-c] { transition: none; } }
+</style>

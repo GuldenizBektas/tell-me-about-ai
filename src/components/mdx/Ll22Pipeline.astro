@@ -1,0 +1,179 @@
+---
+// LL-22: proje hattı, kare kare. Sorular → üç model → ölçümler → rapor.
+// Her karede hangi kutuların yandığını (on) ve altta anlatım cümlesini (caption) verirsin.
+// Bütün metinler props'tan gelir, TR/EN MDX'te durur.
+//   on anahtarları: q (sorular), e1, m (modeller), t (temperature şeridi), e2, x (ölçümler), e3, r (rapor)
+//   ayrıca tek tek: 'q0'.., 'm0'.., 'x0'.., 'r0'.. (yalnızca o satırı vurgular)
+//   log: karenin altında mono bir örnek kayıt satırı (opsiyonel)
+import Figure from './Figure.astro';
+
+interface Frame { caption: string; on: string[]; log?: string }
+interface Props {
+  n?: number;
+  label?: string;
+  text: { prev: string; play: string; next: string; cols: [string, string, string, string]; temps: string; log: string };
+  questions: string[];
+  models: { name: string; kind: string }[];
+  temps: string[];
+  metrics: string[];
+  report: string[];
+  frames: Frame[];
+  note?: string;
+}
+const { n, label, text, questions, models, temps, metrics, report, frames, note } = Astro.props;
+const data = JSON.stringify({ frames });
+---
+
+<ll22-pipeline data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l22p-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+
+    <div class="l22p-board">
+      <div class="l22p-col" data-k="q">
+        <span class="l22p-h">{text.cols[0]}</span>
+        {questions.map((q, i) => (<span class="l22p-chip" data-k={`q${i}`}>{q}</span>))}
+      </div>
+      <div class="l22p-arrow" data-k="e1" aria-hidden="true"><i></i></div>
+      <div class="l22p-col" data-k="m">
+        <span class="l22p-h">{text.cols[1]}</span>
+        {models.map((m, i) => (
+          <span class="l22p-model" data-k={`m${i}`}><b>{m.name}</b><em>{m.kind}</em></span>
+        ))}
+        <span class="l22p-temps" data-k="t">
+          <small>{text.temps}</small>
+          {temps.map((t) => (<span>{t}</span>))}
+        </span>
+      </div>
+      <div class="l22p-arrow" data-k="e2" aria-hidden="true"><i></i></div>
+      <div class="l22p-col" data-k="x">
+        <span class="l22p-h">{text.cols[2]}</span>
+        {metrics.map((m, i) => (<span class="l22p-chip" data-k={`x${i}`}>{m}</span>))}
+      </div>
+      <div class="l22p-arrow" data-k="e3" aria-hidden="true"><i></i></div>
+      <div class="l22p-col l22p-doc" data-k="r">
+        <span class="l22p-h">{text.cols[3]}</span>
+        {report.map((r, i) => (<span class="l22p-line" data-k={`r${i}`}>{r}</span>))}
+      </div>
+    </div>
+
+    <div class="l22p-log" data-logbox>
+      <span class="l22p-logk">{text.log}</span>
+      <code data-log></code>
+    </div>
+
+    <div class="l22p-foot">
+      <span class="l22p-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l22p-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l22p-note">{note}</p>}
+  </Figure>
+</ll22-pipeline>
+
+<script>
+  type F = { caption: string; on: string[]; log?: string };
+  class Ll22Pipeline extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const frames: F[] = JSON.parse(this.dataset.demo!).frames;
+      const parts = [...this.querySelectorAll<HTMLElement>('[data-k]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const log = this.querySelector('[data-log]')!;
+      const logbox = this.querySelector<HTMLElement>('[data-logbox]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const on = new Set(f.on);
+        parts.forEach((p) => {
+          const k = p.dataset.k!;
+          const lit = on.has(k);
+          p.classList.toggle('lit', lit);
+          // tek satır vurgusu: kolonun kendisi yanmıyorsa ama içinden bir satır yanıyorsa kolonu yarı açık tut
+          if (!lit && /^[a-z]$/.test(k)) {
+            const child = [...on].some((o) => o.length > 1 && o[0] === k && /\d/.test(o[1]));
+            p.classList.toggle('half', child);
+          } else p.classList.remove('half');
+        });
+        cap.textContent = f.caption;
+        log.textContent = f.log ?? '';
+        logbox.classList.toggle('empty', !f.log);
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll22-pipeline', Ll22Pipeline);
+</script>
+
+<style>
+  .l22p-ctl { display: flex; gap: 6px; }
+  .l22p-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l22p-ctl .go { background: var(--ink); color: var(--cream); }
+
+  .l22p-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .l22p-col { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 6px; padding: 10px; border: 2px solid var(--ink); background: var(--paper); opacity: 0.38; transition: opacity 0.5s, background 0.5s; }
+  .l22p-col.lit, .l22p-col.half { opacity: 1; }
+  .l22p-col.lit { background: #FCEBDD; }
+  .l22p-h { width: 100%; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .l22p-chip, .l22p-line { font-size: 13px; line-height: 1.3; padding: 5px 7px; border: 1px solid var(--rule); background: var(--paper); transition: background 0.4s, border-color 0.4s, transform 0.4s; }
+  .l22p-line { border-style: dashed; font-family: var(--font-mono); font-size: 11px; }
+  .l22p-model { flex: 1 1 140px; display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; border: 2px solid var(--ink); background: var(--paper); transition: background 0.4s, transform 0.4s; }
+  .l22p-model b { font-size: 13px; line-height: 1.25; }
+  .l22p-model em { font-style: normal; font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); }
+  .l22p-temps { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; padding: 5px 6px; border: 1px dashed var(--ink); opacity: 0.45; transition: opacity 0.4s, background 0.4s; }
+  .l22p-temps small { font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; margin-right: 4px; }
+  .l22p-temps span { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; background: var(--lavender); }
+  .l22p-temps.lit { opacity: 1; background: var(--paper); }
+  .l22p-temps.lit span { background: var(--ll); color: var(--ink); animation: l22p-blink 1.8s ease-in-out infinite; }
+  .l22p-temps.lit span:nth-of-type(2) { animation-delay: 0.6s; }
+  .l22p-temps.lit span:nth-of-type(3) { animation-delay: 1.2s; }
+  :global(.l22p-chip.lit), :global(.l22p-line.lit) { background: var(--ll); border-color: var(--ink); transform: translateX(2px); }
+  :global(.l22p-model.lit) { background: var(--ll); transform: translateX(2px); }
+
+  .l22p-arrow { position: relative; height: 28px; display: flex; align-items: stretch; justify-content: center; }
+  .l22p-arrow i { display: block; width: 4px; height: 100%; background: repeating-linear-gradient(180deg, var(--ink) 0 6px, transparent 6px 11px); opacity: 0.25; transition: opacity 0.4s; }
+  .l22p-arrow::after { content: ''; position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); border: 7px solid transparent; border-top: 9px solid var(--ink); border-bottom: 0; opacity: 0.25; transition: opacity 0.4s; }
+  .l22p-arrow.lit i { opacity: 1; background: repeating-linear-gradient(180deg, var(--ll) 0 6px, transparent 6px 11px); background-size: 4px 22px; animation: l22p-flow 0.7s linear infinite; }
+  .l22p-arrow.lit::after { opacity: 1; border-top-color: var(--ll); }
+  @keyframes l22p-flow { from { background-position: 0 0; } to { background-position: 0 22px; } }
+  @keyframes l22p-blink { 0%, 100% { filter: none; } 50% { filter: brightness(1.25); transform: translateY(-1px); } }
+
+  .l22p-log { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--ink); color: var(--cream); min-height: 3.6em; transition: opacity 0.4s; }
+  .l22p-log.empty { opacity: 0.25; }
+  .l22p-logk { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--lavender-2); }
+  .l22p-log code { font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; background: none; border: 0; padding: 0; color: var(--cream); }
+
+  .l22p-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l22p-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l22p-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l22p-dots :global(i.on) { background: var(--ll); }
+  .l22p-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l22p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+
+  @media (max-width: 600px) {
+    .l22p-ctl button { padding: 0 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .l22p-arrow.lit i, .l22p-temps.lit span { animation: none; }
+  }
+</style>

@@ -4,5 +4,458 @@ code: "LL-18"
 line: "ll"
 order: 18
 shortName: "Small models"
+subtitle: A model with a few billion parameters fits on your phone. How good is it, and when is it enough?
+description: "What counts as a small language model, how models with a few billion parameters got this good (data quality, synthetic data, training far past Chinchilla, distillation), how they run on phones, laptops and in the browser, how to work out whether one fits in memory, where they shine, where they break down, and how to route easy questions to a small model and hard ones to a large one. With interactive examples."
 why: "Not every job needs a giant model: the ones that run locally, on a phone, cheaply."
+quip: "Small model for the easy question, big model for the hard one."
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: "SmolLM - blazingly fast and remarkably powerful"
+    source: Hugging Face · blog
+    note: How the 135M, 360M and 1.7B SmolLM models were trained and how their data (synthetic textbooks, educational web pages, educational Python code) was put together. Read it alongside section 3.
+    url: https://huggingface.co/blog/smollm
+  - kind: BLOG
+    title: "Llama 3.2: Revolutionizing edge AI and vision with open, customizable models"
+    source: Meta AI · blog
+    note: A short account of how the 1B and 3B models were pruned from Llama 3.1 8B and distilled using logits from the 8B and 70B models.
+    url: https://ai.meta.com/blog/llama-3-2-connect-2024-vision-edge-mobile-devices/
+  - kind: DOCS
+    title: Ollama
+    source: Ollama · GitHub README and docs
+    note: The easiest way to run a small model on your own computer with a single command. The experiments in section 8 use it.
+    url: https://github.com/ollama/ollama
+  - kind: REPO
+    title: llama.cpp
+    source: ggml-org · GitHub
+    note: The engine underneath many local runners, Ollama included. This is where to learn about the GGUF file format and the quantization types.
+    url: https://github.com/ggml-org/llama.cpp
+  - kind: DOCS
+    title: Transformers.js
+    source: Hugging Face · docs
+    note: For running models directly in the browser with no server. The practical side of the “model in the browser” idea from section 4.
+    url: https://huggingface.co/docs/transformers.js
+papers:
+  - title: "Phi-3 Technical Report: A Highly Capable Language Model Locally on Your Phone"
+    authors: Abdin et al. (Microsoft)
+    year: 2024
+    note: The 3.8B phi-3-mini, trained on 3.3T tokens, shrunk to about 1.8 GB at 4 bits and run on an iPhone 14. One of the main sources for this station.
+    url: https://arxiv.org/abs/2404.14219
+  - title: Textbooks Are All You Need
+    authors: Gunasekar et al. (Microsoft)
+    year: 2023
+    note: phi-1, a 1.3B code model trained on web data filtered for “textbook quality” plus synthetic textbooks. Where the data-quality idea starts.
+    url: https://arxiv.org/abs/2306.11644
+  - title: Distilling the Knowledge in a Neural Network
+    authors: Hinton, Vinyals, Dean
+    year: 2015
+    note: The paper that introduced distillation and soft targets softened with a temperature. Short and readable.
+    url: https://arxiv.org/abs/1503.02531
+  - title: "DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter"
+    authors: Sanh et al. (Hugging Face)
+    year: 2019
+    note: The classic example of distillation in language models. It makes BERT 40% smaller and 60% faster while keeping 97% of its language understanding.
+    url: https://arxiv.org/abs/1910.01108
+  - title: Training Compute-Optimal Large Language Models
+    authors: Hoffmann et al. (DeepMind)
+    year: 2022
+    note: The Chinchilla paper, source of the “about 20 tokens per parameter” rule. Section 3.2 covers why small models deliberately go far past it.
+    url: https://arxiv.org/abs/2203.15556
+  - title: "Gemma 2: Improving Open Language Models at a Practical Size"
+    authors: Gemma Team (Google DeepMind)
+    year: 2024
+    note: Describes training the 2B and 9B models with knowledge distillation instead of next-token prediction.
+    url: https://arxiv.org/abs/2408.00118
+  - title: "RouteLLM: Learning to Route LLMs with Preference Data"
+    authors: Ong et al.
+    year: 2024
+    note: How to train routers that split questions between a strong and a weak model. Read it alongside section 7.
+    url: https://arxiv.org/abs/2406.18665
+sideNote: The memory estimates in this station are deliberately rough. How much space a model really takes depends on the quantization type, the context length and the program you run it with. The per-bit details are in LL-14, and how much room the KV cache takes is in LL-15.
+seeAlso: [LL-14, LL-15, LL-16, LL-13, LL-17]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Ll18FitCalc from '../../../../../components/mdx/Ll18FitCalc.astro';
+import Ll18Distill from '../../../../../components/mdx/Ll18Distill.astro';
+import Ll18Scatter from '../../../../../components/mdx/Ll18Scatter.astro';
+import Ll18Router from '../../../../../components/mdx/Ll18Router.astro';
+
+In LL-01 we saw that a model is really a giant table of numbers, and that its parameters are the numbers in that table. In LL-14 we shrank a model by storing those numbers with fewer bits, and in LL-16 we saw why generating a token is mostly limited by how fast memory can be read. LL-17 then introduced open models whose weights you can download. In this station we’ll put those four ideas together to answer a very practical question, one you’ll run into again and again in real work. Does the job in front of you really need a giant model, or would a small one running on a phone or a laptop do?
+
+By the end of this station you’ll be able to answer three questions. First, does a 3.8 billion parameter model fit on my phone, and how do I work that out in my head? Second, how is it possible that a score which needed 70 billion parameters one year can be reached the next year with fewer than 4 billion? Third, where is a small model good enough, where does it fall short, and how do I use small and large models together in one system? As before, I’ll show each idea with an example and a figure first, then explain it in plain words, and leave the formulas for last.
+
+## 1. What does “small” mean?
+
+There’s no official line that everyone agrees marks a small language model (SLM for short). The word is relative. In 2019 the 1.5 billion parameter GPT-2 counted as large, and today a model of the same size is comfortably called small. In practice people usually mean models below about 10 billion parameters, and the most interesting ones sit between 1 and 4 billion, because that’s the range that fits on a phone or an ordinary laptop. I’ll use that rough line in this station too.
+
+Models in this range don’t all come from the same family, and each family has its own story. The table below collects some of the ones that come up in this station. I took the sizes from the models’ own announcements and model cards.
+
+| Family | Made by | Small sizes | Why it matters here |
+|---|---|---|---|
+| SmolLM / SmolLM2 | Hugging Face | 135M, 360M, 1.7B | The training data and recipe are open. |
+| Llama 3.2 | Meta | 1B, 3B | Pruned from the 8B model and distilled from larger ones. |
+| Phi-3-mini | Microsoft | 3.8B | Runs on a phone and leans heavily on data quality. |
+| Gemma 2 / Gemma 3 | Google | 2B (Gemma 2), 1B and 4B (Gemma 3) | Gemma 2’s small models were trained with distillation. |
+| Qwen2.5 | Alibaba | 0.5B, 1.5B, 3B, 7B | Many sizes in one family, multilingual training. |
+
+In the table M stands for million and B for billion, so 360M means 360 million parameters. Nearly all of these models are open-weight in the sense we discussed in LL-17, which means you can download the files and run them on your own computer. That’s the real reason small models get so much attention. If a model runs on your own device, your data never leaves it, you don’t need an internet connection, and you don’t pay an API bill for every question.
+
+## 2. Where does a model fit?
+
+“Will this model fit on my phone?” is a question you can answer with one multiplication in a few seconds. Most of the memory a model takes up goes to its weights, in other words its parameters. Each parameter is stored with a certain number of bits, and since 8 bits make a byte, the size of the weights comes out of this formula:
+
+```text
+size of weights (bytes) = number of parameters × bits per parameter ÷ 8
+```
+
+Let’s try it on the example from the Phi-3 technical report. phi-3-mini has 3.8 billion parameters, and the report says that when quantized to 4 bits it takes up about 1.8 GB. Let’s do the math by hand:
+
+```text
+3.8 × 10⁹ parameters × 4 bits ÷ 8 = 1.9 × 10⁹ bytes = 1.9 GB
+1.9 × 10⁹ bytes ÷ 1,073,741,824 (1 GiB) ≈ 1.77 GiB
+```
+
+Our number lines up with the report almost exactly. The small gap comes from the fact that memory sizes are sometimes written in powers of 10 (GB) and sometimes in powers of 2 (GiB). Stored with 16 bits, the same model would take four times as much, about 7.6 GB. The gap between those two numbers is exactly why the quantization you saw in LL-14 matters so much for small models.
+
+The weights aren’t the whole story. While the model runs, the KV cache from LL-15 also takes up memory, and it grows as the context gets longer. On top of that, the program running the model and its intermediate calculations need some room. When I estimate in my head I add about 20% on top of the weights. It isn’t an official rule, just a rough guess that works for short and medium-length conversations.
+
+On the other side of the calculation is the device. A phone with 8 GB of RAM can’t hand all of it to one model, because the operating system and your open apps need room too, and the same goes for a laptop. In the calculator below, pick a model or set the parameter count yourself with the slider, then change the bit width and see whether the model fits in the usable memory of three different devices. After every change the calculator also sums up the result in a sentence.
+
+<Ll18FitCalc
+  n={1}
+  label="Will this model fit?"
+  models={[
+    { name: 'SmolLM2 360M', p: 0.36 },
+    { name: 'Llama 3.2 1B', p: 1.24 },
+    { name: 'Llama 3.2 3B', p: 3.21 },
+    { name: 'Phi-3-mini', p: 3.8 },
+    { name: 'Llama 3.1 8B', p: 8.03 },
+    { name: 'Llama 3.1 70B', p: 70.6 },
+  ]}
+  bits={[{ label: '16-bit', b: 16 }, { label: '8-bit', b: 8 }, { label: '4-bit', b: 4 }]}
+  devices={[
+    { name: 'PHONE · 8 GB RAM', short: 'the phone', ram: 8, usable: 4, bw: 50 },
+    { name: 'LAPTOP · 16 GB UNIFIED MEMORY', short: 'the laptop', ram: 16, usable: 11, bw: 100 },
+    { name: 'DESKTOP GPU · 24 GB VRAM', short: 'the desktop GPU', ram: 24, usable: 22, bw: 1000 },
+  ]}
+  start={{ model: 3, bits: 2 }}
+  text={{
+    model: 'PRESET MODEL', custom: 'a model of the size you picked', params: 'NUMBER OF PARAMETERS', bits: 'BITS PER PARAMETER',
+    weights: 'Weights', total: 'Total (+20% headroom)', billion: 'billion',
+    ok: 'FITS EASILY', tight: 'TIGHT', no: 'DOESN’T FIT', usable: 'Usable', speed: 'speed ceiling', tps: 'tokens/s',
+    say: 'At {b}, {m} needs {w} GB for its weights and about {t} GB with headroom. As it stands, it fits on {fit}.',
+    none: 'none of the three devices',
+  }}
+  note="Illustrative. The usable memory and bandwidth figures are rough assumptions: half of a phone’s memory, an Apple M2-class laptop (100 GB/s), and an RTX 4090-class GPU (about 1 TB/s). Real 4-bit files use slightly more than 4 bits per parameter because they also store scale values."
+/>
+
+If you played with the calculator for a bit, a few things probably stood out. Phi-3-mini fits comfortably in the phone’s usable memory at 4 bits, but the same model doesn’t fit on the phone at 16 bits. Llama 3.1 8B doesn’t fit on the laptop at 16 bits, yet fits easily once it’s down to 4 bits. Llama 3.1 70B still takes about 35 GB even at 4 bits, so it fits on none of the three devices. In other words, a small size combined with quantization is what carries a model onto everyday hardware.
+
+The “speed ceiling” the calculator shows for each device should feel familiar from LL-16. Since the model has to read all of its weights from memory once for every new token, the number of tokens it can produce per second is roughly capped by the memory bandwidth divided by the model’s size:
+
+```text
+tokens/s ceiling ≈ memory bandwidth ÷ size of weights
+phone, phi-3-mini at 4 bits: 50 GB/s ÷ 1.9 GB ≈ 26 tokens/s
+```
+
+The Phi-3 report says the model generates more than 12 tokens per second on an iPhone 14. That’s below our ceiling, which is exactly what we’d expect, because the ceiling assumes memory is read at full speed all the time and real hardware never gets there. Still, this simple division is very useful for guessing in advance whether a model will run at a usable speed on a device. The same formula also explains why small models are fast, because the smaller the model, the fewer bytes have to be read for every token.
+
+## 3. How do small models get this good?
+
+This is the most interesting question in the station. An exam that 175 billion parameter GPT-3 struggled with in 2020 was handled with a much higher score by a 3.8 billion parameter model in 2024. There’s no single magic reason behind that. Three separate ideas work together, and I’ll go through them one at a time. The first is giving the model better data, the second is training it for much longer, and the third is passing what a large model knows on to the small one.
+
+### 3.1. Less data, but better data
+
+During pretraining a language model reads an enormous amount of text collected from the internet. A large share of that text is ads, repetitive template pages, half-finished forum posts and content with very little information in it. A large model can tolerate that noise because it has plenty of room to absorb it. For a small model every parameter is precious, and spending them on noise is costly.
+
+Microsoft’s 2023 paper “Textbooks Are All You Need” tested that intuition directly. The team trained the 1.3 billion parameter phi-1 on about 6 billion tokens of web data filtered to be of “textbook quality” and about 1 billion tokens of synthetic textbooks and exercises generated with GPT-3.5. That small model could compete with much larger models on Python coding tests. The Phi-3 technical report follows the same path and describes its training data as a mix of heavily filtered web data and synthetic data. The web data is filtered by “educational level”, and the synthetic data is written by a large LLM.
+
+Hugging Face’s SmolLM family is an open example of this recipe. Its training data, SmolLM-Corpus, has three parts. The first is Cosmopedia v2, about 28 billion tokens of synthetic textbooks and stories written by the Mixtral model. The second is FineWeb-Edu, about 220 billion tokens of web pages judged to have high educational value. The third is Python-Edu, about 4 billion tokens of educational Python code. It’s worth noting that a model was also used to pick out the “high educational value” pages for FineWeb-Edu. So one model’s data is being filtered or written by another model.
+
+There’s a caveat we shouldn’t skip. Synthetic data carries the mistakes and biases of the model that generated it. That’s why good recipes mix synthetic data with real web data and filter the generated text as well.
+
+### 3.2. Training far longer than Chinchilla suggests
+
+In 2022 DeepMind’s Chinchilla paper studied how to balance parameter count against training data to get the best model for a given training budget. Its conclusion, roughly, was to use about 20 tokens of training data per parameter. The paper’s own model, Chinchilla, had 70 billion parameters and was trained on 1.4 trillion tokens, which is exactly 20 tokens per parameter.
+
+Today’s small models go far past that rule on purpose. In the table below I worked out how many tokens per parameter a few models saw:
+
+| Model | Parameters | Training tokens | Tokens / parameter |
+|---|---|---|---|
+| Chinchilla (2022) | 70B | 1.4T | 20 |
+| Phi-3-mini (2024) | 3.8B | 3.3T | ≈ 870 |
+| Llama 3 8B (2024) | 8B | over 15T | ≈ 1,900 |
+| SmolLM2-1.7B (2024) | 1.7B | 11T | ≈ 6,500 |
+
+SmolLM2-1.7B saw more than 300 times the data the Chinchilla rule would suggest. So why do teams walk past the “most efficient” point and train their models this long? Because Chinchilla only looks at the cost of training and ignores the cost of running the model millions of times afterwards. As a rough approximation, the cost of training grows with parameters times tokens, while the cost of generating a token grows only with the number of parameters:
+
+```text
+training compute   ≈ 6 × N × D   (N: parameters, D: training tokens)
+inference compute  ≈ 2 × N       (per generated token)
+
+Llama 3 8B:  6 × 8×10⁹ × 15×10¹² ≈ 7.2 × 10²³ operations
+Chinchilla-optimal data for 8B: 20 × 8×10⁹ = 160 billion tokens
+```
+
+What this calculation really says is that you train a model once but run it billions of times for millions of users. Every extra operation spent on training is paid once, while the savings from a smaller model come back to you on every single question. On top of that, when Meta announced Llama 3 it wrote that both the 8B and 70B models kept improving even after being trained on up to 15 trillion tokens. So a small model doesn’t saturate easily, and as you keep feeding it data it keeps getting better, slowly. This approach is sometimes called *over-training*. The “over” simply means the training deliberately goes past the point Chinchilla calculated.
+
+### 3.3. Distillation: lessons from a big model to a small one
+
+The third idea is, to me, the most elegant. If you already have a very good large model, you don’t have to make the small model learn from scratch, because it can learn from the large one. This is called *knowledge distillation*. The large model becomes the *teacher* and the small one the *student*.
+
+To see why this works, let’s go back to next-token prediction from LL-01. In normal pretraining the model sees the sentence “The cat drank the ___”, and since the continuation in the data is “milk”, only that answer counts as correct. Yet “water” or “cream” would also be perfectly reasonable. When a large teacher model looks at this sentence it doesn’t give a single answer. It spreads probability over all the candidates, and that distribution carries far more information than one right answer. In the animation below you can follow step by step how the student learns to imitate that distribution.
+
+<Ll18Distill
+  n={2}
+  label="From teacher to student"
+  prompt="The cat drank the ___"
+  words={['milk', 'water', 'cream', 'juice', 'car']}
+  rows={[
+    { id: 'hard', name: 'ANSWER IN THE DATA (HARD LABEL)', kind: 'hard' },
+    { id: 'teacher', name: 'TEACHER · LARGE MODEL', kind: 'teacher' },
+    { id: 'student', name: 'STUDENT · SMALL MODEL', kind: 'student' },
+  ]}
+  frames={[
+    { caption: 'In normal pretraining the model only sees the word that actually appears in the data. Here that word is “milk”, so the target is 100% for “milk” and 0% for everything else. No distinction is made between “water” and “car”; both count as equally wrong.',
+      vals: { hard: [100, 0, 0, 0, 0] } },
+    { caption: 'Now we ask a trained large model about the same sentence. The teacher gives “milk” 68%, but also sets aside 17% for “water” and 9% for “cream”, and gives “car” almost nothing. This distribution also tells us which wrong answers are reasonable and which are absurd. In his talks Hinton calls this extra information the model’s “dark knowledge”.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [68, 17, 9, 5, 0.5] }, tag: { teacher: 'T = 1' } },
+    { caption: 'The teacher’s distribution still leans heavily on “milk”, so the information in the other candidates stays faint. To fix that, we divide all the scores by a temperature, here 2, before the softmax. The distribution softens, “milk” drops to 45%, and the second and third candidates become more visible. The student will now learn from this soft target.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [45, 22, 17, 12, 4] }, tag: { teacher: 'T = 2 · softened' } },
+    { caption: 'At the start of training the student’s parameters are random, so its predictions are an almost flat distribution and it sees no difference between “car” and “milk”. The loss function measures the gap between the student’s distribution and the teacher’s softened one, and right now that gap is huge.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [45, 22, 17, 12, 4], student: [22, 18, 20, 19, 21] }, tag: { teacher: 'T = 2', student: 'start of training' } },
+    { caption: 'At every step gradient descent nudges the student’s parameters so that its distribution looks a little more like the teacher’s. A few thousand steps in, the student starts pushing “milk” to the front and “car” to the back.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [45, 22, 17, 12, 4], student: [38, 20, 18, 15, 9] }, tag: { teacher: 'T = 2', student: 'a few thousand steps later' } },
+    { caption: 'By the end of training the student’s distribution is very close to the teacher’s. The student has learned not only the right answer but also which wrong answers the teacher considers reasonable. In practice the loss usually has two parts. One pulls the student toward the teacher’s soft distribution, and the other pulls it toward the real answer in the data.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [45, 22, 17, 12, 4], student: [44, 23, 16, 12, 5] }, tag: { teacher: 'T = 2', student: 'end of training' } },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', pause: '❚❚ PAUSE' }}
+  note="Illustrative. The teacher’s probabilities really were computed with a softmax from the scores below (4.0 / 2.6 / 2.0 / 1.4 / −1.0), while the student’s values were chosen for the explanation. In a real model the candidates are the whole vocabulary, tens of thousands of them."
+/>
+
+Let’s work out the probabilities from the animation by hand, because what temperature does is very clear in the numbers. The raw scores the teacher produces for the five candidates, its logits, are `[4.0, 2.6, 2.0, 1.4, −1.0]`. The softmax takes the exponential of each score and divides by the total:
+
+```text
+T = 1:  e^4.0 = 54.6   e^2.6 = 13.5   e^2.0 = 7.4   e^1.4 = 4.1   e^−1.0 = 0.37
+        total = 79.9
+        milk = 54.6 / 79.9 ≈ 68%    water ≈ 17%    cream ≈ 9%    juice ≈ 5%    car ≈ 0.5%
+
+T = 2:  first divide the scores by 2 → [2.0, 1.3, 1.0, 0.7, −0.5]
+        milk ≈ 45%    water ≈ 22%    cream ≈ 17%    juice ≈ 12%    car ≈ 4%
+```
+
+As the temperature goes up, the differences between scores shrink and the distribution flattens. It’s the same operation as the generation temperature we used in LL-11, only with a different purpose. In distillation we use temperature to make the information in the teacher’s second and third choices visible to the student. The student’s loss is computed with KL divergence, which measures the gap between two distributions, and it’s usually combined with the ordinary cross-entropy loss:
+
+```text
+loss = α × KL( teacher_T ‖ student_T ) + (1 − α) × cross-entropy( real answer, student )
+```
+
+The `α` in the formula is a number between 0 and 1 that sets how much weight each part gets. The idea became widespread with a 2015 paper by Geoffrey Hinton, Oriol Vinyals and Jeff Dean. One of the best known early examples in language models is DistilBERT, released by Hugging Face in 2019. According to the paper, DistilBERT makes BERT 40% smaller and 60% faster while keeping 97% of its language understanding. Today the same idea is common in LLMs. Google writes that Gemma 2’s 2B and 9B models were trained with knowledge distillation instead of next-token prediction. Meta describes first shrinking Llama 3.2’s 1B and 3B models by pruning Llama 3.1 8B, and then distilling them by adding logits from the 8B and 70B models to pretraining.
+
+<Callout type="not">
+You’ll also see “distilled model” used in another sense. In models like DeepSeek-R1-Distill-Qwen-1.5B, the student never sees the teacher’s probability distributions. Instead, it’s fine-tuned in the ordinary way on answers the teacher wrote. You can call this sequence-level distillation or fine-tuning on synthetic data. Both methods pass a large model’s knowledge to a small one, but the first needs access to the teacher’s internal distribution, while the second only needs its outputs.
+</Callout>
+
+### All three together: same score, much smaller model
+
+To see how big a difference these three ideas make together, let’s look at a single exam. MMLU is a test of four-option multiple-choice questions on 57 subjects, from math to law and from medicine to history, and someone guessing at random scores 25% on average. In the chart below the horizontal axis shows the parameter count on a log scale and the vertical axis shows the MMLU score. Use NEXT to watch what changed over the years.
+
+<Ll18Scatter
+  n={3}
+  label="Size and MMLU score over the years"
+  points={[
+    { id: 'gpt3', name: 'GPT-3 175B · 43.9', p: 175, s: 43.9, g: 0, side: 'l', dy: 18 },
+    { id: 'l27', name: 'Llama 2 7B · 45.3', p: 7, s: 45.3, g: 1 },
+    { id: 'l213', name: 'Llama 2 13B · 54.8', p: 13, s: 54.8, g: 1 },
+    { id: 'l270', name: 'Llama 2 70B · 68.9', p: 70, s: 68.9, g: 1, side: 'r' },
+    { id: 'mis', name: 'Mistral 7B · 60.1', p: 7.3, s: 60.1, g: 2 },
+    { id: 'l38', name: 'Llama 3 8B · 66.6', p: 8, s: 66.6, g: 3 },
+    { id: 'phi3', name: 'Phi-3-mini 3.8B · 69', p: 3.8, s: 69, g: 3, dy: -12 },
+  ]}
+  frames={[
+    { caption: 'In 2020 GPT-3 scored 43.9% on MMLU with 175 billion parameters. That’s well above random guessing (25%), but it shows the model still struggled with much of the exam.', show: ['gpt3'], hl: ['gpt3'] },
+    { caption: 'In 2023 Meta’s Llama 2 family arrived. The 7B model scored roughly the same as GPT-3, so a model 25 times smaller reached the same place. The 70B model climbed much higher, to 68.9%. Notice how, within one family, the score rises steadily with size.', show: ['gpt3', 'l27', 'l213', 'l270'], hl: ['l27', 'l213', 'l270'] },
+    { caption: 'The same year, Mistral 7B scored 60.1% despite being almost the same size as Llama 2 7B, and beat the twice-as-large Llama 2 13B. It was one of the strong signs that, at equal size, the data and the training recipe make the difference.', show: ['gpt3', 'l27', 'l213', 'l270', 'mis'], hl: ['mis', 'l27', 'l213'] },
+    { caption: 'In 2024 Llama 3 8B, trained on more than 15 trillion tokens, reached 66.6%. Phi-3-mini, with 3.8 billion parameters trained on filtered and synthetic data, reported 69% in its technical report.', show: ['gpt3', 'l27', 'l213', 'l270', 'mis', 'l38', 'phi3'], hl: ['l38', 'phi3'] },
+    { caption: 'The orange arrow sums up the story. A score reached with 70 billion parameters in 2023 was reached in 2024 by a model 18 times smaller. What made it possible was the data quality, long training and distillation we covered in section 3, with no new architecture needed.', show: ['gpt3', 'l27', 'l213', 'l270', 'mis', 'l38', 'phi3'], hl: ['l270', 'phi3'], arrow: ['l270', 'phi3'] },
+  ]}
+  text={{ x: 'PARAMETERS (LOG SCALE)', y: 'MMLU %', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', pause: '❚❚ PAUSE' }}
+  note="Each score is taken from the model’s own paper or model card (GPT-3: the MMLU paper; Llama 2: the Llama 2 paper; Mistral 7B: the Mistral paper; Llama 3 8B: Meta’s model card; Phi-3-mini: the Phi-3 report). The evaluation settings aren’t identical, so read the chart as a picture of the overall trend rather than an exact ranking."
+/>
+
+You need to be careful when reading this chart, and we’ll go into why in LL-20. A score on one exam doesn’t mean a model is equally good at everything. Small models have improved a lot on exam-style questions in particular, but as we’ll see in section 6, they still trail large models in some areas.
+
+<PullQuote>Small model for the easy question, big model for the hard one.</PullQuote>
+
+## 4. Where do they run?
+
+Where you can run a small model is decided by the calculation in section 2. If the model plus its headroom fits in the device’s usable memory, the model can run on that device. Today that leaves you with many more options than you might think.
+
+**Laptops and desktops.** This is the easiest place to start. llama.cpp is an open-source C/C++ project written to run models efficiently on ordinary CPUs and on unified-memory chips like Apple Silicon, and it uses models in a file format called GGUF that holds quantized weights. Tools like Ollama and LM Studio wrap that engine in a friendly interface. In Ollama, a single command downloads a model, loads it into memory and starts chatting with you. A laptop with 16 GB of memory can comfortably run a 7–8 billion parameter model quantized to 4 bits.
+
+**Phones.** The Phi-3 report shows phi-3-mini, quantized to 4 bits, generating more than 12 tokens per second on an iPhone 14 with the A16 Bionic chip, with no internet connection. Phone makers have also started building their own small models into the operating system. Apple has said it uses an on-device model of about 3 billion parameters for Apple Intelligence, and Google runs Gemini Nano on Android devices. These models handle short tasks like summarizing notifications, suggesting quick replies and proofreading text without anything leaving the device.
+
+**Browsers.** You can also run a model right inside a web page with nothing to install. Libraries like Transformers.js and WebLLM download the model into the browser and run it on the user’s own device with WebGPU or WebAssembly. Hugging Face has published WebGPU demos that run SmolLM’s 135M and 360M models in the browser. The nicest part of this approach is that no data goes to a server and the server cost is zero.
+
+**Edge devices.** A control computer on a factory floor, an in-car system, or a small server at a site with no internet all work by the same logic. Memory and power are very limited on these devices, so models between a few hundred million and 1–2 billion parameters are usually preferred.
+
+## 5. What are they good for?
+
+A small model can’t compete with a large one on broad, open-ended work, but on narrow, well-defined tasks it’s often good enough. The trick is to shape the task to fit the small model’s capacity. “What is this customer email about?” is a classification task, and the answer is one of five options. “What’s the due date on this invoice?” is an extraction task, and the answer is already written in the text. For tasks like these the model doesn’t need broad world knowledge or long chains of reasoning. It just needs to read the text in front of it well. The list below collects the places where small models are most useful.
+
+<KeyList
+  items={[
+    { k: 'CLASS', t: 'Classification.', d: 'Sentiment analysis, spam detection, sorting support tickets into categories. Since the answer is one of a few labels, a small model can decide quickly and consistently.' },
+    { k: 'EXTR', t: 'Extraction.', d: 'Dates and totals from invoices, skills from résumés, addresses from emails. The answer is in the text, so the model doesn’t have to remember anything, and asking for structured output like JSON makes the job even easier.' },
+    { k: 'ROUTE', t: 'Routing.', d: 'Deciding which tool, team or model an incoming request should go to. We’ll look at this in detail in section 7.' },
+    { k: 'PRIV', t: 'On-device work and privacy.', d: 'Health notes, internal company documents or personal messages are processed without ever leaving the device. In some industries this stops being a preference and becomes a requirement.' },
+    { k: 'FAST', t: 'Low latency and cost.', d: 'For jobs where milliseconds matter, like autocomplete or live captions, and for systems that handle millions of requests a day, a small model’s speed and low cost are decisive.' },
+  ]}
+/>
+
+For most of these tasks a small model gets even better with the fine-tuning you saw in LL-13. For example, a 1B model trained with LoRA on a few thousand examples to sort your company’s support tickets into 12 categories can catch up with a general-purpose large model on that narrow task, and sometimes beat it. Fine-tuning a small model is also far cheaper than fine-tuning a large one, because a single ordinary GPU is often enough.
+
+## 6. Where do they fall short?
+
+Knowing the limits of small models is half of using them in the right place. Almost all of those limits come from the same source, because fewer parameters means less room for knowledge and skill inside the model.
+
+The first and most obvious limit is world knowledge. A model stores facts, names and dates in its parameters, and a small model has limited room for them. The Phi-3 report is candid about this, saying the model simply doesn’t have the capacity to store much factual knowledge, which shows up in its low performance on trivia-style tests like TriviaQA. When you ask a small model about something it doesn’t know, it usually doesn’t say “I don’t know”. As we saw in LL-12, it confidently makes something up. The best fix is to put the information the model needs into the context along with the question. That’s exactly the method you’ll see in the RAG line, and it works very well with small models, because the model’s job changes from remembering to reading.
+
+The second limit is long, multi-step reasoning. A math problem that takes several steps, or a legal question with many interlocking conditions, can easily go off the rails when a small mistake the small model makes in one step carries into the next. The reasoning models you’ll see in LL-19 have made progress here, but on the same problem a large model is usually still more reliable.
+
+The third limit is language. Many small models are trained mostly on English data. SmolLM2’s model card says the models primarily understand and generate English, and the Phi-3 report says the team mostly restricted phi-3-mini to English. If you’re building something in another language, check whether the model was trained to be multilingual and test it on your own examples in that language.
+
+<Callout type="uyari">
+A small model matching a large one on a benchmark doesn’t mean the two will give the same results on your task. Before choosing a model, try the small and the large one side by side on 50–100 real examples taken from your own task. That small test usually tells you far more than a benchmark table.
+</Callout>
+
+## 7. Routing from small to large
+
+If I sum up everything so far in one sentence, small models are good enough for easy work and fall short on hard work. In a real application most incoming questions are easy and some are hard. So the sensible approach is to decide per question instead of sending every question to one model. The component that makes this decision is called a *router*.
+
+There are two common ways to build this. In the first, the router reads the question before any model sees it and decides whether it’s easy or hard. The router itself is often a small classifier or a small language model. The second is called a *cascade*. Here the question goes to the small model first, the small model produces an answer, and a score is computed for how far that answer can be trusted. If the score falls below a threshold, the question is passed on to the large model. In the animation below you can send six questions through such a system and watch where each one goes and how the total cost adds up.
+
+<Ll18Router
+  n={4}
+  label="Easy questions to the small model, hard ones to the large model"
+  costs={{ small: 1, large: 20 }}
+  queries={[
+    { q: '“Delivery was super fast, thanks!” Is this review positive or negative?', to: 'small', tag: 'easy', conf: 'confidence 0.97', caption: 'The first question is sentiment classification, and the answer is one of two options. The router judges it easy and sends it to the small model. The small model answers “positive” and is very confident about it. We paid 1 unit for this question.' },
+    { q: 'Extract the due date and the total amount from this invoice as JSON.', to: 'small', tag: 'easy', caption: 'The second question is an extraction task. The information is written in the text, so the model doesn’t need to remember anything. The router picks the small model again, and the total cost rises to 2 units.' },
+    { q: 'Compare the deposit clause in my lease with the local tenancy law and explain, with reasons, where it works against me.', to: 'large', tag: 'hard', caption: 'The third question asks for a long document to be compared against a law and for a multi-step argument. The router predicts this is beyond the small model and sends it straight to the large model. This one question cost 20 units.' },
+    { q: 'I forgot my password. How do I reset it?', to: 'small', tag: 'easy', caption: 'The fourth question is a frequently asked one, and the answer is already in the help docs. The small model handles it easily.' },
+    { q: 'The item I returned was on sale and I also used a gift card. How much will I be refunded?', to: 'escalate', tag: 'easy?', conf: 'conf. 0.41 < 0.7', caption: 'At first glance the fifth question looks like a simple customer question, so the router sends it to the small model. But the answer requires combining the sale rules and the gift card rules, and the confidence in the small model’s answer stays at 0.41. Since the score is below the threshold, the question is passed to the large model, and for this question we pay both models.' },
+    { q: 'This Python function sometimes returns the wrong result. Find the bug, fix it and explain why it happens step by step.', to: 'large', tag: 'hard', caption: 'The last question asks for debugging and a step-by-step explanation. The router judges it hard and sends it to the large model.' },
+    { q: 'Summary of all six questions', to: 'none', caption: 'Four of the six questions started at the small model, and three of them ended there. The total cost came to 64 units. If we’d sent every question to the large model we would have paid 120. So in this small example the cost was almost cut in half, and the hard questions still went through the large model.' },
+  ]}
+  text={{
+    prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', pause: '❚❚ PAUSE',
+    query: 'INCOMING QUESTION', router: 'ROUTER', small: 'SMALL MODEL', large: 'LARGE MODEL', smallSub: 'e.g. 1–3B · 1 unit', largeSub: 'e.g. 70B+ · 20 units',
+    nSmall: 'SMALL MODEL CALLS', nLarge: 'LARGE MODEL CALLS', cost: 'TOTAL COST', allLarge: 'IF ALL WENT LARGE',
+  }}
+  note="Illustrative. The costs (1 and 20 units), the confidence scores and the router’s decisions were chosen for the explanation. The real price gap depends on the models you use."
+/>
+
+We can turn the calculation from the animation into a general formula. If a fraction `p` of incoming questions is solved by the small model and the rest go to the large model, the average cost per question is:
+
+```text
+average cost ≈ p × small + (1 − p) × large
+
+example: p = 0.7, small = 1, large = 20
+         0.7 × 1 + 0.3 × 20 = 0.7 + 6 = 6.7 units   (all large: 20 units)
+```
+
+Don’t forget that in a cascade you pay both models for every question that gets passed up. So if the share of questions the small model isn’t sure about gets too high, the savings from the cascade melt away. The router itself also has a cost and a margin of error. Sending an easy question to the large model only wastes money, but sending a hard question to the small model leads to a bad answer. That’s why, when setting the threshold, you need to think about which mistake is more expensive for you. The RouteLLM paper shows that routers trained on data about which answers people prefer can, in some cases, cut cost by more than half without hurting answer quality.
+
+## 8. Try it yourself
+
+This section has three small experiments. The first runs a model with a single command in Ollama. The second loads a small model with transformers and measures its memory and speed, so you can check the calculation from section 2 on your own computer. The third builds the simplest possible version of the router idea from section 7.
+
+First, install Ollama from [ollama.com](https://ollama.com) and try these commands in a terminal:
+
+```bash title="terminal"
+ollama run llama3.2:1b      # downloads the 1B model and starts a chat (type /bye to exit)
+ollama run llama3.2         # the default tag is the 3B model
+ollama ps                   # shows how much memory the loaded model takes
+```
+
+Compare the size `ollama ps` shows with the number you got in the calculator for Llama 3.2 1B at 4 bits. The default versions in the Ollama library are usually GGUF files quantized to around 4 bits, so you can expect the two numbers to be close. Ollama’s number will be a bit larger, because it also includes the room reserved for the KV cache.
+
+```python title="small_model.py"
+# pip install "transformers>=4.56" torch
+import time, torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+name = "HuggingFaceTB/SmolLM2-360M-Instruct"
+tok = AutoTokenizer.from_pretrained(name)
+model = AutoModelForCausalLM.from_pretrained(name, dtype=torch.bfloat16)
+
+n = sum(p.numel() for p in model.parameters())
+print(f"{n / 1e9:.2f} billion parameters")
+print(f"memory: {model.get_memory_footprint() / 1e9:.2f} GB")   # guess: n × 16 bits ÷ 8
+
+messages = [{"role": "user", "content":
+    "Classify this review as POSITIVE or NEGATIVE. Answer with one word.\n"
+    "Review: The delivery was fast and the product works great."}]
+text = tok.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+inputs = tok(text, return_tensors="pt")
+
+out = model.generate(**inputs, max_new_tokens=20, do_sample=False)
+new = out[0][inputs["input_ids"].shape[1]:]
+print(tok.decode(new, skip_special_tokens=True))
+
+# The answer is a single word, so measure speed separately on 100 generated tokens.
+t0 = time.time()
+model.generate(**inputs, max_new_tokens=100, min_new_tokens=100, do_sample=False)
+print(f"{100 / (time.time() - t0):.1f} tokens/s")
+```
+
+```python title="mini_router.py"
+# pip install ollama   (the Ollama app must be running in the background)
+# Pull the models first: ollama pull llama3.2:1b && ollama pull llama3.1:8b
+import ollama
+
+SMALL, LARGE = "llama3.2:1b", "llama3.1:8b"
+RULE = ("Reply with only one word, EASY or HARD. EASY: sentiment, classification, "
+        "extracting a value from the text, short FAQ questions. HARD: multi-step "
+        "reasoning, math, legal or medical analysis, debugging code.")
+
+def ask(model, message, system=None):
+    m = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": message}]
+    return ollama.chat(model=model, messages=m, options={"temperature": 0})["message"]["content"]
+
+for q in ["Is this review positive or negative? 'Great product, fast delivery.'",
+          "A train leaves at 9:40 and arrives at 13:15 with two 12-minute stops. "
+          "How long was it actually moving? Explain step by step."]:
+    hard = "HARD" in ask(SMALL, q, RULE).upper()
+    chosen = LARGE if hard else SMALL
+    print(f"[{chosen}] {q[:50]}...\n{ask(chosen, q)}\n")
+```
+
+A few things to watch for when you run the code. In the first Python file you can expect the parameter count to come out around 0.36 billion and the memory around twice that, roughly 0.7 GB, because `bfloat16` uses 16 bits, or 2 bytes, per parameter. If you change it to `dtype=torch.float32`, the model loads in 32 bits and you’ll see the memory double. Speed depends entirely on your hardware. If you run the same code on a different computer, you can trace the “bandwidth ÷ size” relationship from section 2.
+
+SmolLM2 was trained mostly on English, which is why the examples are in English. Try asking the same question in another language you speak and see how the answer degrades, because no experiment shows the language limit from section 6 better. For other languages, try the small models of families trained to be multilingual, such as Qwen2.5 or Gemma.
+
+In the router file you may see the 1B model label the second question “EASY” too. That’s a live example of the line in section 7 about the router having its own margin of error. To improve the router, you can add examples to the rule, hand the routing job to a slightly larger model, or train a small classifier on labeled examples collected from your own questions.
+
+<Callout type="hata">
+A common mistake is to look at a model’s parameter count, decide “this fits”, and forget about context length. In a short chat the KV cache takes very little room, but if you give the same model a 100-page document, the KV cache can approach the size of the weights or even exceed it. A model like Llama 3.2 that supports a 128K-token context may not be able to use all of it on a small device. If you’ll be working with long documents, do the calculation together with the KV cache formula from LL-15.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Roughly how much memory does a 3 billion parameter model take at 4 bits? At 16 bits?', a: '3 × 10⁹ × 4 ÷ 8 = 1.5 GB, and at 16 bits 3 × 10⁹ × 2 = 6 GB. On top of that you need some headroom for the KV cache and the runtime.' },
+    { q: 'How would you roughly estimate how many tokens per second a model can generate on a device?', a: 'Since all the weights are read from memory once per token, dividing the memory bandwidth by the size of the weights gives you a ceiling. Real speed stays below it.' },
+    { q: 'Chinchilla suggests about 20 tokens per parameter. Why were Llama 3 8B and SmolLM2 trained far beyond that?', a: 'Chinchilla only optimizes training cost. Because the model will be run billions of times afterwards, a smaller model trained for longer is cheaper overall. The extra training cost is paid once, while the small model’s savings repeat on every question.' },
+    { q: 'In distillation, why does the student learn from the teacher’s probability distribution and not just the right answer?', a: 'The right answer carries a single piece of information. The teacher’s distribution also shows which wrong answers are reasonable and which are absurd. That extra information helps the small model generalize better.' },
+    { q: 'How does raising the temperature change the distribution in distillation, and why does it help?', a: 'The scores are divided by the temperature, so the gaps between them shrink and the distribution flattens. That makes the information in the teacher’s second and third choices visible to the student.' },
+    { q: 'Why is it risky to ask a small model “Who won the 2019 Nobel Prize in Chemistry?” What would you do?', a: 'Factual knowledge is stored in the parameters, and a small model has little room for it. It will very likely make something up with confidence. The fix is to put the relevant information in the context (RAG) or to route questions like this to a large model.' },
+    { q: 'What’s the difference between a router and a cascade?', a: 'A router reads the question before any model sees it and decides whether it’s easy or hard. In a cascade the question goes to the small model first and is passed to the large model if confidence in the small model’s answer is low; in that case you pay both models.' },
+    { q: 'If 80% of questions are solved by the small model and the large model is 20 times more expensive, what is the average cost?', a: '0.8 × 1 + 0.2 × 20 = 4.8 units. If everything went to the large model it would be 20 units, so the cost drops to roughly a quarter (not counting the router’s own cost).' },
+  ]}
+/>

@@ -5,4 +5,458 @@ line: "ll"
 order: 1
 shortName: "Üretken modeller"
 branch: "LL-G"
+subtitle: Bir model “bu nedir?” sorusunu cevaplıyor, diğeri “bunun gibi yeni bir tane yap” diyebiliyor. Aradaki fark tek bir olasılıkta saklı.
+description: "Ayırt edici modeller p(y|x)’i, üretken modeller p(x) ya da p(x|y)’yi öğrenir. Spam örneği, 12 noktalık elle çözülmüş bir 2D örnek, Bayes köprüsü, Ng ve Jordan’ın karşılaştırması, üretken model aileleri (otoregresif, VAE, GAN, diffusion, flow), koşullu üretim ve değerlendirme. Etkileşimli örneklerle."
+why: "Generative AI şubesinin kapısı. ChatGPT’yi spam filtresinden, görüntü üreticiyi görüntü sınıflandırıcıdan ayıran şeyi burada netleştiriyoruz; şubenin geri kalanı bu ayrımın üzerine kurulu."
+quip: "Sınıflandıran sınırı, üreten dünyayı öğrenir."
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-22
+resources:
+  - kind: KURS
+    title: Deep Generative Models ders notları
+    source: Stanford CS236 · ders notları
+    note: Üretken modellemenin neden zor bir problem olduğunu ve aileleri birbirinden ayıran soruları (temsil, hedef, optimizasyon) anlatıyor. Bu istasyonun 2. ve 5. bölümleriyle birlikte oku.
+    url: https://deepgenerativemodels.github.io/notes/introduction/
+  - kind: DOCS
+    title: "Background: What is a Generative Model?"
+    source: Google · Machine Learning eğitimi
+    note: Üretken ve ayırt edici model ayrımını p(X, Y) ve p(Y | X) üzerinden kısa ve net anlatıyor. GAN kursunun ilk sayfası olduğu için LL-G3’e de hazırlık oluyor.
+    url: https://developers.google.com/machine-learning/gan/generative
+  - kind: KURS
+    title: Hugging Face Diffusion Models Course
+    source: Hugging Face · kurs
+    note: Diffusion modellerini Diffusers kütüphanesiyle uygulamalı anlatan ücretsiz kurs. Giriş sayfasını bu istasyondan sonra, LL-G2’ye geçmeden önce oku.
+    url: https://huggingface.co/learn/diffusion-course/unit0/1
+papers:
+  - title: "On Discriminative vs. Generative Classifiers: A comparison of logistic regression and naive Bayes"
+    authors: Ng ve Jordan
+    year: 2001
+    note: Bu istasyonun 3. bölümündeki “az veride üretken, çok veride ayırt edici” sonucunun kaynağı. Kısa ve okunabilir bir makale.
+    url: https://papers.nips.cc/paper/2001/hash/7b7a53e239400a13bd6be6c91c4f6c4e-Abstract.html
+  - title: Auto-Encoding Variational Bayes
+    authors: Kingma ve Welling
+    year: 2013
+    note: VAE’yi tanıtan makale. Ayrıntısı LL-G3’te.
+    url: https://arxiv.org/abs/1312.6114
+  - title: Generative Adversarial Networks
+    authors: Goodfellow ve ark.
+    year: 2014
+    note: GAN’ı tanıtan makale. Ayrıntısı LL-G3’te.
+    url: https://arxiv.org/abs/1406.2661
+  - title: Denoising Diffusion Probabilistic Models
+    authors: Ho, Jain ve Abbeel
+    year: 2020
+    note: Diffusion modellerini görüntü üretiminde ana akım yapan makale. Ayrıntısı LL-G2’de.
+    url: https://arxiv.org/abs/2006.11239
+  - title: Density estimation using Real NVP
+    authors: Dinh, Sohl-Dickstein ve Bengio
+    year: 2016
+    note: Normalizing flow ailesinin en çok bilinen örneklerinden biri.
+    url: https://arxiv.org/abs/1605.08803
+sideNote: Bu istasyon Generative AI şubesinin (LL-G) ilk durağı ve şube ana hattan LL-07’de ayrılıyor. Ana hattı bitirmek için şart değil, ama LL-01’i ve LL-03’ü okuduysan rahatça takip edebilirsin.
+seeAlso: [LL-06, LL-11, LL-20, LL-G2, LL-G3, LL-G4]
 ---
+
+import { Steps, SpaceStory, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Lg1TwoMachines from '../../../../components/mdx/Lg1TwoMachines.astro';
+import Lg1DensityLab from '../../../../components/mdx/Lg1DensityLab.astro';
+import Lg1FamilyMap from '../../../../components/mdx/Lg1FamilyMap.astro';
+
+Ana hatta LL-07’ye kadar bir dil modelinin nasıl çalıştığını ve nasıl eğitildiğini adım adım gördük. LL-01’de modelin her adımda sıradaki token için bir olasılık listesi ürettiğini, LL-03’te kelimelerin bir anlam uzayında adreslere dönüştüğünü, LL-07’de de bu modellerin internet ölçeğinde metinle önceden eğitildiğini konuştuk. Bu istasyon, ana hattan LL-07’de ayrılan Generative AI şubesinin, yani LL-G’nin ilk durağı. Şubede metnin dışına çıkıp görüntü, ses ve video üreten modellere bakacağız, ama önce bütün bu modelleri bir araya getiren ortak fikri netleştirmemiz gerekiyor.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, bir spam filtresi ile ChatGPT arasındaki temel fark ne, yani biri neden sadece “spam” ya da “normal” diyebilirken diğeri yeni bir e-posta yazabiliyor? İkincisi, “üretken model” dediğimiz şey matematiksel olarak tam olarak neyi öğreniyor ve bu bilgi ona hangi ek yetenekleri veriyor? Üçüncüsü, LLM’ler, VAE’ler, GAN’lar, diffusion ve flow modelleri bu haritanın neresinde duruyor ve bir metin yazdığında bir görüntü üretici o metne uygun resmi nasıl çiziyor? Her fikri yine önce bir örnek ve bir animasyonla göstereceğim, formüller ancak sezgi oturduktan sonra gelecek.
+
+## 1. İki farklı soru: ayırt etmek ve üretmek
+
+E-posta kutundaki spam filtresini düşün. Bu filtre her gelen e-postaya bakıyor ve tek bir soruya cevap veriyor: bu e-posta spam mı, değil mi? Filtrenin bu iş için öğrenmesi gereken şey, spam ile normal e-postayı birbirinden ayıran işaretler. İçinde “bedava” kelimesi geçen, çok sayıda link barındıran ve okuru acele ettiren e-postalar spam olmaya daha yakın. Filtre bu işaretleri tartıp bir karar veriyor ve iş orada bitiyor. Bu tür modellere *ayırt edici* (discriminative) model deniyor, çünkü tek görevleri farklı türdeki örnekleri birbirinden ayırt etmek.
+
+Şimdi aynı e-postaları okuyarak eğitilmiş ikinci bir model düşün. Bu model e-postaların neye benzediğini öğrenmiş durumda. Spam e-postalar genellikle “Tebrikler!” diye başlıyor, bir ödülden bahsediyor, kısa bir link veriyor ve bir süre sınırı koyuyor. Normal e-postalar ise birine hitap ediyor, bir toplantıdan ya da bir dosyadan bahsediyor. Bu bilgiye sahip bir model, ondan istediğinde hiç görmediği ama spam’e çok benzeyen yepyeni bir e-posta yazabiliyor. Bu tür modellere *üretken* (generative) model deniyor. ChatGPT, Claude, Stable Diffusion ve Midjourney’nin hepsi bu ikinci grupta.
+
+Aşağıdaki animasyonda aynı e-postalarla eğitilmiş bu iki modeli yan yana izleyebilirsin. İLERİ düğmesiyle adım adım ilerle ya da OYNAT’a basıp baştan sona izle. Her adımda ne olduğunu alttaki açıklama anlatıyor.
+
+<Lg1TwoMachines
+  n={1}
+  label="Aynı veri, iki farklı makine"
+  inbox={[
+    { y: 'spam', t: 'Tebrikler! Bedava telefon kazandınız, hemen tıklayın.' },
+    { y: 'normal', t: 'Yarınki toplantı 14.00’e alındı, sunum ekte.' },
+    { y: 'spam', t: 'Son 24 saat! Hesabınızı doğrulayın, yoksa kapanacak.' },
+    { y: 'normal', t: 'Faturanı ilettim, bir göz atabilir misin?' },
+  ]}
+  text={{
+    inbox: 'ORTAK EĞİTİM VERİSİ · ETİKETLİ E-POSTALAR',
+    leftTitle: 'AYIRT EDİCİ MODEL',
+    leftFormula: 'p(etiket | e-posta)',
+    rightTitle: 'ÜRETKEN MODEL',
+    rightFormula: 'p(e-posta | etiket)',
+    input: 'GİRİŞ',
+    email: '“Bedava tatil kazandınız! Bilgilerinizi bu linke girin.”',
+    output: 'ÇIKIŞ',
+    probs: [{ k: 'spam', v: 0.97 }, { k: 'normal', v: 0.03 }],
+    ask: '“Bana bir spam e-postası yazar mısın?”',
+    cant: 'Yapamaz. Elinde e-postadan etikete giden bir fonksiyon var, e-postaların neye benzediğine dair bir bilgisi yok.',
+    cond: 'KOŞUL',
+    condValue: 'etiket = spam',
+    gen: ['Tebrikler!', ' Bu hafta', ' şanslı', ' 100', ' kişiden', ' birisiniz.', ' Hediye', ' çekinizi', ' almak', ' için', ' 2 saat', ' içinde', ' tıklayın.'],
+    bayes: [
+      'p(e-posta | spam)   = 2 × 10⁻⁹',
+      'p(e-posta | normal) = 4 × 10⁻¹²',
+      '→ spam açıklaması 500 kat daha olası',
+      '→ p(spam | e-posta) ≈ %99,8',
+    ],
+    prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →',
+  }}
+  stages={[
+    'İki model de aynı eğitim verisini görüyor. Bu veri, her birinin yanında “spam” ya da “normal” etiketi olan binlerce e-postadan oluşuyor. Veri aynı olduğu için aradaki bütün fark, her modelin bu veriden neyi öğrenmeye çalıştığından geliyor.',
+    'Ayırt edici model yeni bir e-postayı okuyor ve iki etiket için bir olasılık veriyor. Bu e-postada “bedava”, “kazandınız” ve bir link olduğu için spam olasılığı %97 çıkıyor. Model tam olarak bunun için eğitildi, yani bir e-postayı alıp etiketin olasılığını, p(etiket | e-posta)’yı hesaplamak için.',
+    'Aynı modelden bir spam e-postası yazmasını istediğimizde ise elinde kullanabileceği hiçbir şey yok. Model eğitim boyunca sadece spam ile normal e-postayı ayıran işaretlere baktı. E-postaların geri kalanının nasıl göründüğünü hiç öğrenmedi, çünkü sınıflandırma için buna ihtiyacı yoktu.',
+    'Üretken model ise e-postaların kendisinin neye benzediğini öğrendi. Ona “spam yaz” koşulunu verdiğimizde, LL-01’de gördüğümüz gibi her adımda sıradaki token’ı seçerek yepyeni bir e-posta yazıyor. Bu metin eğitim verisinde yok, ama spam e-postalarına çok benziyor.',
+    'Üretken model istersek sınıflandırma da yapabiliyor. Gelen e-postanın spam’ler arasında ne kadar olası olduğunu, normal e-postalar arasında ne kadar olası olduğunu hesaplıyor ve ikisini karşılaştırıyor. Spam açıklaması 500 kat daha olası çıktığı için, iki sınıf eşit sıklıkta görülüyorsa sonuç %99,8 spam. Bu hesabın adı Bayes kuralı ve 3. bölümde elle yapacağız.',
+  ]}
+  note="E-postalar, olasılıklar ve son karedeki sayılar temsili. Üretilen metin token token yazılıyor gibi gösterildi; gerçek token sınırları farklı olur."
+/>
+
+Animasyondaki iki model aynı veriyle eğitildi, ama biri o veriden bir karar kuralı, diğeri ise verinin kendisinin bir resmini çıkardı. Ayırt edici model bir e-postayı aldığında “bunun etiketi ne?” sorusunu çok iyi cevaplıyor, ama başka hiçbir soruyu cevaplayamıyor. Üretken model ise “e-postalar neye benziyor?” sorusunun cevabını öğrendiği için hem yeni e-posta yazabiliyor hem de biraz hesapla sınıflandırma yapabiliyor.
+
+Bu iki modeli olasılık diliyle yazmak çok işimize yarayacak, çünkü kaynaklarda hep bu gösterimle karşılaşacaksın. Girişe `x`, etikete `y` diyelim. Bizim örneğimizde `x` bir e-posta, `y` ise “spam” ya da “normal”.
+
+```text
+Ayırt edici model:  p(y | x)   "Bu x verildiğinde, etiketin y olma olasılığı ne?"
+Üretken model:      p(x | y)   "Etiket y ise, x’in böyle görünme olasılığı ne?"
+                    p(x)       "Etiket yoksa, x’in böyle görünme olasılığı ne?"
+```
+
+Dikey çizgiyi “verildiğinde” diye okuyabilirsin. Google’ın makine öğrenmesi eğitimindeki tanım da tam olarak bu. Ayırt edici modeller koşullu olasılık `p(y | x)`’i yakalıyor, üretken modeller ise ortak olasılık `p(x, y)`’yi, etiket yoksa da sadece `p(x)`’i yakalıyor. Ortak olasılığı bilmek, `p(x | y)`’yi ve sınıfların ne sıklıkta görüldüğünü, yani `p(y)`’yi bilmekle aynı şey, çünkü `p(x, y) = p(x | y) · p(y)`.
+
+## 2. Küçük bir örnek: 12 e-posta, iki bakış
+
+Bu ayrımı somutlaştırmak için oyuncak bir örnek kuralım. Her e-postayı sadece iki sayıyla tarif ettiğimizi düşün. Birinci sayı e-postadaki link sayısı, ikinci sayı ise “bedava”, “kazandınız” gibi şüpheli kelimelerin kaç kez geçtiği. Böylece her e-posta bir düzlemde tek bir noktaya dönüşüyor, tıpkı LL-03’te kelimelere iki puan verip onları haritaya yerleştirdiğimiz gibi. Elimizde 6 normal ve 6 spam olmak üzere 12 e-posta var:
+
+| Sınıf | E-postalar (link, şüpheli kelime) | Ortalama |
+|---|---|---|
+| normal | (1, 1) (3, 1) (2, 0) (2, 2) (1, 0) (3, 2) | (2, 1) |
+| spam | (5, 4) (7, 4) (6, 3) (6, 5) (5, 3) (7, 5) | (6, 4) |
+
+Aşağıdaki şekil bu 12 noktayı gösteriyor ve aynı veriye iki modelin nasıl baktığını adım adım anlatıyor. İLERİ ile turu takip edebilirsin. Tur bittiğinde üstteki sekmelerle iki bakış arasında geçebilir, grafiğin herhangi bir yerine tıklayıp oraya yeni bir e-posta koyabilir ve üretken modda “YENİ E-POSTA ÜRET” düğmesiyle modelin yeni noktalar üretmesini izleyebilirsin.
+
+<Lg1DensityLab
+  n={2}
+  label="Sınır mı, yoğunluk mu?"
+  data={[
+    { c: 0, p: [1, 1] }, { c: 0, p: [3, 1] }, { c: 0, p: [2, 0] }, { c: 0, p: [2, 2] }, { c: 0, p: [1, 0] }, { c: 0, p: [3, 2] },
+    { c: 1, p: [5, 4] }, { c: 1, p: [7, 4] }, { c: 1, p: [6, 3] }, { c: 1, p: [6, 5] }, { c: 1, p: [5, 3] }, { c: 1, p: [7, 5] },
+  ]}
+  means={[[2, 1], [6, 4]]}
+  variance={0.6667}
+  text={{
+    classes: ['normal', 'spam'],
+    x: 'LİNK SAYISI →',
+    y: '↑ ŞÜPHELİ KELİME',
+    disc: 'AYIRT EDİCİ',
+    gen: 'ÜRETKEN',
+    sample: 'YENİ E-POSTA ÜRET',
+    clear: 'TEMİZLE',
+    prev: '← GERİ',
+    next: 'İLERİ →',
+    hint: 'Grafiğe tıklayarak yeni bir e-posta koy. Sekmelerle iki model arasında geç.',
+    pyx: 'p({c} | x)',
+    pxy: 'p(x | {c})',
+    px: 'p(x)',
+    bayes: 'Bayes ile p({c} | x)',
+    usual: 'p(x) makul büyüklükte, yani bu nokta modelin gördüğü e-postalara benziyor.',
+    unusual: 'p(x) neredeyse sıfır. Üretken model “ben böyle bir e-posta hiç görmedim” diyebiliyor.',
+    discSays: 'Ayırt edici model sadece noktanın sınırın hangi tarafında olduğuna ve sınıra ne kadar uzak olduğuna bakıyor.',
+    sampled: 'Model önce bir sınıf seçti ({c}), sonra o sınıfın dağılımından bir nokta çekti: ({x}; {y}).',
+    boundary: 'karar sınırı',
+    point: 'üretilen e-posta',
+  }}
+  stages={[
+    { mode: 'data', caption: 'Her nokta bir e-posta. Mor noktalar normal, turuncu noktalar spam. Normal e-postalar sol altta, az link ve az şüpheli kelimeyle toplanmış. Spam’ler ise sağ üstte duruyor.' },
+    { mode: 'disc', caption: 'Ayırt edici model bu iki grubu ayıran bir çizgi arıyor. Kesikli çizgi karar sınırı. Sağ üst taraf turuncuya, sol alt taraf mora boyandı ve renk koyulaştıkça model kararından daha emin. Model noktaların kendi sınıfı içinde nasıl dağıldığıyla hiç ilgilenmiyor, onu sadece çizginin yeri ilgilendiriyor.' },
+    { mode: 'disc', test: [4, 3], caption: 'Yeni bir e-posta geldi: 4 link, 3 şüpheli kelime. Nokta çizginin spam tarafında, ama çizgiye yakın. Bu yüzden model %90 civarında bir spam olasılığı veriyor. Bu sayıyı 3. bölümde elle hesaplayacağız.' },
+    { mode: 'gen', caption: 'Şimdi aynı veriye üretken modelin gözüyle bakalım. Bu model her sınıf için “bu sınıftaki e-postalar düzlemde nasıl dağılıyor?” sorusunu cevaplıyor. Halkalar, her sınıfın ortalamasının çevresinde e-posta bulma olasılığının nerede yüksek olduğunu gösteriyor. Merkeze yaklaştıkça renk koyulaşıyor ve olasılık artıyor.' },
+    { mode: 'gen', samples: 8, caption: 'Yoğunluğu bilen bir model yeni örnek üretebiliyor. Önce yazı tura atar gibi bir sınıf seçiyor, sonra o sınıfın halkalarının içinden rastgele bir nokta çekiyor. Kesikli çerçeveli 8 nokta bu şekilde üretildi. Hiçbiri eğitim verisinde yok, ama hepsi gerçek e-postaların durduğu yerlere düştü.' },
+    { mode: 'gen', test: [2, 8], caption: 'Bu kez tuhaf bir e-posta geldi: sadece 2 link ama 8 şüpheli kelime. Üretken model iki sınıf için de bu noktanın olasılığını hesaplıyor ve ikisinin de neredeyse sıfır olduğunu görüyor. Yani bu e-posta, modelin şimdiye kadar gördüğü hiçbir şeye benzemiyor ve model bunu fark edebiliyor.' },
+    { mode: 'disc', test: [2, 8], caption: 'Aynı noktayı ayırt edici modele sorduğumuzda ise %99,99’dan yüksek bir güvenle “spam” cevabını alıyoruz. Nokta çizginin spam tarafında ve çizgiden çok uzakta olduğu için model çok emin. Ama bu noktaya benzer hiçbir e-posta görmediğini bilmiyor, çünkü elinde sadece bir sınır var.' },
+  ]}
+  note="Üretken model burada en basit haliyle kuruldu: her sınıf için yuvarlak bir Gauss dağılımı (ortalama sınıfın ortalaması, varyans 2/3) ve eşit sınıf olasılıkları. Ayırt edici paneldeki sınır, bu Gauss modelinden Bayes ile çıkan sınırla aynı olacak şekilde çizildi; ikisinin bu örnekte neden çakıştığını 3. bölümde anlatıyorum."
+/>
+
+Şekilde gördüğün iki bakışı bir de yazıyla toparlayalım, çünkü şubenin geri kalanı bu farkın üzerine kurulu.
+
+Ayırt edici model düzlemi ikiye bölen bir çizgi öğreniyor. Bir e-postanın spam olma olasılığı sadece o e-postanın çizginin hangi tarafında olduğuna ve çizgiye ne kadar uzak olduğuna bağlı. Bu yaklaşımın güzel yanı, işe yaramayan hiçbir şeyi öğrenmeye çalışmaması. Normal e-postaların sol altta yuvarlak bir bulut mu yoksa uzun bir şerit mi oluşturduğu ayırma işi için önemli olmadığı sürece, model bununla hiç ilgilenmiyor.
+
+Üretken model ise her sınıf için bir *olasılık yoğunluğu* öğreniyor. Yoğunluk, düzlemin her noktası için “bu sınıftan bir e-posta tam burada olur mu?” sorusunun cevabını veren bir fonksiyon. Yoğunluğun yüksek olduğu yerlerde o sınıfın e-postaları sık görülüyor, düşük olduğu yerlerde ise neredeyse hiç görülmüyor. Bu bilgi modele ayırt edici modelde olmayan iki yetenek veriyor. Birincisi, yoğunluğun yüksek olduğu yerlerden nokta çekerek yeni örnekler üretebiliyor. İkincisi, hiç görmediği türden bir girdiyle karşılaştığında bunu `p(x)`’in çok küçük çıkmasından anlayabiliyor. Bu ikinci yeteneğe *aykırı değer tespiti* (outlier ya da out-of-distribution detection) deniyor.
+
+<PullQuote>Sınıflandıran sınırı, üreten dünyayı öğrenir.</PullQuote>
+
+## 3. Formüllerin arkası: Bayes köprüsü
+
+Şimdi şekildeki sayıları elle hesaplayalım. Önce üretken modelin ne öğrendiğine bakalım. Model her sınıf için bir ortalama ve bir yayılma ölçüsü, yani varyans öğreniyor. Normal e-postaların ortalaması `(2, 1)`, spam’lerinki `(6, 4)`. Varyansı hesaplamak için her noktanın kendi sınıfının ortalamasından ne kadar saptığına bakıyoruz. Normal sınıfta link sayısındaki sapmalar −1, 1, 0, 0, −1, 1 olduğu için karelerinin ortalaması 4/6, yani yaklaşık 0,67. Diğer eksen ve spam sınıfı için de aynı sayı çıkıyor, bu yüzden bütün sınıflarda σ² = 2/3 kullanıyoruz.
+
+Bu bilgiyle, bir noktanın bir sınıfa ne kadar uyduğunu ölçen Gauss yoğunluğunu yazabiliyoruz. İki boyutlu ve yuvarlak bir Gauss için formül şöyle:
+
+```text
+p(x | sınıf) = 1 / (2π σ²) · exp( −d² / (2σ²) )
+
+d² = x ile sınıfın ortalaması arasındaki uzaklığın karesi
+```
+
+Formülün mantığı basit. Nokta ortalamaya yaklaştıkça `d²` küçülüyor, üstel ifade 1’e yaklaşıyor ve yoğunluk büyüyor. Nokta uzaklaştıkça üstel ifade çok hızlı bir şekilde sıfıra iniyor. Öndeki `1 / (2π σ²)` sadece toplam olasılığın 1 çıkmasını sağlayan bir sabit ve σ² = 2/3 için 0,239 ediyor.
+
+Şekildeki ilk test e-postası olan `(4, 3)` için hesabı yapalım:
+
+```text
+d² (spam’e)   = (4 − 6)² + (3 − 4)² = 4 + 1 = 5
+d² (normal’e) = (4 − 2)² + (3 − 1)² = 4 + 4 = 8
+2σ² = 4/3
+
+p(x | spam)   = 0,239 · exp(−5 / 1,333) = 0,239 · exp(−3,75) ≈ 0,0056
+p(x | normal) = 0,239 · exp(−8 / 1,333) = 0,239 · exp(−6,00) ≈ 0,00059
+```
+
+Nokta spam ortalamasına daha yakın olduğu için spam yoğunluğu yaklaşık 9,5 kat daha büyük çıktı. Ama asıl sorumuz “bu e-posta spam mı?” ve bunun cevabı `p(spam | x)`. Üretken modelden bu sayıya *Bayes kuralı* ile ulaşıyoruz:
+
+```text
+                    p(x | spam) · p(spam)
+p(spam | x) = ─────────────────────────────────────────────
+              p(x | spam) · p(spam) + p(x | normal) · p(normal)
+
+            = (0,0056 · 0,5) / (0,0056 · 0,5 + 0,00059 · 0,5)
+            ≈ 0,905
+```
+
+Şekilde gördüğün %90 tam olarak bu. Paydadaki toplam da tek başına anlamlı bir sayı, çünkü `p(x)`’in kendisi. Bu örnekte yaklaşık 0,0031 çıkıyor. `(2, 8)` noktasında ise aynı hesap 4,5 × 10⁻¹² gibi akıl almaz derecede küçük bir sayı veriyor ve modelin “bu e-posta hiçbir şeye benzemiyor” demesi buradan geliyor.
+
+Bayes kuralı, üretken modelden ayırt edici modele giden bir köprü. `p(x | y)` ve `p(y)`’yi biliyorsan `p(y | x)`’i her zaman hesaplayabilirsin. Ters yön ise mümkün değil. Elinde sadece `p(y | x)` varsa `p(x)`’i geri elde edemezsin, çünkü o bilgi modelin hiçbir yerinde yok. 1. şekildeki ayırt edici modelin spam e-postası yazamamasının matematiksel sebebi bu.
+
+### Bu örnekte iki model neden aynı sınırı buldu?
+
+2. şekildeki iki panelin aynı sınırı göstermesi bir tesadüf değil. Sınıfların aynı varyansa sahip Gauss dağılımları olduğunu varsaydığında, Bayes kuralından çıkan `p(spam | x)` tam olarak bir *lojistik fonksiyon* şeklini alıyor:
+
+```text
+p(spam | x) = 1 / (1 + exp(−(w · x + b)))
+
+w = (μ_spam − μ_normal) / σ²           = (4, 3) / (2/3) = (6; 4,5)
+b = −(‖μ_spam‖² − ‖μ_normal‖²) / (2σ²) = −(52 − 5) / (4/3) = −35,25
+
+(4, 3) için:  w · x + b = 24 + 13,5 − 35,25 = 2,25
+              1 / (1 + exp(−2,25)) ≈ 0,905
+```
+
+Bu formül, *lojistik regresyon* denen ayırt edici modelin formülüyle birebir aynı. Fark, `w` ve `b` sayılarına nasıl ulaşıldığında. Üretken model önce ortalamaları ve varyansı öğreniyor, `w` ile `b`’yi onlardan türetiyor. Lojistik regresyon ise ortalamalarla hiç uğraşmıyor ve `w` ile `b`’yi doğrudan, sınıflandırma hatasını en aza indirerek öğreniyor. Sonuç olarak üretken model veri hakkında bir varsayımda bulunuyor (“her sınıf yuvarlak bir Gauss bulutu”) ve bu varsayım doğruysa az veriyle çok hızlı öğreniyor. Varsayım yanlışsa sınırı yanlış yere koyabiliyor. Ayırt edici model böyle bir varsayımda bulunmadığı için bu riski taşımıyor, ama aynı işi yapmak için daha fazla veriye ihtiyaç duyuyor.
+
+Andrew Ng ile Michael Jordan 2001’de bu dengeyi tam olarak inceleyen kısa bir makale yayımladı. Makalede üretken bir sınıflandırıcı olan naive Bayes ile onun ayırt edici karşılığı olan lojistik regresyon karşılaştırılıyor. Sonuç, yaygın “ayırt edici model her zaman daha iyidir” inancını biraz düzeltiyor. Veri çok olduğunda lojistik regresyon gerçekten daha düşük bir hataya ulaşıyor. Ama naive Bayes kendi ulaşabileceği en iyi hataya çok daha az örnekle yaklaşıyor. Makaleye göre bunun için gereken örnek sayısı, özellik sayısıyla birlikte lojistik regresyonda doğrusal, naive Bayes’te ise sadece logaritmik olarak büyüyor. Bu yüzden az veride üretken model, çok veride ayırt edici model öne geçiyor ve arada ikisinin yer değiştirdiği bir nokta var.
+
+<Callout type="not">
+“Ayırt edici” ve “üretken” kelimeleri bir modelin neyi öğrendiğini ve nasıl kullanıldığını anlatıyor, mimarisi hakkında doğrudan bir şey söylemiyor. Örneğin bir LLM üretken bir model, ama ona “Bu e-posta spam mı? Sadece evet ya da hayır yaz.” dediğinde onu ayırt edici bir iş için kullanmış oluyorsun. Tersine, BERT gibi bir encoder’ın üstüne bir sınıflandırma katmanı koyup spam filtresi eğittiğinde ortaya tamamen ayırt edici bir model çıkıyor. LL-G3’te göreceğin GAN’da ise üretken bir modelin içinde, eğitime yardım eden ayırt edici bir model çalışıyor.
+</Callout>
+
+## 4. LLM de bir üretken model
+
+Bu ayrımı öğrendikten sonra LL-01’e geri dönüp baktığında tanıdık bir şey göreceksin. Bir dil modeli her adımda sıradaki token için bir olasılık listesi üretiyor, yani `p(sıradaki token | önceki token’lar)` hesaplıyor. Bu ilk bakışta bir sınıflandırma problemine benziyor, çünkü model her adımda sözlükteki 50 bin ya da 200 bin “sınıf” arasından birini seçiyor. Ama bu koşullu olasılıkları art arda çarptığında bütün bir metnin olasılığını, yani `p(x)`’i elde ediyorsun. Olasılık teorisindeki *zincir kuralı* tam olarak bunu söylüyor:
+
+```text
+p(x₁, x₂, …, x_T) = p(x₁) · p(x₂ | x₁) · p(x₃ | x₁, x₂) · … · p(x_T | x₁, …, x_{T−1})
+```
+
+Aşağıdaki dört kutu bu çarpımı kısa bir cümle üzerinde gösteriyor. Kutulardaki olasılıklar temsili, ama hesap gerçek bir modelin yaptığıyla aynı.
+
+<Steps
+  n={3}
+  caption="Bir cümlenin olasılığı, token olasılıklarının çarpımı (sayılar temsili)"
+  steps={[
+    { label: '1 · Kedi', code: 'p(Kedi) = 0,002', note: 'İlk token’ın olasılığı. Bir cümleye “Kedi” ile başlamak pek sık görülmüyor.' },
+    { label: '2 · süt', code: 'p(süt | Kedi) = 0,05', note: '“Kedi”den sonra “süt” gelmesi makul bir ihtimal.' },
+    { label: '3 · içti', code: 'p(içti | Kedi süt) = 0,4', note: 'Bağlam netleştikçe olasılıklar büyüyor.' },
+    { label: '4 · .', code: 'p(. | Kedi süt içti) = 0,6', note: 'Toplam: 0,002 · 0,05 · 0,4 · 0,6 = 0,000024' },
+  ]}
+/>
+
+Yani bir LLM, metinlerin olasılık dağılımı `p(x)`’i parça parça öğrenen bir üretken model. Bu yaklaşıma *otoregresif* (autoregressive) model deniyor, çünkü model her adımda kendi ürettiği önceki parçalara bakarak bir sonrakini üretiyor. Eğitim hedefi de bu yüzden üretken bir hedef. LL-01’de gördüğün loss, modelin gerçek metinlere verdiği olasılığı büyütmeye çalışıyor ve bu yönteme *maximum likelihood* deniyor. Model eğitildikten sonra bu dağılımdan örnek çekmek, yani metin üretmek, LL-11’de göreceğimiz temperature ve top-p ayarlarıyla yapılıyor.
+
+Bu bakış açısı şubenin geri kalanı için önemli bir soruyu da beraberinde getiriyor. Metin, token denen ayrık parçalardan oluşuyor ve doğal olarak soldan sağa ilerliyor, bu yüzden onu parça parça üretmek çok doğal. Peki 1024 × 1024 piksellik bir resimde ne olacak? Bir milyondan fazla pikseli tek tek, her birini öncekilere bakarak üretmek hem çok yavaş hem de resim için pek doğal değil. Diğer üretken model aileleri bu soruya farklı cevaplar vermek için ortaya çıktı.
+
+## 5. Üretken model aileleri: bir harita
+
+Stanford’un CS236 dersinin notlarında üretken modellemenin neden zor bir problem olduğu güzel bir örnekle anlatılıyor. Olası bütün resimlerin sayısı, ImageNet gibi yaklaşık 15 milyon resimlik bir veri setiyle kıyaslanamayacak kadar büyük. Model bu küçük örnekten, bütün resimler uzayında gerçek resimlerin nerede durduğunu tahmin etmek zorunda. Farklı aileler bu problemi farklı varsayımlarla ve farklı hilelerle çözüyor. Hepsinin amacı aynı olsa da, olasılığı tam hesaplayıp hesaplayamamaları, üretim hızları ve örneklerin kalitesi konusunda farklı ödünler veriyorlar.
+
+Aşağıdaki haritada beş ana aileyi yan yana görebilirsin. Bir aileye tıkla ve soldaki 8 × 8’lik küçük resmin o ailede nasıl üretildiğini OYNAT ile izle. Resim her ailede aynı, yani bir kalp. Değişen tek şey, o kalbe hangi yoldan varıldığı.
+
+<Lg1FamilyMap
+  n={4}
+  label="Üretken model aileleri"
+  center="Hepsinin amacı aynı: gerçek veriye benzeyen yeni örnekler üretmek. Farkları, p(x)’i nasıl temsil ettiklerinde ve ondan nasıl örnek çektiklerinde."
+  families={[
+    { key: 'ar', name: 'Otoregresif', tag: 'LL-01 · ANA HAT', href: '/llm-hatti/ll/ll-01/',
+      idea: 'Veriyi parça parça üretir ve her parçayı kendinden öncekilere bakarak tahmin eder. LLM’ler bu aileden.',
+      facts: ['Olasılığı tam hesaplayabilir, çünkü p(x) koşullu olasılıkların çarpımı.', 'Üretim sıralı olduğu için uzun çıktılarda yavaş.', 'Örnekler: GPT, Llama, Claude; görüntüde PixelCNN.'],
+      frames: [
+        { reveal: 0, caption: 'Boş bir tuvalle başlıyoruz. Otoregresif model resmi soldan sağa ve yukarıdan aşağı, tıpkı bir metni okur gibi piksel piksel yazacak.' },
+        { reveal: 0.33, caption: 'Her yeni piksel, o ana kadar yazılmış bütün piksellere bakılarak seçiliyor. Bu tam olarak LL-01’deki “sıradaki token’ı tahmin et” işi, sadece token’ların yerinde pikseller var.' },
+        { reveal: 0.66, caption: 'Resmin üst kısmı oluştu. Model alt kısmı yazarken üstte ne çizildiğini bildiği için kalbin şeklini tutarlı bir şekilde sürdürebiliyor.' },
+        { reveal: 1, caption: 'Resim tamamlandı. 64 piksel için 64 adım gerekti. Bir milyon piksellik bir resimde bu bir milyon adım demek ve bu yüzden görüntüde çoğu zaman başka aileler tercih ediliyor.' },
+      ] },
+    { key: 'vae', name: 'VAE', tag: 'LL-G3', href: '/llm-hatti/ll/ll-g3/',
+      idea: 'Veriyi küçük bir gizli koda (z) sıkıştırmayı ve o koddan geri açmayı öğrenir. Üretirken basit bir dağılımdan rastgele bir z çeker ve onu decoder’dan geçirir.',
+      facts: ['Tek adımda üretir, bu yüzden hızlı.', 'Çıktılar çoğu zaman biraz bulanık oluyor.', 'Stable Diffusion’da resmi küçük bir koda indirip geri açan parça bir VAE.'],
+      frames: [
+        { mix: 1, badge: 'z ~ N(0, 1)', caption: 'Üretim, standart normal dağılım gibi çok basit bir dağılımdan rastgele bir kod çekerek başlıyor. Bu kod henüz bir resim değil, birkaç sayıdan oluşan küçük bir liste.' },
+        { mix: 0.5, soft: true, badge: 'decoder', caption: 'Decoder denen ağ bu kodu alıyor ve onu resim boyutuna açıyor. Eğitim sırasında gerçek resimleri koda sıkıştırıp geri açmayı öğrendiği için, rastgele bir koddan da makul bir resim çıkarabiliyor.' },
+        { mix: 0, soft: true, badge: 'decoder', caption: 'Sonuç tek bir geçişte çıktı. Kenarların biraz yumuşak olduğuna dikkat et. VAE’ler ortalamaya yakın, hafif bulanık resimler üretmeye yatkın.' },
+      ] },
+    { key: 'gan', name: 'GAN', tag: 'LL-G3', href: '/llm-hatti/ll/ll-g3/',
+      idea: 'İki ağ birbiriyle yarışır. Generator gürültüden sahte örnekler üretir, discriminator ise gerçek örnekleri sahtelerden ayırmaya çalışır.',
+      facts: ['Tek adımda ve çok keskin örnekler üretir.', 'Eğitimi dengesiz olabilir; model birkaç örneği tekrarlamaya saplanabilir (mode collapse).', 'Olasılığı açıkça hesaplamaz.'],
+      frames: [
+        { mix: 1, badge: 'z', caption: 'GAN da rastgele bir gürültü vektörüyle başlıyor. Generator’ın işi bu gürültüyü gerçekçi bir resme çevirmek.' },
+        { mix: 0, badge: 'generator', caption: 'Generator tek bir geçişte bir resim üretiyor. Ama eğitim sırasında kimse ona “doğru resim bu” demiyor, çünkü rastgele bir gürültüyle eşleşen bir doğru cevap yok.' },
+        { mix: 0, badge: 'GERÇEK Mİ?', caption: 'Geri bildirim discriminator’dan geliyor. Bu ağ, bu istasyonda konuştuğumuz anlamda ayırt edici bir model ve tek sorusu “bu resim gerçek mi, sahte mi?”. Generator onu kandırmaya çalıştıkça daha gerçekçi resimler üretmeyi öğreniyor.' },
+      ] },
+    { key: 'diff', name: 'Diffusion', tag: 'LL-G2', href: '/llm-hatti/ll/ll-g2/',
+      idea: 'Eğitimde resimlere adım adım gürültü eklenir ve model bu gürültüyü geri almayı öğrenir. Üretirken saf gürültüden başlar ve onu adım adım temizler.',
+      facts: ['Bugünkü görüntü ve video üreticilerinin çoğunun temeli.', 'Kalite çok yüksek, ama onlarca adım gerektirdiği için yavaş.', 'Örnekler: Stable Diffusion, Imagen.'],
+      frames: [
+        { mix: 1, caption: 'Diffusion modeli tamamen rastgele bir gürültüyle başlıyor. Bu, televizyonun karıncalı ekranı gibi hiçbir şey ifade etmeyen bir resim.' },
+        { mix: 0.66, caption: 'Model her adımda resimdeki gürültünün bir kısmını tahmin edip çıkarıyor. İlk adımlardan sonra kabaca bir şekil belirmeye başlıyor.' },
+        { mix: 0.33, caption: 'Adımlar ilerledikçe şekil netleşiyor. Model büyük yapıyı erken adımlarda, ince ayrıntıları ise son adımlarda yerleştiriyor.' },
+        { mix: 0, caption: 'Gürültünün tamamı temizlendi ve geriye kalp kaldı. İlk DDPM makalesinde bu süreç 1000 adım sürüyordu, bugünkü hızlı örnekleyicilerle ise çoğu zaman 20 ile 50 adım arasında bitiyor. Ayrıntıları LL-G2’de.' },
+      ] },
+    { key: 'flow', name: 'Flow', tag: 'ŞUBEDE AYRI DURAK YOK',
+      idea: 'Basit bir gürültüyü, tersine çevrilebilen bir dizi dönüşümle veriye çevirir. Her adım geri alınabildiği için bir resmin olasılığı tam olarak hesaplanabilir.',
+      facts: ['Hem tam olasılık hem tek geçişte üretim sunar.', 'Her katmanın tersine çevrilebilir olması gerektiği için mimari kısıtlı.', 'Örnekler: RealNVP, Glow. Fikir bugün flow matching yöntemlerinde yaşıyor.'],
+      frames: [
+        { mix: 1, badge: 'z', caption: 'Flow modeli de basit bir gürültüyle başlıyor, ama onu her biri geri alınabilen dönüşümlerle adım adım şekillendiriyor.' },
+        { mix: 0.55, badge: 'f₁', caption: 'İlk dönüşümden sonra gürültü biraz şekil aldı. Bu dönüşümün tersi de biliniyor, yani resimden geriye, gürültüye de dönülebiliyor.' },
+        { mix: 0.2, badge: 'f₂', caption: 'İkinci dönüşümden sonra kalp belirginleşti. Her dönüşümün hacmi nasıl değiştirdiği hesaplanabildiği için model, sonuçtaki resmin olasılığını da tam olarak verebiliyor.' },
+        { mix: 0, badge: 'f₃', caption: 'Son dönüşümle resim tamamlandı. Stable Diffusion 3 gibi bazı yeni görüntü modelleri, diffusion ile flow fikirlerini birleştiren rectified flow yöntemiyle eğitiliyor.' },
+      ] },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', pick: 'Üretken model ailesi seç', open: 'İstasyona git →' }}
+  note="Temsili. Gerçek modeller milyonlarca piksel ve yüz milyonlarca parametreyle çalışıyor; burada her ailenin üretim yolunun şeklini göstermek için 8 × 8’lik tek bir resim kullandım."
+/>
+
+Haritadaki aileleri iki soruyla birbirinden ayırabilirsin. İlk soru, modelin bir örneğin olasılığını, yani `p(x)`’i tam olarak hesaplayıp hesaplayamadığı. Otoregresif modeller ve flow modelleri bunu yapabiliyor ve bu yüzden onlara *açık olasılıklı* (explicit likelihood) modeller deniyor. VAE’ler bu olasılığın bir alt sınırını hesaplayabiliyor, diffusion modelleri de buna benzer bir sınırla eğitiliyor. GAN’lar ise olasılıkla hiç uğraşmıyor ve sadece örnek üretmeyi öğreniyor. İkinci soru, bir örneğin kaç adımda üretildiği. VAE, GAN ve flow tek geçişte üretiyor. Otoregresif modeller parça sayısı kadar, diffusion modelleri de gürültü temizleme adımı kadar geçiş gerektiriyor.
+
+Bu ailelerin ayrıntılarını şubenin sonraki duraklarında göreceğiz. LL-G2 diffusion modellerine, LL-G3 VAE ve GAN’lara, LL-G4 ise bütün bunların metin, görüntü, ses ve videoyu aynı sistemde nasıl buluşturduğuna ayrılmış durumda.
+
+<Callout type="uyari">
+Gerçek sistemler çoğu zaman tek bir aileye sığmıyor. Stable Diffusion, resmi önce bir VAE ile küçük bir koda sıkıştırıyor, diffusion sürecini bu küçük kod üzerinde çalıştırıyor ve en sonda kodu yine VAE ile resme açıyor. Bazı görüntü ve video modelleri ise diffusion’ın içinde transformer kullanıyor. Bu yüzden haritadaki aileleri, gerçek sistemlerde sık sık bir araya getirilen fikirler olarak düşünmek daha doğru.
+</Callout>
+
+## 6. Koşullu üretim: metinden görsele
+
+Şimdiye kadar konuştuğumuz üretim çoğunlukla koşulsuzdu. Model `p(x)`’ten bir örnek çekiyor ve ne çıkacağını biz seçemiyoruz. Bir görüntü modeline “karda oturan turuncu bir kedi” yazdığında ise ondan belli bir koşula uyan bir örnek istiyorsun, yani `p(resim | metin)`’den örnek çekmesini istiyorsun. Bu yaklaşıma *koşullu üretim* (conditional generation) deniyor. Spam örneğinde “etiket = spam” koşuluyla e-posta üretmek de aslında bunun en basit haliydi. Aşağıdaki animasyonda koşul eklendikçe örneklerin nereye düştüğünün nasıl değiştiğini izleyebilirsin.
+
+<SpaceStory
+  n={5}
+  label="Koşul, üretimi daraltıyor"
+  groups={['Kedi resimleri', 'Köpek resimleri', 'Araba resimleri', 'Üretilen']}
+  points={[
+    { w: 'k1', g: 0 }, { w: 'k2', g: 0 }, { w: 'k3', g: 0 }, { w: 'k4', g: 0 },
+    { w: 'd1', g: 1 }, { w: 'd2', g: 1 }, { w: 'd3', g: 1 },
+    { w: 'a1', g: 2 }, { w: 'a2', g: 2 }, { w: 'a3', g: 2 },
+    { w: 'u1', g: 3 }, { w: 'u2', g: 3 }, { w: 'u3', g: 3 },
+  ]}
+  frames={[
+    { caption: 'Her nokta bir resmi temsil ediyor ve benzer resimler birbirine yakın duruyor, tıpkı LL-03’teki anlam uzayında olduğu gibi. Eğitim verisinde kedi, köpek ve araba resimleri var ve her grup kendi bölgesinde toplanmış.',
+      pts: { k1: [1.5, 7.5], k2: [2.6, 8.4], k3: [1.2, 6.2], k4: [3.0, 6.8], d1: [7.0, 8.0], d2: [8.2, 7.2], d3: [7.6, 6.2], a1: [4.6, 1.8], a2: [5.8, 2.6], a3: [6.2, 1.2] },
+      labels: { k1: 'kedi', k2: 'kedi', k3: 'kedi', k4: 'kedi', d1: 'köpek', d2: 'köpek', d3: 'köpek', a1: 'araba', a2: 'araba', a3: 'araba' } },
+    { caption: 'Koşulsuz üretimde model p(x)’ten örnek çekiyor. Üretilen resimler gerçek resimlerin durduğu bölgelere düşüyor, ama hangi bölgeye düşeceklerini biz seçemiyoruz. Bu sefer bir köpek, bir araba ve bir kedi çıktı.',
+      pts: { k1: [1.5, 7.5], k2: [2.6, 8.4], k3: [1.2, 6.2], k4: [3.0, 6.8], d1: [7.0, 8.0], d2: [8.2, 7.2], d3: [7.6, 6.2], a1: [4.6, 1.8], a2: [5.8, 2.6], a3: [6.2, 1.2], u1: [7.8, 7.6], u2: [5.2, 1.6], u3: [2.0, 7.0] },
+      labels: { k1: 'kedi', k2: 'kedi', k3: 'kedi', k4: 'kedi', d1: 'köpek', d2: 'köpek', d3: 'köpek', a1: 'araba', a2: 'araba', a3: 'araba', u1: 'örnek', u2: 'örnek', u3: 'örnek' }, hl: ['u1', 'u2', 'u3'] },
+    { caption: 'Şimdi modele “kedi” koşulunu veriyoruz, yani p(resim | “kedi”)’den örnek çekiyoruz. Üç örneğin üçü de kedi bölgesine düştü. Koşul, modelin örnek çektiği alanı bütün resimler uzayından kedi resimlerinin bölgesine daralttı.',
+      pts: { k1: [1.5, 7.5], k2: [2.6, 8.4], k3: [1.2, 6.2], k4: [3.0, 6.8], d1: [7.0, 8.0], d2: [8.2, 7.2], d3: [7.6, 6.2], a1: [4.6, 1.8], a2: [5.8, 2.6], a3: [6.2, 1.2], u1: [2.2, 7.9], u2: [1.6, 6.8], u3: [3.2, 7.6] },
+      labels: { k1: 'kedi', k2: 'kedi', k3: 'kedi', k4: 'kedi', d1: 'köpek', d2: 'köpek', d3: 'köpek', a1: 'araba', a2: 'araba', a3: 'araba', u1: 'örnek', u2: 'örnek', u3: 'örnek' }, hl: ['u1', 'u2', 'u3'], notes: [{ x: 0.4, y: 9.6, t: 'koşul: “kedi”' }] },
+    { caption: 'Koşul daha ayrıntılı olunca alan daha da daralıyor. “Karda oturan turuncu bir kedi” yazdığında örnekler kedi bölgesinin içinde, bu tarife uyan küçük bir köşede toplanıyor. Metin ne kadar ayrıntılıysa model o kadar az seçenekle kalıyor.',
+      pts: { k1: [1.5, 7.5], k2: [2.6, 8.4], k3: [1.2, 6.2], k4: [3.0, 6.8], d1: [7.0, 8.0], d2: [8.2, 7.2], d3: [7.6, 6.2], a1: [4.6, 1.8], a2: [5.8, 2.6], a3: [6.2, 1.2], u1: [2.6, 6.4], u2: [3.0, 6.0], u3: [2.4, 5.8] },
+      labels: { k1: 'kedi', k2: 'kedi', k3: 'kedi', k4: 'kedi', d1: 'köpek', d2: 'köpek', d3: 'köpek', a1: 'araba', a2: 'araba', a3: 'araba', u1: 'örnek', u2: 'örnek', u3: 'örnek' }, hl: ['u1', 'u2', 'u3'], notes: [{ x: 0.4, y: 9.6, t: 'koşul: “karda oturan turuncu kedi”' }] },
+  ]}
+  note="Temsili. Gerçek resim uzayı milyonlarca boyutlu; burada koşulun etkisini göstermek için iki boyuta indirilmiş bir harita kullandım."
+/>
+
+Peki model “karda oturan turuncu bir kedi” cümlesini nasıl anlıyor? Burada LL-03’teki fikir tekrar karşımıza çıkıyor. Metin önce bir metin encoder’ından geçiyor ve anlamını taşıyan vektörlere çevriliyor. Stable Diffusion’ın ilk sürümleri bu iş için CLIP modelinin metin encoder’ını kullanıyor. CLIP, internetten toplanmış resim ve açıklama çiftleriyle, birbirine ait resim ve metinlerin vektörleri yakın çıkacak şekilde eğitilmiş bir model. Bu vektörler üretimin her adımında modele ek bir girdi olarak veriliyor ve diffusion modeli gürültüyü temizlerken sonucun bu tarife uyması yönünde itiliyor. Bu itmenin nasıl güçlendirildiğini ve “guidance” denen ayarın ne yaptığını LL-G2’de göreceğiz.
+
+LLM’lerde koşullu üretim zaten her gün yaptığın şey. Yazdığın prompt bir koşul ve model `p(cevap | prompt)`’tan örnek çekiyor. Bir sohbet modelinin cevabı, aynı otoregresif zincir kuralının prompt’la başlatılmış hali.
+
+## 7. Üretken modelleri nasıl değerlendiriyoruz?
+
+Ayırt edici bir modeli değerlendirmek nispeten kolay. Elinde etiketli bir test seti varsa modelin kaç tanesini doğru bildiğini sayıyorsun. Üretken modelde ise tek bir doğru cevap yok. “Bir kedi resmi çiz” dediğinde sonsuz sayıda iyi cevap var ve iyi bir model hem gerçekçi hem de çeşitli örnekler üretmeli. CS236 notlarında da üretken modelleri değerlendirmenin, özellikle örnek kalitesi söz konusu olduğunda, hâlâ açık bir araştırma problemi olduğu vurgulanıyor. Pratikte birkaç ölçüt bir arada kullanılıyor.
+
+<KeyList
+  items={[
+    { k: 'LİK', t: 'Olasılık ve perplexity.', d: 'Model, görmediği gerçek verilere ne kadar yüksek olasılık veriyor? Dil modellerinde bu perplexity olarak raporlanıyor ve düşük olması iyi. Sadece olasılığı hesaplayabilen ailelerde kullanılabiliyor.' },
+    { k: 'FID', t: 'Fréchet Inception Distance.', d: 'Gerçek ve üretilmiş resimlerden hazır bir ağla (Inception) özellik çıkarılıyor ve iki özellik dağılımının ne kadar farklı olduğu ölçülüyor. Hem kaliteyi hem çeşitliliği yakalamaya çalışıyor; düşük olması iyi.' },
+    { k: 'CLIP', t: 'CLIP skoru.', d: 'Koşullu üretimde resmin verilen metne ne kadar uyduğunu, ikisinin CLIP vektörleri arasındaki kosinüs benzerliğiyle ölçüyor. LL-03’teki kosinüs benzerliği burada da iş başında.' },
+    { k: 'İNSAN', t: 'İnsan değerlendirmesi.', d: 'İki modelin çıktısını yan yana koyup insanlara hangisini tercih ettiklerini soruyorsun. Bu yöntem pahalı ve yavaş, ama hâlâ en güvenilir yol. LL-20’de eval’ları ayrıntılı konuşacağız.' },
+  ]}
+/>
+
+Bu ölçütlerin hiçbiri tek başına yeterli değil. Örneğin eğitim verisini ezberleyip aynen geri veren bir model, gerçeğe çok benzeyen örnekler ürettiği için iyi bir FID alabilir, ama yeni hiçbir şey üretmiyor demektir. Bu yüzden üretilen örneklerin eğitim verisindeki en yakın komşularına bakmak da standart kontrollerden biri.
+
+## 8. Kendin dene
+
+Bu bölümdeki kod, 2. bölümdeki 12 e-postayı alıp aynı veriye hem ayırt edici bir model (lojistik regresyon) hem de üretken bir model (Gauss naive Bayes) eğitiyor. Sonra iki test noktası için iki modelin cevabını karşılaştırıyor, üretken modelden `p(x)`’i hesaplıyor ve ondan yeni e-posta özellikleri üretiyor.
+
+```python title="spam_iki_bakis.py"
+# pip install scikit-learn numpy
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.naive_bayes import GaussianNB
+
+# Her satır bir e-posta: [link sayısı, şüpheli kelime sayısı]; 0 = normal, 1 = spam
+X = np.array([[1, 1], [3, 1], [2, 0], [2, 2], [1, 0], [3, 2],
+              [5, 4], [7, 4], [6, 3], [6, 5], [5, 3], [7, 5]], dtype=float)
+y = np.array([0] * 6 + [1] * 6)
+
+ayirt = LogisticRegression().fit(X, y)  # p(y | x)'i doğrudan öğreniyor
+uret = GaussianNB().fit(X, y)           # p(x | y) ve p(y)'yi öğreniyor
+
+yeni = np.array([[4, 3], [2, 8]])
+print("lojistik p(spam|x):", ayirt.predict_proba(yeni)[:, 1].round(3))
+print("Gauss NB p(spam|x):", uret.predict_proba(yeni)[:, 1].round(3))
+print("ortalamalar:\n", uret.theta_)    # [[2, 1], [6, 4]]
+print("varyanslar:\n", uret.var_.round(3))
+
+def p_x(x):
+    """Üretken modelin p(x)'i: iki sınıfın yoğunluklarının ağırlıklı toplamı."""
+    pdf = np.exp(-((x - uret.theta_) ** 2) / (2 * uret.var_)) / np.sqrt(2 * np.pi * uret.var_)
+    return float((uret.class_prior_ * pdf.prod(axis=1)).sum())
+
+for x in yeni:
+    print(x, "p(x) =", f"{p_x(x):.2e}")
+
+# Üretken modelden 5 yeni "e-posta" çek: önce sınıf, sonra o sınıfın Gauss'undan bir nokta
+rng = np.random.default_rng(0)
+for _ in range(5):
+    c = rng.choice(2, p=uret.class_prior_)
+    x = rng.normal(uret.theta_[c], np.sqrt(uret.var_[c]))
+    print(["normal", "spam"][c], x.round(1))
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+Gauss naive Bayes, `(4, 3)` için 3. bölümde elle bulduğumuz 0,905’i veriyor, çünkü elle yaptığımız hesap tam olarak bu modelin hesabı. Ortalamalar `(2, 1)` ve `(6, 4)`, varyanslar da 0,667 çıkıyor. `p(x)` ise `(4, 3)` için yaklaşık 3,1 × 10⁻³, `(2, 8)` için yaklaşık 4,5 × 10⁻¹² oluyor ve bu iki sayı arasındaki dev fark, üretken modelin tuhaf e-postayı fark etmesini sağlıyor.
+
+Lojistik regresyonun cevabı ise farklı çıkacak. Bizim denememizde `(4, 3)` için yaklaşık 0,59, `(2, 8)` için 0,87 verdi. Bunun sebebi, scikit-learn’ün lojistik regresyonu varsayılan olarak *regularization* ile eğitmesi. Bu ayar modelin `w` sayılarını küçük tutmaya zorluyor ve bu yüzden olasılıklar daha temkinli çıkıyor. 12 noktalık ve iki sınıfı tamamen ayrılabilen bu veride regularization olmasaydı, lojistik regresyon `w`’yi sınırsızca büyütür ve neredeyse her noktaya %100 derdi. Az veride ayırt edici bir modelin ne kadar kırılgan olabileceğini burada küçük ölçekte görüyorsun. `LogisticRegression(C=100)` ile regularization’ı zayıflatıp sonucun nasıl değiştiğine bakabilirsin. Bizde bu ayarla iki sayı 0,73 ve 0,99’a çıktı, yani model veriye daha çok güvendikçe daha emin konuşmaya başladı. Son olarak üretilen 5 noktanın hepsinin kendi sınıfının bulutuna düştüğünü göreceksin.
+
+<Callout type="hata">
+Sık yapılan hata, ayırt edici bir modelin verdiği yüksek olasılığı “model bu girdiyi tanıyor” şeklinde yorumlamak. 2. şekildeki `(2, 8)` noktasında ayırt edici model %99,99’dan yüksek bir güvenle “spam” dedi, ama böyle bir e-postayı hiç görmemişti. `p(y | x)` sadece sınıflar arasındaki göreli bir karşılaştırma ve girdinin ne kadar olağan olduğu hakkında hiçbir şey söylemiyor. Gerçek sistemlerde de bir sınıflandırıcının eğitim verisine hiç benzemeyen girdilerde çok emin ama yanlış cevaplar vermesi bilinen bir sorun ve bunu yakalamak için ayrı yöntemler kullanılıyor.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Ayırt edici model ile üretken model hangi olasılıkları öğreniyor?', a: 'Ayırt edici model p(y | x)’i, yani girdi verildiğinde etiketin olasılığını öğreniyor. Üretken model p(x | y) ve p(y)’yi, yani ortak olasılık p(x, y)’yi ya da etiket yoksa doğrudan p(x)’i öğreniyor.' },
+    { q: 'Spam filtresi neden yeni bir spam e-postası yazamaz?', a: 'Filtre sadece p(y | x)’i, yani spam ile normali ayıran işaretleri öğrendi. E-postaların kendisinin nasıl dağıldığını, yani p(x)’i bilmiyor ve p(y | x)’ten p(x)’e geri dönmenin bir yolu yok.' },
+    { q: 'Üretken bir model sınıflandırma yapabilir mi? Nasıl?', a: 'Evet, Bayes kuralıyla: p(y | x) = p(x | y) · p(y) / p(x). Her sınıf için p(x | y) · p(y) hesaplanıyor ve bu değerlerin toplamına bölünüyor.' },
+    { q: '(4, 3) noktasında spam yoğunluğu 0,0056, normal yoğunluğu 0,00059. Sınıflar eşit sıklıktaysa p(spam | x) kaç?', a: '0,0056 / (0,0056 + 0,00059) ≈ 0,905. Eşit önsel olasılıklar (0,5) pay ve paydada birbirini götürüyor.' },
+    { q: 'Hiç görülmemiş türden bir girdiyi hangi model fark edebilir ve neye bakarak?', a: 'Üretken model, çünkü p(x)’i hesaplayabiliyor. p(x) çok küçük çıkıyorsa girdi, modelin gördüğü verilere benzemiyor. Ayırt edici model sadece noktanın sınırın hangi tarafında olduğuna baktığı için bunu bilemiyor.' },
+    { q: 'Ng ve Jordan’ın 2001 makalesine göre az veride ve çok veride hangi tür sınıflandırıcı öne geçiyor?', a: 'Az veride üretken model (naive Bayes) kendi en iyi hatasına çok daha hızlı yaklaştığı için öne geçiyor. Çok veride ayırt edici model (lojistik regresyon) daha düşük bir nihai hataya ulaşıyor.' },
+    { q: 'Bir LLM her adımda bir “sınıf” (token) seçtiği halde neden üretken bir model sayılıyor?', a: 'Her adımda p(sıradaki token | önceki token’lar) hesaplıyor ve zincir kuralıyla bu olasılıkların çarpımı bütün metnin olasılığını, yani p(x)’i veriyor. Yani metin dağılımını parça parça öğreniyor ve ondan örnek çekebiliyor.' },
+    { q: 'Otoregresif, VAE, GAN, diffusion ve flow modellerinden hangileri tek geçişte örnek üretir, hangileri p(x)’i tam hesaplayabilir?', a: 'VAE, GAN ve flow tek geçişte üretiyor. Otoregresif modeller ve flow p(x)’i tam hesaplayabiliyor; VAE ve diffusion bir alt sınırla çalışıyor, GAN ise olasılık hesaplamıyor.' },
+    { q: 'Metinden görsel üreten bir model metni nasıl kullanıyor?', a: 'Metin bir encoder’dan (örneğin CLIP’in metin encoder’ı) geçip vektörlere dönüşüyor. Bu vektörler üretimin her adımında modele koşul olarak veriliyor, böylece model p(resim | metin)’den örnek çekiyor.' },
+  ]}
+/>

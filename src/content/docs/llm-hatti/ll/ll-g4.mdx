@@ -5,4 +5,425 @@ line: "ll"
 order: 4
 shortName: "Multimodal"
 branch: "LL-G"
+subtitle: Bir LLM fotoğrafı nasıl “görüyor”, sesi nasıl “duyuyor”? Cevap yine token ve vektör.
+description: "Görseller nasıl parçalara (patch) bölünüp token’a dönüşüyor (ViT), bir görsel kaç token tutuyor, görsel ile metin aynı uzaya nasıl yerleşiyor (CLIP), vision-language modeller nasıl kuruluyor (LLaVA), ses spektrograma ve token’lara nasıl çevriliyor (Whisper), video neden bu kadar pahalı ve bu modeller nerede yanılıyor. Etkileşimli örneklerle."
+why: "Ekran görüntüsü okuyan agent’lar, PDF’ten tablo çıkaran RAG sistemleri ve sesli asistanlar hep aynı fikre dayanıyor. Görseli ve sesi token’a çeviriyorsun, gerisini bildiğin LLM yapıyor. Bir görselin kaç token tuttuğunu bilmek hem maliyeti hem de sınırları anlamanı sağlıyor."
+quip: "Model için bir fotoğraf, 196 kelimelik bir cümle."
+readingMinutes: 40
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: Vision Language Models Explained
+    source: Merve Noyan, Edward Beeching · Hugging Face blog
+    note: VLM’lerin genel yapısını (image encoder, projector, text decoder) ve LLaVA’nın iki aşamalı eğitimini sade bir dille anlatıyor. 5. bölümle birlikte oku.
+    url: https://huggingface.co/blog/vlms
+  - kind: KURS
+    title: Hugging Face Computer Vision Course
+    source: Hugging Face · ücretsiz kurs
+    note: Vision Transformer, CLIP ve multimodal modeller için ayrı üniteler var. 2. ve 4. bölümlerden sonra derine inmek için iyi bir yol.
+    url: https://huggingface.co/learn/computer-vision-course
+  - kind: KURS
+    title: Hugging Face Audio Course
+    source: Hugging Face · ücretsiz kurs
+    note: Örnekleme hızı, spektrogram, mel ölçeği ve Whisper ile konuşma tanıma. 6. bölümün uzun hali.
+    url: https://huggingface.co/learn/audio-course
+  - kind: DOCS
+    title: Vision · Claude API dokümantasyonu
+    source: Anthropic · docs
+    note: Bir görselin kaç token tuttuğunu hesaplayan formül ve boyut sınırları. 3. bölümdeki sayılar buradan.
+    url: https://platform.claude.com/docs/en/build-with-claude/vision
+  - kind: REPO
+    title: openai/CLIP
+    source: OpenAI · GitHub
+    note: CLIP’in orijinal kodu ve sıfır atışlı (zero-shot) sınıflandırma örnekleri.
+    url: https://github.com/openai/CLIP
+papers:
+  - title: "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale"
+    authors: Dosovitskiy ve ark.
+    year: 2020
+    note: Vision Transformer (ViT). Görseli 16 × 16’lık parçalara bölüp transformer’a cümle gibi vermeyi gösteren makale.
+    url: https://arxiv.org/abs/2010.11929
+  - title: Learning Transferable Visual Models From Natural Language Supervision
+    authors: Radford ve ark.
+    year: 2021
+    note: CLIP. 400 milyon görsel-metin çiftiyle contrastive eğitim; 4. bölümün kaynağı.
+    url: https://arxiv.org/abs/2103.00020
+  - title: Visual Instruction Tuning
+    authors: Liu ve ark.
+    year: 2023
+    note: LLaVA. CLIP görsel encoder’ı + projector + Vicuna; GPT-4 ile üretilmiş görsel talimat verisi.
+    url: https://arxiv.org/abs/2304.08485
+  - title: Improved Baselines with Visual Instruction Tuning
+    authors: Liu ve ark.
+    year: 2023
+    note: LLaVA-1.5. Projector’ı iki katmanlı MLP yapıyor ve 336 piksellik encoder’la görsel başına 576 token kullanıyor.
+    url: https://arxiv.org/abs/2310.03744
+  - title: Robust Speech Recognition via Large-Scale Weak Supervision
+    authors: Radford ve ark.
+    year: 2022
+    note: Whisper. 680.000 saatlik ses, log-Mel spektrogram, encoder-decoder transformer.
+    url: https://arxiv.org/abs/2212.04356
+  - title: "Vision language models are blind"
+    authors: Rahmanzadehgervi ve ark.
+    year: 2024
+    note: İnsanlar için çok kolay yedi görsel görevde (kesişen çizgiler, üst üste binen daireler, sayma) güçlü VLM’lerin ortalama %58 civarında kaldığını gösteriyor. 9. bölümde değiniyoruz.
+    url: https://arxiv.org/abs/2407.06581
+sideNote: Bu istasyonda “token” kelimesini geniş anlamda kullanıyorum. Metin token’ı sözlükteki bir parçaya karşılık geliyor, görsel token ise bir resim parçasından üretilmiş vektör. İkisi de LLM’e aynı biçimde, yani birer vektör olarak giriyor.
+seeAlso: [LL-02, LL-03, LL-05, LL-G2]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Lg4PatchStory from '../../../../components/mdx/Lg4PatchStory.astro';
+import Lg4TokenCost from '../../../../components/mdx/Lg4TokenCost.astro';
+import Lg4ClipMatrix from '../../../../components/mdx/Lg4ClipMatrix.astro';
+import Lg4VlmFlow from '../../../../components/mdx/Lg4VlmFlow.astro';
+import Lg4AudioStory from '../../../../components/mdx/Lg4AudioStory.astro';
+
+LL-02’de metnin token’lara, LL-03’te de token’ların vektörlere dönüştüğünü gördük. LL-05’te ise transformer’ın elindeki vektör dizisini attention ile işlediğini öğrendik. Bu istasyonların hepsinde metinden konuştuk, ama bugün Claude’a bir ekran görüntüsü atıp “bu hata ne diyor?” diye sorabiliyorsun, Whisper’a bir ses kaydı verip yazıya döktürebiliyorsun. Bu istasyonda modelin bunu nasıl yaptığını açacağız. Baştan söyleyeyim, cevap şaşırtıcı derecede tanıdık, çünkü görsel de, ses de, video da sonunda bir vektör dizisine çevriliyor ve transformer bu dizinin metinden mi yoksa fotoğraftan mı geldiğiyle pek ilgilenmiyor.
+
+Bu istasyonun sonunda şu sorulara cevap verebiliyor olacaksın. Bir fotoğraf modele nasıl giriyor ve 224 × 224 piksellik bir resim neden 196 token ediyor? Bir model “kumsalda gün batımı” cümlesinin hangi fotoğrafa ait olduğunu nasıl biliyor? Claude ya da GPT gibi bir sohbet modeline “göz” nasıl takılıyor? Ses dalgası nasıl yazıya dönüşüyor ve video neden bu kadar çok token yiyor? Son olarak, bu kadar akıllı görünen modeller bir resimdeki daireleri sayarken neden yanılıyor?
+
+## 1. Her şey vektöre dönüşüyor
+
+LL-01’deki akışı hatırlayalım. Metin token’lara bölünüyor, her token bir embedding vektörüne çevriliyor, bu vektörlere pozisyon bilgisi ekleniyor ve dizi transformer bloklarından geçiyor. Bu akışın dikkat çekici bir özelliği var. Transformer bloklarının içinde “kelime” diye bir kavram yok, çünkü bloklar yalnızca belli uzunlukta vektörlerden oluşan bir diziyi alıp yine aynı biçimde bir dizi veriyor. LL-05’te attention’ı anlatırken de hep vektörlerin birbirine bakmasından söz ettik.
+
+Bu yüzden bir görseli ya da bir ses kaydını modele vermek istediğimizde yapmamız gereken şey, onu da bu biçimde bir vektör dizisine çevirmek. Metin için bu işi tokenizer ve embedding tablosu yapıyordu. Görsel için resmi küçük kare parçalara bölen bir yöntem, ses için ise sesi kısa zaman dilimlerine bölen bir yöntem kullanılıyor. Birden fazla veri türüyle (metin, görsel, ses, video) çalışabilen modellere *multimodal* model deniyor ve bu istasyondaki her şey bu basit fikrin farklı veri türlerine uygulanması.
+
+## 2. Bir görsel nasıl token’a dönüşüyor?
+
+2020’de Google’dan bir ekip, başlığı her şeyi anlatan bir makale yayımladı. Makalenin adı “An Image is Worth 16x16 Words”, yani “bir resim 16 × 16 kelimeye bedel”. Makalenin önerdiği *Vision Transformer* (ViT), resmi 16 × 16 piksellik kare parçalara bölüyor ve her parçayı bir cümledeki bir token gibi ele alıyor. Bu parçalara İngilizcede *patch* deniyor. Aşağıdaki animasyonda tek bir fotoğrafın bu yolculuğunu adım adım izleyebilirsin. İLERİ ile tek tek ilerleyebilir ya da OYNAT’a basıp baştan sona izleyebilirsin.
+
+<Lg4PatchStory
+  n={1}
+  label="Fotoğraftan token dizisine"
+  ui={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  text={{
+    img: 'GÖRSEL · 224 × 224 PİKSEL',
+    grid: '14 × 14 = 196 PARÇA',
+    patch: 'PARÇA #91 · YAKINDAN',
+    patchNote: '16 × 16 piksel × 3 renk (R, G, B) = 768 sayı',
+    seq: 'PARÇALAR SOLDAN SAĞA, YUKARIDAN AŞAĞIYA DİZİLİYOR',
+    vec: 'HER PARÇA → BİR VEKTÖR, ÜSTÜNE POZİSYON BİLGİSİ',
+    pos: 'poz',
+    llm: 'MODELE GİDEN DİZİ',
+    imgChip: '196 görsel token',
+    prompt: [' Resimde', ' ne', ' var', '?'],
+    answer: 'Denizde bir yelkenli var.',
+    llmBox: 'LLM',
+  }}
+  stages={[
+    'Elimizde deniz, güneş ve bir yelkenli olan 224 × 224 piksellik bir fotoğraf var. Bilgisayar bu fotoğrafı 224 × 224 × 3 = 150.528 sayıdan oluşan bir tablo olarak görüyor, çünkü her pikselin kırmızı, yeşil ve mavi olmak üzere üç renk değeri var.',
+    'Fotoğrafın üzerine 16 piksel aralıklı bir ızgara çiziyoruz. 224’ü 16’ya böldüğümüzde 14 çıktığı için her kenarda 14 parça oluyor ve toplamda 14 × 14 = 196 parça elde ediyoruz.',
+    'Parçalardan birine, yelkenin olduğu 91 numaralı parçaya yakından bakalım. Bu parça 16 × 16 = 256 pikselden oluşuyor ve her pikselin 3 renk değeri olduğu için parçanın tamamı 768 sayılık bir liste. Model bu sayıları tek bir uzun liste halinde düzleştirip kullanıyor.',
+    'Parçalar, bir kitabı okur gibi soldan sağa ve yukarıdan aşağıya sıraya diziliyor. Böylece iki boyutlu resim 196 elemanlı bir diziye dönüşüyor. Bu dizi LL-02’deki token dizisine çok benziyor, tek fark her elemanın bir kelime parçası yerine bir resim parçası olması.',
+    'Her parçanın 768 sayısı, öğrenilen bir matrisle çarpılarak modelin kullandığı boyutta bir vektöre çevriliyor. Ardından LL-03’teki gibi her vektöre bulunduğu yerin pozisyon bilgisi ekleniyor, çünkü transformer parçaların resmin neresinden geldiğini kendiliğinden bilmiyor.',
+    'Son adımda bu 196 görsel token, senin yazdığın metin token’larıyla aynı diziye konuyor ve dil modeline veriliyor. Model artık “Resimde ne var?” sorusunu, resmin parçalarına attention ile bakarak cevaplayabiliyor.',
+  ]}
+  note="Resim temsili, renkli kutucuklar da temsili vektörler. Parça sayısı ve 768 hesabı gerçek ViT-Base/16 ayarlarına göre."
+/>
+
+Animasyonda gördüğün şeyi bir de yazıyla toparlayalım, çünkü istasyonun geri kalanı bu fikrin üzerine kurulu. Metin için tokenizer cümleyi parçalara bölüyordu. Görsel için de aynı şeyi yapıyoruz, ama bu kez kelimeler yerine resmi eşit boyutlu karelere bölüyoruz. Her kare, içindeki piksellerin renk değerlerinden oluşan bir sayı listesi. Bu liste bir matrisle çarpılarak bir embedding vektörüne dönüşüyor, tıpkı LL-03’te token id’sinin bir vektöre dönüşmesi gibi. Sonra vektörlere pozisyon bilgisi ekleniyor ve dizi transformer’a giriyor.
+
+Sayıları bir kez elle hesaplayalım, çünkü 196 sayısı bu konuda çok sık karşına çıkacak:
+
+```text
+parça sayısı  = (224 / 16) × (224 / 16) = 14 × 14 = 196
+parça boyutu  = 16 × 16 piksel × 3 renk     = 768 sayı
+giriş vektörü = parça (768 sayı) × E  +  pozisyon embedding’i
+```
+
+Formüldeki `E`, eğitimle öğrenilen bir matris. ViT-Base modelinde bu matris 768 sayılık parçayı yine 768 boyutlu bir vektöre çeviriyor. İki sayının aynı çıkması bir tesadüf, çünkü 768 hem parça boyutu hem de ViT-Base’in embedding boyutu. ViT, sınıflandırma için dizinin başına bir de `[CLS]` adında özel bir token ekliyor. Bu yüzden Hugging Face’te ViT’i çalıştırdığında çıktının 196 değil 197 vektör içerdiğini göreceksin. 10. bölümdeki kodla bunu kendin kontrol edebilirsin.
+
+Burada önemli bir ayrıntı var. LL-02’de metin token’larının sözlükte bir numarası olduğunu görmüştük. Görsel parçaların böyle bir sözlüğü yok, çünkü iki parça hiçbir zaman piksel piksel aynı olmuyor. Bu yüzden görsel token’lar bir tablodan okunmuyor, doğrudan piksellerden hesaplanıyor. Yani “görsel token” derken aslında “bir resim parçasından üretilmiş vektör” kastediliyor.
+
+## 3. Bir görsel kaç token tutuyor?
+
+Parça fikrinin cebini doğrudan ilgilendiren bir sonucu var. Parça sayısı resmin boyutuyla birlikte büyüyor ve her parça context window’da bir token’lık yer kaplıyor. Kenarları iki katına çıkardığında parça sayısı dört katına çıkıyor, çünkü hem satır hem sütun sayısı ikiye katlanıyor.
+
+Ticari modeller de bu mantıkla hesap yapıyor. Anthropic’in dokümantasyonuna göre Claude görselleri 28 × 28 piksellik parçalar halinde işliyor ve bir görselin maliyeti `⌈genişlik / 28⌉ × ⌈yükseklik / 28⌉` token. 1000 × 1000 piksellik bir fotoğraf bu formülle 36 × 36 = 1.296 token ediyor. Aşağıdaki hesaplayıcıda resim boyutunu ve parça boyutunu değiştirip token sayısının nasıl değiştiğini görebilirsin.
+
+<Lg4TokenCost
+  n={2}
+  label="Bir görsel kaç token?"
+  presets={[
+    { w: 224, h: 224, t: '224 × 224 (ViT)' },
+    { w: 336, h: 336, t: '336 × 336 (LLaVA-1.5)' },
+    { w: 1000, h: 1000, t: '1000 × 1000' },
+    { w: 1456, h: 819, t: '1456 × 819 (küçültülmüş 4K)' },
+  ]}
+  patches={[14, 16, 28, 32]}
+  start={{ w: 224, h: 224, p: 16 }}
+  text={{
+    width: 'GENİŞLİK', height: 'YÜKSEKLİK', patch: 'PARÇA BOYUTU', presets: 'HAZIR BOYUTLAR', tokens: 'GÖRSEL TOKEN',
+    say: '{w} × {h} piksellik bir görsel, {p} piksellik parçalarla {c} sütun ve {r} satıra bölünüyor, yani {n} token ediyor.',
+    ratio: 'Bu, 224 × 224’lük ViT görselinin (196 token) yaklaşık {x} katı.',
+    same: 'Bu, 2. bölümde elle hesapladığımız ViT görseliyle aynı sayı.',
+    big: 'Görsel bu kadar büyüdüğünde ticari modeller onu önce küçültüyor ve token sayısına bir üst sınır koyuyor. Standart Claude modellerinde bu sınır 1.568 token.',
+  }}
+  note="Formül ⌈genişlik / p⌉ × ⌈yükseklik / p⌉. Gerçek modeller ayrıca bir küçültme ve üst sınır uyguluyor; standart Claude modellerinde uzun kenar 1.568 pikselle ve görsel 1.568 token’la sınırlı."
+/>
+
+Küçültme kuralı önemli, çünkü buradan bir sınır çıkıyor. Anthropic’in dokümantasyonuna göre standart çözünürlükteki Claude modelleri, uzun kenarı 1.568 pikseli ya da maliyeti 1.568 token’ı aşan görselleri en-boy oranını koruyarak küçültüyor. Claude 4.7 ve sonraki modellerde bu sınır 2.576 piksel ve 4.784 token’a çıkıyor. Dokümantasyondaki örneğe göre 3840 × 2160’lık bir 4K ekran görüntüsü standart modellerde 1456 × 819 piksele küçültülüyor ve 1.560 token ediyor. Hesaplayıcıdaki son hazır boyut tam olarak bu. Yani 4K bir ekran görüntüsü gönderdiğinde model onu senin gördüğün çözünürlükte görmüyor ve küçük puntoyla yazılmış bir metin, küçültmeden sonra okunamaz hale gelebiliyor. 9. bölümde bunun yol açtığı hatalara döneceğiz. Google’ın Gemini dokümantasyonu da benzer bir yol izliyor. İki kenarı da 384 piksel ya da daha küçük olan bir görseli 258 token olarak sayıyor, daha büyük görselleri ise 768 × 768’lik karolara bölüp her karo için 258 token yazıyor.
+
+<Callout type="not">
+Qwen2-VL gibi bazı açık modeller 14 piksellik parçalar kullanıyor, ama yan yana duran 2 × 2 parçayı küçük bir ağla tek bir token’da birleştiriyor. Böylece her token aslında 28 × 28 piksellik bir alanı temsil ediyor ve token sayısı dörtte birine iniyor. Görsel token sayısını azaltmak, multimodal modellerde hız ve maliyet için en çok uğraşılan konulardan biri.
+</Callout>
+
+## 4. Görseli ve metni aynı uzaya koymak: CLIP
+
+Görseli bir vektör dizisine çevirmeyi öğrendik, ama ortada büyük bir sorun var. Görsel encoder’ın ürettiği vektörler ile dil modelinin metin vektörleri bambaşka uzaylarda yaşıyor. LL-03’ün sonundaki uyarıyı hatırla. Farklı modellerin embedding’lerini birbiriyle karşılaştıramıyorduk, çünkü her model kendi eksenlerini öğreniyordu. Bir kedi fotoğrafının vektörü ile “kedi” kelimesinin vektörünün birbirine yakın düşmesi için iki tarafı birlikte eğitmemiz gerekiyor.
+
+OpenAI’ın 2021’de yayımladığı *CLIP* (Contrastive Language-Image Pre-training) tam olarak bunu yapıyor. CLIP’te iki ayrı encoder var. Biri görseli, diğeri metni tek bir vektöre çeviriyor ve iki vektör de aynı uzunlukta. Model internetten toplanmış 400 milyon görsel-açıklama çiftiyle eğitiliyor ve tek bir görevi var. Bir grup fotoğraf ile bir grup açıklama verildiğinde hangi açıklamanın hangi fotoğrafa ait olduğunu bulmaya çalışıyor. Aşağıdaki matriste dört fotoğraf ve dört açıklama var. Her hücre, o satırdaki fotoğrafın vektörü ile o sütundaki açıklamanın vektörü arasındaki kosinüs benzerliğini gösteriyor. Bir fotoğrafa ya da bir açıklamaya tıklayıp sonucu incele, sonra “EĞİTİMDEN ÖNCE” düğmesiyle karşılaştır.
+
+<Lg4ClipMatrix
+  n={3}
+  label="CLIP benzerlik matrisi"
+  items={[
+    { icon: 'beach', name: 'foto 1', caption: 'kumsalda gün batımı' },
+    { icon: 'pizza', name: 'foto 2', caption: 'dilim\u00ADlenmiş bir pizza' },
+    { icon: 'cat', name: 'foto 3', caption: 'kanepede uyuyan kedi' },
+    { icon: 'car', name: 'foto 4', caption: 'yolda kırmızı bir araba' },
+  ]}
+  modes={[
+    { t: 'EĞİTİMDEN ÖNCE', scale: 14.3,
+      m: [[0.03, -0.02, 0.05, 0.01], [0.04, 0.0, -0.03, 0.02], [-0.01, 0.05, 0.02, 0.03], [0.02, 0.04, 0.01, -0.02]],
+      sayRow: 'Eğitimden önce {a} için en yüksek skor {b} açıklamasında çıkıyor ({cos}), ama bu tamamen tesadüf. Bütün skorlar sıfıra çok yakın olduğu için softmax’ten sonra bile en iyi eşleşmenin olasılığı sadece %{p}. Model henüz neyin neyle eşleştiğini bilmiyor.',
+      sayCol: 'Eğitimden önce {a} açıklamasına en çok benzeyen görsel {b} çıkıyor ({cos}), ama skorlar neredeyse eşit ve bu sıralama tesadüf. En iyi eşleşmenin olasılığı sadece %{p}.' },
+    { t: 'EĞİTİMDEN SONRA', scale: 100,
+      m: [[0.32, 0.12, 0.14, 0.15], [0.11, 0.34, 0.13, 0.1], [0.13, 0.12, 0.31, 0.14], [0.16, 0.1, 0.13, 0.3]],
+      sayRow: '{a} için en yüksek kosinüs benzerliği {b} açıklamasında ({cos}). Fark küçük görünüyor, ama CLIP skorları {s} ile çarpıp softmax uyguluyor ve bu eşleşmenin olasılığı %{p} çıkıyor. Doğru çift köşegende duruyor.',
+      sayCol: 'Bu kez yön ters. {a} açıklamasına en çok benzeyen görsel {b} ({cos}). CLIP eğitimde iki yönü de kullanıyor, yani hem görselden açıklamaya hem de açıklamadan görsele doğru eşleştirmeyi öğreniyor. Softmax’ten sonra olasılık %{p}.' },
+  ]}
+  text={{ imgs: 'GÖRSEL', caps: 'AÇIKLAMA', hint: 'Bir fotoğrafa (satır) ya da bir açıklamaya (sütun) tıkla. Altta softmax olasılıklarını ve ne olduğunu anlatan bir cümle göreceksin.', probs: 'SOFTMAX OLASILIKLARI (seçilen satır ya da sütun)', scale: 'ölçek' }}
+  note="Değerler temsili ama gerçek CLIP’e yakın: eşleşen çiftlerin kosinüsü 0,3 civarında, eşleşmeyenlerinki 0,1–0,2 arasında. Ölçek, eğitimde öğrenilen sıcaklığın tersi (başlangıçta 1/0,07 ≈ 14,3, üst sınır 100)."
+/>
+
+Matriste dikkat etmen gereken ilk şey, doğru eşleşmelerin köşegende durması. 1. fotoğraf 1. açıklamaya, 2. fotoğraf 2. açıklamaya ait ve eğitimden sonra en yüksek skorlar tam bu hücrelerde. CLIP’in eğitimi bu matrisi kuruyor ve modelden köşegendeki skorları büyütüp geri kalan bütün hücreleri küçültmesini istiyor. Gerçek eğitimde bir grupta (batch) 4 değil 32.768 çift var, yani her adımda 32.768 × 32.768’lik bir matris kuruluyor ve her fotoğraf kendi açıklamasını 32.767 yanlış açıklamanın arasından seçmek zorunda kalıyor. LL-03’te cümle embedding modellerini anlatırken adını andığımız *contrastive learning* tam olarak bu. Benzer olanları birbirine yaklaştırıyor, benzemeyenleri uzaklaştırıyorsun.
+
+İkinci dikkat çekici şey, gerçek kosinüs değerlerinin küçüklüğü. Eşleşen bir çiftin benzerliği bile 0,3 civarında kalıyor ve yanlış çiftlerden sadece biraz yüksek. Bu yüzden CLIP skorları softmax’e vermeden önce büyük bir sayıyla çarpıyor. Bu sayı, LL-11’de göreceğin temperature’ın tersi ve CLIP onu eğitim sırasında kendisi öğreniyor. Eğitimin sonunda sayı 100 civarına çıktığı için 0,32 ile 0,15 arasındaki küçük fark, softmax’ten sonra neredeyse kesin bir karara dönüşüyor.
+
+Hesabı bir kez elle yapalım. 1. fotoğrafın satırındaki skorlar 0,32, 0,12, 0,14 ve 0,15. Önce her skoru 100 ile çarpıyoruz, sonra softmax uyguluyoruz:
+
+```text
+logit’ler          = 100 × [0,32  0,12  0,14  0,15] = [32  12  14  15]
+P(doğru açıklama)  = e³² / (e³² + e¹² + e¹⁴ + e¹⁵)
+                   = 1 / (1 + e⁻²⁰ + e⁻¹⁸ + e⁻¹⁷) ≈ 0,99999994
+```
+
+Kayıp (loss) fonksiyonu da LL-06’da gördüğümüz cross-entropy’nin aynısı. Her satır için “doğru sütun hangisi?” sorusunun, her sütun için de “doğru satır hangisi?” sorusunun cross-entropy’si hesaplanıyor ve ikisinin ortalaması alınıyor. Kayıp iki yönü de kapsadığı için ona *simetrik* contrastive loss deniyor.
+
+### Sıfır atışlı sınıflandırma
+
+CLIP’i ünlü yapan sonuç, hiç görmediği sınıflandırma görevlerini ek eğitim olmadan yapabilmesiydi. Bir fotoğrafın kedi mi, köpek mi, araba mı olduğunu bulmak için her etiketi “a photo of a cat”, “a photo of a dog” gibi bir cümleye çeviriyorsun, cümlelerin vektörlerini çıkarıyorsun ve fotoğrafın vektörüne en çok benzeyen cümleyi seçiyorsun. Makalede CLIP, ImageNet’in 1,28 milyon etiketli eğitim örneğinden hiçbirini kullanmadan orijinal ResNet-50’nin doğruluğunu (%76,2) yakaladı. Bu yönteme *zero-shot* (sıfır atışlı) sınıflandırma deniyor ve 10. bölümdeki kodla kendin deneyebilirsin.
+
+CLIP’in görsel encoder’ı bugün birçok multimodal modelin gözü olarak kullanılıyor ve bir sonraki bölümde göreceğin LLaVA da bunlardan biri. Stable Diffusion’ın ilk sürümleri de, LL-G2’de gördüğün diffusion sürecini yönlendirmek için CLIP’in metin encoder’ını kullanıyor. Yani CLIP hem “görmek” hem de “çizmek” tarafında çalışan modellerin ortak bir parçası.
+
+<PullQuote>Model için bir fotoğraf, 196 kelimelik bir cümle.</PullQuote>
+
+## 5. Bir LLM’e göz takmak: vision-language modeller
+
+CLIP fotoğraf ile açıklamayı eşleştirebiliyor, ama bir fotoğraf hakkında soru sorduğunda cevap yazamıyor, çünkü içinde metin üreten bir dil modeli yok. Bugün Claude, GPT ya da Gemini’ye bir fotoğraf atıp soru sorduğunda kullandığın modellere *vision-language model* (VLM) deniyor. Hugging Face’in “Vision Language Models Explained” yazısında anlatıldığı gibi, açık VLM’lerin çoğu üç parçadan oluşuyor, yani bir görsel encoder, bir *projector* ve bir dil modelinden. Aşağıdaki animasyonda bu yapıyı, 2023’te yayımlanan ve bu tasarımı yaygınlaştıran LLaVA üzerinden adım adım izleyebilirsin.
+
+<Lg4VlmFlow
+  n={4}
+  label="Bir VLM’in içi (LLaVA-1.5)"
+  ui={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  text={{ frozen: 'DONDURULDU', train: 'EĞİTİLİYOR' }}
+  nodes={[
+    { k: 'img', t: 'Görsel', s: '336 × 336 piksel' },
+    { k: 'enc', t: 'Vision encoder', s: 'CLIP ViT-L/14, 576 vektör × 1.024' },
+    { k: 'proj', t: 'Projector', s: '2 katmanlı MLP, 1.024 → 4.096' },
+    { k: 'seq', t: 'Token dizisi', seq: { v: '576 görsel token', t: '+ metin: “Bu yemek ne?”' } },
+    { k: 'llm', t: 'LLM', s: 'Vicuna (Llama tabanlı)' },
+    { k: 'out', t: 'Cevap', s: '“Bu bir margarita pizza.”' },
+  ]}
+  frames={[
+    { hl: [], caption: 'Bir VLM üç ana parçadan oluşuyor. Görseli vektörlere çeviren bir vision encoder, bu vektörleri dil modelinin anlayacağı biçime getiren bir projector ve cevabı yazan bir dil modeli. Kutulara sırayla bakalım.' },
+    { hl: ['img', 'enc'], caption: 'Fotoğraf önce CLIP’in görsel encoder’ından geçiyor. LLaVA-1.5’te bu encoder 14 piksellik parçalar kullanıyor ve 336 piksellik bir görsel 24 × 24 = 576 parçaya bölünüyor. Encoder her parça için 1.024 sayılık bir vektör veriyor.' },
+    { hl: ['proj'], caption: 'Encoder’ın vektörleri 1.024 boyutlu, ama dil modeli 4.096 boyutlu vektörlerle çalışıyor. Projector bu iki dünya arasında çevirmenlik yapıyor. İki katmanlı küçük bir ağ her görsel vektörü 4.096 boyutlu bir vektöre çeviriyor ve böylece görsel parçalar dil modelinin embedding uzayına taşınıyor.' },
+    { hl: ['seq'], caption: 'Projector’dan çıkan 576 vektör, senin yazdığın sorunun token’larıyla aynı diziye konuyor. Dil modeli açısından bu dizi, başında 576 tane “kelime” olan uzun bir prompt’tan pek farklı değil.' },
+    { hl: ['llm', 'out'], caption: 'Dil modeli bu diziyi LL-05’teki attention ile işliyor. Cevabın her token’ını yazarken hem sorunun kelimelerine hem de görsel token’lara bakabiliyor ve cevabı LL-06’daki gibi token token üretiyor.' },
+    { hl: ['proj'], badges: { enc: 'frozen', proj: 'train', llm: 'frozen' }, caption: 'Eğitimin ilk aşamasında encoder ve dil modeli donduruluyor, sadece projector eğitiliyor. Veri basit görsel-açıklama çiftlerinden oluşuyor ve amaç, görsel vektörleri dil modelinin anlayabileceği yere oturtmak. Bu aşamaya hizalama (alignment) deniyor.' },
+    { hl: ['proj', 'llm'], badges: { enc: 'frozen', proj: 'train', llm: 'train' }, caption: 'İkinci aşamada encoder hâlâ donuk, ama projector ile dil modeli birlikte eğitiliyor. Bu kez veri “bu resimde ne oluyor?”, “masada kaç tabak var?” gibi talimatlardan ve cevaplardan oluşuyor. Bu adım, LL-08’deki instruction tuning’in görsel versiyonu.' },
+  ]}
+  note="Sayılar LLaVA-1.5 7B’ye göre. İlk LLaVA 224 piksellik encoder’la 256 görsel token ve tek bir doğrusal katmandan oluşan bir projector kullanıyordu."
+/>
+
+Bu tasarımın en güzel yanı, sıfırdan bir model eğitmeye gerek bırakmaması. CLIP zaten görmeyi, Vicuna zaten konuşmayı biliyor ve aradaki küçük projector bu iki modeli birbirine bağlıyor. LLaVA makalesinin bir diğer katkısı da eğitim verisiydi. Ekip, COCO veri setindeki görsellerin açıklamalarını ve nesne kutularını yalnızca metin olarak GPT-4’e verdi ve ondan bu görseller hakkında sohbetler, ayrıntılı tarifler ve akıl yürütme soruları yazmasını istedi. Böylece yaklaşık 158 bin örneklik bir görsel talimat veri seti ortaya çıktı.
+
+Sayıları bir kez daha elle kontrol edelim, çünkü 576 sayısı da 196 gibi sık karşına çıkacak:
+
+```text
+LLaVA-1.5:  336 / 14 = 24   →  24 × 24 = 576 görsel token
+ilk LLaVA:  224 / 14 = 16   →  16 × 16 = 256 görsel token
+projector:  1.024 (CLIP ViT-L) → 4.096 (7B dil modeli)
+```
+
+Görsel token’ları dil modeline vermenin tek yolu bu değil. DeepMind’ın 2022’de tanıttığı Flamingo, görsel token’ları prompt’a eklemek yerine dondurulmuş dil modelinin katmanları arasına yeni *cross-attention* katmanları yerleştirdi ve metin token’larının görsel özelliklere bu katmanlar üzerinden bakmasını sağladı. Yine de bugün açık modellerin çoğu LLaVA’daki gibi görsel token’ları doğrudan diziye ekleyen yolu tercih ediyor, çünkü bu yol basit ve dil modelinin yapısını hiç değiştirmiyor.
+
+## 6. Ses: dalgadan spektrograma, oradan token’a
+
+Ses tarafında da aynı soruyu soruyoruz. Bir ses kaydını nasıl bir vektör dizisine çeviririz? Mikrofonun kaydettiği şey, hava basıncının zaman içindeki değişimini gösteren bir dalga. Bilgisayar bu dalgayı saniyede binlerce kez ölçüp sayı olarak saklıyor ve bu işe *örnekleme* (sampling) deniyor. OpenAI’ın konuşma tanıma modeli Whisper bütün sesleri saniyede 16.000 örneğe çeviriyor, yani bir saniyelik ses 16.000 sayıdan oluşuyor.
+
+Bu sayıları doğrudan modele vermek pek işe yaramıyor, çünkü tek bir sayı neredeyse hiçbir şey söylemiyor ve dizi çok uzun. Bunun yerine ses kısa zaman dilimlerine bölünüyor ve her dilimde hangi frekansların ne kadar güçlü olduğu hesaplanıyor. Ortaya zamana ve frekansa göre çizilmiş bir ısı haritası çıkıyor ve buna *spektrogram* deniyor. Aşağıdaki animasyonda “Merhaba dünya” gibi kısa bir kaydın Whisper’daki yolculuğunu izleyebilirsin.
+
+<Lg4AudioStory
+  n={5}
+  label="Ses dalgasından metin token’larına (Whisper)"
+  ui={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  text={{
+    wave: 'SES DALGASI · SANİYEDE 16.000 ÖRNEK',
+    window: '25 MS’LİK PENCERE, 10 MS ADIMLA KAYIYOR',
+    spec: 'LOG-MEL SPEKTROGRAM',
+    time: 'zaman →',
+    freq: '↑ frekans (mel)',
+    facts: ['30 sn × 16.000 = 480.000 sayı', '→ 3.000 çerçeve × 80 mel kanalı', '= 240.000 sayılık bir tablo'],
+    enc: 'ENCODER · 2 KONVOLÜSYON (İKİNCİSİ 2’ŞER ADIMLA) → 1.500 VEKTÖR',
+    dec: 'DECODER’IN ÜRETTİĞİ TOKEN’LAR',
+    tokens: ['<|startoftranscript|>', '<|tr|>', '<|transcribe|>', '<|notimestamps|>', ' Mer', 'haba', ' dünya', '.', '<|endoftext|>'],
+  }}
+  stages={[
+    'Bu, mikrofonun kaydettiği ses dalgası. Konuşulan her hece bir dalgalanma, sessiz anlar ise düz bir çizgi olarak görünüyor. Whisper bütün sesleri saniyede 16.000 ölçüme çeviriyor, yani bu kısa kayıt bile on binlerce sayıdan oluşuyor.',
+    'Ses tek tek sayılar yerine kısa pencerelerle inceleniyor. Her pencere 25 milisaniye, yani 400 örnek uzunluğunda ve her seferinde 10 milisaniye (160 örnek) kaydırılıyor. Böylece saniyede 100 pencere oluyor ve komşu pencereler birbirine biraz biniyor.',
+    'Her pencerede hangi frekansların ne kadar güçlü olduğu hesaplanıyor ve sonuç bir sütun olarak çiziliyor. Sütunlar yan yana gelince spektrogram oluşuyor. Frekanslar, insan kulağının algısına yakın olan mel ölçeğine göre 80 kanala toplanıyor ve değerlerin logaritması alınıyor. Parlak bölgeler konuşmanın olduğu, koyu bölgeler ise sessiz anlar.',
+    'Whisper sesi her zaman 30 saniyelik parçalar halinde işliyor ve daha kısa kayıtları sessizlikle tamamlıyor. 30 saniye, saniyede 100 pencereyle 3.000 çerçeve ediyor ve her çerçevede 80 mel değeri olduğu için ortaya 80 × 3.000’lik bir tablo çıkıyor.',
+    'Encoder spektrogramı önce iki konvolüsyon katmanından geçiriyor. İkinci katman 2’şer adımla ilerlediği için 3.000 çerçeve 1.500 vektöre iniyor. Bu 1.500 vektör, görsellerdeki parça vektörlerinin ses tarafındaki karşılığı ve transformer encoder bloklarından geçiyor.',
+    'Decoder bir dil modeli gibi çalışıyor ve encoder’ın vektörlerine cross-attention ile bakarak metni token token yazıyor. Baştaki özel token’lar modele dili (Türkçe) ve görevi (yazıya dökme) söylüyor. Sonuç, bildiğin metin token’ları.',
+  ]}
+  note="Dalga ve spektrogram temsili; pencere de okunabilsin diye büyütülmüş çizildi. Sayılar Whisper makalesindeki ayarlar (16 kHz, 25 ms pencere, 10 ms adım, 80 mel kanalı, 30 sn). Whisper large-v3 80 yerine 128 mel kanalı kullanıyor."
+/>
+
+Hesabı bir kez daha yazalım:
+
+```text
+pencere        = 25 ms × 16.000 örnek/sn = 400 örnek
+adım           = 10 ms × 16.000 örnek/sn = 160 örnek  → saniyede 100 çerçeve
+30 sn’lik ses  = 30 × 100 = 3.000 çerçeve, her biri 80 mel değeri
+encoder girişi = 3.000 çerçeve / 2 (konvolüsyon adımı) = 1.500 vektör
+```
+
+Bu tablonun bir resme ne kadar benzediğine dikkat et. Spektrogram, yatay ekseni zaman, dikey ekseni frekans olan bir ısı haritası ve model onu bir görseli işler gibi işliyor. Görselde parçalar resmin farklı yerlerini, burada çerçeveler sesin farklı anlarını temsil ediyor.
+
+Whisper bir encoder-decoder modeli, yani LL-04’te gördüğün orijinal transformer düzenine yakın bir yapısı var. Encoder sesi okuyor, decoder metni yazıyor. Makaleye göre model internetten toplanmış 680.000 saatlik ses ve bu seslerin metinleriyle eğitildi ve verinin bir kısmı İngilizce dışındaki dillerden oluşuyordu. Animasyonun son adımında gördüğün `<|tr|>` ve `<|transcribe|>` gibi özel token’lar, aynı modele hangi dilde çalışacağını ve hangi görevi (yazıya dökme ya da İngilizceye çevirme) yapacağını söylüyor.
+
+Sesi bir sohbet modeline vermek de aynı mantıkla çalışıyor. Ses bir encoder’dan geçiyor, vektörlere dönüşüyor ve bu vektörler metin token’larının yanına konuyor. Gemini’nin dokümantasyonu sesi saniyede 32 token olarak sayıyor, bu da bir dakikalık bir kaydın yaklaşık 1.920 token ettiği anlamına geliyor.
+
+### Ters yön: konuşan modeller
+
+Metinden ses üretmek (*text-to-speech*, TTS) için de token fikri kullanılıyor. Microsoft’un 2023’te tanıttığı VALL-E gibi modeller, sesi önce bir *neural codec* ile kesikli kodlara, yani bir sözlükten seçilen numaralara çeviriyor. Bu numaralar metin token’larına çok benzediği için bir dil modeli onları sıradaki token’ı tahmin eder gibi tek tek üretebiliyor. Üretilen kodlar daha sonra codec’in decoder’ıyla tekrar ses dalgasına çevriliyor. Kısacası ses tarafında da hem okuma hem yazma, sonunda token dizileri üzerinden yapılıyor.
+
+## 7. Video: zamanın içinde görseller
+
+Video, art arda gelen görsellerden ve çoğu zaman bir ses kaydından oluşuyor. Bu yüzden modele video vermenin en yaygın yolu, videodan belli aralıklarla kareler almak, her kareyi bir görsel gibi token’a çevirmek ve kareleri zaman sırasıyla diziye eklemek. Aşağıdaki dört adım bu akışı özetliyor.
+
+<Steps
+  n={6}
+  caption="Bir videonun token dizisine dönüşmesi"
+  steps={[
+    { label: '1 · Kare seç', code: 'saniyede 1 kare', note: 'Videonun bütün karelerini almak çok pahalı olduğu için belli aralıklarla kare örnekleniyor.' },
+    { label: '2 · Parçala', code: 'kare → görsel token', note: 'Her kare 2. bölümdeki gibi parçalara bölünüp vektörlere çevriliyor.' },
+    { label: '3 · Zamanı ekle', code: 'kare sırası', note: 'Hangi karenin önce geldiği bilgisi pozisyon kodlamasıyla ya da araya konan zaman damgalarıyla veriliyor.' },
+    { label: '4 · Sesi ekle', code: 'ses → token', note: 'Videonun sesi 6. bölümdeki gibi ayrıca token’a çevrilip diziye ekleniyor.' },
+  ]}
+/>
+
+Sorun şu ki token sayısı çok hızlı büyüyor. Gemini’nin dokümantasyonu videonun her saniyesini, seçilen çözünürlük ayarına göre yaklaşık 100 ile 300 token arasında sayıyor ve sayfanın bir yerinde saniyede 263 token rakamı geçiyor. Saniyede 263 token alırsak bir dakikalık video 60 × 263 ≈ 15.780 token, bir saatlik video ise yaklaşık 950 bin token ediyor. En düşük ayarda, saniyede 100 token’la bile bir saatlik video 360 bin token tutuyor. Bu yüzden video modelleri ya kareleri seyrek örnekliyor ya da her karenin token sayısını küçültüyor. Saniyede bir kare almanın bir bedeli de var. İki kare arasında olup biten hızlı bir hareket modelin gözünden tamamen kaçabiliyor.
+
+## 8. Üretme tarafı ve her şeyden her şeye modeller
+
+Buraya kadar hep “anlama” tarafına baktık, yani görseli ya da sesi alıp metin üreten modellere. Tersi, yani metinden görsel üretmek de multimodal bir iş. LL-G2’de gördüğün diffusion modelleri bugün bu işin büyük kısmını yapıyor. Bir diffusion modeli gürültüden başlayıp adım adım bir görsel çıkarıyor ve bu süreç bir metin encoder’ının ürettiği vektörlerle yönlendiriliyor. Stable Diffusion’ın ilk sürümlerinde bu encoder, 4. bölümde gördüğün CLIP’in metin tarafıydı.
+
+Görsel üretmenin ikinci bir yolu da var. Görsel, tıpkı ses codec’indeki gibi kesikli token’lara çevrilirse, bir dil modeli bu token’ları da metin token’ları gibi tek tek üretebilir. Meta’nın 2024’te yayımladığı Chameleon bu yolu izledi. Model 512 × 512’lik bir görseli, 8.192 elemanlı bir görsel sözlükten seçilen 1.024 token’a çeviriyor ve metin ile görsel token’larını aynı dizide karıştırıp tek bir transformer’la hem okuyor hem yazıyor. Bu yaklaşıma *early fusion* (erken birleştirme) deniyor. OpenAI da 2024’te tanıttığı GPT-4o’yu metin, ses ve görseli tek bir modelde uçtan uca işleyen bir model olarak tanımladı. Bu tür modellere kabaca *any-to-any* (her şeyden her şeye) model deniyor. Aşağıdaki liste bu istasyondaki yaklaşımları yan yana koyuyor.
+
+<KeyList
+  items={[
+    { k: 'HİZA', t: 'Ortak uzay (CLIP).', d: 'İki ayrı encoder, görseli ve metni aynı uzaya yerleştiriyor. Arama, sınıflandırma ve diğer modellere “göz” olarak kullanılıyor; tek başına metin üretmiyor.' },
+    { k: 'ADPT', t: 'Encoder + projector + LLM (LLaVA).', d: 'Hazır bir görsel encoder ile hazır bir dil modeli küçük bir projector’la bağlanıyor. Açık VLM’lerin çoğu bu yapıda.' },
+    { k: 'SES', t: 'Ses encoder’ı + metin decoder’ı (Whisper).', d: 'Spektrogram encoder’dan geçiyor, decoder cross-attention ile metni yazıyor.' },
+    { k: 'ERKEN', t: 'Early fusion (Chameleon).', d: 'Görsel de kesikli token’lara çevriliyor ve tek bir transformer metin ile görsel token’larını aynı dizide hem okuyor hem üretiyor.' },
+    { k: 'ÜRET', t: 'Diffusion (LL-G2).', d: 'Görsel, gürültüden başlayarak metin vektörleriyle yönlendirilen adımlarla üretiliyor.' },
+  ]}
+/>
+
+## 9. Sınırlar: model neyi yanlış görüyor?
+
+Bu modeller bir fotoğrafı şaşırtıcı derecede iyi anlatabiliyor, ama bazı çok basit işlerde tutarlı biçimde yanılıyor. Bu hataların çoğu, şimdiye kadar anlattığımız mekanizmadan doğrudan çıkıyor. O yüzden nedenleri bilmek, modele neyi güvenle sorabileceğini anlamanı sağlıyor.
+
+**Sayma.** “Bu resimde kaç kişi var?” sorusunun cevabı, kişi sayısı birkaçı geçtiğinde sık sık yanlış çıkıyor. Bunun bir sebebi, modelin resmi tek tek nesneler halinde görmemesi. Model resmi 2. bölümdeki parçalar halinde görüyor ve bir nesne birden fazla parçaya bölünebiliyor, iki küçük nesne de tek bir parçaya sığabiliyor. Sık gösterilen bir başka sebep de eğitim verisi. CLIP gibi encoder’lar eğitimde çoğunlukla “bir grup insan” gibi açıklamalar görüyor ve bu yüzden tam sayıyı ayırt etmeyi öğrenmek zorunda kalmıyor.
+
+**Küçük yazı ve OCR.** 3. bölümde büyük görsellerin küçültüldüğünü gördük. Küçültmeden sonra ince bir punto birkaç pikselden ibaret kalabiliyor ve model harfleri tahmin etmeye başlıyor. Bu durumda model okuyamadığını söylemek yerine makul görünen bir metin uydurabiliyor ve bu da LL-12’deki halüsinasyonun görsel versiyonu oluyor. Bir tablonun küçük bir bölümünü okutmak istiyorsan o bölümü kırpıp göndermek çoğu zaman sonucu belirgin biçimde iyileştiriyor.
+
+**Uzamsal ilişkiler.** “Bardak tabağın solunda mı, sağında mı?” ya da “bu iki çizgi kesişiyor mu?” gibi sorular da zayıf noktalar arasında. 2024’te yayımlanan “Vision language models are blind” makalesi, insanlar için çok kolay olan yedi görevde (iki dairenin üst üste binip binmediği, kesişen çizgilerin sayısı, iç içe karelerin sayısı gibi) güncel VLM’lerin ortalama %58 civarında doğruluğa ulaşabildiğini gösterdi. Makalenin ilginç bir bulgusu da, gereken bilginin çoğu zaman görsel encoder’ın vektörlerinde bulunması ama dil modelinin bu bilgiyi doğru bir cevaba çevirememesi.
+
+<Callout type="hata">
+Sık yapılan hata, bir VLM’in görseli senin gördüğün gibi gördüğünü varsaymak. Model görseli küçültülmüş ve parçalara bölünmüş bir halde görüyor ve emin olmadığında da akıcı, kendinden emin bir cevap yazmaya devam ediyor. Fatura tutarı, tablo hücresi ya da kişi sayısı gibi kesin bir bilgi istiyorsan ilgili bölgeyi kırp, mümkünse yüksek çözünürlükte gönder ve cevabı kaynağa bakarak doğrula. Agent’lar ekran görüntüsüyle çalışırken de aynı kural geçerli.
+</Callout>
+
+## 10. Kendin dene
+
+Bu bölümde üç küçük deney var. İlki ViT’in bir fotoğrafı gerçekten 197 vektöre çevirdiğini gösteriyor. İkincisi CLIP ile sıfır atışlı sınıflandırma yapıyor ve 4. bölümdeki ölçek sayısını modelin içinden okuyor. Üçüncüsü ise Whisper’ın ses için hazırladığı spektrogram tablosunun boyutuna bakıyor. İlk iki deneyde Hugging Face dokümantasyonunda sık kullanılan, kanepede yatan iki kedinin fotoğrafını kullanıyoruz.
+
+```python title="goruntu_tokenlari.py"
+# pip install transformers torch pillow requests
+import requests, torch
+from PIL import Image
+from transformers import AutoImageProcessor, ViTModel, CLIPModel, CLIPProcessor
+
+url = "http://images.cocodataset.org/val2017/000000039769.jpg"   # kanepede iki kedi
+image = Image.open(requests.get(url, stream=True).raw)
+
+# 1) ViT: 224 × 224 → 14 × 14 = 196 parça + [CLS]
+proc = AutoImageProcessor.from_pretrained("google/vit-base-patch16-224-in21k")
+vit = ViTModel.from_pretrained("google/vit-base-patch16-224-in21k")
+inputs = proc(images=image, return_tensors="pt")
+print(inputs["pixel_values"].shape)          # tahmin: [1, 3, 224, 224]
+with torch.no_grad():
+    out = vit(**inputs)
+print(out.last_hidden_state.shape)           # tahmin: [1, 197, 768]
+
+# 2) CLIP: sıfır atışlı sınıflandırma (CLIP İngilizce eğitildi)
+clip = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
+cproc = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+labels = ["a photo of a dog", "a photo of a car", "a photo of a cat", "a photo of two cats on a couch"]
+cin = cproc(text=labels, images=image, return_tensors="pt", padding=True)
+with torch.no_grad():
+    cout = clip(**cin)
+probs = cout.logits_per_image.softmax(dim=1)[0]
+for label, p in zip(labels, probs):
+    print(f"{p:.3f}  {label}")
+print("ölçek:", clip.logit_scale.exp().item())  # 4. bölümdeki “100 civarı” sayı
+```
+
+```python title="whisper_spektrogram.py"
+# pip install transformers numpy
+import numpy as np
+from transformers import WhisperFeatureExtractor
+
+fe = WhisperFeatureExtractor.from_pretrained("openai/whisper-small")
+ses = np.zeros(16000 * 5, dtype=np.float32)   # 5 saniyelik sessizlik, 16 kHz
+feats = fe(ses, sampling_rate=16000, return_tensors="np")
+print(feats.input_features.shape)             # tahmin: (1, 80, 3000)
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk deneyde çıktının ortasındaki 197 sayısı, 196 parça ile `[CLS]` token’ının toplamı. Son boyut olan 768 ise ViT-Base’in embedding boyutu. CLIP kısmında kullandığımız model 32 piksellik parçalarla çalıştığı için aynı fotoğrafı sadece 7 × 7 = 49 parçaya bölüyor. Etiketlere bakarsan “a photo of two cats on a couch” cümlesinin “a photo of a cat” cümlesinden daha yüksek skor almasını bekleyebilirsin, çünkü sahneyi daha eksiksiz anlatıyor. Ölçek değeri de 100’e çok yakın çıkmalı. Etiketleri Türkçe yazarsan sonuçlar belirgin biçimde kötüleşecek, çünkü orijinal CLIP İngilizce açıklamalarla eğitildi.
+
+İkinci dosyada sesin 5 saniye olmasına rağmen tablonun 3.000 çerçeve çıktığını göreceksin. Bunun sebebi, Whisper’ın her girişi 30 saniyeye tamamlaması. 80 sayısı da mel kanalı sayısı. `openai/whisper-large-v3` modelini denersen bu sayının 128 olduğunu görebilirsin.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: '224 × 224 piksellik bir görsel 16 × 16’lık parçalarla kaç token ediyor? Her parça kaç sayıdan oluşuyor?', a: '224 / 16 = 14, yani 14 × 14 = 196 parça. Her parça 16 × 16 piksel × 3 renk = 768 sayı. ViT dizinin başına bir de [CLS] token’ı eklediği için çıktı 197 vektör.' },
+    { q: 'Görsel token’ların metin token’ları gibi bir sözlüğü var mı?', a: 'ViT ve LLaVA gibi modellerde yok. İki resim parçası hiçbir zaman piksel piksel aynı olmadığı için parçalar bir tablodan okunmuyor; pikseller öğrenilen bir matrisle çarpılarak vektöre çevriliyor. Chameleon gibi early fusion modeller ise görseli ayrıca kesikli bir sözlüğe çeviriyor.' },
+    { q: 'Bir görselin kenarlarını iki katına çıkarırsan token sayısı ne olur? Claude’da 1000 × 1000 bir görsel kaç token?', a: 'Hem satır hem sütun sayısı ikiye katlandığı için token sayısı yaklaşık dört katına çıkar. Claude’un formülüyle ⌈1000/28⌉ × ⌈1000/28⌉ = 36 × 36 = 1.296 token.' },
+    { q: 'CLIP’in benzerlik matrisinde doğru eşleşmeler nerede durur ve eğitim bu matrise ne yapar?', a: 'Köşegende. Eğitim köşegendeki (doğru çift) skorları büyütüp geri kalan bütün hücreleri küçültür. Satırlar ve sütunlar için cross-entropy alınıp ortalaması kullanılır (simetrik contrastive loss).' },
+    { q: 'CLIP’te eşleşen bir çiftin kosinüsü 0,32, diğerleri 0,15 civarında. Bu küçük fark nasıl neredeyse kesin bir karara dönüşüyor?', a: 'Skorlar softmax’ten önce öğrenilen bir ölçekle (temperature’ın tersi, eğitim sonunda 100 civarı) çarpılıyor. 32 ile 15 arasındaki logit farkı, softmax’ten sonra doğru eşleşmeye neredeyse %100 olasılık veriyor.' },
+    { q: 'LLaVA tarzı bir VLM’de projector ne işe yarar ve eğitimin ilk aşamasında neden sadece o eğitilir?', a: 'Görsel encoder’ın vektörlerini (ör. 1.024 boyut) dil modelinin embedding uzayına (ör. 4.096 boyut) taşır. İlk aşamada encoder ve LLM zaten işini biliyor, sadece aradaki çevirmenin iki uzayı hizalaması gerekiyor. Bu yüzden ikisi dondurulur.' },
+    { q: 'LLaVA-1.5 bir görsel için neden 576 token kullanıyor?', a: 'CLIP ViT-L/14 encoder’ı 336 piksellik görseli 14 piksellik parçalara bölüyor. 336 / 14 = 24, 24 × 24 = 576.' },
+    { q: 'Whisper 30 saniyelik bir sesi encoder bloklarına kaç vektör olarak veriyor? Hesabı adım adım yap.', a: '25 ms’lik pencere 10 ms adımla kaydığı için saniyede 100 çerçeve, 30 saniyede 3.000 çerçeve var (her biri 80 mel değeri). İkinci konvolüsyon 2’şer adımla ilerlediği için 3.000 / 2 = 1.500 vektör.' },
+    { q: 'Bir VLM bir faturadaki küçük yazılı tutarı yanlış okudu. Mekanizmaya bakarak olası sebebi ve bir çözüm söyle.', a: 'Görsel, token sınırına takılıp küçültüldüğü için yazı birkaç piksele inmiş olabilir; model emin olmadığında da akıcı bir tahmin yazmaya devam eder. İlgili bölgeyi kırpıp yüksek çözünürlükte göndermek ve sonucu kaynağa bakarak doğrulamak gerekir.' },
+  ]}
+/>

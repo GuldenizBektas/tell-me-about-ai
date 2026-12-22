@@ -1,0 +1,197 @@
+---
+// LL-G4 · Ses → spektrogram → vektörler → metin token’ları (Whisper akışı). Adım adım, birikerek açılan sahne.
+// Dalga formu ve spektrogram temsilidir (sentetik). Sayılar Whisper makalesindeki ayarlar.
+//   stages: 6 adımın anlatımı (dalga, pencere, spektrogram, sayılar, encoder, decoder)
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  stages: string[];
+  ui: { prev: string; play: string; next: string };
+  text: { wave: string; window: string; spec: string; time: string; freq: string; facts: string[]; enc: string; dec: string; tokens: string[] };
+  note?: string;
+}
+const { n, label, stages, ui, text, note } = Astro.props;
+
+const W = 560, WH = 90, T = 56, F = 20, DUR = 1.6;
+const syl = [[0.1, 0.3, 0], [0.34, 0.54, 1], [0.58, 0.8, 2], [1.0, 1.2, 3], [1.24, 1.46, 4]];
+const env = (t: number) => {
+  for (const [a, b] of syl) if (t >= a && t <= b) return Math.sin(((t - a) / (b - a)) * Math.PI);
+  return 0;
+};
+const sylAt = (t: number) => { for (const [a, b, k] of syl) if (t >= a && t <= b) return k; return -1; };
+let wave = '';
+for (let x = 0; x < W; x += 2) {
+  const t = (x / W) * DUR;
+  const a = (0.04 + env(t) * (0.55 + 0.4 * Math.abs(Math.sin(x * 1.7) * Math.cos(x * 0.31)))) * (WH / 2 - 4);
+  wave += `M${x} ${(WH / 2 - a).toFixed(1)}V${(WH / 2 + a).toFixed(1)}`;
+}
+const formants = [[3, 9], [5, 12], [3, 9], [4, 14], [6, 11]];
+const spec: { x: number; y: number; o: number }[] = [];
+for (let c = 0; c < T; c++) {
+  const t = ((c + 0.5) / T) * DUR, e = env(t), k = sylAt(t);
+  for (let f = 0; f < F; f++) {
+    let v = 0.06 + 0.05 * Math.abs(Math.sin(c * 3.1 + f * 7.7));
+    if (k >= 0) {
+      const [f1, f2] = formants[k];
+      const harm = f % 2 === 0 ? 0.35 : 0.15;
+      v += e * (harm * Math.max(0, 1 - f / F) + 0.9 * Math.exp(-((f - f1) ** 2) / 2) + 0.6 * Math.exp(-((f - f2) ** 2) / 3));
+    }
+    spec.push({ x: c, y: f, o: Math.min(1, v) });
+  }
+}
+const SH = 150, cw = W / T, ch = SH / F;
+const vec = (k: number, j: number) => {
+  const v = Math.sin(k * 12.9898 + j * 78.233) * 0.9;
+  return v >= 0 ? `background:rgba(217,115,31,${Math.abs(v).toFixed(2)})` : `background:rgba(106,63,163,${Math.abs(v).toFixed(2)})`;
+};
+const data = JSON.stringify({ stages });
+---
+
+<lg4-audio-story data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="lg4a-ctl">
+      <button type="button" data-prev>{ui.prev}</button>
+      <button type="button" data-play>{ui.play}</button>
+      <button type="button" class="go" data-next>{ui.next}</button>
+    </div>
+
+    <div class="lg4a-block" data-r="0">
+      <span class="lg4a-k">{text.wave}</span>
+      <svg viewBox={`0 0 ${W} ${WH}`} class="lg4a-wave" aria-hidden="true">
+        <line x1="0" y1={WH / 2} x2={W} y2={WH / 2} class="lg4a-mid" />
+        <path d={wave} class="lg4a-wp" />
+        <g class="lg4a-win" data-r="1">
+          <rect x="0" y="2" width={cw * 2.5} height={WH - 4} />
+        </g>
+      </svg>
+      <span class="lg4a-k lg4a-wl" data-r="1">{text.window}</span>
+    </div>
+
+    <div class="lg4a-block lg4a-specb" data-r="2">
+      <span class="lg4a-k">{text.spec}</span>
+      <div class="lg4a-specw">
+        <span class="lg4a-ax lg4a-fy">{text.freq}</span>
+        <svg viewBox={`0 0 ${W} ${SH}`} class="lg4a-spec" aria-hidden="true">
+          <rect width={W} height={SH} fill="#1E1A24" />
+          {Array.from({ length: T }, (_, c) => (
+            <g class="lg4a-scol" style={`--d:${(c * 0.03).toFixed(2)}s`}>
+              {spec.filter((s) => s.x === c).map((s) => (
+                <rect x={s.x * cw} y={SH - (s.y + 1) * ch} width={cw + 0.3} height={ch + 0.3} fill="#F2B33D" fill-opacity={s.o.toFixed(2)} />
+              ))}
+            </g>
+          ))}
+        </svg>
+        <span class="lg4a-ax">{text.time}</span>
+      </div>
+    </div>
+
+    <div class="lg4a-facts" data-r="3">
+      {text.facts.map((f, i) => (<span class="lg4a-fact" style={`--d:${i * 0.15}s`}>{f}</span>))}
+    </div>
+
+    <div class="lg4a-block" data-r="4">
+      <span class="lg4a-k">{text.enc}</span>
+      <div class="lg4a-vecs">
+        {Array.from({ length: T / 2 }, (_, k) => (
+          <span class="lg4a-v" style={`--d:${(k * 0.03).toFixed(2)}s`}>{Array.from({ length: 6 }, (_, j) => <i style={vec(k + 3, j)}></i>)}</span>
+        ))}
+        <span class="lg4a-more">…</span>
+      </div>
+    </div>
+
+    <div class="lg4a-block" data-r="5">
+      <span class="lg4a-k">{text.dec}</span>
+      <div class="lg4a-toks">
+        {text.tokens.map((t, i) => (<span class={`lg4a-tok${t.startsWith('<|') ? ' sp' : ''}`} style={`--d:${i * 0.25}s`}>{t.replace(/ /g, '␣')}</span>))}
+      </div>
+    </div>
+
+    <div class="lg4a-foot">
+      <span class="lg4a-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="lg4a-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="lg4a-note">{note}</p>}
+  </Figure>
+</lg4-audio-story>
+
+<script>
+  class Lg4AudioStory extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stages: string[] = JSON.parse(this.dataset.demo!).stages;
+      const parts = [...this.querySelectorAll<Element>('[data-r]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        parts.forEach((p) => {
+          const r = Number((p as HTMLElement).dataset.r);
+          p.classList.toggle('in', r <= i);
+          p.classList.toggle('now', r === i);
+        });
+        cap.textContent = stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('lg4-audio-story', Lg4AudioStory);
+</script>
+
+<style>
+  .lg4a-ctl { display: flex; gap: 6px; }
+  .lg4a-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .lg4a-ctl .go { background: var(--ink); color: var(--cream); }
+  .lg4a-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .lg4a-block { display: flex; flex-direction: column; gap: 8px; }
+  [data-r] { transition: opacity 0.5s, transform 0.5s, filter 0.5s; }
+  :global(lg4-audio-story div[data-r]:not(.in)), :global(lg4-audio-story span[data-r]:not(.in)) { opacity: 0.14; filter: grayscale(1); }
+  .lg4a-wave { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); display: block; }
+  .lg4a-mid { stroke: var(--ink); stroke-opacity: 0.2; }
+  .lg4a-wp { stroke: #2A6FA8; stroke-width: 1.6; }
+  .lg4a-win rect { fill: #D9731F; fill-opacity: 0.25; stroke: #D9731F; stroke-width: 2; }
+  .lg4a-win { transition: opacity 0.4s; }
+  :global(lg4-audio-story .lg4a-win:not(.in)) { opacity: 0; }
+  :global(lg4-audio-story .lg4a-win.in rect) { animation: lg4a-slide 6s steps(40) infinite; }
+  @keyframes lg4a-slide { from { transform: translateX(0); } to { transform: translateX(530px); } }
+  .lg4a-specw { display: flex; flex-direction: column; gap: 4px; }
+  .lg4a-spec { width: 100%; height: auto; border: 2px solid var(--ink); display: block; }
+  .lg4a-ax { font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); text-align: right; }
+  .lg4a-fy { text-align: left; }
+  .lg4a-scol { transition: opacity 0.3s; transition-delay: var(--d, 0s); }
+  :global(lg4-audio-story .lg4a-specb:not(.in) .lg4a-scol) { opacity: 0; }
+  .lg4a-facts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .lg4a-fact { font-family: var(--font-mono); font-size: 12px; font-weight: 700; padding: 6px 10px; border: 2px solid var(--ink); background: var(--lavender); color: var(--ink); transition: opacity 0.5s; transition-delay: var(--d, 0s); }
+  .lg4a-vecs { display: flex; gap: 3px; align-items: flex-end; flex-wrap: nowrap; overflow: hidden; }
+  .lg4a-v { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 6px; max-width: 18px; transition: opacity 0.3s, transform 0.3s; transition-delay: var(--d, 0s); }
+  .lg4a-v i { display: block; height: 8px; border: 1px solid var(--ink); }
+  :global(lg4-audio-story div[data-r]:not(.in) .lg4a-v) { transform: translateY(-10px); }
+  .lg4a-more { font-family: var(--font-mono); font-weight: 700; }
+  .lg4a-toks { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lg4a-tok { font-family: var(--font-mono); font-size: 13px; padding: 6px 8px; border: 2px solid var(--ink); background: var(--lavender); color: var(--ink); transition: opacity 0.4s; transition-delay: var(--d, 0s); }
+  .lg4a-tok.sp { background: var(--paper); color: var(--ink-2); font-size: 11px; }
+  :global(lg4-audio-story div[data-r]:not(.in) .lg4a-tok) { opacity: 0; }
+  .lg4a-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .lg4a-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .lg4a-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .lg4a-dots :global(i.on) { background: var(--ll); }
+  .lg4a-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .lg4a-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) { .lg4a-foot { flex-direction: column; gap: 8px; } }
+  @media (prefers-reduced-motion: reduce) { :global(lg4-audio-story .lg4a-win.in rect) { animation: none; } [data-r], .lg4a-scol { transition: none; } }
+</style>

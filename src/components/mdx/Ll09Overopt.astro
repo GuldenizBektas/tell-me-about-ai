@@ -1,0 +1,157 @@
+---
+// LL-09: reward hacking eğrisi. Proxy (reward model) puanı yükselmeye devam ederken
+// gerçek kalite (gold) önce yükselip sonra düşüyor. Şekil Gao ve ark. (2022) RL eğrisinin biçimine benzer:
+//   gold(d) = d · (α − β·ln d),  proxy(d) = a · d^0.72,   d = √KL
+// frames: [{ upto: 0–10 arası d, caption, peak?: true }]
+// text: { x, y, proxy, gold, peak }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  frames: { upto: number; caption: string; peak?: boolean }[];
+  text: { x: string; y: string; proxy: string; gold: string; peak: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, frames, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ frames });
+const W = 560, H = 300, P = 44;
+---
+
+<ll09-overopt data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l9o-ctl">
+      <button type="button" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="go" data-next>{text.next ?? M.next}</button>
+    </div>
+    <div class="l9o-legend"><span><i class="p"></i>{text.proxy}</span><span><i class="g"></i>{text.gold}</span></div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      {[2, 4, 6, 8].map((v) => (
+        <line class="l9o-grid" x1={P + (v / 10) * (W - 1.5 * P)} y1={P / 2} x2={P + (v / 10) * (W - 1.5 * P)} y2={H - P} />
+      ))}
+      <line class="l9o-ax" x1={P} y1={H - P} x2={W - P / 2} y2={H - P} />
+      <line class="l9o-ax" x1={P} y1={P / 2} x2={P} y2={H - P} />
+      <text class="l9o-axl" x={W - P / 2} y={H - P + 26} text-anchor="end">{text.x}</text>
+      <text class="l9o-axl" x={P + 6} y={P / 2 + 4}>{text.y}</text>
+      <line class="l9o-peak" data-peakline x1="0" y1={P / 2} x2="0" y2={H - P} />
+      <text class="l9o-peakt" data-peaktext x="0" y={P / 2 + 22}>{text.peak}</text>
+      <path class="l9o-p" data-p d="" />
+      <path class="l9o-g" data-g d="" />
+      <circle class="l9o-dot p" data-dp r="6" />
+      <circle class="l9o-dot g" data-dg r="6" />
+    </svg>
+    <div class="l9o-foot">
+      <span class="l9o-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l9o-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l9o-note">{note}</p>}
+  </Figure>
+</ll09-overopt>
+
+<script>
+  const W = 560, H = 300, P = 44, YMAX = 9;
+  const X = (d: number) => P + (d / 10) * (W - 1.5 * P);
+  const Y = (v: number) => H - P - (v / YMAX) * (H - 1.5 * P);
+  const gold = (d: number) => (d <= 0 ? 0 : d * (1.55 - 0.65 * Math.log(d)));
+  const proxy = (d: number) => 1.6 * Math.pow(d, 0.72);
+  const PEAK = Math.exp(1.55 / 0.65 - 1);
+  const path = (fn: (d: number) => number, upto: number) => {
+    const pts: string[] = [];
+    for (let d = 0; d <= upto + 1e-9; d += 0.1) pts.push(`${X(d).toFixed(1)},${Y(fn(d)).toFixed(1)}`);
+    return 'M' + pts.join(' L');
+  };
+  type Fr = { upto: number; caption: string; peak?: boolean };
+
+  class Ll09Overopt extends HTMLElement {
+    i = 0;
+    timer = 0;
+    raf = 0;
+    cur = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: Fr[] };
+      const pEl = this.querySelector('[data-p]')!, gEl = this.querySelector('[data-g]')!;
+      const dp = this.querySelector('[data-dp]')!, dg = this.querySelector('[data-dg]')!;
+      const pl = this.querySelector<SVGLineElement>('[data-peakline]')!, pt = this.querySelector<SVGTextElement>('[data-peaktext]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      pl.setAttribute('x1', String(X(PEAK))); pl.setAttribute('x2', String(X(PEAK)));
+      pt.setAttribute('x', String(X(PEAK) + 6));
+
+      const drawTo = (u: number) => {
+        this.cur = u;
+        pEl.setAttribute('d', path(proxy, u));
+        gEl.setAttribute('d', path(gold, u));
+        dp.setAttribute('cx', String(X(u))); dp.setAttribute('cy', String(Y(proxy(u))));
+        dg.setAttribute('cx', String(X(u))); dg.setAttribute('cy', String(Y(gold(u))));
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        cancelAnimationFrame(this.raf);
+        const from = this.cur, to = f.upto, t0 = performance.now(), dur = reduce ? 0 : 1400;
+        const tick = (now: number) => {
+          const k = dur ? Math.min(1, (now - t0) / dur) : 1;
+          drawTo(from + (to - from) * (1 - Math.pow(1 - k, 3)));
+          if (k < 1) this.raf = requestAnimationFrame(tick);
+        };
+        this.raf = requestAnimationFrame(tick);
+        pl.classList.toggle('on', !!f.peak); pt.classList.toggle('on', !!f.peak);
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        drawTo(0);
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      drawTo(0);
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); cancelAnimationFrame(this.raf); }
+  }
+  customElements.define('ll09-overopt', Ll09Overopt);
+</script>
+
+<style>
+  .l9o-ctl { display: flex; gap: 6px; }
+  .l9o-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l9o-ctl .go { background: var(--ink); color: var(--cream); }
+  .l9o-legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .l9o-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l9o-legend i { width: 18px; height: 4px; display: inline-block; }
+  .l9o-legend i.p { background: var(--ll); }
+  .l9o-legend i.g { background: #2C7A51; }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l9o-grid { stroke: var(--ink); stroke-opacity: 0.08; }
+  .l9o-ax { stroke: var(--ink); stroke-width: 2; }
+  .l9o-axl { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: var(--ink); letter-spacing: 0.06em; }
+  .l9o-p { fill: none; stroke: var(--ll); stroke-width: 3.5; }
+  .l9o-g { fill: none; stroke: #2C7A51; stroke-width: 3.5; }
+  .l9o-dot { stroke: var(--ink); stroke-width: 2; }
+  .l9o-dot.p { fill: var(--ll); }
+  .l9o-dot.g { fill: #2C7A51; }
+  .l9o-peak { stroke: #6A3FA3; stroke-width: 2; stroke-dasharray: 5 4; opacity: 0; transition: opacity 0.5s; }
+  .l9o-peakt { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: #6A3FA3; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; opacity: 0; transition: opacity 0.5s; }
+  .l9o-peak.on, .l9o-peakt.on { opacity: 1; }
+  .l9o-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l9o-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l9o-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l9o-dots :global(i.on) { background: var(--ll); }
+  .l9o-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l9o-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .l9o-foot { flex-direction: column; gap: 8px; } }
+</style>

@@ -1,0 +1,125 @@
+---
+// LL-G2 · Şekil: ileri süreç (q, gürültü ekler) ve geri süreç (p_θ, gürültüyü temizler) zinciri.
+// Küçük resimler gerçek DDPM doğrusal takvimiyle (t = 0, 100, 300, 600, 1000) çiziliyor.
+//   frames: [{ on: ['fwd' | 'jump' | 'rev' | 'net' | 'imgs'], s: anlatım }]
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  ui: { prev: string; play: string; next: string; fwd: string; rev: string; jump: string; net: string };
+  frames: { on: string[]; s: string }[];
+  note?: string;
+}
+const { n, label, ui, frames, note } = Astro.props;
+const ts = [0, 100, 300, 600, 1000];
+const sub = (v: number) => String(v).replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[Number(d)]);
+const data = JSON.stringify({ frames, ts });
+---
+
+<lg2-chain data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="lg2c-ctl">
+      <button type="button" class="pxs" data-prev>{ui.prev}</button>
+      <button type="button" class="pxs" data-play>{ui.play}</button>
+      <button type="button" class="pxs go" data-next>{ui.next}</button>
+    </div>
+
+    <div class="lg2c-legend">
+      <span class="lg2c-chip f" data-part="fwd">→ {ui.fwd}</span>
+      <span class="lg2c-chip r" data-part="rev">← {ui.rev}</span>
+    </div>
+
+    <div class="lg2c-grid">
+      <div class="lg2c-jump" data-part="jump"><span>{ui.jump}</span></div>
+      {ts.slice(0, -1).map((_, i) => (<span class="lg2c-arr f" data-part="fwd" style={`grid-column:${i * 2 + 2};grid-row:2`}>→<small>q</small></span>))}
+      {ts.map((t, i) => (
+        <div class="lg2c-node" data-part="imgs" style={`grid-column:${i * 2 + 1};grid-row:3`}>
+          <canvas data-t={t} width="24" height="24"></canvas>
+          <code>x{sub(t)}</code>
+        </div>
+      ))}
+      {ts.slice(0, -1).map((_, i) => (<span class="lg2c-arr r" data-part="rev" style={`grid-column:${i * 2 + 2};grid-row:4`}>←<small>p<sub>θ</sub></small></span>))}
+      <div class="lg2c-net" data-part="net">{ui.net}</div>
+    </div>
+
+    <div class="lg2c-foot">
+      <span class="lg2c-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="lg2c-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="lg2c-note">{note}</p>}
+  </Figure>
+</lg2-chain>
+
+<script>
+  import { baseImage, gaussian, alphaBarLinear, noisy, paint } from './Lg2Pixels';
+
+  class Lg2Chain extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: { on: string[]; s: string }[] };
+      const x0 = baseImage();
+      const eps = gaussian(x0.length, 11);
+      const ab = alphaBarLinear();
+      this.querySelectorAll<HTMLCanvasElement>('canvas[data-t]').forEach((c) => paint(c, noisy(x0, eps, ab[Number(c.dataset.t)])));
+      const parts = [...this.querySelectorAll<HTMLElement>('[data-part]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const on = frames[i].on;
+        parts.forEach((p) => p.classList.toggle('on', on.includes(p.dataset.part!)));
+        cap.textContent = frames[i].s;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 4800);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('lg2-chain', Lg2Chain);
+</script>
+
+<style>
+  .lg2c-ctl { display: flex; gap: 6px; }
+  .lg2c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .lg2c-ctl .go { background: var(--ink); color: var(--cream); }
+  .lg2c-legend { display: flex; gap: 10px; flex-wrap: wrap; }
+  .lg2c-chip { font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 5px 9px; border: 2px solid var(--ink); opacity: 0.45; transition: opacity 0.4s, background 0.4s; }
+  .lg2c-chip.f.on { background: var(--ll); opacity: 1; }
+  .lg2c-chip.r.on { background: #6A3FA3; color: var(--paper); opacity: 1; }
+  .lg2c-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr) 30px) minmax(0, 1fr); grid-template-rows: auto auto auto auto auto; gap: 6px 2px; align-items: center; }
+  .lg2c-jump { grid-column: 1 / 6; grid-row: 1; position: relative; height: 22px; margin-top: 22px !important; border: 2px dashed var(--ink); border-bottom: 0; opacity: 0.2; transition: opacity 0.4s; margin: 0 8% 0 8%; }
+  .lg2c-jump span { position: absolute; left: 50%; top: -22px; transform: translateX(-50%); padding: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .lg2c-jump::after { content: '▼'; position: absolute; right: -8px; bottom: -10px; font-size: 12px; }
+  .lg2c-jump.on { opacity: 1; border-color: var(--ll); }
+  .lg2c-jump.on span { color: var(--ll); }
+  .lg2c-arr { display: flex; flex-direction: column; align-items: center; font-size: 22px; font-weight: 700; line-height: 1; opacity: 0.15; transition: opacity 0.4s, transform 0.4s; }
+  .lg2c-arr small { font-family: var(--font-mono); font-size: 11px; }
+  .lg2c-arr.f { color: var(--ll); }
+  .lg2c-arr.r { color: #6A3FA3; }
+  .lg2c-arr.on { opacity: 1; transform: scale(1.15); }
+  .lg2c-node { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+  .lg2c-node canvas { width: 100%; max-width: 96px; aspect-ratio: 1; image-rendering: pixelated; border: 2px solid var(--ink); display: block; }
+  .lg2c-node code { font-size: 12px; background: none; padding: 0; }
+  .lg2c-net { grid-column: 1 / -1; grid-row: 5; justify-self: center; margin-top: 8px; padding: 8px 14px; border: 2px solid #6A3FA3; font-family: var(--font-mono); font-size: 12px; font-weight: 700; text-align: center; opacity: 0.2; transition: opacity 0.4s, background 0.4s; }
+  .lg2c-net.on { opacity: 1; background: var(--lavender); }
+  .lg2c-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .lg2c-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .lg2c-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .lg2c-dots :global(i.on) { background: var(--ll); }
+  .lg2c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .lg2c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .lg2c-grid { grid-template-columns: repeat(4, minmax(0, 1fr) 20px) minmax(0, 1fr); } .lg2c-arr { font-size: 16px; } .lg2c-jump span { font-size: 9px; left: 0; transform: none; } }
+</style>

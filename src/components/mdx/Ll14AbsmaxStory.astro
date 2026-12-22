@@ -1,0 +1,165 @@
+---
+// LL-14 · Absmax quantization, adım adım: değerler → absmax → ölçek → çarp → yuvarla (int) → geri çöz → hata → aynısı daha az bitle.
+// Bütün sayılar derleme anında values'tan hesaplanır; anlatım metinleri (stages) MDX'ten gelir.
+//   stages: 8 adımın anlatımı (0: değerler, 1: absmax, 2: ölçek, 3: çarp, 4: yuvarla, 5: geri çöz, 6: hata, 7: düşük bit)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  values: number[];
+  bits?: number;
+  bits2?: number;
+  text: {
+    orig: string; absmax: string; scale: string; scaled: string; q: string; deq: string; err: string;
+    q2: string; deq2: string; err2: string; bytes: string; bytes2: string;
+  };
+  stages: string[];
+  note?: string;
+}
+const { n, label, values, bits = 8, bits2 = 4, text, stages, note } = Astro.props;
+const { t, lang } = i18n(Astro.url);
+const M = t.mdx;
+const nf = (x: number, d = 2) => (Math.abs(x) < 0.5 * 10 ** -d ? 0 : x).toLocaleString(lang, { maximumFractionDigits: d, minimumFractionDigits: 0 });
+const amax = Math.max(...values.map(Math.abs));
+const ai = values.findIndex((v) => Math.abs(v) === amax);
+const lv = 2 ** (bits - 1) - 1, lv2 = 2 ** (bits2 - 1) - 1;
+const s = lv / amax, s2 = lv2 / amax;
+const scaled = values.map((v) => v * s);
+const q = scaled.map((v) => Math.round(v));
+const deq = q.map((k) => k / s);
+const err = values.map((v, i) => v - deq[i]);
+const q2 = values.map((v) => Math.round(v * s2));
+const deq2 = q2.map((k) => k / s2);
+const err2 = values.map((v, i) => v - deq2[i]);
+const emax = Math.max(...err.map(Math.abs)), emax2 = Math.max(...err2.map(Math.abs));
+const tint = (e: number, m: number) => `background:rgba(217,115,31,${m ? (Math.abs(e) / m) * 0.85 : 0})`;
+const data = JSON.stringify({ stages });
+const row = (r: number) => ({ 'data-r': r });
+---
+
+<ll14-absmax-story data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="as-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+
+    <div class="as-block" {...row(0)}>
+      <span class="as-k">{text.orig} · FP32</span>
+      <div class="as-cells" style={`--n:${values.length}`}>
+        {values.map((v, i) => (<span class={`as-c${i === ai ? ' amax' : ''}`}>{nf(v)}</span>))}
+      </div>
+    </div>
+
+    <div class="as-boxes">
+      <div class="as-box" {...row(1)}><span class="as-k">{text.absmax}</span><code>max |x| = {nf(amax)}</code></div>
+      <div class="as-box" {...row(2)}><span class="as-k">{text.scale}</span><code>s = {lv} / {nf(amax)} = {nf(s)}</code></div>
+    </div>
+
+    <div class="as-block" {...row(3)}>
+      <span class="as-k">{text.scaled}</span>
+      <div class="as-cells" style={`--n:${values.length}`}>{scaled.map((v) => (<span class="as-c soft">{nf(v, 1)}</span>))}</div>
+    </div>
+    <div class="as-block" {...row(4)}>
+      <span class="as-k">{text.q} · INT{bits}</span>
+      <div class="as-cells" style={`--n:${values.length}`}>{q.map((v) => (<span class="as-c int">{nf(v, 0)}</span>))}</div>
+      <span class="as-sub">{text.bytes}</span>
+    </div>
+    <div class="as-block" {...row(5)}>
+      <span class="as-k">{text.deq}</span>
+      <div class="as-cells" style={`--n:${values.length}`}>{deq.map((v) => (<span class="as-c">{nf(v, 3)}</span>))}</div>
+    </div>
+    <div class="as-block" {...row(6)}>
+      <span class="as-k">{text.err}</span>
+      <div class="as-cells" style={`--n:${values.length}`}>{err.map((v) => (<span class="as-c" style={tint(v, emax2)}>{nf(v, 3)}</span>))}</div>
+    </div>
+    <div class="as-block" {...row(7)}>
+      <span class="as-k">{text.q2} · INT{bits2} · s = {lv2} / {nf(amax)} = {nf(s2)}</span>
+      <div class="as-cells" style={`--n:${values.length}`}>{q2.map((v) => (<span class="as-c int">{nf(v, 0)}</span>))}</div>
+      <span class="as-k">{text.deq2}</span>
+      <div class="as-cells" style={`--n:${values.length}`}>{deq2.map((v) => (<span class="as-c">{nf(v, 2)}</span>))}</div>
+      <span class="as-k">{text.err2}</span>
+      <div class="as-cells" style={`--n:${values.length}`}>{err2.map((v) => (<span class="as-c" style={tint(v, emax2)}>{nf(v, 2)}</span>))}</div>
+      <span class="as-sub">{text.bytes2}</span>
+    </div>
+
+    <div class="as-foot">
+      <span class="as-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="as-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="as-note">{note}</p>}
+  </Figure>
+</ll14-absmax-story>
+
+<script>
+  class Ll14AbsmaxStory extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stages: string[] = JSON.parse(this.dataset.demo!).stages;
+      const parts = [...this.querySelectorAll<HTMLElement>('[data-r]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        parts.forEach((p) => {
+          const r = Number(p.dataset.r);
+          p.classList.toggle('in', r <= i);
+          p.classList.toggle('now', r === i);
+        });
+        this.classList.toggle('hl-amax', i === 1 || i === 2);
+        cap.textContent = stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll14-absmax-story', Ll14AbsmaxStory);
+</script>
+
+<style>
+  .as-ctl { display: flex; gap: 6px; }
+  .as-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .as-ctl .go { background: var(--ink); color: var(--cream); }
+  .as-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .as-sub { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .as-block { display: flex; flex-direction: column; gap: 6px; }
+  .as-cells { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; }
+  .as-c { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: -0.03em; text-align: center; padding: 7px 0; border: 2px solid var(--ink); background: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: clip; min-width: 0; transition: box-shadow 0.3s, background 0.3s; }
+  .as-c.soft { border-style: dashed; }
+  .as-c.int { background: var(--lavender); font-weight: 700; }
+  :global(ll14-absmax-story.hl-amax) .as-c.amax { box-shadow: 0 0 0 3px var(--ll); background: var(--ll); font-weight: 700; }
+  .as-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .as-box { display: flex; flex-direction: column; gap: 4px; border: 2px solid var(--ink); padding: 8px 10px; background: var(--paper); }
+  .as-box code { font-size: 14px; font-weight: 700; background: none; padding: 0; }
+  [data-r] { transition: opacity 0.5s, transform 0.5s; }
+  :global(ll14-absmax-story [data-r]:not(.in)) { opacity: 0.12; transform: translateY(6px); }
+  :global(ll14-absmax-story [data-r].now) .as-k { color: var(--ll); }
+  :global(ll14-absmax-story .as-box.now) { box-shadow: 0 0 0 3px var(--ll); }
+  .as-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .as-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .as-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .as-dots :global(i.on) { background: var(--ll); }
+  .as-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .as-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .as-cells { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
+    .as-c { font-size: 12px; padding: 5px 0; }
+    .as-boxes { grid-template-columns: 1fr; }
+  }
+</style>

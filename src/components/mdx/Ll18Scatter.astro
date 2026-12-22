@@ -1,0 +1,149 @@
+---
+// LL-18 · Boyut (log ölçek) – kalite (MMLU) saçılım grafiği, kare kare anlatımlı.
+//   points: { id, name (etiket), p (milyar parametre), s (skor), g (renk grubu), side?: 'l'|'r', dy?: etiket kayması }
+//   frames: { caption, show: id[], hl?: id[], arrow?: [id, id] }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  points: { id: string; name: string; p: number; s: number; g: number; side?: 'l' | 'r'; dy?: number }[];
+  frames: { caption: string; show: string[]; hl?: string[]; arrow?: [string, string] }[];
+  text: { x: string; y: string; prev: string; play: string; next: string; pause: string };
+  yRange?: [number, number];
+  note?: string;
+}
+const { n, label, points, frames, text, yRange = [30, 80], note } = Astro.props;
+const COLORS = ['#6A3FA3', '#2A5BA8', '#2C7A51', '#D9731F'];
+const W = 560, H = 340, L = 52, R = 20, TOP = 20, B = 46;
+const LX0 = Math.log10(1), LX1 = Math.log10(300);
+const X = (p: number) => L + ((Math.log10(p) - LX0) / (LX1 - LX0)) * (W - L - R);
+const Y = (s: number) => H - B - ((s - yRange[0]) / (yRange[1] - yRange[0])) * (H - B - TOP);
+const xt = [1, 3, 10, 30, 100, 300];
+const yt: number[] = [];
+for (let v = yRange[0]; v <= yRange[1]; v += 10) yt.push(v);
+const pos = Object.fromEntries(points.map((p) => [p.id, [X(p.p), Y(p.s)]]));
+const data = JSON.stringify({ frames, pos, text });
+---
+
+<ll18-scatter data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l18s-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <defs>
+        <marker id="l18s-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#D9731F" />
+        </marker>
+      </defs>
+      {xt.map((v) => (<>
+        <line class="l18s-g" x1={X(v)} y1={TOP} x2={X(v)} y2={H - B} />
+        <text class="l18s-t" x={X(v)} y={H - B + 18} text-anchor="middle">{v}B</text>
+      </>))}
+      {yt.map((v) => (<>
+        <line class="l18s-g" x1={L} y1={Y(v)} x2={W - R} y2={Y(v)} />
+        <text class="l18s-t" x={L - 8} y={Y(v) + 4} text-anchor="end">{v}</text>
+      </>))}
+      <line class="l18s-ax" x1={L} y1={H - B} x2={W - R} y2={H - B} />
+      <line class="l18s-ax" x1={L} y1={TOP} x2={L} y2={H - B} />
+      <text class="l18s-axl" x={W - R} y={H - 6} text-anchor="end">{text.x}</text>
+      <text class="l18s-axl" x={L + 6} y={TOP + 12}>{text.y}</text>
+      <line class="l18s-arrow" data-arrow marker-end="url(#l18s-ah)" />
+      {points.map((p) => {
+        const [x, y] = pos[p.id];
+        const right = p.side ? p.side === 'r' : x < W - 150;
+        return (
+          <g class="l18s-pt" data-id={p.id} style={`--c:${COLORS[p.g]}`}>
+            <circle cx={x} cy={y} r="7" />
+            <text x={right ? x + 11 : x - 11} y={y + 4 + (p.dy ?? 0)} text-anchor={right ? 'start' : 'end'}>{p.name}</text>
+          </g>
+        );
+      })}
+    </svg>
+    <div class="l18s-foot">
+      <span class="l18s-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l18s-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l18s-note">{note}</p>}
+  </Figure>
+</ll18-scatter>
+
+<script>
+  type Fr = { caption: string; show: string[]; hl?: string[]; arrow?: [string, string] };
+  class Ll18Scatter extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, pos, text } = JSON.parse(this.dataset.demo!) as { frames: Fr[]; pos: Record<string, [number, number]>; text: Record<string, string> };
+      const pts = [...this.querySelectorAll<SVGGElement>('.l18s-pt')];
+      const arrow = this.querySelector<SVGLineElement>('[data-arrow]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const hl = f.hl ?? [];
+        pts.forEach((g) => {
+          const id = g.dataset.id!;
+          g.classList.toggle('off', !f.show.includes(id));
+          g.classList.toggle('hl', hl.includes(id));
+          g.classList.toggle('dim', hl.length > 0 && !hl.includes(id));
+        });
+        if (f.arrow) {
+          const [a, b] = [pos[f.arrow[0]], pos[f.arrow[1]]];
+          const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+          arrow.setAttribute('x1', String(a[0] + (dx / len) * 12));
+          arrow.setAttribute('y1', String(a[1] + (dy / len) * 12));
+          arrow.setAttribute('x2', String(b[0] - (dx / len) * 12));
+          arrow.setAttribute('y2', String(b[1] - (dy / len) * 12));
+          arrow.classList.add('on');
+        } else arrow.classList.remove('on');
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = text.play; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = text.pause;
+        this.timer = window.setInterval(() => { if (this.i >= frames.length - 1) return stop(); show(this.i + 1); }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll18-scatter', Ll18Scatter);
+</script>
+
+<style>
+  .l18s-ctl { display: flex; gap: 6px; }
+  .l18s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l18s-ctl .go { background: var(--ink); color: var(--paper); }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  .l18s-g { stroke: var(--ink); stroke-opacity: 0.08; }
+  .l18s-ax { stroke: var(--ink); stroke-width: 2; }
+  .l18s-t { font-family: var(--font-mono); font-size: 11px; fill: var(--ink); }
+  .l18s-axl { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--ink); letter-spacing: 0.06em; }
+  .l18s-pt { transition: opacity 0.6s; }
+  .l18s-pt circle { fill: var(--c); stroke: var(--ink); stroke-width: 2; transition: r 0.3s; }
+  .l18s-pt text { font-family: var(--font-mono); font-size: 12px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; }
+  .l18s-pt.off { opacity: 0; }
+  .l18s-pt.dim { opacity: 0.3; }
+  .l18s-pt.hl circle { r: 10; stroke-width: 3; }
+  .l18s-pt.hl text { font-weight: 700; }
+  .l18s-arrow { stroke: #D9731F; stroke-width: 3; stroke-dasharray: 7 5; opacity: 0; transition: opacity 0.6s 0.4s; }
+  .l18s-arrow.on { opacity: 1; }
+  .l18s-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l18s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l18s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l18s-dots i.on { background: var(--ll); }
+  .l18s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l18s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 480px) { .l18s-foot { flex-direction: column; gap: 8px; } }
+</style>

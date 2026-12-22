@@ -1,0 +1,127 @@
+---
+// LL-18 · Distillation: öğretmen → öğrenci. Kare kare ilerleyen olasılık çubukları ve anlatım.
+//   prompt: cümle başı ("Kedi süt ___")
+//   words:  aday token'lar (sütunlar)
+//   rows:   sahnedeki satırlar { id, name, kind } kind: hard | teacher | student
+//   frames: { caption, vals: { rowId: number[] (yüzde) }, tag?: { rowId: string } } (yazılmayan satır gizlenir)
+//   text:   { prev, play, next, pause }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  prompt: string;
+  words: string[];
+  rows: { id: string; name: string; kind: 'hard' | 'teacher' | 'student' }[];
+  frames: { caption: string; vals: Record<string, number[]>; tag?: Record<string, string> }[];
+  text: { prev: string; play: string; next: string; pause: string };
+  note?: string;
+}
+const { n, label, prompt, words, rows, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames, text });
+---
+
+<ll18-distill data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l18d-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="l18d-prompt">{prompt}</div>
+    <div class="l18d-rows">
+      {rows.map((r) => (
+        <div class={`l18d-row k-${r.kind}`} data-row={r.id}>
+          <div class="l18d-rname"><span>{r.name}</span><em data-tag></em></div>
+          <div class="l18d-bars">
+            {words.map((w) => (
+              <div class="l18d-col">
+                <span class="l18d-pct" data-pct></span>
+                <div class="l18d-well"><div class="l18d-bar" data-bar></div></div>
+                <span class="l18d-w">{w}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+    <div class="l18d-foot">
+      <span class="l18d-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l18d-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l18d-note">{note}</p>}
+  </Figure>
+</ll18-distill>
+
+<script>
+  type Fr = { caption: string; vals: Record<string, number[]>; tag?: Record<string, string> };
+  class Ll18Distill extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, text } = JSON.parse(this.dataset.demo!) as { frames: Fr[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => (v / 100).toLocaleString(lang, { style: 'percent', maximumFractionDigits: v < 1 && v > 0 ? 1 : 0 });
+      const rows = [...this.querySelectorAll<HTMLElement>('[data-row]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        rows.forEach((r) => {
+          const v = f.vals[r.dataset.row!];
+          r.classList.toggle('off', !v);
+          r.querySelector('[data-tag]')!.textContent = f.tag?.[r.dataset.row!] ?? '';
+          const bars = [...r.querySelectorAll<HTMLElement>('[data-bar]')];
+          const pcts = [...r.querySelectorAll<HTMLElement>('[data-pct]')];
+          bars.forEach((b, j) => { b.style.height = `${v ? v[j] : 0}%`; });
+          pcts.forEach((p, j) => { p.textContent = v ? fmt(v[j]) : ''; });
+        });
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = text.play; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = text.pause;
+        this.timer = window.setInterval(() => { if (this.i >= frames.length - 1) return stop(); show(this.i + 1); }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll18-distill', Ll18Distill);
+</script>
+
+<style>
+  .l18d-ctl { display: flex; gap: 6px; }
+  .l18d-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l18d-ctl .go { background: var(--ink); color: var(--paper); }
+  .l18d-prompt { font-family: var(--font-mono); font-size: 15px; font-weight: 700; padding: 10px 14px; border: 2px solid var(--ink); background: var(--paper); }
+  .l18d-rows { display: flex; flex-direction: column; gap: 14px; }
+  .l18d-row { border: 2px solid var(--ink); padding: 10px 12px 8px; background: var(--paper); transition: opacity 0.5s; --c: #6A3FA3; }
+  .l18d-row.k-hard { --c: var(--ink); }
+  .l18d-row.k-teacher { --c: var(--ll); }
+  .l18d-row.k-student { --c: #2A5BA8; }
+  .l18d-row.off { opacity: 0.18; }
+  .l18d-rname { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--c); }
+  .l18d-rname em { font-style: normal; color: var(--ink-2); letter-spacing: 0.02em; }
+  .l18d-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+  .l18d-col { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+  .l18d-pct { font-family: var(--font-mono); font-size: 11px; font-weight: 700; min-height: 1.3em; }
+  .l18d-well { width: 100%; max-width: 46px; height: 74px; display: flex; align-items: flex-end; border-bottom: 2px solid var(--ink); }
+  .l18d-bar { width: 100%; height: 0; background: var(--c); transition: height 0.9s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l18d-w { font-family: var(--font-mono); font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .l18d-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l18d-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l18d-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l18d-dots i.on { background: var(--ll); }
+  .l18d-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l18d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 480px) { .l18d-foot { flex-direction: column; gap: 8px; } }
+  @media (prefers-reduced-motion: reduce) { .l18d-bar { transition: none; } }
+</style>

@@ -1,0 +1,151 @@
+---
+// LL-20: pass@k hesaplayıcı. n örnek üretilir, c tanesi testleri geçer. pass@k, rastgele seçilen k örnekten
+// en az birinin doğru olma olasılığı: 1 − C(n−c, k) / C(n, k). Kaydırıcılar, elle hesap satırları,
+// k = 1…n çubuk grafiği ve “k örnek çek” düğmesiyle deneysel sağlama.
+//   text: tüm arayüz metinleri; say içinde {n} {c} {k} {p} yer tutucuları
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  start?: { n: number; c: number; k: number };
+  text: {
+    n: string; c: string; k: string;
+    samples: string; draw: string; draw100: string; drawOk: string; drawBad: string; freq: string;
+    work: string; naive: string; chart: string; say: string;
+  };
+  note?: string;
+}
+const { n, label, start = { n: 10, c: 3, k: 5 }, text, note } = Astro.props;
+const data = JSON.stringify({ start, text });
+---
+
+<ll20-pass-at-k data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l20k-sl">
+      <label><span>{text.n} <b data-v="n"></b></span><input type="range" min="1" max="20" data-in="n" /></label>
+      <label><span>{text.c} <b data-v="c"></b></span><input type="range" min="0" max="20" data-in="c" /></label>
+      <label><span>{text.k} <b data-v="k"></b></span><input type="range" min="1" max="20" data-in="k" /></label>
+    </div>
+    <div class="l20k-samples">
+      <span class="l20k-lab">{text.samples}</span>
+      <div class="l20k-row" data-row></div>
+      <div class="l20k-btns">
+        <button type="button" class="pxs" data-draw>{text.draw}</button>
+        <button type="button" class="pxs go" data-draw100>{text.draw100}</button>
+        <span class="l20k-res" data-res aria-live="polite"></span>
+      </div>
+    </div>
+    <pre class="l20k-work" data-work></pre>
+    <div class="l20k-chart">
+      <span class="l20k-lab">{text.chart}</span>
+      <div class="l20k-bars" data-bars></div>
+    </div>
+    <p class="l20k-say" data-say aria-live="polite"></p>
+    {note && <p class="l20k-note">{note}</p>}
+  </Figure>
+</ll20-pass-at-k>
+
+<script>
+  class Ll20PassAtK extends HTMLElement {
+    connectedCallback() {
+      const { start, text } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const f3 = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 3, minimumFractionDigits: 3 });
+      const pc = (v: number) => v.toLocaleString(lang, { style: 'percent', maximumFractionDigits: 1 });
+      const s = { ...start };
+      const inp = (k: string) => this.querySelector<HTMLInputElement>(`[data-in="${k}"]`)!;
+      const out = (k: string) => this.querySelector<HTMLElement>(`[data-v="${k}"]`)!;
+      const row = this.querySelector<HTMLElement>('[data-row]')!;
+      const bars = this.querySelector<HTMLElement>('[data-bars]')!;
+      const res = this.querySelector<HTMLElement>('[data-res]')!;
+      const C = (a: number, b: number) => {
+        if (b < 0 || b > a) return 0;
+        let r = 1;
+        for (let i = 1; i <= b; i++) r = (r * (a - b + i)) / i;
+        return Math.round(r);
+      };
+      const pass = (n: number, c: number, k: number) => (n - c < k ? 1 : 1 - C(n - c, k) / C(n, k));
+      // örneklerin karışık dizilmiş hali (hangi kutunun doğru olduğu)
+      let order: boolean[] = [];
+      const shuffle = () => {
+        order = Array.from({ length: s.n }, (_, i) => i < s.c);
+        let seed = 7 + s.n * 31 + s.c;
+        const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+        for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      };
+      const render = () => {
+        s.c = Math.min(s.c, s.n); s.k = Math.min(s.k, s.n);
+        (['n', 'c', 'k'] as const).forEach((k) => { inp(k).value = String(s[k]); out(k).textContent = String(s[k]); });
+        inp('c').max = String(s.n); inp('k').max = String(s.n);
+        shuffle();
+        row.innerHTML = order.map((ok, i) => `<i class="${ok ? 'ok' : ''}">${i + 1}</i>`).join('');
+        res.textContent = '';
+        const p = pass(s.n, s.c, s.k);
+        const a = C(s.n - s.c, s.k), b = C(s.n, s.k);
+        const naive = 1 - Math.pow(1 - s.c / s.n, s.k);
+        this.querySelector('[data-work]')!.textContent =
+          `${text.work}\nC(n−c, k) = C(${s.n - s.c}, ${s.k}) = ${a.toLocaleString(lang)}\n` +
+          `C(n, k)   = C(${s.n}, ${s.k}) = ${b.toLocaleString(lang)}\n` +
+          `pass@${s.k} = 1 − ${a.toLocaleString(lang)} / ${b.toLocaleString(lang)} = ${f3(p)}\n\n` +
+          `${text.naive} 1 − (1 − ${s.c}/${s.n})^${s.k} = ${f3(naive)}`;
+        bars.innerHTML = Array.from({ length: s.n }, (_, i) => {
+          const v = pass(s.n, s.c, i + 1);
+          return `<span class="${i + 1 === s.k ? 'on' : ''}" title="pass@${i + 1} = ${f3(v)}"><em style="height:${(v * 100).toFixed(1)}%"></em><b>${i + 1}</b></span>`;
+        }).join('');
+        this.querySelector('[data-say]')!.textContent = text.say
+          .replaceAll('{n}', String(s.n)).replaceAll('{c}', String(s.c)).replaceAll('{k}', String(s.k)).replaceAll('{p}', pc(p));
+      };
+      const pick = () => {
+        const idx = Array.from({ length: s.n }, (_, i) => i);
+        for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
+        return idx.slice(0, s.k);
+      };
+      (['n', 'c', 'k'] as const).forEach((k) => inp(k).addEventListener('input', () => { s[k] = +inp(k).value; render(); }));
+      this.querySelector('[data-draw]')!.addEventListener('click', () => {
+        const chosen = pick();
+        [...row.children].forEach((el, i) => el.classList.toggle('pick', chosen.includes(i)));
+        const hit = chosen.some((i) => order[i]);
+        res.textContent = hit ? text.drawOk : text.drawBad;
+        res.className = 'l20k-res ' + (hit ? 'ok' : 'bad');
+      });
+      this.querySelector('[data-draw100]')!.addEventListener('click', () => {
+        let hits = 0;
+        for (let t = 0; t < 100; t++) if (pick().some((i) => order[i])) hits++;
+        [...row.children].forEach((el) => el.classList.remove('pick'));
+        res.textContent = text.freq.replace('{h}', String(hits)).replace('{p}', pc(pass(s.n, s.c, s.k)));
+        res.className = 'l20k-res';
+      });
+      render();
+    }
+  }
+  customElements.define('ll20-pass-at-k', Ll20PassAtK);
+</script>
+
+<style>
+  .l20k-sl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .l20k-sl label { display: flex; flex-direction: column; gap: 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  .l20k-sl b { color: var(--ll); font-size: 14px; }
+  .l20k-sl input { width: 100%; accent-color: #D9731F; }
+  .l20k-lab { display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; margin-bottom: 8px; color: var(--ink-2); }
+  .l20k-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .l20k-row :global(i) { width: 28px; height: 28px; border: 2px solid var(--ink); background: var(--paper); font-style: normal; font-family: var(--font-mono); font-size: 10px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink); transition: transform 0.3s, box-shadow 0.3s; }
+  .l20k-row :global(i.ok) { background: #2C7A51; color: #FBF8F2; }
+  .l20k-row :global(i.pick) { transform: translateY(-5px); box-shadow: 0 0 0 3px var(--ll); }
+  .l20k-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+  .l20k-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l20k-btns .go { background: var(--ink); color: var(--cream); }
+  .l20k-res { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .l20k-res.ok { color: #2C7A51; }
+  .l20k-res.bad { color: #B8323F; }
+  .l20k-work { margin: 0; padding: 12px 14px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; color: var(--ink); }
+  .l20k-bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; border-bottom: 2px solid var(--ink); }
+  .l20k-bars :global(span) { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; position: relative; }
+  .l20k-bars :global(em) { display: block; background: var(--lavender); border: 2px solid var(--ink); border-bottom: 0; transition: height 0.4s; }
+  .l20k-bars :global(span.on em) { background: var(--ll); }
+  .l20k-bars :global(b) { position: absolute; bottom: -18px; left: 0; right: 0; text-align: center; font-family: var(--font-mono); font-size: 9px; }
+  .l20k-chart { padding-bottom: 18px; }
+  .l20k-say { margin: 0; font-size: 15px; line-height: 1.6; }
+  .l20k-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .l20k-sl { grid-template-columns: 1fr; } .l20k-work { font-size: 12px; } }
+</style>

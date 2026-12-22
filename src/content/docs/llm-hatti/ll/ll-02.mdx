@@ -68,7 +68,8 @@ Bugünkü modellerin çoğu bir BPE (Byte Pair Encoding) türevi kullanıyor. Fi
     { label: 'Adım 1', code: 'y a p a y · y a p a y · y a p m a', note: 'Her şey tek tek karakter.' },
     { label: 'Adım 2', code: 'ya p a y · ya p a y · ya p m a', note: 'En sık ikili “y a” → “ya”.' },
     { label: 'Adım 3', code: 'yap a y · yap a y · yap m a', note: 'Sonra “ya p” → “yap”.' },
-    { label: 'Adım 4', code: 'yapay · yapay · yap ma', note: '“yap a y” birleşti; “yapma” iki parça kaldı.' },
+    { label: 'Adım 4', code: 'yapa y · yapa y · yap m a', note: 'Ardından “yap a” → “yapa”.' },
+    { label: 'Adım 5', code: 'yapay · yapay · yap m a', note: 'Son olarak “yapa y” → “yapay”. “yapma” ise hâlâ “yap”, “m” ve “a” olarak üç parçada duruyor.' },
   ]}
 />
 

@@ -1,0 +1,147 @@
+---
+// LL-16: Speculative decoding, kare kare. Küçük taslak model k token tahmin ediyor,
+// büyük model hepsini tek geçişte kontrol ediyor; kabul edilenler + büyük modelin kendi token’ı metne ekleniyor.
+//   frames: { caption, ctx: string[], draft?: string[], check?: ('ok'|'no')[], fix?: string, calls: number, made: number }
+//   check verilmezse taslak henüz kontrol edilmemiştir. fix: büyük modelin düzeltme ya da bonus token’ı.
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Fr { caption: string; ctx: string[]; draft?: string[]; check?: string[]; fix?: string; calls: number; made: number; small?: number }
+interface Props {
+  n?: number;
+  label?: string;
+  frames: Fr[];
+  text: { text: string; draft: string; verify: string; calls: string; made: string; small: string; ok: string; no: string; fix: string };
+  controls?: { prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, frames, text, controls, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const C = controls ?? { prev: t.mdx.prev, play: t.mdx.play, next: t.mdx.next };
+const data = JSON.stringify({ frames, text });
+---
+
+<air-ll16-spec data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l16s-ctl">
+      <button type="button" class="pxs" data-prev>{C.prev}</button>
+      <button type="button" class="pxs" data-play>{C.play}</button>
+      <button type="button" class="pxs go" data-next>{C.next}</button>
+    </div>
+    <div class="l16s-row">
+      <span class="l16s-k">{text.text}</span>
+      <div class="l16s-toks" data-ctx></div>
+    </div>
+    <div class="l16s-row">
+      <span class="l16s-k">{text.draft}</span>
+      <div class="l16s-toks" data-draft></div>
+    </div>
+    <div class="l16s-row">
+      <span class="l16s-k">{text.verify}</span>
+      <div class="l16s-toks" data-check></div>
+    </div>
+    <div class="l16s-stats">
+      <div><span class="l16s-k">{text.small}</span><b data-small>0</b></div>
+      <div><span class="l16s-k">{text.calls}</span><b data-calls>0</b></div>
+      <div class="l16s-hot"><span class="l16s-k">{text.made}</span><b data-made>0</b></div>
+    </div>
+    <div class="l16s-foot">
+      <span class="l16s-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l16s-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l16s-note">{note}</p>}
+  </Figure>
+</air-ll16-spec>
+
+<script>
+  type Fr = { caption: string; ctx: string[]; draft?: string[]; check?: string[]; fix?: string; calls: number; made: number; small?: number };
+  class AirLl16Spec extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, text } = JSON.parse(this.dataset.demo!) as { frames: Fr[]; text: Record<string, string> };
+      const ctx = this.querySelector('[data-ctx]')!, dr = this.querySelector('[data-draft]')!, ck = this.querySelector('[data-check]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const chip = (s: string, cls: string, d = 0) => {
+        const el = document.createElement('span');
+        el.className = `l16s-tok ${cls}`;
+        el.style.setProperty('--d', `${d}s`);
+        el.textContent = s.replace(/^ /, '␣');
+        return el;
+      };
+      let prevLen = 0;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        ctx.innerHTML = ''; dr.innerHTML = ''; ck.innerHTML = '';
+        f.ctx.forEach((s, j) => ctx.appendChild(chip(s, j >= prevLen && i > 0 ? 'l16s-new' : 'l16s-c', (j - prevLen) * 0.12)));
+        prevLen = f.ctx.length;
+        (f.draft ?? []).forEach((s, j) => {
+          const st = f.check?.[j];
+          dr.appendChild(chip(s, `l16s-d${st === 'ok' ? ' l16s-ok' : st === 'no' ? ' l16s-no' : st === 'skip' ? ' l16s-skip' : ''}`, f.check ? 0 : j * 0.35));
+        });
+        if (f.check) {
+          f.check.forEach((st, j) => {
+            const m = chip(st === 'ok' ? `✓ ${text.ok}` : st === 'no' ? `✗ ${text.no}` : '–', `l16s-m l16s-m-${st}`, j * 0.3);
+            ck.appendChild(m);
+          });
+          if (f.fix) ck.appendChild(chip(`+ ${f.fix.replace(/^ /, '␣')}  (${text.fix})`, 'l16s-fix', f.check.length * 0.3));
+        }
+        (this.querySelector('[data-calls]') as HTMLElement).textContent = String(f.calls);
+        (this.querySelector('[data-made]') as HTMLElement).textContent = String(f.made);
+        (this.querySelector('[data-small]') as HTMLElement).textContent = String(f.small ?? 0);
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const go = (i: number) => { prevLen = i > 0 ? frames[i - 1].ctx.length : 0; show(i); };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); go(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); go(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        go(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : go(this.i + 1)), 5600);
+      });
+      go(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll16-spec', AirLl16Spec);
+</script>
+
+<style>
+  .l16s-ctl { display: flex; gap: 6px; }
+  .l16s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l16s-ctl .go { background: var(--ink); color: var(--cream); }
+  .l16s-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l16s-row { display: flex; flex-direction: column; gap: 6px; }
+  .l16s-toks { display: flex; flex-wrap: wrap; gap: 6px; min-height: 38px; align-items: center; }
+  :global(.l16s-tok) { font-family: var(--font-mono); font-size: 14px; padding: 6px 8px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); white-space: pre; animation: l16s-in 0.45s var(--d, 0s) both; }
+  :global(.l16s-new) { background: var(--ll); color: #1E1A24; font-weight: 700; }
+  :global(.l16s-d) { border-style: dashed; border-color: #6A3FA3; background: var(--lavender); }
+  :global(.l16s-d.l16s-ok) { border-style: solid; border-color: #2C7A51; }
+  :global(.l16s-d.l16s-no) { border-color: #B8323F; text-decoration: line-through; opacity: 0.75; }
+  :global(.l16s-d.l16s-skip) { opacity: 0.35; }
+  :global(.l16s-m) { font-size: 12px; font-weight: 700; border-width: 0; background: none; padding: 6px 4px; }
+  :global(.l16s-m-ok) { color: #2C7A51; }
+  :global(.l16s-m-no) { color: #B8323F; }
+  :global(.l16s-fix) { background: var(--ll); color: #1E1A24; font-size: 12px; font-weight: 700; }
+  @keyframes l16s-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .l16s-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .l16s-stats div { border: 2px solid var(--ink); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--paper); }
+  .l16s-stats b { font-family: var(--font-mono); font-size: 20px; }
+  .l16s-stats .l16s-hot { background: var(--ll); }
+  .l16s-stats .l16s-hot b, .l16s-stats .l16s-hot .l16s-k { color: #1E1A24; }
+  .l16s-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l16s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l16s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l16s-dots :global(i.on) { background: var(--ll); }
+  .l16s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l16s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { :global(.l16s-tok) { font-size: 12px; padding: 5px 6px; } .l16s-stats b { font-size: 16px; } }
+  @media (prefers-reduced-motion: reduce) { :global(.l16s-tok) { animation: none; } }
+</style>

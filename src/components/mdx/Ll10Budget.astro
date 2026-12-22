@@ -1,0 +1,161 @@
+---
+// LL-10 · Token bütçesi hesaplayıcısı. Kaydırıcılarla sistem prompt'u, sohbet geçmişi, dokümanlar ve
+// cevap payı ayarlanır; yığılmış çubuk pencereyi doldurur, taşarsa kırmızı taşma görünür.
+// Altta attention skor tablosunun boyutu (n²) ve 8K'lık bir isteğe göre oranı yazılır.
+//   windows: [{ name, tok }]   seçilebilir pencere boyutları
+//   init:    başlangıç değerleri
+//   text:    bütün etiketler ve cümle şablonları ({...} yer tutucuları)
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  windows: { name: string; tok: number }[];
+  init?: { w?: number; sys?: number; turns?: number; perTurn?: number; docs?: number; docSize?: number; out?: number };
+  text: {
+    window: string; sys: string; turns: string; perTurn: string; docs: string; docSize: string; out: string;
+    segSys: string; segHist: string; segDocs: string; segOut: string; free: string; tok: string;
+    sayOk: string; sayTight: string; sayOver: string; quad: string; mil: string; bil: string; tril: string;
+  };
+  note?: string;
+}
+const { n, label, windows, init = {}, text, note } = Astro.props;
+const I = { w: 1, sys: 1500, turns: 12, perTurn: 600, docs: 5, docSize: 800, out: 4000, ...init };
+const data = JSON.stringify({ windows, text });
+const sliders = [
+  { key: 'sys', label: text.sys, min: 0, max: 20000, step: 100, v: I.sys },
+  { key: 'turns', label: text.turns, min: 0, max: 300, step: 1, v: I.turns },
+  { key: 'perTurn', label: text.perTurn, min: 50, max: 3000, step: 50, v: I.perTurn },
+  { key: 'docs', label: text.docs, min: 0, max: 60, step: 1, v: I.docs },
+  { key: 'docSize', label: text.docSize, min: 100, max: 4000, step: 100, v: I.docSize },
+  { key: 'out', label: text.out, min: 0, max: 128000, step: 500, v: I.out },
+];
+const SEG = [
+  { k: 'sys', c: '#6A3FA3', ink: '#FBF8F2', name: text.segSys },
+  { k: 'hist', c: '#DCD3EE', ink: '#1B1522', name: text.segHist },
+  { k: 'docs', c: '#2A5BA8', ink: '#FBF8F2', name: text.segDocs },
+  { k: 'out', c: '#D9731F', ink: '#1B1522', name: text.segOut },
+];
+---
+
+<ll10-budget data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l10b-win" role="group" aria-label={text.window}>
+      <span class="l10b-k">{text.window}</span>
+      <div class="l10b-wbtns">
+        {windows.map((w, i) => (<button type="button" class:list={['pxs', { on: i === I.w }]} data-w={i}>{w.name}</button>))}
+      </div>
+    </div>
+    <div class="l10b-sl">
+      {sliders.map((s) => (
+        <label>
+          <span class="l10b-k">{s.label} <b data-v={s.key}></b></span>
+          <input type="range" min={s.min} max={s.max} step={s.step} value={s.v} data-s={s.key} />
+        </label>
+      ))}
+    </div>
+    <div class="l10b-barwrap">
+      <div class="l10b-bar" data-bar>
+        {SEG.map((s) => (<i data-seg={s.k} style={`background:${s.c};color:${s.ink}`}></i>))}
+        <i data-seg="free" class="l10b-free"></i>
+      </div>
+      <div class="l10b-lim" data-lim></div>
+    </div>
+    <ul class="l10b-legend">
+      {SEG.map((s) => (<li><i style={`background:${s.c}`}></i>{s.name} <b data-n={s.k}></b></li>))}
+      <li><i class="l10b-free"></i>{text.free} <b data-n="free"></b></li>
+    </ul>
+    <p class="l10b-say" data-say aria-live="polite"></p>
+    <p class="l10b-quad" data-quad></p>
+    {note && <p class="l10b-note">{note}</p>}
+  </Figure>
+</ll10-budget>
+
+<script>
+  type T = Record<string, string>;
+  class Ll10Budget extends HTMLElement {
+    connectedCallback() {
+      const { windows, text }: { windows: { name: string; tok: number }[]; text: T } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => Math.round(v).toLocaleString(lang);
+      const pct = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 0 });
+      const ratioFmt = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: v < 10 ? 1 : 0 });
+      const fill = (s: string, m: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => m[k] ?? '');
+      let w = Number(this.querySelector<HTMLButtonElement>('[data-w].on')?.dataset.w ?? 0);
+      const inputs = [...this.querySelectorAll<HTMLInputElement>('[data-s]')];
+      const val = (k: string) => Number(inputs.find((i) => i.dataset.s === k)!.value);
+      const seg = (k: string) => this.querySelector<HTMLElement>(`[data-seg="${k}"]`)!;
+      const num = (k: string) => this.querySelector<HTMLElement>(`[data-n="${k}"]`)!;
+      const lim = this.querySelector<HTMLElement>('[data-lim]')!;
+      const bar = this.querySelector<HTMLElement>('[data-bar]')!;
+
+      const render = () => {
+        inputs.forEach((i) => { this.querySelector(`[data-v="${i.dataset.s}"]`)!.textContent = fmt(Number(i.value)); });
+        const cap = windows[w].tok;
+        const parts: Record<string, number> = {
+          sys: val('sys'),
+          hist: val('turns') * val('perTurn'),
+          docs: val('docs') * val('docSize'),
+          out: val('out'),
+        };
+        const total = parts.sys + parts.hist + parts.docs + parts.out;
+        const scale = Math.max(total, cap);
+        const free = Math.max(0, cap - total);
+        Object.entries(parts).forEach(([k, v]) => {
+          seg(k).style.width = `${(v / scale) * 100}%`;
+          seg(k).textContent = (v / scale) * bar.clientWidth > 56 ? fmt(v) : '';
+          num(k).textContent = fmt(v);
+        });
+        seg('free').style.width = `${(free / scale) * 100}%`;
+        num('free').textContent = fmt(free);
+        lim.style.left = `${(cap / scale) * 100}%`;
+        this.classList.toggle('is-over', total > cap);
+        const m = { total: fmt(total), cap: fmt(cap), free: fmt(free), over: fmt(total - cap), pct: pct((total / cap) * 100), win: windows[w].name };
+        const say = total > cap ? text.sayOver : total > cap * 0.85 ? text.sayTight : text.sayOk;
+        this.querySelector('[data-say]')!.textContent = fill(say, m);
+        const q = parts.sys + parts.hist + parts.docs; // giriş token'ları
+        const sq = q * q;
+        const sqTxt = sq >= 1e12 ? `${(sq / 1e12).toLocaleString(lang, { maximumFractionDigits: 1 })} ${text.tril}`
+          : sq >= 1e9 ? `${(sq / 1e9).toLocaleString(lang, { maximumFractionDigits: 1 })} ${text.bil}`
+          : sq >= 1e6 ? `${(sq / 1e6).toLocaleString(lang, { maximumFractionDigits: 1 })} ${text.mil}` : fmt(sq);
+        this.querySelector('[data-quad]')!.textContent = fill(text.quad, { n: fmt(q), sq: sqTxt, ratio: ratioFmt(sq / (8000 * 8000)) });
+      };
+      this.querySelectorAll<HTMLButtonElement>('[data-w]').forEach((b) => b.addEventListener('click', () => {
+        w = Number(b.dataset.w);
+        this.querySelectorAll('[data-w]').forEach((x) => x.classList.toggle('on', x === b));
+        render();
+      }));
+      inputs.forEach((i) => i.addEventListener('input', render));
+      new ResizeObserver(() => render()).observe(bar);
+      render();
+    }
+  }
+  customElements.define('ll10-budget', Ll10Budget);
+</script>
+
+<style>
+  .l10b-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l10b-k b { font-size: 13px; color: var(--ink); margin-left: 4px; }
+  .l10b-win { display: flex; flex-direction: column; gap: 8px; }
+  .l10b-wbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l10b-wbtns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l10b-wbtns button.on { background: var(--ink); color: var(--cream); }
+  .l10b-sl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; }
+  .l10b-sl label { display: flex; flex-direction: column; gap: 2px; }
+  .l10b-sl input[type='range'] { width: 100%; accent-color: var(--ll); min-height: 32px; }
+  .l10b-barwrap { position: relative; padding-top: 4px; }
+  .l10b-bar { display: flex; height: 40px; border: 2px solid var(--ink); background: var(--paper); overflow: hidden; }
+  .l10b-bar i { display: flex; align-items: center; justify-content: center; font-style: normal; font-family: var(--font-mono); font-size: 11px; font-weight: 700; overflow: hidden; white-space: nowrap; transition: width 0.35s; }
+  .l10b-bar i + i { box-shadow: inset 2px 0 0 var(--ink); }
+  .l10b-free { background: repeating-linear-gradient(135deg, rgba(27, 21, 34, 0.07) 0 6px, transparent 6px 12px); }
+  .l10b-lim { position: absolute; top: -6px; bottom: -6px; width: 0; border-left: 3px dashed #B8323F; transform: translateX(-1px); transition: left 0.35s; opacity: 0; }
+  :global(ll10-budget.is-over) .l10b-lim { opacity: 1; }
+  .l10b-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; font-family: var(--font-mono); font-size: 11px; }
+  .l10b-legend li { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+  .l10b-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .l10b-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  :global(ll10-budget.is-over) .l10b-say { color: #B8323F; }
+  .l10b-quad { margin: 0; font-size: 14px; line-height: 1.6; padding: 10px 12px; background: var(--lavender); }
+  .l10b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l10b-sl { grid-template-columns: 1fr; } }
+</style>

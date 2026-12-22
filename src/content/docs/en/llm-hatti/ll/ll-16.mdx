@@ -4,6 +4,395 @@ code: "LL-16"
 line: "ll"
 order: 16
 shortName: "Inference"
+subtitle: Why does the first word of an answer keep you waiting while the rest just flows? One request’s trip through the GPU.
+description: "What TTFT, TPOT and throughput mean, why prefill is limited by compute and decode by memory bandwidth, how to estimate tokens per second with pen and paper, batching and continuous batching, speculative decoding, how quantization and the KV cache affect latency, vLLM, TGI, llama.cpp and Ollama, and how to measure latency properly. With interactive examples."
 why: "Time to first token, tokens per second. The interchange with the Production line."
+quip: "During decode, the GPU mostly reads and barely thinks."
 transfer: ["PD-02"]
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: A guide to LLM inference and performance
+    source: Varun Shenoy, Philip Kiely · Baseten
+    note: Works out, with real numbers on an A10 GPU, why decode is limited by memory bandwidth. Read it alongside sections 2 and 3 of this station.
+    url: https://www.baseten.co/blog/llm-transformer-inference-guide/
+  - kind: BLOG
+    title: How continuous batching enables 23x throughput in LLM inference while reducing p50 latency
+    source: Cade Daniel et al. · Anyscale
+    note: Compares static and continuous batching with very clear drawings and gives benchmark results. Read it after section 4.
+    url: https://www.anyscale.com/blog/continuous-batching-llm-inference
+  - kind: BLOG
+    title: "Assisted Generation: a new direction toward low-latency text generation"
+    source: Joao Gante · Hugging Face
+    note: Speculative decoding as it appears in transformers. Read it with section 6.
+    url: https://huggingface.co/blog/assisted-generation
+  - kind: DOCS
+    title: vLLM documentation
+    source: vLLM · docs
+    note: Installation, the OpenAI-compatible server, speculative decoding and the benchmark tools.
+    url: https://docs.vllm.ai
+  - kind: DOCS
+    title: Text Generation Inference documentation
+    source: Hugging Face · docs
+    note: TGI is now in maintenance mode, but its concept pages (streaming, continuous batching, quantization) are still very instructive.
+    url: https://huggingface.co/docs/text-generation-inference/index
+  - kind: REPO
+    title: llama.cpp
+    source: ggml-org · GitHub
+    note: For running models on a laptop, on a CPU or on Apple Silicon. Home of the GGUF format and lots of quantized models.
+    url: https://github.com/ggml-org/llama.cpp
+papers:
+  - title: Fast Inference from Transformers via Speculative Decoding
+    authors: Leviathan, Kalman, Matias
+    year: 2023
+    note: The paper that introduced speculative decoding. The acceptance rule and the expected speedup formula are here.
+    url: https://arxiv.org/abs/2211.17192
+  - title: Accelerating Large Language Model Decoding with Speculative Sampling
+    authors: Chen et al.
+    year: 2023
+    note: The same idea, proposed independently at DeepMind.
+    url: https://arxiv.org/abs/2302.01318
+  - title: "Orca: A Distributed Serving System for Transformer-Based Generative Models"
+    authors: Yu et al.
+    year: 2022
+    note: The iteration-level scheduling idea behind continuous batching.
+    url: https://www.usenix.org/conference/osdi22/presentation/yu
+  - title: Efficient Memory Management for Large Language Model Serving with PagedAttention
+    authors: Kwon et al.
+    year: 2023
+    note: The vLLM paper. Manages the KV cache the way an operating system manages memory pages.
+    url: https://arxiv.org/abs/2309.06180
+sideNote: TPOT (time per output token) and ITL (inter-token latency) are used for the same thing in most places. There is a small difference. TPOT is the average over one request, while ITL is each individual gap between two consecutive tokens. When you measure, you collect the ITLs and look at their percentiles.
+seeAlso: [LL-14, LL-15, PD-02]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll16RequestTimeline from '../../../../../components/mdx/Ll16RequestTimeline.astro';
+import Ll16LatencyCalc from '../../../../../components/mdx/Ll16LatencyCalc.astro';
+import Ll16Batching from '../../../../../components/mdx/Ll16Batching.astro';
+import Ll16SpecDecode from '../../../../../components/mdx/Ll16SpecDecode.astro';
+
+In LL-01 we saw that the model has a single job. It looks at the text in front of it and produces a probability distribution for the next token, then the chosen token is appended and the same question is asked again. In LL-14 we talked about shrinking the model with quantization, and in LL-15 about how the KV cache saves us from recomputing the whole text at every step. In this station we’ll put those pieces together and look at a very practical question. The model is trained and ready, so when a user asks something, how long does the answer take, and where does that time go?
+
+If you’ve ever asked ChatGPT or Claude a long question, you may have noticed something. The first word of the answer sometimes keeps you waiting, but once it arrives the text starts flowing at a steady pace. Behind these two behaviours are two different jobs the GPU is doing, and this whole station is about understanding them. By the end you’ll be able to estimate with pen and paper how many tokens per second a model can produce on your GPU, explain why “why did the first token come so late?” and “why is the text so slow?” are different questions, and measure the latency of a model you’ve deployed yourself in the right way.
+
+This station is also an interchange. Every idea you learn here will come back on the Production line, in PD-02, when you serve a model to real users.
+
+## 1. The life of a request
+
+Let’s start by following a single request from beginning to end. The user types a short message into a chat window, but behind the scenes the system prompt and the earlier messages are attached to it, so the text sent to the model adds up to 1,200 tokens. In the figure below you can see, millisecond by millisecond, the time that passes between the request reaching the server and the last token landing on the screen. Press PLAY or step through with NEXT. The timeline at the bottom shows where the clock is being spent, and the chat window at the top shows what the user sees at the same moment.
+
+<Ll16RequestTimeline
+  n={1}
+  label="Timeline of one request"
+  prompt="Write me a short hello sentence."
+  promptTokens="1,200"
+  tokens={['Hi', ' there', '!', ' How', ' can', ' I', ' help', '?']}
+  timing={{ queue: 60, prefill: 140, tpot: 30 }}
+  text={{ queue: 'QUEUE', prefill: 'PREFILL', decode: 'DECODE STEP', ttft: 'TTFT', tpot: 'TPOT', total: 'TOTAL', user: 'USER', model: 'MODEL', clock: 'CLOCK', promptInfo: 'Text sent to the model, with system prompt and history: {n} tokens' }}
+  controls={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  frames={[
+    { t: 0, caption: 'The user hit send and the request reached the server, which is when the clock starts. Together with the system prompt and the chat history, the text going to the model is 1,200 tokens long, but nothing is on the screen yet.' },
+    { t: 60, caption: 'The server is busy with other users’ requests at that moment, so ours waits in a queue for 60 ms. The GPU computes nothing for us during this time, but from the user’s point of view it’s still part of the wait.' },
+    { t: 200, marks: ['ttft'], caption: 'Our turn has come and prefill begins. The model processes all 1,200 tokens in one big parallel computation and fills the KV cache we met in LL-15. The moment prefill ends, the first token, “Hi”, lands on the screen. The 200 ms between the request arriving and this moment is called TTFT, time to first token.' },
+    { t: 230, marks: ['ttft', 'tpot'], caption: 'Now we’re in the decode phase. At every step the model produces only one token, and to do that it has to run through the whole model once. The second token, “there”, arrived 30 ms later. This gap between two tokens is called TPOT (time per output token) or ITL (inter-token latency).' },
+    { t: 410, marks: ['ttft', 'tpot'], caption: 'The remaining tokens follow at a steady 30 ms rhythm. A TPOT of 30 ms means roughly 33 tokens per second, which is much faster than anyone can read. That’s why the user feels the text “flowing”.' },
+    { t: 410, marks: ['ttft', 'tpot', 'total'], caption: 'The last token has arrived and the request finished at 410 ms. The total is TTFT plus the number of remaining tokens times TPOT. In a long answer most of this total is spent in decode, but what shapes the user’s first impression is TTFT.' },
+  ]}
+  note="The timings are illustrative but realistic in size for a model of around 8B parameters on a single GPU. The black notches on the timeline mark the moments tokens come out."
+/>
+
+Let’s define the three numbers from the animation in plain words, because the rest of this station is built on them.
+
+The first is *TTFT* (time to first token), the time from sending the request until the first token reaches the user. From the user’s side, TTFT includes the time spent waiting in the queue, the prefill time and the network delay. In chat apps this is the number that decides whether the system “feels responsive”.
+
+The second is *TPOT* (time per output token), also called *ITL* (inter-token latency), the time spent on each token after the first one. TPOT decides how fast the text flows. Some sources use its inverse, tokens per second (tok/s), instead. A TPOT of 30 ms says the same thing as 1000 ÷ 30 ≈ 33 tokens per second.
+
+The third is *throughput*. The first two numbers measure what a single user experiences, while throughput looks at the server as a whole and answers “how many tokens per second does this machine produce for all users combined?” The distinction matters, because as we’ll see in section 4, the things you do to raise throughput can make an individual user’s latency slightly worse. We can write the relationship between them like this:
+
+```text
+total time = TTFT + (N − 1) × TPOT
+             (N: number of output tokens)
+TTFT       = queue + prefill (+ network)
+single-user speed (tok/s) = 1000 / TPOT (ms)
+throughput = all users’ tokens / second
+```
+
+With the numbers from the animation, 60 + 140 + 7 × 30 = 410 ms. Now we can get to the real question. Why does prefill finish 1,200 tokens in 140 ms while decode spends 30 ms on a single token?
+
+## 2. Prefill and decode: two different jobs
+
+In the animation, prefill processed 1,200 tokens in 140 ms, which is less than 0.12 ms per token. In decode a single token took 30 ms. That’s a difference of more than 250× per token. To understand it, we need to know that a GPU depends on two different resources to get a job done.
+
+The first is compute, the number of multiplications and additions the GPU can do per second, which we measure in FLOPS (floating point operations per second). The second is memory bandwidth, how many bytes per second the GPU can move from its own memory (HBM) to its compute units. To run a model, its weights have to be read from memory, brought to the compute units and multiplied there. Whichever resource a job runs out of first is the one that limits it. A job limited by compute is called *compute-bound*, and one limited by bandwidth is called *memory-bound* (or memory-bandwidth-bound).
+
+Think of a kitchen. The chef’s speed is the compute, and the speed of a single helper carrying ingredients from the pantry to the counter is the bandwidth. If the helper brings one crate of tomatoes and the chef makes 1,200 salads from it, the job is limited by how fast the chef works. If the same crate is brought for a single salad, the chef spends most of the time standing with empty hands, and the job is limited by how fast the helper can carry things.
+
+Prefill is like the first case. The model reads the weights from memory once and multiplies them with all 1,200 prompt tokens at the same time. Every byte that’s read gets used many times, so the GPU’s compute units are kept busy. Decode is like the second case. To produce a single token the model again has to read all the weights from start to finish, but this time it multiplies them with only one token. The compute units finish quickly and then wait for the next weights to arrive from memory.
+
+### Let’s look at the numbers
+
+Let’s see this with real numbers. As a rough rule, processing one token with a model of `N` parameters takes about `2 × N` operations (FLOPs), because every parameter takes part in one multiplication and one addition. Let’s do the calculation for an 8-billion-parameter model (like Llama 3 8B) on NVIDIA’s A100 80GB GPU. The A100 has about 312 TFLOPS of bf16 compute and about 2,039 GB/s of memory bandwidth.
+
+```text
+Prefill (a 1,000-token prompt):
+  work = 2 × 8·10⁹ × 1,000 = 16 TFLOP
+  time ≈ 16 / 312 ≈ 0.05 s  (theoretical best)
+
+Decode (one token):
+  work = 2 × 8·10⁹ = 16 GFLOP
+  time ≈ 16·10⁹ / 312·10¹² ≈ 0.05 ms
+  read = 8·10⁹ × 2 bytes = 16 GB
+  time ≈ 16 / 2,039 ≈ 7.8 ms
+```
+
+Look at the decode lines. The computation finishes in 0.05 ms, but reading the weights from memory takes 7.8 ms. In other words, during decode the GPU spends more than 99 percent of its time waiting for data instead of computing. Prefill is the opposite, because the same 16 GB read is shared across 1,000 tokens and compute sets the pace.
+
+We can also express this balance with a single ratio. Since the A100 can do 312 TFLOP of compute and read 2,039 GB of data per second, a job that wants to keep the compute units fully busy has to do about 312,000 ÷ 2,039 ≈ 153 operations for every byte it reads. The number of operations a job does per byte is called its *arithmetic intensity*. In single-user decode we read 2 bytes and do 2 operations per parameter, so there is only 1 operation per byte, a long way from 153. Baseten’s inference guide does the same calculation for an A10 GPU, where the ratio comes out at 208, and reaches the same conclusion. Decode is limited by memory bandwidth.
+
+<PullQuote>During decode, the GPU mostly reads and barely thinks.</PullQuote>
+
+This finding has two important consequences, and the rest of the station is built on them. First, to estimate decode speed we need to look at bandwidth and the model’s size in bytes rather than at the GPU’s FLOPS. Second, because most of the GPU’s compute sits idle during decode, we can serve more than one user with the same read of the weights. We’ll open up the first consequence in section 3 and the second in section 4.
+
+## 3. Back of the envelope: how many tokens per second?
+
+The observation from the previous section gives us a very handy rule. For a single user, each decode token requires reading all of the model’s weights from memory once. So we can find the maximum number of tokens per second by dividing the bandwidth by the size of the model:
+
+```text
+tok/s ceiling ≈ memory bandwidth (GB/s)
+                ÷ size of the weights (GB)
+model size    ≈ parameters × bytes/parameter
+```
+
+Let’s do it for an 8B model in fp16, which means 2 bytes per parameter. The weights take 8 × 2 = 16 GB. On an A100 80GB you get a ceiling of 2,039 ÷ 16 ≈ 127 tok/s, so every token takes at least 1000 ÷ 127 ≈ 7.8 ms. Run the same model on an H100 SXM, which reads about 3,350 GB/s, and the ceiling rises to 3,350 ÷ 16 ≈ 209 tok/s. Notice how simple this is, because the GPU’s TFLOPS never entered the calculation.
+
+The number we found is a ceiling, so in reality you’ll land below it. There are a few reasons. GPUs never use all of their theoretical bandwidth, there is a bit of housekeeping between layers, and most importantly, decode reads the KV cache as well as the weights. Still, this ceiling is very valuable, because it gives you the order of magnitude before you pick hardware or a model. If a model has a ceiling of 20 tok/s on paper, no software trick will get it to 200 tok/s for a single user.
+
+You can try both ideas with the calculator below. In the top part, change the prompt and output length, the queue time and the prefill and decode speeds, and watch how TTFT and the total time change. In the bottom part, pick a model size, a precision and a GPU to compute the decode ceiling, then carry that ceiling into the top calculation with the APPLY button.
+
+<Ll16LatencyCalc
+  n={2}
+  label="Latency calculator"
+  gpus={[
+    { name: 'RTX 4090 · 24 GB', bw: 1008, mem: 24 },
+    { name: 'A100 80GB SXM', bw: 2039, mem: 80 },
+    { name: 'H100 SXM · 80 GB', bw: 3350, mem: 80 },
+    { name: 'Apple M2 Max · 96 GB', bw: 400, mem: 96 },
+  ]}
+  precisions={[
+    { name: 'fp16 · 2 bytes', bytes: 2 },
+    { name: 'int8 · 1 byte', bytes: 1 },
+    { name: '4-bit · 0.5 bytes', bytes: 0.5 },
+  ]}
+  text={{
+    prompt: 'PROMPT (TOKENS)', output: 'OUTPUT (TOKENS)', queue: 'QUEUE', prefill: 'PREFILL SPEED', decode: 'DECODE SPEED',
+    ttft: 'TTFT', tpot: 'TPOT', gen: 'DECODE TIME', total: 'TOTAL', tps: 'TOK/S',
+    say: 'Because the {p}-token prompt is processed at {pf} tokens per second, the first token arrives after {ttft}, queue included. Each following token takes {tpot}, so generating the rest takes {gen}. The total is {total}, and {share} percent of it is spent in decode.',
+    ceilTitle: 'DECODE SPEED CEILING · BANDWIDTH ÷ MODEL SIZE',
+    params: 'PARAMETERS', precision: 'PRECISION', gpu: 'HARDWARE', size: 'WEIGHTS', ceil: 'SINGLE-USER CEILING',
+    ceilSay: 'The weights take {size} GB, and all of them are read from memory once for every token. This hardware ({gpu}) reads about {bw} GB per second, so a single request can move at most ≈ {tps} tok/s, meaning every token takes at least {ms} ms. Real speed will be below this ceiling.',
+    noFit: '{size} GB of weights don’t fit in the {mem} GB of memory on this hardware ({gpu}). Pick a lower precision or consider splitting the model across several GPUs.',
+    apply: 'APPLY CEILING AS DECODE SPEED',
+  }}
+  note="Bandwidths are the theoretical figures published by the manufacturers. The calculation ignores KV cache reads and software overhead, which is why it’s a ceiling. On Apple machines not all memory can be given to the GPU, and 4-bit files in practice take a bit more than 0.5 bytes per parameter."
+/>
+
+While you play with it, I suggest watching for two things. First, with a short prompt and a long answer, almost all of the time goes to decode, so for an app that writes long answers the number that really matters is TPOT. Push the prompt to 32,000 tokens and the picture changes, with TTFT climbing to the order of seconds. That’s exactly why the first token arrives late when you hand a model long documents in a RAG system. Second, in the bottom part, dropping the precision from fp16 to 4-bit makes the ceiling four times higher, because the number of bytes to read falls to a quarter. We’ll talk about why quantization speeds inference up so much in section 5.
+
+## 4. Batching: several users for the price of one read
+
+In section 2 we saw that during decode the GPU’s compute sits almost entirely idle. The way to use that idle time is very simple. Instead of reading the weights once and multiplying them with one user’s token, we can multiply them with the tokens of 16 users who are being served at the same time. The number of bytes read barely changes, but the read now yields 16 tokens instead of 1. This idea is called *batching*.
+
+Let’s think it through with numbers. With a single user, one decode step of the 8B model on an A100 took at least 7.8 ms. With 16 users in the batch the step gets a little longer, because every user’s KV cache also has to be read, but it doesn’t get 16 times longer. So each user gets tokens at nearly the same speed while the server’s throughput goes up by roughly 16×. In terms of arithmetic intensity, a bigger batch means each byte read is used for more tokens, and the operations per byte climb towards the A100’s ratio of 153. Once that ratio is reached, decode becomes compute-bound too, and growing the batch further starts to noticeably slow down every user’s TPOT. This is where the trade-off between throughput and individual latency comes from.
+
+### The problem with static batching
+
+The simplest form is *static batching*. The server gathers a few requests into a group, runs them together, and only takes a new group once every request in the current one has finished. The trouble is that LLM requests vary wildly in length. One might get a 3-token “Yes.” while another is writing an 800-token email. With static batching, the short answer’s slot sits empty until the longest answer finishes, and new requests in the queue can’t get in during that time.
+
+The fix is the idea of *iteration-level scheduling*, proposed in 2022 with a system called Orca. Today it’s usually called *continuous batching*. After every decode step the server looks at the batch, removes any request that has finished, and puts the next request from the queue into the freed slot. In the animation below you can watch the same seven requests being processed by the two methods side by side on a GPU with three slots. The NEXT button jumps to the key moments, and PLAY runs the animation step by step.
+
+<Ll16Batching
+  n={3}
+  label="Static vs continuous batching"
+  slots={3}
+  requests={[{ id: 'A', len: 3 }, { id: 'B', len: 8 }, { id: 'C', len: 4 }, { id: 'D', len: 5 }, { id: 'E', len: 3 }, { id: 'F', len: 6 }, { id: 'G', len: 4 }]}
+  text={{ static: 'STATIC BATCHING', continuous: 'CONTINUOUS BATCHING', slot: 'SLOT', step: 'STEP', waiting: 'IN QUEUE:', done: 'DONE', idle: 'IDLE CELLS', none: 'nobody' }}
+  controls={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  stages={[
+    { at: 0, text: 'Seven requests, A to G, arrived at the same time, and the GPU can process at most three sequences together at each step. Every column is a decode step and every row is a slot. The list at the top shows how many steps each request will take, and the striped first cell of each request (P) is its prefill step.' },
+    { at: 1, text: 'Both methods start the same way. The first three requests, A, B and C, take the slots and their prompts are processed with prefill first. D, E, F and G wait in the queue.' },
+    { at: 3, text: 'A only needs three steps, so it finished at step 3. With static batching, A’s slot will stay empty until B, the longest request in the group, finishes. Continuous batching hands the slot to D right away, and D starts with its prefill at the next step.' },
+    { at: 5, text: 'C finished at step 4 as well. With static batching two of the three slots are now empty, so at every step the GPU reads all the weights from start to finish but gets only one token out of it, for B. With continuous batching E has taken C’s place and all three slots are busy.' },
+    { at: 8, text: 'B finished at step 8, so only now does the first static group close. D, E and F sat in the queue for eight steps with nothing happening. On the continuous side, A, C, E, B and D are all done already, and F has started in the slot E freed up.' },
+    { at: 13, text: 'Continuous batching finished all seven requests at step 13. Its idle cells are just the last few that couldn’t be filled because nothing was left in the queue. Static batching is still at the end of its second group, and G hasn’t even started.' },
+    { at: 18, text: 'Static batching finished at step 18, and in the last group two slots sat empty for four steps while G ran alone. Continuous batching did the same work in 13 steps, and G started at step 9 instead of step 15. Compare the idle cell counts to see how much GPU time was wasted.' },
+  ]}
+  note="Illustrative: every request arrives at the same time and a prefill takes as long as one decode step. In reality prefill can take longer, and servers split long prompts into chunks that they slot in between decode steps (chunked prefill)."
+/>
+
+In the real world the difference is large. In Anyscale’s 2023 benchmark on a single A100 40GB with OPT-13B, systems using continuous batching reached about 8× the throughput of simple static batching with Hugging Face Pipelines. vLLM, which adds a special memory manager for the KV cache on top of continuous batching, went up to 23×. That 23× is an upper bound, measured in the scenario where output lengths varied the most, but the direction is very clear.
+
+The memory manager vLLM adds is called *PagedAttention*. Reserving a large contiguous block of memory for each request’s KV cache up front, without knowing how long the request will eventually get, wastes a lot of memory. PagedAttention instead splits the KV cache into small pages, like virtual memory in an operating system, and hands pages out as they’re needed. More requests fit in the same memory, which means a bigger batch and higher throughput.
+
+## 5. How quantization and the KV cache affect latency
+
+We covered both topics in detail in LL-14 and LL-15. Here we’ll only look at how they connect to latency, and thanks to the finding in section 2 we can explain both with one sentence. In decode, what sets the time is the number of bytes read from memory at each step.
+
+Quantization cuts exactly that number. Taking an 8B model from fp16 to 4-bit brings the weights down from 16 GB to about 4–5 GB. For example, Llama 3 8B in llama.cpp’s popular Q4_K_M format is about 4.9 GB. Since there are about a third as many bytes to read, the decode ceiling roughly triples, and on an RTX 4090 the calculation gives 1,008 ÷ 4.9 ≈ 206 tok/s. The gain in prefill is smaller, because prefill is already compute-bound, and with some quantization methods the weights have to be unpacked (dequantized) before they’re multiplied. We discussed the quality cost of quantization in LL-14, and when you choose a model you need to weigh both sides together.
+
+The KV cache touches latency in two ways. The first is good news. Without a KV cache, the model would have to reprocess the whole text for every new token, and decode would get slower at every step. With it, only the new token is computed at each step. For requests that share the same system prompt, keeping that prompt’s KV cache and reusing it (prefix or prompt caching) skips most of the prefill and cuts TTFT considerably.
+
+The second is a cost, because the KV cache adds to the bytes that must be read at every decode step. Llama 3 8B has 32 layers, 8 KV heads and heads of dimension 128, so in fp16 the KV cache for one token works out like this:
+
+```text
+KV per token
+  = 2 (K and V) × 32 layers × 8 heads
+    × 128 dims × 2 bytes
+  = 131,072 bytes = 128 KiB
+
+an 8,000-token chat       → ≈ 1 GiB
+  (small next to the weights)
+a 128,000-token context   → ≈ 16 GiB (≈ 17 GB)
+  (slightly more than the 16 GB of weights)
+```
+
+So with a very long context, each decode step reads slightly more KV cache than weights, and TPOT can roughly double. The same calculation also sets the limit on batching. On an A100 80GB, roughly 60 GB is left after the 16 GB of weights, and roughly 60 chats of 8,000 tokens fit in that space. If you want more users in the same batch, you need to quantize the KV cache as well (for example to fp8) or cut wasted memory with methods like PagedAttention.
+
+## 6. Speculative decoding: a small model guesses, the big model approves
+
+So far we’ve said that speeding up decode needs either faster memory or fewer bytes to read. *Speculative decoding* takes a completely different route and exploits the asymmetry from section 2. For the big model, producing one token and checking several tokens in a single pass take almost the same time, because in both cases the weights are read once. Checking is like prefill, so it can be done in parallel.
+
+Here’s how it works. Next to the big model you put a much smaller *draft model* that uses the same tokenizer. Because it’s fast, the draft model guesses the next few tokens, say 4, one after another. Then the big model reads the text plus these 4 guesses in a single pass and, at each position, answers the question “what would I have produced here?” Guesses where the big model agrees are accepted. At the first disagreement the big model writes its own token and every guess after that point is thrown away. You can watch two rounds of this in the animation below.
+
+<Ll16SpecDecode
+  n={4}
+  label="Speculative decoding: draft and verify"
+  text={{ text: 'TEXT', draft: 'DRAFT MODEL’S GUESSES', verify: 'BIG MODEL’S CHECK (ONE PASS)', calls: 'BIG MODEL CALLS', made: 'TOKENS PRODUCED', small: 'DRAFT MODEL CALLS', ok: 'same', no: 'different', fix: 'big model’s token' }}
+  controls={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  frames={[
+    { ctx: ['The', ' capital', ' of', ' France'], calls: 0, made: 0, small: 0, caption: 'In normal decoding the big model runs once per token, so if you want 8 tokens you have to read all of its weights from memory 8 times. With speculative decoding we put a much smaller draft model next to it.' },
+    { ctx: ['The', ' capital', ' of', ' France'], draft: [' is', ' Paris', ',', ' and'], calls: 0, made: 0, small: 4, caption: 'The draft model guesses the next four tokens one after another. Because it’s small, each guess costs a tiny fraction of one big-model step. These guesses haven’t been added to the text yet, for now they’re only suggestions.' },
+    { ctx: ['The', ' capital', ' of', ' France'], draft: [' is', ' Paris', ',', ' and'], check: ['ok', 'ok', 'no', 'skip'], fix: '.', calls: 1, made: 0, small: 4, caption: 'The big model reads the text and all four guesses in one pass and works out its own choice at every position. “is” and “Paris” are tokens it would pick too, but at the third position it would have used a full stop instead of a comma. So the comma is rejected, and the fourth guess, which was built on top of the comma, is thrown away as well.' },
+    { ctx: ['The', ' capital', ' of', ' France', ' is', ' Paris', '.'], calls: 1, made: 3, small: 4, caption: 'The two accepted tokens and the big model’s own full stop are added to the text. Normally three tokens would need three runs of the big model, and here we got three tokens from a single big call.' },
+    { ctx: ['The', ' capital', ' of', ' France', ' is', ' Paris', '.'], draft: [' It', ' is', ' known', ' for'], calls: 1, made: 3, small: 8, caption: 'The second round begins and the draft model again suggests four tokens. This time the sentence heads in a more predictable direction.' },
+    { ctx: ['The', ' capital', ' of', ' France', ' is', ' Paris', '.'], draft: [' It', ' is', ' known', ' for'], check: ['ok', 'ok', 'ok', 'ok'], fix: ' its', calls: 2, made: 3, small: 8, caption: 'The big model agrees with all four guesses. On top of that, the same pass also computed what comes after the last position, so it adds one token for free. This round yields five tokens from a single big call.' },
+    { ctx: ['The', ' capital', ' of', ' France', ' is', ' Paris', '.', ' It', ' is', ' known', ' for', ' its'], calls: 2, made: 8, small: 8, caption: 'In the end we ran the big model 2 times instead of 8 for 8 tokens. Even when the draft model guesses wrong the text isn’t damaged, because every token passes the big model’s approval. The output has the same distribution as the text the big model would have produced on its own.' },
+  ]}
+  note="Token boundaries and accept/reject decisions are illustrative. In reality the acceptance rule is based on probabilities (designed to preserve the big model’s distribution even with random sampling), and the draft is usually kept to a few tokens."
+/>
+
+How much this speeds things up depends on how often the draft model agrees with the big one. The 2023 paper by Leviathan and colleagues puts it in a simple formula. If `α` is the probability that a draft token is accepted and `γ` is the number of tokens proposed per round, then on average each call to the big model produces this many tokens:
+
+```text
+tokens per big call = (1 − α^(γ+1)) / (1 − α)
+
+for α = 0.8 and γ = 4:
+  (1 − 0.8⁵) / (1 − 0.8)
+  = (1 − 0.328) / 0.2 ≈ 3.36 tokens
+```
+
+So each big-model call yields an average of 3.36 tokens instead of one. The real speedup is a bit lower, because running the draft model takes time too. The paper reports 2–3× speedups on T5-XXL without changing the output at all. It works best where the next tokens are easy to predict, like code completion or rewriting a text. With creative, surprising text the acceptance rate drops and so does the gain. Speculative decoding also mainly helps single-user latency. When the batch is already large, the GPU has less idle compute to spare and the gain shrinks.
+
+Today vLLM, llama.cpp and Hugging Face transformers all support it. In transformers it’s called *assisted generation*, and all you need is to pass an `assistant_model` to `generate`. There are also variants like Medusa and EAGLE that, instead of a separate draft model, attach extra heads to the big model that predict several tokens at once, but the core idea stays the same. You guess cheaply, then verify with an expensive but parallel pass.
+
+## 7. Serving engines: vLLM, TGI, llama.cpp, Ollama
+
+You don’t need to write any of these techniques yourself, because they all come built into ready-made serving engines. Running a model with `transformers` in a Python loop is great for learning, but to serve real users you’ll want one of these engines. Which one depends mostly on where you’ll run it and how many users you’ll serve.
+
+<KeyList
+  items={[
+    { k: 'vLLM', t: 'Many users on a GPU server.', d: 'The home of PagedAttention and continuous batching. “vllm serve <model>” opens an OpenAI-compatible API, with support for quantization, speculative decoding, prefix caching and splitting a model across several GPUs. The first place to look for production setups where throughput matters.' },
+    { k: 'SGL', t: 'SGLang.', d: 'Another open-source serving engine with goals similar to vLLM’s, particularly strong at prefix caching.' },
+    { k: 'TGI', t: 'Text Generation Inference.', d: 'Hugging Face’s serving engine. It was one of the early adopters of continuous batching and token streaming, but it’s now in maintenance mode, and Hugging Face recommends engines like vLLM, SGLang or llama.cpp for new projects.' },
+    { k: 'LCPP', t: 'llama.cpp.', d: 'An engine written in C/C++ that runs on CPUs, consumer GPUs and Apple Silicon. It works with quantized models in the GGUF format and can open an OpenAI-compatible server with “llama-server”. Ideal for running a model on a laptop or a single machine.' },
+    { k: 'OLLM', t: 'Ollama.', d: 'The easiest start for local use. It was originally built on top of llama.cpp; “ollama run <model>” downloads and runs a model, and it offers an OpenAI-compatible API on port 11434. Very comfortable for a single user and for experiments, but for multi-user load you’ll want to move to an engine like vLLM.' },
+  ]}
+/>
+
+The fact that almost all of these engines offer an OpenAI-compatible API is very useful in practice, because you can reuse the same client code and just swap the engine. That’s also why the measuring code in section 9 works with both Ollama and vLLM. The rest of putting a model in front of real traffic, things like autoscaling, cost and monitoring, is for the Production line, in PD-02.
+
+## 8. Measuring latency properly
+
+Measuring latency looks simple, but it’s also very easy to get wrong. The most common mistake is to send a request without streaming, wait for the whole answer, and call the elapsed time “latency”. That measurement folds TTFT and decode time into one number, so it can’t tell you where the problem is. To measure properly you need to receive the answer as a stream and record the moment each chunk arrives. The steps below show the skeleton of a measurement.
+
+<Steps
+  n={5}
+  caption="Measuring the latency of an LLM endpoint"
+  steps={[
+    { label: '1 · Stream it', code: 'stream=True', note: 'Receive the answer in chunks and record when each chunk arrives.' },
+    { label: '2 · TTFT', code: 'first chunk − send', note: 'Time until the first chunk with content. Queue, prefill and network are all inside it.' },
+    { label: '3 · ITL', code: 'chunk[i] − chunk[i−1]', note: 'Every gap between consecutive chunks. Their average gives you TPOT.' },
+    { label: '4 · Under load', code: 'p50 · p95 · p99', note: 'Measure with a realistic number of concurrent requests and look at percentiles.' },
+    { label: '5 · Throughput', code: 'total tokens / time', note: 'Divide the tokens produced by all requests by the total time.' },
+  ]}
+/>
+
+The fourth step is the one people skip most often, yet it matters most in production. When you measure with a single request, the server is entirely yours and the result is far better than what you’ll see under real traffic. On top of that, users don’t feel an average, each of them feels their own latency. A p95 value tells you that 95 percent of requests finished faster than that, which means one user in every 20 had a worse experience. Your average TTFT might be 300 ms, but if your p99 is 4 seconds, one user in a hundred thinks the answer is never coming and reloads the page. Engines like vLLM ship their own benchmark tools for this kind of load test (for example `vllm bench serve`), but even a small script like the one below teaches you a lot.
+
+<Callout type="hata">
+A common mistake is to include the very first request in the measurement. When a server has just started, the first request also pays for loading the model into memory, preparing GPU kernels and warming up caches, so it takes much longer than normal. Send a few warm-up requests before you start measuring and leave them out of the results. The second common mistake is folding TTFT into TPOT. If you divide the total time by the number of tokens, the prefill time of a long prompt gets spread over every token and decode looks slower than it really is.
+</Callout>
+
+## 9. Try it yourself
+
+In this experiment we’ll measure the TTFT and ITL of a small model running on your own computer. The code works with any OpenAI-compatible endpoint. The version below is written for Ollama, but by changing `base_url` and the model name you can run it against a vLLM server too. First install Ollama and download a small model with `ollama pull llama3.2:1b`. The long prompt is deliberately kept to a few thousand tokens, because Ollama runs with a 4,096-token context by default and returns an error for anything longer.
+
+```python title="measure_latency.py"
+# pip install openai
+# First: ollama pull llama3.2:1b   (Ollama must be running in the background)
+import time, statistics
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")
+MODEL = "llama3.2:1b"
+
+def measure(prompt, max_tokens=150):
+    t0 = time.perf_counter()
+    stream = client.chat.completions.create(
+        model=MODEL, stream=True, max_tokens=max_tokens, temperature=0,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    arrivals = []                                # when each chunk with content arrived
+    for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            arrivals.append(time.perf_counter())
+    ttft = arrivals[0] - t0
+    itl = sorted(b - a for a, b in zip(arrivals, arrivals[1:]))
+    p95 = itl[int(0.95 * (len(itl) - 1))]
+    speed = (len(arrivals) - 1) / (arrivals[-1] - arrivals[0])   # decode speed, TTFT excluded
+    print(f"prompt ≈ {len(prompt.split()):>5} words | TTFT {ttft*1000:7.0f} ms | "
+          f"ITL median {statistics.median(itl)*1000:5.1f} ms, p95 {p95*1000:5.1f} ms | "
+          f"{speed:5.1f} chunks/s")
+
+measure("Hello!")                                # warm-up: the model is loading, ignore this one
+short = "Explain how an LLM works in three sentences."
+long = "Read the following text. " + "Paris is the capital of France and sits on the Seine. " * 120 + short
+for p in [short, long]:
+    measure(p)
+```
+
+When you run it, here are a few things I’d like you to notice.
+
+I added the warm-up call on purpose. Ollama loads the model into memory on the first request, so that call’s TTFT will be much higher than the others. If you counted it, you’d think the model is much slower than it really is.
+
+When you compare the short and long prompts, you can expect TTFT to rise clearly while the ITL and the chunks per second barely change. That’s the split from sections 1 and 2, showing up on your own machine. The long prompt makes prefill longer, but once prefill is over each token still arrives in about the same time. When the context gets very long you may see ITL creep up a little too, and the reason is the KV cache reads from section 5.
+
+Finally, compare the chunks per second with the ceiling from section 3. Ollama’s `llama3.2:1b` comes quantized to 8 bits (Q8_0) by default and takes about 1.3 GB, so you can divide your machine’s bandwidth by that number to get a ceiling. What you measure should come out below the ceiling but in the same order of magnitude. In Ollama each chunk usually carries a single token, but that isn’t guaranteed. For an exact token count you need to look at the usage information the server returns.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What’s the difference between TTFT and TPOT, and how does a user feel each one?', a: 'TTFT is the time from sending the request until the first token arrives, and it decides whether the system feels responsive. TPOT is the time for each token after the first, and it decides how fast the text flows.' },
+    { q: 'Prefill handles 1,000 tokens quickly, so why does decode take so much longer per token?', a: 'In both phases the weights are read from memory once. Prefill shares that read across 1,000 tokens and is limited by compute. Decode does the same read for a single token, so it’s limited by memory bandwidth and the compute units spend most of their time waiting.' },
+    { q: 'At most how many tok/s can an 8B model in fp16 produce for a single user on an A100 80GB (≈ 2,039 GB/s)?', a: 'The weights are 8 × 2 = 16 GB. Since all of them are read once per token, the ceiling is 2,039 ÷ 16 ≈ 127 tok/s, so each token takes at least ≈ 7.8 ms. The real value will be below that.' },
+    { q: 'Why does batching raise decode throughput almost for free?', a: 'Decode is stuck on memory reads while the compute units sit idle. Multiplying the same read of the weights with many users’ tokens keeps the read time nearly the same but gets several tokens out of it. Once the batch is large enough to make the work compute-bound, the advantage ends and every user’s TPOT starts to grow.' },
+    { q: 'What’s the difference between static and continuous batching?', a: 'Static batching takes no new requests until every request in the group is done, so the slots of short requests sit empty. Continuous batching removes finished requests after every decode step and fills their slots with new requests from the queue.' },
+    { q: 'Why does quantization speed up decode more than prefill?', a: 'Decode time is set by the number of bytes read, and quantization cuts that number directly. At 4 bits the weights are roughly a quarter of fp16. Prefill is already compute-bound, so reading fewer bytes makes less of a difference there.' },
+    { q: 'Why does Llama 3 8B’s TPOT rise noticeably when the context grows from 8,000 to 128,000 tokens?', a: 'Every decode step reads the KV cache as well as the weights. At 128 KiB per token, 128,000 tokens of KV cache come to ≈ 16 GiB (≈ 17 GB), slightly more than the model’s ≈ 16 GB of weights. With roughly twice as many bytes to read, the step time goes up.' },
+    { q: 'In speculative decoding, does the output get worse if the draft model guesses wrong?', a: 'It doesn’t. Every guess goes through the big model’s check, and at the first disagreement the big model’s own token is used. Wrong guesses only reduce the speedup. The acceptance rule guarantees that the output follows the same distribution the big model would produce on its own.' },
+    { q: 'Why is it misleading to call an endpoint without streaming and measure the total time?', a: 'The total folds TTFT and decode time together, so you can’t tell whether the problem is in the queue, in prefill or in decode. Measuring with a single request and counting the first (warm-up) request also hides the percentiles you’d see under real traffic.' },
+  ]}
+/>

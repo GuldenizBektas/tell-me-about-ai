@@ -4,6 +4,432 @@ code: "LL-11"
 line: "ll"
 order: 11
 shortName: "Sampling settings"
+subtitle: The model doesn’t hand you one answer, it hands you a list of probabilities. These settings decide how a choice gets made from that list.
+description: "From logits to probabilities, greedy decoding versus sampling, temperature as dividing the logits (worked by hand), top-k, top-p (nucleus), min-p, repetition penalties, seeds and why answers still change with the same settings, and practical settings per task. With interactive examples."
 why: "The technical answer to why you get different answers to the same question."
+quip: "The model rolls the die; you decide how it’s weighted."
 transfer: ["PR-16"]
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: "How to generate text: using different decoding methods for language generation with Transformers"
+    source: Patrick von Platen · Hugging Face blog
+    note: Walks through greedy, beam search, top-k and top-p on GPT-2 with code and plots. Read it alongside sections 2–5 of this station.
+    url: https://huggingface.co/blog/how-to-generate
+  - kind: DOCS
+    title: Generation strategies
+    source: Hugging Face Transformers · docs
+    note: The parameters of generate() (do_sample, temperature, top_k, top_p, min_p, repetition_penalty) and when to use which strategy.
+    url: https://huggingface.co/docs/transformers/generation_strategies
+  - kind: BLOG
+    title: Defeating Nondeterminism in LLM Inference
+    source: Horace He · Thinking Machines Lab
+    note: Explains, at the level of GPUs and batches, why answers change even at temperature 0. Read it after section 8.
+    url: https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/
+papers:
+  - title: The Curious Case of Neural Text Degeneration
+    authors: Holtzman et al.
+    year: 2019
+    note: The paper that introduced nucleus (top-p) sampling. Worth reading for its plots alone, which show why human text is not the “most likely” text.
+    url: https://arxiv.org/abs/1904.09751
+  - title: Hierarchical Neural Story Generation
+    authors: Fan et al.
+    year: 2018
+    note: The story generation work that used and popularised top-k sampling.
+    url: https://arxiv.org/abs/1805.04833
+  - title: "CTRL: A Conditional Transformer Language Model for Controllable Generation"
+    authors: Keskar et al.
+    year: 2019
+    note: Proposes the repetition penalty that Hugging Face’s repetition_penalty is based on.
+    url: https://arxiv.org/abs/1909.05858
+  - title: "Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs"
+    authors: Nguyen et al.
+    year: 2024
+    note: The paper that introduced min-p sampling.
+    url: https://arxiv.org/abs/2407.01082
+sideNote: The logits in this station are made-up numbers chosen to be easy to read, but every probability was computed with the real formulas. You can recompute every number in the tables with a calculator.
+seeAlso: [LL-01, LL-12, PR-16]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll11BarStory from '../../../../../components/mdx/Ll11BarStory.astro';
+import Ll11SamplerLab from '../../../../../components/mdx/Ll11SamplerLab.astro';
+import Ll11MultiSample from '../../../../../components/mdx/Ll11MultiSample.astro';
+
+In LL-01 we saw that the model produces a list of probabilities at every step, and that an answer is just a chain of choices made from those lists. To keep that example simple, we always picked the token at the top of the list. Real assistants don’t do that; they add a little randomness when they choose. In this station we’ll open up how that choice is made, and what the settings you meet in APIs and chat interfaces, like temperature, top-k and top-p, actually do to it.
+
+If this is all new to you, don’t worry. I’ll show every idea first with a small example and an animation, and then explain the same idea in plain words. The calculations use toy lists of 4–5 tokens, so you can follow all of them by hand. By the end of this station you’ll be able to answer a few questions. Why do you get a different answer when you ask the same question twice? Why does setting temperature to 0 make a model more predictable without making it any smarter? What’s the difference between top-k and top-p? And why can answers still change after you fix the seed?
+
+## 1. The model gives you a list: from logits to probabilities
+
+Let’s start with an example. Imagine you type “The weather today is really” into a model. As we saw in LL-01, the model runs this text through its blocks and, at the very end, produces a score for every token in its vocabulary. We call these scores *logits*. A real model has tens of thousands of tokens in its vocabulary, so it produces tens of thousands of logits, but to keep things readable we’ll look only at the five highest-scoring tokens.
+
+Logits aren’t probabilities yet, because they can be negative and they don’t add up to 1. The operation that turns them into probabilities is *softmax*, which you already know from LL-01. In the figure below you can follow that path step by step. First come the raw scores, then each one is exponentiated, then everything is divided by the total, and finally one token is chosen from the list. Step through with NEXT, or press PLAY to watch the whole thing.
+
+<Ll11BarStory
+  n={1}
+  label="From logits to a chosen token"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', token: 'TOKEN' }}
+  frames={[
+    { head: 'LOGIT (RAW SCORE)', fmt: 'num', digits: 1,
+      rows: [{ t: 'nice', v: 3.0 }, { t: 'hot', v: 2.0 }, { t: 'cold', v: 1.5 }, { t: 'bad', v: 0.5 }, { t: 'rainy', v: 0.0 }],
+      caption: 'The model has read “The weather today is really” and produced a score for each candidate token. “nice” leads with 3.0 and “rainy” trails with 0.0. These numbers aren’t probabilities yet; they are raw scores that only say which token fits better in the model’s eyes.' },
+    { head: 'e^LOGIT', fmt: 'num', digits: 2,
+      rows: [{ t: 'nice', v: 20.09 }, { t: 'hot', v: 7.39 }, { t: 'cold', v: 4.48 }, { t: 'bad', v: 1.65 }, { t: 'rainy', v: 1.0 }],
+      formula: 'e^3.0 = 20.09    e^2.0 = 7.39    e^1.5 = 4.48    e^0.5 = 1.65    e^0 = 1.00\ntotal = 34.61',
+      caption: 'In the first step of softmax each score is exponentiated, which means e ≈ 2.718 is raised to the power of that score. This makes every number positive and stretches the gaps between them. The logits were only 3 points apart, yet after exponentiating, “nice” is 20 times bigger than “rainy”.' },
+    { head: 'PROBABILITY', fmt: 'pct',
+      rows: [{ t: 'nice', v: 0.580 }, { t: 'hot', v: 0.214 }, { t: 'cold', v: 0.130 }, { t: 'bad', v: 0.048 }, { t: 'rainy', v: 0.029 }],
+      formula: 'nice = 20.09 / 34.61 ≈ 0.580\nhot  =  7.39 / 34.61 ≈ 0.214  …',
+      caption: 'Next, each exponentiated value is divided by the total of all of them, 34.61. Now every number sits between 0 and 1 and they add up to 1. We have a real probability list, and according to it the next token is “nice” with 58% and “hot” with 21.4%.' },
+    { head: 'GREEDY CHOICE', fmt: 'pct',
+      rows: [{ t: 'nice', v: 0.580, s: 'pick' }, { t: 'hot', v: 0.214, s: 'out' }, { t: 'cold', v: 0.130, s: 'out' }, { t: 'bad', v: 0.048, s: 'out' }, { t: 'rainy', v: 0.029, s: 'out' }],
+      caption: 'The first way to choose is to always take the top of the list. This is called greedy decoding. With it the answer is “nice” every single time, because the other tokens never get a chance, so the same prompt always gives the same answer.' },
+    { head: 'SAMPLING', fmt: 'pct',
+      rows: [{ t: 'nice', v: 0.580 }, { t: 'hot', v: 0.214, s: 'pick' }, { t: 'cold', v: 0.130 }, { t: 'bad', v: 0.048 }, { t: 'rainy', v: 0.029 }],
+      caption: 'The second way is to treat the list like a loaded die. Out of 100 rolls this die lands on “nice” about 58 times, on “hot” about 21 times and on “rainy” about 3 times, and this roll came up “hot”. Most chat assistants sample like this by default, so this die is the first reason the same question can get different answers.' },
+  ]}
+  note="The logits are made up; the arithmetic is real. In a real model every one of the tens of thousands of tokens in the vocabulary is on this list; here you see only the top five."
+/>
+
+Let’s put what the figure showed into words, because every setting in this station steps in somewhere along this path. At each step the model produces a logit for every token in the vocabulary, and softmax turns those logits into probabilities that add up to 1. Here’s the formula:
+
+```text
+probability(i) = e^(zᵢ) / Σⱼ e^(zⱼ)
+```
+
+Here `zᵢ` is the logit of token i. Since the denominator is the sum of the exponentials of all tokens, you can think of each token’s probability as its slice of the whole pie. In the last step one token is chosen from this list and appended to the text. Then the model reads the longer text again, produces a new list, and the loop continues until the answer is finished.
+
+All the settings in this station act after the logits are produced and before a token is chosen. Temperature rescales the logits before softmax, top-k and top-p cut off the tail of the list, and repetition penalties lower the scores of tokens that have already been used. The model itself, meaning its weights and everything it has learned, is untouched by any of them. The only thing that changes is how a choice gets made from the list.
+
+## 2. Greedy, or roll the die?
+
+Greedy decoding sounds like the most sensible option, since you take the most likely token at every step. The catch is that picking the most likely token at each step doesn’t guarantee that the sentence as a whole is the best sentence. Patrick von Platen shows this with GPT-2 in the Hugging Face blog post “How to generate text”. When the model continues “I enjoy walking with my cute dog” with greedy decoding, it soon starts writing the same sentence over and over. The repeated sentence is again the most likely option at the next step, so the model can’t escape the loop on its own.
+
+The 2019 paper “The Curious Case of Neural Text Degeneration” by Holtzman and colleagues points to a deeper cause. The authors fed real human-written text to a model, looked at how probable each word was in the model’s eyes, and found that human text is not made of the most likely words all the time. People now and then choose words the model doesn’t expect, and those little surprises are what make text interesting. A method that strings together the most likely words therefore produces text that is dull, repetitive and unlike what humans write.
+
+Sampling solves this with the die. At every step a token is drawn with a chance proportional to its probability, so likely tokens are picked often and unlikely ones rarely. In the animation below we continue the same prompt twice with greedy decoding and then four times with sampling. Under each token you can see its probability at the moment it was chosen.
+
+<Ll11MultiSample
+  n={2}
+  label="Same prompt, six runs"
+  prompt="I grabbed my coffee and"
+  low={0.2}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', prompt: 'PROMPT', legend: 'Orange frame: a token whose probability was below 20% when it was chosen, the spots where the die landed on a long shot.' }}
+  runs={[
+    { name: 'GREEDY · 1', toks: [{ t: ' sat', p: 0.41 }, { t: ' by', p: 0.55 }, { t: ' the', p: 0.83 }, { t: ' window', p: 0.62 }, { t: '.', p: 0.81 }] },
+    { name: 'GREEDY · 2', toks: [{ t: ' sat', p: 0.41 }, { t: ' by', p: 0.55 }, { t: ' the', p: 0.83 }, { t: ' window', p: 0.62 }, { t: '.', p: 0.81 }] },
+    { name: 'T=1 · 1', toks: [{ t: ' sat', p: 0.41 }, { t: ' down', p: 0.27 }, { t: ' to', p: 0.48 }, { t: ' read', p: 0.39 }, { t: '.', p: 0.77 }] },
+    { name: 'T=1 · 2', toks: [{ t: ' headed', p: 0.12 }, { t: ' out', p: 0.86 }, { t: '.', p: 0.70 }] },
+    { name: 'T=1 · 3', toks: [{ t: ' sat', p: 0.41 }, { t: ' by', p: 0.55 }, { t: ' the', p: 0.83 }, { t: ' window', p: 0.62 }, { t: '.', p: 0.81 }] },
+    { name: 'T=1 · 4', toks: [{ t: ' fed', p: 0.03 }, { t: ' the', p: 0.52 }, { t: ' cat', p: 0.44 }, { t: '.', p: 0.74 }] },
+  ]}
+  frames={[
+    { show: 0, caption: 'Our prompt is “I grabbed my coffee and”. We’ll ask the same model to continue the same prompt six times. The first two runs use greedy decoding, the next four use sampling at temperature 1.' },
+    { show: 1, caption: 'In the first greedy run the model took the top token at every step and wrote “sat by the window.” The numbers under each token show its probability in the list at the moment it was picked.' },
+    { show: 2, caption: 'The second greedy run is identical to the first, letter for letter. Greedy decoding has no die, so the same list always yields the same token and the same prompt always leads to the same answer.' },
+    { show: 3, caption: 'Now the die is in play. The first token was again the most likely one, “sat”, but at the second step the die picked “down”, which had 27%. A single different choice changed the rest of the sentence too.' },
+    { show: 4, caption: 'In this run the die picked “headed”, a 12% option, right at the first step. After that “out” became almost certain, because at every step the model builds a fresh list from the text written so far.' },
+    { show: 5, caption: 'In the third sampled run the die happened to pick the most likely token every time, and the result matches the greedy answer. So sampling doesn’t forbid the most likely answer; it just doesn’t give it a monopoly.' },
+    { show: 6, caption: 'In the last run the die picked “fed”, which had only 3%, at the very first step. The sentence is still fluent and sensible, but it went somewhere nobody expected. Low-probability tokens bring both variety and risk into the text.' },
+    { show: 6, caption: 'Let’s look at all six runs together. Greedy wrote the same sentence twice, while sampling produced three different sentences in four runs. All of that difference comes from the few spots where the die picked something other than the top token, and the orange-framed picks are the most extreme of those. Every setting in the coming sections decides how much of a chance those long shots get.' },
+  ]}
+  note="Probabilities are illustrative. For readability each word is shown as a single token; a real tokenizer may split some words into several pieces (LL-02)."
+/>
+
+Look at the last run in the animation again. This time the die landing on a 3% token produced a harmless surprise, but if the same thing happened in the middle of a calculation, the model could continue “2 + 2 =” with the wrong number. In the tail of the list, the low-probability end, each of the tens of thousands of tokens in the vocabulary carries a small chance. Each one is tiny, yet together they can add up to something sizeable, and Holtzman and colleagues describe this region as the unreliable tail of the distribution. So for anyone sampling, the real question becomes how much of a chance to give that tail.
+
+There are two kinds of answer. The first is to reshape the probabilities before choosing, which is what temperature does. The second is to cut the tail off entirely, which is what top-k, top-p and min-p do.
+
+<Callout type="not">
+Between greedy decoding and sampling there is a third method called *beam search*. Instead of a single sentence, beam search tracks several of the best candidate sentences at once (say 5) and finally picks the one with the highest overall probability. It works well for tasks with a narrow right answer, like translation and summarisation, but as Holtzman and colleagues show, it doesn’t fix greedy’s repetition problem in open-ended generation. Today’s chat models almost always use sampling.
+</Callout>
+
+## 3. Temperature: dividing the logits
+
+Temperature is the most famous of these settings, and what it does is surprisingly simple. Before softmax, it divides every logit by the same number, the temperature. The only change in the formula is that `zᵢ` becomes `zᵢ / T`:
+
+```text
+probability(i) = e^(zᵢ / T) / Σⱼ e^(zⱼ / T)
+```
+
+To see the effect of this small division, let’s work through our “The weather today is really” example by hand at three temperatures. The steps are the same as in section 1. First we divide the logits by `T`, then we exponentiate, then we divide by the total.
+
+| Token | Logit | T = 0.5 → z/T | probability | T = 1 → z/T | probability | T = 2 → z/T | probability |
+|---|---|---|---|---|---|---|---|
+| nice | 3.0 | 6.0 | 83.7% | 3.0 | 58.0% | 1.5 | 38.6% |
+| hot | 2.0 | 4.0 | 11.3% | 2.0 | 21.4% | 1.0 | 23.4% |
+| cold | 1.5 | 3.0 | 4.2% | 1.5 | 13.0% | 0.75 | 18.2% |
+| bad | 0.5 | 1.0 | 0.6% | 0.5 | 4.8% | 0.25 | 11.1% |
+| rainy | 0.0 | 0.0 | 0.2% | 0.0 | 2.9% | 0.0 | 8.6% |
+
+Let’s compute the T = 0.5 column together so it’s clear where the numbers come from. Dividing by 0.5 is the same as multiplying by 2, so the score of 3.0 becomes 6.0. Exponentiating gives e^6 ≈ 403.4, e^4 ≈ 54.6, e^3 ≈ 20.1, e^1 ≈ 2.7 and e^0 = 1. These add up to about 481.8, and “nice” takes 403.4 / 481.8 ≈ 83.7% of that total. Do the same for T = 2 and the scores are halved, the gaps between them shrink, and the share of “nice” drops to 38.6%.
+
+Reading the table from left to right makes it clear what temperature does. A low temperature widens the gaps between logits and pushes the token in front even further ahead. A high temperature narrows the gaps and pulls the probabilities closer together. At T = 0.5 “rainy” comes up about once in 500 rolls, while at T = 2 it comes up roughly once every 12. In the animation below you can watch the same five bars change shape as the temperature changes.
+
+<Ll11BarStory
+  n={3}
+  label="How temperature reshapes the distribution"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', token: 'TOKEN' }}
+  frames={[
+    { head: 'T = 1 · PROBABILITY', fmt: 'pct',
+      rows: [{ t: 'nice', v: 0.580, s: 'hl' }, { t: 'hot', v: 0.214 }, { t: 'cold', v: 0.130 }, { t: 'bad', v: 0.048 }, { t: 'rainy', v: 0.029 }],
+      caption: 'Our starting point is T = 1. The logits go into softmax unchanged, so what you see is the model’s own distribution. “nice” leads with 58%, but the other four tokens still have a real chance.' },
+    { head: 'T = 0.5 · PROBABILITY', fmt: 'pct',
+      rows: [{ t: 'nice', v: 0.837, s: 'hl' }, { t: 'hot', v: 0.113 }, { t: 'cold', v: 0.042 }, { t: 'bad', v: 0.006 }, { t: 'rainy', v: 0.002 }],
+      formula: 'z / 0.5  →  6.0   4.0   3.0   1.0   0.0',
+      caption: 'We lowered the temperature to 0.5, which means dividing the logits by 0.5 and doubling the gaps between them. The leader’s share jumped from 58% to 83.7%, while “bad” and “rainy” in the tail almost vanished. The model is now more decisive and more predictable.' },
+    { head: 'T → 0 · PROBABILITY', fmt: 'pct',
+      rows: [{ t: 'nice', v: 1.0, s: 'pick' }, { t: 'hot', v: 0.0, s: 'out' }, { t: 'cold', v: 0.0, s: 'out' }, { t: 'bad', v: 0.0, s: 'out' }, { t: 'rainy', v: 0.0, s: 'out' }],
+      caption: 'As the temperature approaches zero, the division stretches the gaps without limit and the token with the highest logit takes the whole pie. Dividing by zero is undefined, so libraries usually treat T = 0 as greedy decoding, which gives the same result as the greedy choice in Figure 1.' },
+    { head: 'T = 2 · PROBABILITY', fmt: 'pct',
+      rows: [{ t: 'nice', v: 0.386, s: 'hl' }, { t: 'hot', v: 0.234 }, { t: 'cold', v: 0.182 }, { t: 'bad', v: 0.111 }, { t: 'rainy', v: 0.086 }],
+      formula: 'z / 2  →  1.5   1.0   0.75   0.25   0.0',
+      caption: 'Now we go the other way. At T = 2 we halve the logits, and the gaps halve too. The bars have moved closer; “nice” still leads, but only with 38.6%, and “rainy” at 8.6% is now a serious candidate. The model is more creative, and also more scattered.' },
+    { head: 'T = 5 · PROBABILITY', fmt: 'pct',
+      rows: [{ t: 'nice', v: 0.269, s: 'hl' }, { t: 'hot', v: 0.220 }, { t: 'cold', v: 0.199 }, { t: 'bad', v: 0.163 }, { t: 'rainy', v: 0.148 }],
+      caption: 'Push the temperature very high and every logit shrinks toward zero, so the distribution becomes almost flat. The model turns into a die that picks from the candidate list nearly at random. With a real vocabulary this means tens of thousands of irrelevant tokens get a real chance too, and the text quickly turns into nonsense.' },
+  ]}
+  note="Made-up logits, real arithmetic. The T = 5 frame uses the same formula: z/5 = 0.6 · 0.4 · 0.3 · 0.1 · 0.0."
+/>
+
+The name temperature comes from physics. In statistical physics the same formula describes how particles spread across energy levels, and as the temperature rises the particles spread into higher-energy levels too. In a language model, a hot model spreads probability over a wider set of tokens, while a cold one freezes around the most likely token.
+
+I want to correct a common misconception here. Temperature doesn’t teach the model anything new, and it doesn’t make it smarter or dumber. It doesn’t change the ranking either, because when you divide all logits by the same positive number, the largest one stays the largest. The only thing that changes is the distance between the tokens in that ranking. That’s why thinking you get the most correct answer at T = 0 is misleading. What you get is the answer the model finds most likely, and if the model assigns high probability to something wrong, a low temperature just makes that mistake more consistent. We’ll come back to this in LL-12, on hallucinations.
+
+<PullQuote>Temperature doesn’t change the ranking, it changes the distance between the ranks.</PullQuote>
+
+## 4. Top-k: only let the first k candidates through
+
+Temperature thins the tail but never removes it. Even at T = 0.5, “rainy” still had a 2-in-1,000 chance. Considering that a real vocabulary can hold more than a hundred thousand tokens, even if each one has less than a one-in-a-thousand chance, together they can add up to a sizeable number. That’s why we may want to cut the tail off entirely.
+
+The simplest way to do that is *top-k sampling*. You sort the probability list from high to low, keep the first `k` tokens and throw away the rest. The probabilities of the remaining tokens no longer add up to 1, so you rescale them by dividing each by their total. The method became widespread with Fan and colleagues’ 2018 work on story generation, and the Hugging Face blog post shows how clearly it improves GPT-2’s text.
+
+Let’s choose `k = 2` in our example. In the T = 1 list the first two tokens are “nice” (58.0%) and “hot” (21.4%), which together make 79.4%. After rescaling, “nice” becomes 58.0 / 79.4 ≈ 73.1% and “hot” 21.4 / 79.4 ≈ 26.9%. “cold”, “bad” and “rainy” can no longer be picked under any circumstances.
+
+The weakness of top-k is that `k` ignores the shape of the list. When the model is confident, for example after “The opposite of hot is”, nearly all of the probability is piled onto “ cold”. Choosing `k = 50` then leaves the door open for 49 tokens that should never be chosen. When the model is unsure, for example on the first sentence of a story, there can be hundreds of reasonable continuations, and `k = 50` needlessly cuts most of them. A single fixed number can’t fit both situations, and the next method was born from exactly this problem.
+
+## 5. Top-p (nucleus): the core of the probability
+
+*Top-p*, or *nucleus sampling* as Holtzman and colleagues called it in their paper, fixes the total probability instead of the number of candidates. You again sort the list from high to low, but this time you walk down it adding tokens one by one, and you stop as soon as the running total reaches `p`. The small set you collected is the nucleus of the distribution, and the choice is made only from inside it.
+
+Let’s choose `p = 0.9` and start from the T = 1 list. With “nice” the total is 58.0%, which is less than 0.9, so we continue. Adding “hot” brings it to 79.4%, still not enough. Adding “cold” brings it to about 92.3%, which crosses 0.9, so we stop. Three tokens remain in the nucleus, and after rescaling “nice” becomes 62.9%, “hot” 23.1% and “cold” 14.0%.
+
+The beauty of this method is that the size of the nucleus adjusts itself to how confident the model is. If the model gives “ cold” 95% after “The opposite of hot is”, a single token is enough to reach `p = 0.9`, and the nucleus has just one member. If the model is unsure on the first sentence of a story and the probability is spread across hundreds of tokens, it takes hundreds of tokens to reach 90%, and the nucleus widens on its own. That solves the problem top-k’s fixed number couldn’t.
+
+## 6. Min-p: a fraction of the best candidate
+
+*Min-p* is a newer method, proposed in 2024 by Nguyen and colleagues, and it spread quickly in the open-model community. Its idea is even simpler than top-p. You take the probability of the most likely token, multiply it by `min_p`, and throw away every token below that threshold. So the threshold isn’t fixed; it moves with how strong the best candidate is.
+
+Let’s choose `min_p = 0.1` in our example. At T = 1 the best candidate is “nice” at 58.0%, so the threshold is 0.1 × 58.0% = 5.8%. “bad” (4.8%) and “rainy” (2.9%) fall below it and are dropped. Now imagine the same setting at T = 2. There the best candidate has 38.6%, so the threshold drops to 3.86% and all five tokens survive. This is why min-p gets along well with high temperatures: it cuts the tail tightly when the model is confident and makes room for more candidates when it’s unsure.
+
+Now it’s time to try all four settings together. In the lab below I’ve added three more candidates to our “The weather today is really” example, including one, “purple”, that doesn’t fit the sentence at all. As you move the sliders, the bars and the explanation under them change. The striped lavender bars show the model’s original distribution at T = 1, and the orange bars show what’s left after your settings. With ROLL THE DIE you can draw a token from the current distribution and collect your draws in the row at the bottom.
+
+<Ll11SamplerLab
+  n={4}
+  label="Sampling lab"
+  prompt="The weather today is really"
+  tokens={[
+    { t: 'nice', logit: 3.0 }, { t: 'hot', logit: 2.0 }, { t: 'cold', logit: 1.5 }, { t: 'bad', logit: 0.5 },
+    { t: 'rainy', logit: 0.0 }, { t: 'humid', logit: -0.5 }, { t: 'strange', logit: -1.5 }, { t: 'purple', logit: -3.0 },
+  ]}
+  text={{
+    prompt: 'PROMPT', temp: 'TEMPERATURE', topk: 'TOP-K', topp: 'TOP-P', minp: 'MIN-P', off: 'off',
+    sample: 'ROLL THE DIE', reset: 'RESET', history: 'TOKENS DRAWN', legend: 'Striped: original probability at T = 1 · Orange: probability after your settings · ×: removed',
+    say: {
+      temp: [
+        [0, 'Temperature 0 means greedy decoding. The logits aren’t divided; the highest-scoring token, “{top}”, is picked directly and every other token’s chance drops to zero.'],
+        [0.7, 'At temperature {T} we divide the logits by a number below 1, which widens the gaps between them. That’s why the leader, “{top}”, dominates the list with {ptop} and the tail gets thinner.'],
+        [1.3, 'Temperature {T} is close to the model’s own distribution. “{top}” leads with {ptop}, but the tokens in the tail still have a small chance.'],
+        [9, 'At temperature {T} we divide the logits by a number above 1, which narrows the gaps. The distribution flattens, “{top}” gets only {ptop}, and even irrelevant candidates like “purple” get a real chance.'],
+      ],
+      k: 'Since top-k is {k}, only the {k} most likely tokens were kept and {cut} tokens were dropped from the list.',
+      p: 'For top-p {p} we added up tokens starting from the most likely. The total reached the threshold with {n} tokens, so the remaining {cut} were cut.',
+      m: 'For min-p {m}, the threshold is the best candidate’s probability, {ptop}, times {m}, which gives {thr}, and the {cut} tokens below it were dropped.',
+      none: 'No filter is on, so every token in the list, even the most irrelevant ones, keeps its chance of being picked.',
+      final: 'The probabilities of the {n} surviving tokens were rescaled so they add up to 1 again. Now “{top}” leads with {ptop}, and the weakest candidate, “{low}”, has {plow}.',
+      one: 'Only “{top}” is left, so rolling the die is pointless and this token will be picked every time.',
+      pick: 'The die was rolled and it landed on “{w}”. That token’s chance at this moment was {p}.',
+    },
+  }}
+  note="Made-up logits. The filters are applied in the same order as in Hugging Face generate(): temperature first, then top-k, top-p and min-p, and finally rescaling."
+/>
+
+I’d suggest a few experiments in the lab. First, raise the temperature to 2 and, with no filter on, press ROLL THE DIE a few times. You’ll see tokens like “purple” and “strange” show up now and then. Then set top-p to 0.9 and repeat. Most of the variety that the high temperature brings is kept, but since the irrelevant tail is cut off, “purple” never comes up anymore. That’s why in practice temperature is usually paired with a truncation method.
+
+## 7. Repetition penalties: don’t say the same thing again
+
+In section 2 we saw that greedy decoding can fall into loops that repeat themselves. Sampling largely reduces this problem, but in long texts a model can still keep circling back to the same words or patterns. There’s a separate family of settings for this, and they all share one idea: lower the logits of tokens that have already appeared in the text before the choice is made.
+
+Hugging Face’s `repetition_penalty` comes from the 2019 CTRL paper by Keskar and colleagues. For every token that has already appeared in the text, the logit is divided by the penalty if it’s positive and multiplied by the penalty if it’s negative, and in both cases the token’s score goes down. A penalty of 1 changes nothing, and the paper suggests a value around 1.2.
+
+OpenAI’s API has two separate settings, and both subtract instead of dividing. `frequency_penalty` is subtracted once for every time the token has appeared, so a token that repeats a lot gets a bigger penalty. `presence_penalty` is subtracted once if the token has appeared at all, regardless of how many times. Both can be set between −2 and 2, and we can write the calculation like this:
+
+```text
+new logit = logit − (count × frequency_penalty) − (1 if it appeared, else 0) × presence_penalty
+```
+
+The animation below takes a hotel review as its example. So far the model has written “The hotel was great, the staff were great, and the food was really”, so “great” has already appeared twice. Let’s see how the list for the next token changes with no penalty and with two different penalties.
+
+<Ll11BarStory
+  n={5}
+  label="How a repetition penalty changes the logits"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', token: 'TOKEN' }}
+  frames={[
+    { head: 'LOGIT · NO PENALTY', fmt: 'num', digits: 2,
+      rows: [{ t: 'great', v: 3.2, s: 'hl', note: '×2' }, { t: 'delicious', v: 2.4 }, { t: 'good', v: 1.8 }, { t: 'fresh', v: 1.2 }, { t: 'cold', v: 1.0 }],
+      caption: 'The text ends with “The hotel was great, the staff were great, and the food was really”. The model has picked up the pattern, so it gives “great” the highest score. The ×2 next to it shows that this token has already appeared twice.' },
+    { head: 'PROBABILITY · NO PENALTY', fmt: 'pct',
+      rows: [{ t: 'great', v: 0.515, s: 'hl' }, { t: 'delicious', v: 0.231 }, { t: 'good', v: 0.127 }, { t: 'fresh', v: 0.070 }, { t: 'cold', v: 0.057 }],
+      caption: 'After softmax “great” gets 51.5%, so without a penalty the die will write the same word a third time in about one roll out of two. The sentence isn’t broken, but to a reader it feels repetitive and careless.' },
+    { head: 'LOGIT · repetition_penalty = 1.3', fmt: 'num', digits: 2,
+      rows: [{ t: 'great', v: 2.46, s: 'hl', note: '3.2 / 1.3' }, { t: 'delicious', v: 2.4 }, { t: 'good', v: 1.8 }, { t: 'fresh', v: 1.2 }, { t: 'cold', v: 1.0 }],
+      caption: 'In the Hugging Face style penalty, the positive logit of a token that has already appeared is divided by the penalty, so the score of “great” drops to 3.2 / 1.3 ≈ 2.46. This penalty doesn’t care how many times the token appeared; once is enough.' },
+    { head: 'PROBABILITY · repetition_penalty = 1.3', fmt: 'pct',
+      rows: [{ t: 'great', v: 0.337, s: 'hl' }, { t: 'delicious', v: 0.316 }, { t: 'good', v: 0.174 }, { t: 'fresh', v: 0.095 }, { t: 'cold', v: 0.078 }],
+      caption: 'In the new probabilities “great” still leads, but its share fell from 51.5% to 33.7%, and “delicious” is right behind it with 31.6%. The penalty didn’t forbid the repetition; it just made room for the other options.' },
+    { head: 'PROBABILITY · frequency 0.5 + presence 0.5', fmt: 'pct',
+      rows: [{ t: 'great', v: 0.191, note: '3.2 − 1.0 − 0.5' }, { t: 'delicious', v: 0.386, s: 'hl' }, { t: 'good', v: 0.212 }, { t: 'fresh', v: 0.116 }, { t: 'cold', v: 0.095 }],
+      caption: 'The OpenAI style penalty subtracts from the score. Since “great” appeared twice, frequency_penalty is subtracted twice (2 × 0.5 = 1.0) and presence_penalty once (0.5), so its logit drops to 1.7. Now “delicious” leads with 38.6%. Keep in mind that if you overdo the penalty, the model starts avoiding words like “and” or “the” that naturally need to repeat.' },
+  ]}
+  note="Made-up logits. In reality the penalty is applied at once to every token that has already appeared in the text."
+/>
+
+Putting all of these steps together, here’s what happens between the model producing its logits and a token being chosen. Hugging Face’s generate() follows this order, and most other libraries use a similar one.
+
+<Steps
+  n={6}
+  caption="Until a token is chosen"
+  steps={[
+    { label: 'Logits', code: 'model\n→ z', note: 'The model produces a score for every token in the vocabulary.' },
+    { label: 'Penalty', code: 'repeats\n↓', note: 'Tokens that already appeared get their scores lowered.' },
+    { label: 'Temperature', code: 'z / T', note: 'Scores are divided, widening or narrowing the gaps.' },
+    { label: 'Truncate', code: 'top-k\ntop-p\nmin-p', note: 'The tail is dropped and the rest is rescaled.' },
+    { label: 'Roll', code: 'softmax\n→ pick', note: 'A token is drawn from what’s left and appended to the text.' },
+  ]}
+/>
+
+## 8. Seeds: rolling the die again, and why the answer still changes
+
+The die in sampling isn’t really a die, because the numbers a computer produces are only pseudo-random. They are generated by a fixed formula from a starting value called the *seed*, so a generator that starts from the same seed produces the same sequence of numbers every time. That’s why, on your own machine, with the same model, the same settings and the same seed, you can usually get the same answer again. In Hugging Face a single line like `set_seed(42)` is enough.
+
+With APIs, things aren’t that clean. OpenAI’s `seed` parameter works on a best-effort basis, and its documentation says plainly that the same seed doesn’t guarantee the same result. Even if you set temperature to 0 and take the die out of the picture entirely, the same prompt can still give you a different answer now and then. So why does the answer change even after we’ve taken the die away?
+
+The first part of the answer lies in how computers add decimal numbers. With floating-point numbers, the order of addition can change the result, if only very slightly. You can try this in Python yourself:
+
+```text
+(0.1 + 0.2) + 0.3  →  0.6000000000000001
+0.1 + (0.2 + 0.3)  →  0.6
+```
+
+A GPU performs the millions of additions inside the model in parallel, and the order in which they are combined can change depending on how the computation is carried out. A 2025 post from Thinking Machines Lab shows that in practice the main source of this variability is that the server processes your request together with other users’ requests. The number of requests processed at once, the batch size, changes from request to request, so the order of the computation changes too, and tiny differences appear far after the decimal point in the logits.
+
+Most of the time these differences change nothing. But if two tokens have logits very close to each other, a tiny shift can flip their order, and even greedy decoding picks the other token this time. As you’ll remember from section 2, a single different token changes the rest of the sentence, because at every new step the model looks at the text written so far. That’s why, in long answers, two responses drifting apart at some point isn’t surprising, even at temperature 0.
+
+<Callout type="uyari">
+Don’t build an application’s tests on the assumption that “the same prompt always gives the same answer”. Even with temperature 0 and a fixed seed, API responses can change from time to time, and when the provider updates the model the change can be much bigger. Instead of expecting the answer to match word for word, it’s more robust to check whether the required information is in the answer, or whether a format like JSON is valid.
+</Callout>
+
+## 9. Which setting for which job?
+
+There’s no single right value for these settings that suits everyone, but there are good starting points depending on the type of work. The values below are commonly used starting points in the community, so I’d suggest testing them on a few examples from your own task before treating them as hard rules.
+
+<KeyList
+  items={[
+    { k: 'CODE', t: 'Code, data extraction, JSON, classification.', d: 'Temperature between 0 and 0.2. When the right answer is narrow, variety adds nothing except more chances to be wrong.' },
+    { k: 'QA', t: 'Factual questions, summaries, translation.', d: 'Temperature between 0.2 and 0.5. Sentences stay natural while the content stays focused.' },
+    { k: 'CHAT', t: 'General chat and assistant replies.', d: 'Temperature between 0.7 and 1, top-p between 0.9 and 0.95. Most chat interfaces default to somewhere in this range.' },
+    { k: 'CREATE', t: 'Stories, brainstorming, naming.', d: 'Temperature between 1 and 1.2, with top-p 0.95 or min-p 0.05–0.1 to cut the tail. Generating several answers from the same prompt and picking one also works well.' },
+  ]}
+/>
+
+A few practical notes. OpenAI’s API documentation recommends changing either temperature or top-p rather than both, because both affect the same tail, and when you change them together it gets hard to tell which one is doing what. Watch the ranges too. OpenAI’s temperature goes from 0 to 2 with a default of 1, so there 1 is the middle of the range, not the top of it. In Hugging Face, `generate()` is greedy by default, so you need `do_sample=True` to sample. On top of that, some models ship a `generation_config` file with preset temperature and top-p values, so a model may be sampling even when you haven’t asked it to.
+
+Finally, you won’t find these settings in every API. Some reasoning models have them fixed, and the API won’t let you change them. As of late 2026, Anthropic’s current Claude models don’t accept temperature, top_p or top_k at all, so a request that sends them gets an error and the provider decides how sampling is done. With models like these you have to steer variety through the prompt rather than through settings. We’ll talk about how to use temperature from the prompting side in PR-16.
+
+## 10. Try it yourself
+
+There are two small experiments in this section. The first needs no libraries at all and writes this station’s calculations from scratch: you apply temperature, top-k and top-p by hand and roll the die 10,000 times. The second shows how the same settings work on a real model, GPT-2.
+
+```python title="die.py"
+# No extra libraries needed, just Python 3
+import math, random
+from collections import Counter
+
+tokens = ["nice", "hot", "cold", "bad", "rainy"]
+logits = [3.0, 2.0, 1.5, 0.5, 0.0]
+
+def distribution(logits, T=1.0, top_k=0, top_p=1.0):
+    z = [x / T for x in logits]                        # section 3: temperature
+    e = [math.exp(x - max(z)) for x in z]
+    p = [x / sum(e) for x in e]                        # softmax
+    order = sorted(range(len(p)), key=lambda i: -p[i])
+    keep = order[:top_k] if top_k > 0 else order       # section 4: top-k
+    total, nucleus = 0.0, []
+    for i in keep:                                     # section 5: top-p
+        if total >= top_p:
+            break
+        nucleus.append(i)
+        total += p[i]
+    s = sum(p[i] for i in nucleus)
+    return {tokens[i]: p[i] / s for i in nucleus}      # rescale
+
+random.seed(42)
+for setting in [dict(T=0.5), dict(T=1.0), dict(T=2.0), dict(T=1.0, top_k=2), dict(T=1.0, top_p=0.9)]:
+    d = distribution(logits, **setting)
+    draws = Counter(random.choices(list(d), weights=list(d.values()), k=10_000))
+    print(setting, {t: f"{p:.3f}" for t, p in d.items()})
+    print("   10,000 rolls:", dict(draws.most_common()))
+```
+
+```python title="gpt2_sampling.py"
+# pip install transformers torch
+from transformers import AutoTokenizer, AutoModelForCausalLM, set_seed
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+inputs = tok("I enjoy walking with my cute dog", return_tensors="pt")
+
+def generate(**settings):
+    out = model.generate(**inputs, max_new_tokens=30, pad_token_id=tok.eos_token_id, **settings)
+    return tok.decode(out[0], skip_special_tokens=True)
+
+print("GREEDY   :", generate())                               # do_sample=False is the default
+set_seed(42)
+print("T=0.7    :", generate(do_sample=True, temperature=0.7, top_k=0))
+set_seed(42)
+print("T=1.5    :", generate(do_sample=True, temperature=1.5, top_k=0))
+set_seed(42)
+print("top-p 0.9:", generate(do_sample=True, top_p=0.9, top_k=0))
+set_seed(42)
+print("top-p 0.9, same seed:", generate(do_sample=True, top_p=0.9, top_k=0))
+print("penalty 1.3:", generate(repetition_penalty=1.3))
+```
+
+A few things to watch for when you run the code.
+
+In the first file you can expect the probabilities to match the tables in this station. At T = 0.5, “rainy” comes up only around 20 times in 10,000 rolls, while at T = 2 it comes up more than 800 times. In the top-k 2 and top-p 0.9 rows, the removed tokens won’t appear in the list at all.
+
+In the second file you can expect the greedy line to start repeating itself, just like the example in the Hugging Face blog post. Since Hugging Face’s default `top_k` is 50, I turned that filter off with `top_k=0` in the sampling lines, so you only see the effect of the setting under study. The two top-p lines run with the same seed should come out identical, because on your own machine you’re rolling the die again from the same starting value. The T = 1.5 line will most likely turn into nonsense at some point. In the last line, where we add a repetition penalty to greedy decoding, check whether the loop from the first line gets broken.
+
+<Callout type="hata">
+A common mistake is to lower the temperature as the first fix when a model gives a wrong or inconsistent answer, and to assume the problem is solved. A low temperature makes the answer consistent, but being consistent doesn’t mean being correct. If the model assigns high probability to a wrong fact, temperature 0 repeats that mistake with the same confidence every time. Inconsistency is sometimes a sign that the model isn’t sure about the topic, and instead of silencing that signal with a setting, you should take another look at the prompt, the context or the model.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Do temperature, top-k and top-p change the model’s weights?', a: 'No. The model produces logits as usual; these settings only act when the logits are turned into probabilities and a token is chosen from the list.' },
+    { q: 'Why does greedy decoding produce dull, repetitive text in open-ended generation?', a: 'Taking the most likely token at each step doesn’t make the whole sentence the best. A repeating pattern can be the most likely option again at the next step, so the model falls into a loop. Holtzman et al. also show that human text isn’t made of the most likely words all the time.' },
+    { q: 'With logits 3, 2 and 1 and T = 0.5, which scores go into softmax? Is the distribution sharper or flatter?', a: '6, 4 and 2. The gaps double, so the distribution gets sharper and the leading token pulls further ahead.' },
+    { q: 'Can temperature change which token is the most likely?', a: 'No. All logits are divided by the same positive number, so the ranking is preserved. Only the probability gaps between tokens grow or shrink.' },
+    { q: 'The probabilities are 58%, 21%, 13%, 5% and 3%. How many tokens remain with top-p 0.9?', a: 'Three. 58 + 21 = 79 is still below 90; adding 13 gives 92 and crosses the threshold. The three remaining tokens are rescaled.' },
+    { q: 'What is the weakness of top-k compared to top-p?', a: 'k is a fixed number and ignores how confident the model is. It leaves k candidates even when the model is sure, and can cut reasonable candidates when it’s unsure. In top-p the nucleus grows and shrinks with the shape of the distribution.' },
+    { q: 'With min-p 0.1, if the most likely token has 40%, what is the threshold?', a: '0.1 × 40% = 4%. Every token below 4% is dropped.' },
+    { q: 'What’s the difference between repetition_penalty and frequency_penalty?', a: 'repetition_penalty (Hugging Face, CTRL) divides the logit of a token that already appeared by a number and doesn’t care how many times it appeared. frequency_penalty (OpenAI) subtracts an amount proportional to the count, so a token that repeats a lot is penalised more.' },
+    { q: 'I sent the same prompt to an API with temperature 0 and a fixed seed, and the answers still differ. Why?', a: 'On the server, the order of floating-point additions can change with the number of requests processed together (the batch), creating tiny differences in the logits. If two tokens’ scores are very close, that difference changes the choice, and every token after it diverges too.' },
+  ]}
+/>

@@ -4,6 +4,433 @@ code: "LL-10"
 line: "ll"
 order: 10
 shortName: "Context window"
+subtitle: How much can the model see at once, and what happens when the desk fills up?
+description: "What a context window is, how it’s measured in tokens, how the system prompt, chat history, documents and the answer share it, what happens when it fills up (truncation, summarization), why long context is expensive (attention’s n² cost, the KV cache), “lost in the middle” and needle-in-a-haystack, and how RoPE scaling stretches the window. With interactive examples."
 why: "Everything the model can see at once. The last stop on the Prompt line, context engineering, connects here."
+quip: "It’s not how big the window is, it’s what you put in it."
 transfer: ["PR-20"]
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: DOCS
+    title: Context windows
+    source: Anthropic · Claude documentation
+    note: The official word on what counts toward the window (system prompt, tool definitions, thinking, output), what the API does when the window is exceeded, and the idea of “context rot”. Read it alongside sections 1 and 2.
+    url: https://platform.claude.com/docs/en/build-with-claude/context-windows
+  - kind: BLOG
+    title: Effective context engineering for AI agents
+    source: Anthropic · engineering blog
+    note: Practical ways to manage context as a limited resource. Read it after section 8 of this station and after PR-20.
+    url: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
+  - kind: DOCS
+    title: OpenAI model pages
+    source: OpenAI · platform docs
+    note: Every model page lists the context window and the maximum number of output tokens. Look at both numbers together when you pick a model.
+    url: https://platform.openai.com/docs/models
+  - kind: BLOG
+    title: Extending the RoPE
+    source: EleutherAI · blog
+    note: Walks step by step through how the window of a RoPE-trained model gets stretched (position interpolation, NTK-aware scaling, YaRN). Read it after section 7.
+    url: https://blog.eleuther.ai/yarn/
+  - kind: BLOG
+    title: "Context Rot: How Increasing Input Tokens Impacts LLM Performance"
+    source: Chroma · technical report
+    note: Measures how performance drops as inputs grow on current models, with tests harder than needle-in-a-haystack. Read it alongside section 6.
+    url: https://research.trychroma.com/context-rot
+  - kind: REPO
+    title: LLMTest_NeedleInAHaystack
+    source: Greg Kamradt · GitHub
+    note: The original needle-in-a-haystack code. Start here if you want to test a model yourself.
+    url: https://github.com/gkamradt/LLMTest_NeedleInAHaystack
+  - kind: BLOG
+    title: "Hugging Face Reads, Feb. 2021: Long-range Transformers"
+    source: Hugging Face · blog
+    note: A round-up of the first wave of methods that tried to cut attention’s n² cost (Longformer, BigBird and others). It’s dated, but good for seeing where the ideas in section 5 came from.
+    url: https://huggingface.co/blog/long-range-transformers
+papers:
+  - title: "Lost in the Middle: How Language Models Use Long Contexts"
+    authors: Liu et al.
+    year: 2023
+    note: The source of the U-curve. The numbers in Figure 4 come from its 20-document experiment.
+    url: https://arxiv.org/abs/2307.03172
+  - title: "RULER: What’s the Real Context Size of Your Long-Context Language Models?"
+    authors: Hsieh et al.
+    year: 2024
+    note: Shows how models that pass needle-in-a-haystack still struggle on harder long-context tasks.
+    url: https://arxiv.org/abs/2404.06654
+  - title: Extending Context Window of Large Language Models via Positional Interpolation
+    authors: Chen et al.
+    year: 2023
+    note: Position interpolation. Stretches a RoPE model to 32,768 tokens with a short fine-tune.
+    url: https://arxiv.org/abs/2306.15595
+  - title: "YaRN: Efficient Context Window Extension of Large Language Models"
+    authors: Peng et al.
+    year: 2023
+    note: An extension method that scales RoPE’s fast- and slow-rotating dimensions differently.
+    url: https://arxiv.org/abs/2309.00071
+  - title: Mistral 7B
+    authors: Jiang et al.
+    year: 2023
+    note: Uses sliding window attention in a widely used open model. The idea behind Figure 3.
+    url: https://arxiv.org/abs/2310.06825
+  - title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"
+    authors: Dao et al.
+    year: 2022
+    note: Computes exactly the same attention with far less memory traffic. One of the reasons long context is practical at all.
+    url: https://arxiv.org/abs/2205.14135
+sideNote: The model sizes in this station are as of late 2026. Window sizes change quickly, so always check the number in the provider’s current documentation before you choose a model.
+seeAlso: [LL-03, LL-05, LL-15, PR-20]
 ---
+
+import { SpaceStory, KeyList, Callout, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Ll10ContextDesk from '../../../../../components/mdx/Ll10ContextDesk.astro';
+import Ll10Budget from '../../../../../components/mdx/Ll10Budget.astro';
+import Ll10SlidingWindow from '../../../../../components/mdx/Ll10SlidingWindow.astro';
+import Ll10LostMiddle from '../../../../../components/mdx/Ll10LostMiddle.astro';
+
+So far on this line we’ve followed a piece of text through the model one stage at a time. In LL-02 we saw the text split into tokens, in LL-03 each token turned into a vector and stamped with its position, and in LL-05 every token looked at the other tokens through attention. In this station we step back and ask a question that ties all of it together: how many of those tokens can the model see at the same time? That limit is called the *context window*, and it’s one of the technical constraints you’ll run into most often when you work with LLMs.
+
+By the end of this station you’ll be able to answer three questions. First, why does a model “forget” what you said in your first messages by the end of a long chat? Second, why does a model with a million-token window sometimes miss a single sentence sitting in the middle of a document you gave it? Third, why is a long prompt both slower and more expensive? As before, I’ll show every idea with an animation first, then explain it in plain words, and leave the formulas and arithmetic for last.
+
+## 1. The context window: the model’s desk
+
+You can think of the context window as a desk. While the model writes an answer, it can only look at the papers lying on its desk at that moment. Anything off the desk it can’t see, can’t remember and can’t use. The size of the desk is measured in tokens, so when people say a model “has a 128K context window”, they mean roughly 128,000 tokens fit on its desk at once.
+
+There’s an important detail here that’s easy to miss. Your latest message isn’t the only thing on the desk. Anthropic’s documentation lists what counts toward the window one item at a time: the system prompt, every earlier message in the conversation, tool definitions, the results that come back from tools, and any documents and images you attach. On top of that, the answer the model is about to write also takes up space on the same desk, because, as we saw in LL-01, the model produces its answer token by token and every token it produces becomes part of the input for the next step. In other words, input and output share the same budget.
+
+There’s one more thing. An LLM has no memory between turns. A chat app sends the entire conversation to the model again with every new message, and each time the model reads the desk from scratch, looking only at whatever is on it right now. The longer the chat, the fuller the desk. In the animation below you can watch a toy desk of 8,000 tokens fill up over a conversation, and see what happens once it’s full.
+
+<Ll10ContextDesk
+  n={1}
+  label="The desk fills up"
+  capacity={8000}
+  kinds={{
+    sys: { name: 'System prompt', color: '#6A3FA3', ink: '#FBF8F2' },
+    user: { name: 'Your messages', color: '#DCD3EE' },
+    asst: { name: 'The model’s earlier answers', color: '#F2C79E' },
+    docs: { name: 'Retrieved documents (RAG)', color: '#2A5BA8', ink: '#FBF8F2' },
+    out: { name: 'Space reserved for the answer', color: '#D9731F' },
+    sum: { name: 'Summary', color: '#C9A227' },
+  }}
+  frames={[
+    { caption: 'The desk is empty and has room for 8,000 tokens. That’s a toy size, real models have much bigger desks, but they fill up in exactly the same way. The red dashed line under the desk is the edge of the window.', blocks: [] },
+    { caption: 'The first thing on the desk is the system prompt, placed there before you’ve typed anything. Whoever built the app writes the model’s role, its rules and the tools it may use here. You never see it, but this 800-token block sits on the desk with every single message.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'System prompt' }] },
+    { caption: 'You sent your first message and the model replied, so both went onto the desk. If the model remembers this reply in your next turn, that’s only because the reply is still lying on the desk.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'System prompt' }, { id: 'u1', k: 'user', tok: 400, t: 'Message 1: “Write a launch email?”' }, { id: 'a1', k: 'asst', tok: 900, t: 'Answer 1: first draft' }] },
+    { caption: 'The second turn is added too, so now there are two messages and two answers on the desk. Every turn of the conversation adds new blocks, but the old ones never leave on their own.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'System prompt' }, { id: 'u1', k: 'user', tok: 400, t: 'Message 1: “Write a launch email?”' }, { id: 'a1', k: 'asst', tok: 900, t: 'Answer 1: first draft' }, { id: 'u2', k: 'user', tok: 500, t: 'Message 2: “Make it shorter”' }, { id: 'a2', k: 'asst', tok: 1100, t: 'Answer 2: second draft' }] },
+    { caption: 'In your third message you asked for prices. The app used a RAG system to find the product page, the price list and the FAQ, and put them on the desk. The three documents take 2,400 tokens and the desk is now at 6,500.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'System prompt' }, { id: 'u1', k: 'user', tok: 400, t: 'Message 1: “Write a launch email?”' }, { id: 'a1', k: 'asst', tok: 900, t: 'Answer 1: first draft' }, { id: 'u2', k: 'user', tok: 500, t: 'Message 2: “Make it shorter”' }, { id: 'a2', k: 'asst', tok: 1100, t: 'Answer 2: second draft' }, { id: 'd1', k: 'docs', tok: 800, t: 'Document: product page' }, { id: 'd2', k: 'docs', tok: 800, t: 'Document: price list' }, { id: 'd3', k: 'docs', tok: 800, t: 'Document: FAQ' }, { id: 'u3', k: 'user', tok: 400, t: 'Message 3: “Add the prices”' }] },
+    { caption: 'Before the model starts writing, room has to be set aside for the answer, because the answer sits on the same desk. Reserving 2,000 tokens for it brings the total to 8,500, so the desk overflows by 500 tokens. Something has to come off.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'System prompt' }, { id: 'u1', k: 'user', tok: 400, t: 'Message 1: “Write a launch email?”' }, { id: 'a1', k: 'asst', tok: 900, t: 'Answer 1: first draft' }, { id: 'u2', k: 'user', tok: 500, t: 'Message 2: “Make it shorter”' }, { id: 'a2', k: 'asst', tok: 1100, t: 'Answer 2: second draft' }, { id: 'd1', k: 'docs', tok: 800, t: 'Document: product page' }, { id: 'd2', k: 'docs', tok: 800, t: 'Document: price list' }, { id: 'd3', k: 'docs', tok: 800, t: 'Document: FAQ' }, { id: 'u3', k: 'user', tok: 400, t: 'Message 3: “Add the prices”' }, { id: 'out', k: 'out', tok: 2000, t: 'Space for answer 3' }] },
+    { caption: 'The first fix is truncation. Many chat apps drop the oldest messages first, in a “first in, first out” fashion. The system prompt and the latest message stay, the first turn goes, and the desk drops to 7,200 tokens. The price is that the model can no longer see what you asked for in your first message, so it really has forgotten it.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'System prompt' }, { id: 'u1', k: 'user', tok: 400, t: 'Message 1', st: 'drop' }, { id: 'a1', k: 'asst', tok: 900, t: 'Answer 1', st: 'drop' }, { id: 'u2', k: 'user', tok: 500, t: 'Message 2: “Make it shorter”' }, { id: 'a2', k: 'asst', tok: 1100, t: 'Answer 2: second draft' }, { id: 'd1', k: 'docs', tok: 800, t: 'Document: product page' }, { id: 'd2', k: 'docs', tok: 800, t: 'Document: price list' }, { id: 'd3', k: 'docs', tok: 800, t: 'Document: FAQ' }, { id: 'u3', k: 'user', tok: 400, t: 'Message 3: “Add the prices”' }, { id: 'out', k: 'out', tok: 2000, t: 'Space for answer 3' }] },
+    { caption: 'The second fix is summarization. Instead of throwing away the first two turns, we turn them into a short 500-token summary. The desk drops to 6,100 tokens and the gist, “a launch email, keep it short”, survives inside the summary. This time the price is detail, because the full text of the first draft is gone. The compaction feature in Anthropic’s API does this automatically.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 800, t: 'System prompt' }, { id: 'sum', k: 'sum', tok: 500, t: 'Summary: turns 1 and 2', st: 'sum' }, { id: 'd1', k: 'docs', tok: 800, t: 'Document: product page' }, { id: 'd2', k: 'docs', tok: 800, t: 'Document: price list' }, { id: 'd3', k: 'docs', tok: 800, t: 'Document: FAQ' }, { id: 'u3', k: 'user', tok: 400, t: 'Message 3: “Add the prices”' }, { id: 'out', k: 'out', tok: 2000, t: 'Space for answer 3' }] },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', used: 'USED ON THE DESK', limit: 'LIMIT', over: '{n} tokens over', free: '{n} tokens free', out: 'TAKEN OFF THE DESK', tok: 'tokens' }}
+  note="The token counts are illustrative and rounded so they’re easy to read. The height of each block is proportional to the tokens it takes up."
+/>
+
+Let’s put what the animation showed into words. Everything on the desk draws from the same budget, and no single item uses it all up. The system prompt goes back on the desk with every message, the chat history grows a little every turn, retrieved documents take a big chunk all at once, and at the end there still has to be room for the answer. When these items add up to more than the window, something has to give.
+
+I also want to clear up a common misconception here. When a model doesn’t remember what you said at the start of a long chat, that usually doesn’t mean the model has “gotten dumber”. Most of the time that information has already been taken off the desk, or, as we’ll see in section 6, it’s still on the desk but gets lost in the crowd.
+
+## 2. What happens when the desk is full?
+
+What happens to a request that doesn’t fit depends on how you’re using the model. In a chat app, the app usually handles it for you. Anthropic’s documentation notes that chat interfaces like claude.ai can manage the window on a first-in, first-out basis, which means the oldest messages can quietly leave the desk.
+
+When you call the model directly through an API, you’re in charge. In the Claude API, a request whose input alone is bigger than the window is rejected with a “prompt is too long” error. If the input fits but the model reaches the end of the window while it’s writing, generation stops right there and the answer is cut off. On newer Claude models this is reported with a stop reason called `model_context_window_exceeded`. So the API doesn’t throw anything away for you, and deciding what stays on the desk is your job. There are three basic ways to do it.
+
+<KeyList
+  items={[
+    { k: 'CUT', t: 'Truncation.', d: 'You drop the oldest messages. Cheap and simple, but whatever you drop is gone for good. Always keep the system prompt and the latest message.' },
+    { k: 'SUM', t: 'Summarization (compaction).', d: 'You have the model turn the older part into a short summary and put the summary in place of the old messages. The main points stay, the details and exact wording go.' },
+    { k: 'PICK', t: 'Retrieval.', d: 'Instead of putting everything on the desk, you find and bring only the pieces that this question needs. That is exactly what the RAG line is about.' },
+  ]}
+/>
+
+None of these is free, and which one you pick depends on the job. In a customer support chat, losing the user’s name and order number is unacceptable, while the opening small talk can go without anyone noticing. In a coding assistant, old tool outputs, meaning the full text of files that were read earlier, are usually the biggest item on the desk and the easiest one to drop.
+
+## 3. Doing the token budget
+
+To predict whether the desk will overflow, a simple sum is enough. The space a request takes is the sum of its parts:
+
+```text
+total = system prompt + (turns × tokens per turn) + (documents × document size) + answer reserve
+```
+
+Let’s work through an example by hand. Your system prompt is 2,000 tokens, the chat has gone on for 40 turns at about 600 tokens per turn, every question pulls in 10 chunks of 800 tokens through RAG, and you reserve 4,000 tokens for the answer:
+
+```text
+2,000 + (40 × 600) + (10 × 800) + 4,000
+= 2,000 + 24,000 + 8,000 + 4,000
+= 38,000 tokens
+```
+
+That request takes up about 30% of a 128K window, so it fits comfortably. The same request is almost five times the size of an 8K window. The calculator below starts with this example. First switch the window to 8K and see what happens, then play with the sliders to find out which item eats the budget fastest.
+
+<Ll10Budget
+  n={2}
+  label="Token budget calculator"
+  windows={[{ name: '8K', tok: 8000 }, { name: '128K', tok: 128000 }, { name: '200K', tok: 200000 }, { name: '1M', tok: 1000000 }]}
+  init={{ w: 1, sys: 2000, turns: 40, perTurn: 600, docs: 10, docSize: 800, out: 4000 }}
+  text={{
+    window: 'WINDOW SIZE', sys: 'SYSTEM PROMPT', turns: 'TURNS', perTurn: 'TOKENS PER TURN', docs: 'DOCUMENTS', docSize: 'DOCUMENT SIZE', out: 'ANSWER RESERVE',
+    segSys: 'System prompt', segHist: 'Chat history', segDocs: 'Documents', segOut: 'Answer reserve', free: 'Free', tok: 'tokens',
+    sayOk: 'That’s {total} tokens in total, {pct}% of the {win} window. {free} tokens are still free, so the request fits comfortably.',
+    sayTight: 'That’s {total} tokens in total, {pct}% of the {win} window. The request fits, but it’s close to the edge, so a few more turns of chat will make the desk overflow.',
+    sayOver: 'That’s {total} tokens in total, which is {over} tokens more than the {win} window. You can’t send this request as it is, so you need to trim old turns, summarize them, or retrieve fewer documents.',
+    quad: 'The input is now {n} tokens. In every layer and every head, attention computes an n × n table of scores, which is {sq} scores per table. That’s {ratio} times as many as for an 8,000-token input.',
+    mil: 'million', bil: 'billion', tril: 'trillion',
+  }}
+  note="Window sizes are rounded. In a real app, tool definitions and images count toward the window too; use your provider’s token counting tool for exact numbers."
+/>
+
+If you’ve played with the calculator for a bit, two things probably stood out. First, the chat history grows linearly with the number of turns and is usually the biggest item in a long conversation. Second, the number of attention scores in the purple box grows with the square of the input, meaning everything except the answer reserve. Double the input and the number of scores quadruples. We’ll see why that matters in section 5.
+
+<Callout type="not">
+Estimating tokens from word counts is risky. OpenAI’s rough rule of thumb is that a token is about four characters of English text, or about three quarters of a word. As we saw in LL-02, many other languages, Turkish among them, get split into more tokens by the same tokenizer. For an exact number, use your model’s tokenizer or your provider’s token counting API.
+</Callout>
+
+## 4. How big are real windows?
+
+Context windows have grown very fast over the last few years. In LL-03 we saw that GPT-2 can’t see text longer than 1,024 tokens, because its position table has 1,024 rows. The table below shows how the window has grown since then, using a few well-known models.
+
+| Model | Released | Context window |
+|---|---|---|
+| GPT-2 | 2019 | 1,024 tokens |
+| GPT-3 | 2020 | 2,048 tokens |
+| GPT-4 (original) | 2023 | Two versions, 8,192 and 32,768 tokens |
+| Llama 2 | 2023 | 4,096 tokens |
+| Claude 2.1 | 2023 | 200K tokens |
+| GPT-4 Turbo | 2023 | 128K tokens |
+| Llama 3 / Llama 3.1 | 2024 | 8,192 tokens / 128K tokens |
+| Gemini 1.5 Pro | 2024 | 1M tokens, later 2M |
+| Current Claude models | late 2026 | 1M tokens on most, up to 128K tokens in a single answer |
+
+A million tokens is roughly several thick books or a mid-sized codebase. A desk that big sounds like it should solve every problem, but the numbers in the table only tell you the most that will fit on the desk. They don’t tell you that every corner of the desk gets read with equal care. The output limit is also usually much smaller than the window. Even with a 1M window, a single answer can be at most 128K tokens.
+
+<Callout type="uyari">
+Window sizes change often, and the same model can even have different limits at different providers. The current rows of this table are as of late 2026. When you choose a model for a project, check both the window and the maximum output on the provider’s current model page.
+</Callout>
+
+## 5. Why is long context expensive?
+
+In LL-05 we saw that attention computes a score between every token and every other token. For an input of n tokens, that’s an n × n table of scores. Because the table grows with the square of the number of tokens, attention’s compute cost is called *O(n²)*. The numbers make it concrete:
+
+```text
+n = 1,000 tokens    → 1,000 × 1,000       = 1 million scores
+n = 10,000 tokens   → 10,000 × 10,000     = 100 million scores
+n = 100,000 tokens  → 100,000 × 100,000   = 10 billion scores
+```
+
+Ten times the tokens means a hundred times the scores. And that table is computed separately in every layer and every attention head of the model, which is why the cost of long context grows out of proportion as the window gets bigger.
+
+The second cost is memory. The KV cache, which we’ll cover properly in LL-15, stores the key and value vectors of every token while the model writes its answer, so it doesn’t have to redo the same work at each step. The cache grows linearly with the number of tokens, but it starts from a big number. Take Llama 3 8B as an example. It has 32 layers, 8 KV heads and 128 dimensions per head, and the numbers are stored in 16 bits, that is 2 bytes:
+
+```text
+KV cache per token = 2 (key + value) × 32 layers × 8 heads × 128 dims × 2 bytes
+                   = 131,072 bytes = 128 KiB
+
+8,000 tokens   → about 1 GiB
+128,000 tokens → about 15.6 GiB (≈ 16.8 GB)
+```
+
+So the KV cache for a single user’s 128K conversation comes to about 16.8 GB, which is slightly more than the model’s own weights (about 8 billion parameters × 2 bytes ≈ 16 GB, or about 15 GiB). These two costs are why providers may charge more for long inputs, and why the first token of the answer takes longer to arrive when the prompt is long.
+
+One idea for cutting this cost is *sliding window attention*. Here each token doesn’t look at every earlier token, only at a fixed number of tokens right before it. In the figure below, rows are the tokens doing the looking and columns are the tokens being looked at. An orange cell means the token in that row can look at the token in that column. Start with full attention, then switch to the sliding window and use the slider to pick different tokens.
+
+<Ll10SlidingWindow
+  n={3}
+  label="Full attention and sliding window"
+  tokens={['Last', ' night', ' my', ' cat', ' knocked', ' the', ' milk', ' over', ' and', ' fell', ' asleep', '.']}
+  w={4}
+  text={{
+    full: 'FULL ATTENTION', slide: 'SLIDING WINDOW (W = 4)', stack: 'TWO LAYERS STACKED', row: 'SELECTED TOKEN', keys: 'LOOKED AT', queries: 'LOOKING',
+    count: '{n} tokens seen directly · {cells} of {total} cells in the table are filled ({pct}%)',
+    sayFull: '“{tok}” can look at all {n} tokens up to and including itself. With full attention the rows get longer as you go down, so the number of filled cells grows with the square of the number of tokens.',
+    saySlide: '“{tok}” can now look only at the last {w} tokens, itself included. Each row has at most {w} filled cells, so the work grows linearly with the number of tokens. Tokens outside the window are invisible in this layer.',
+    sayStack: 'The light orange cells are tokens reached indirectly in the second layer. “{tok}” looks at the neighbours in its window, and those neighbours had already looked at their own windows in the layer before. So two layers reach a span of {reach} tokens, and after k layers that span is roughly k × {w}.',
+  }}
+  note="Illustrative: 12 tokens and a 4-token window. In Mistral 7B the window is 4,096 tokens and the model has 32 layers."
+/>
+
+With a sliding window, each row has at most W filled cells, so the work is n × W instead of n × n, and as long as W stays fixed the cost grows linearly with the number of tokens. So does information outside the window disappear completely? The “two layers stacked” mode in the figure answers that. A token looks at the neighbours in its window, and those neighbours already looked at their own windows in the layer before. Information gets passed along from layer to layer this way, and after k layers a token can reach roughly k × W tokens back. The Mistral 7B paper does this arithmetic for its own model: with a 4,096-token window and 32 layers, the theoretical reach is about 131K tokens.
+
+<Callout type="not">
+Not every long-context model takes this route. Methods like FlashAttention compute full attention with exactly the same result, but in pieces, without ever holding the whole n × n table in memory. That largely solves the memory problem, but the amount of compute still grows with n². Some open models mix the two. Gemma 2, for example, uses a sliding window in some of its layers and full attention in others.
+</Callout>
+
+## 6. Lost in the middle: being on the desk isn’t enough
+
+Say the window is big enough and every document fits on the desk. Does the model read all of them with the same care? The “Lost in the Middle” paper, published in 2023 by Nelson Liu and colleagues, tested this with a very simple experiment. The model gets a question and 20 documents. Only one document contains the answer, and the other 19 are on-topic distractors that don’t. The researchers moved the document with the answer from position 1 to position 20 and measured the model’s accuracy at each position.
+
+The numbers in the figure below come from that experiment. Press PLAY to watch the document with the answer (the yellow box) move and see how accuracy changes. The buttons at the top switch between two models.
+
+<Ll10LostMiddle
+  n={4}
+  label="Lost in the middle: the U-curve"
+  docs={20}
+  series={[
+    { name: 'GPT-3.5-Turbo', closed: 56.1, oracle: 88.3, pts: [[1, 75.8], [5, 57.2], [10, 53.8], [15, 55.4], [20, 63.2]] },
+    { name: 'Claude 1.3', closed: 48.3, oracle: 76.1, pts: [[1, 59.9], [5, 55.9], [10, 56.8], [15, 57.2], [20, 60.1]] },
+  ]}
+  text={{
+    prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', x: 'POSITION OF THE ANSWER DOCUMENT →', y: 'ACCURACY',
+    closed: 'no documents', oracle: 'only the right document', strip: 'THE 20 DOCUMENTS GIVEN TO THE MODEL · THE YELLOW ONE HAS THE ANSWER',
+    sayTop: 'The document with the answer is at position {pos}. This is where {name} does best, with {acc}% accuracy. For comparison, with no documents at all its accuracy was {cb}%.',
+    sayBelow: 'The document has moved to position {pos}, the middle of the list, and accuracy has dropped to {acc}%. That’s even lower than the {cb}% the model gets with no documents at all. The answer is right in front of it, and it still does worse than answering from memory.',
+    sayAbove: 'The document with the answer is at position {pos} and accuracy is {acc}%. That’s {diff} points below the best position. The model does use the information, just not as well as when the document is at the start or the end.',
+    pct: '{v}%',
+  }}
+  note="Source: Liu et al. (2023), 20-document question answering experiment, Table 1 and Appendix G. Measurements were taken at positions 1, 5, 10, 15 and 20; the lines just connect the points. The purple dashed line is the no-documents case, the green dotted line the case where only the right document is given."
+/>
+
+The shape that comes out is called a *U-curve*. The model does well when the information is at the very beginning or the very end of the input, and noticeably worse toward the middle. The gap is especially striking for GPT-3.5-Turbo. With the document in first place, accuracy is 75.8%, while at position 10 it falls to 53.8%, which is below even the 56.1% the model scores with no documents at all. The paper also shows that versions with longer windows (GPT-3.5-Turbo’s 16K version, for example) are no better at this than the shorter ones. A bigger window doesn’t mean what’s inside it gets used well.
+
+There’s no single settled explanation, but two intuitions help. First, in the text models are trained on, important information tends to sit at the start (titles, introductions) or the end (questions, conclusions), and models pick up that habit. Second, with causal attention, the tokens at the start are seen by every later token, and the tokens at the end are the closest to where the answer is being produced. Tokens in the middle get neither advantage.
+
+<PullQuote>It’s not how big the window is, it’s what you put in it.</PullQuote>
+
+### Needle in a haystack, and beyond
+
+The best-known way to test long context is the *needle in a haystack* test. In this test, published by Greg Kamradt in 2023, a single out-of-place sentence is hidden inside a long text (a collection of Paul Graham essays): “The best thing to do in San Francisco is eat a sandwich and sit in Dolores Park on a sunny day.” The model is then asked about that sentence. By varying how deep the needle is buried and how long the text is, the test produces a heatmap that shows where the model misses the needle.
+
+Most current models pass this test almost perfectly, but that doesn’t mean long context is a solved problem. RULER, published in 2024 by researchers at NVIDIA, extended the needle test with harder tasks: several needles at once, following a chain of needles that point to each other, and aggregating information. The result was telling. Every model tested claimed a window of 32K tokens or more, but only half of them could keep up satisfactory performance at 32K. Anthropic’s documentation also notes that accuracy and recall degrade as the token count grows, and calls this *context rot*.
+
+In short, how big a model’s window is and how well it uses that window are two separate questions. You’ll find the answer to the first on the model page; for the second, you need to test with your own data.
+
+## 7. Where does the limit come from, and how is it stretched?
+
+The window has a limit for two reasons. The first is the cost we just saw, both compute and memory. The second is positional encoding. In LL-03 we saw that GPT-2’s learned position table has 1,024 rows and that there’s no vector for position 1,025. For a model like that the limit is hard, because there’s simply nothing beyond the end of the table.
+
+With RoPE models the story is a bit different. In LL-03 we saw that RoPE rotates each vector by an angle proportional to its position, and that each pair of dimensions rotates at a different speed. There’s no table in the formula, so in theory you can compute an angle for any position. But during training the model only sees angles up to a certain length. When it meets angles it never saw in training, the attention scores stop making sense and the model quickly falls apart. The animation below shows this problem and the best-known fix.
+
+<SpaceStory
+  n={5}
+  label="Stretching the window with RoPE"
+  points={[
+    { w: '0', g: 0 }, { w: '512', g: 0 }, { w: '1,024', g: 0 }, { w: '1,536', g: 0 }, { w: '2,048', g: 0 },
+    { w: '2,560', g: 4 }, { w: '3,072', g: 4 }, { w: '3,584', g: 4 }, { w: '4,096', g: 4 },
+  ]}
+  frames={[
+    { caption: 'During training this model saw texts of at most 2,048 tokens. So of all of RoPE’s rotation angles, it only knows the ones that belong to positions 0 to 2,048. The orange dots mark this familiar region.', x: 'POSITION →', yAxis: false,
+      pts: { '0': [0, 1.2], '512': [1.125, 2.4], '1,024': [2.25, 1.2], '1,536': [3.375, 2.4], '2,048': [4.5, 1.2] },
+      notes: [{ x: 0.3, y: 7.2, t: 'seen in training' }] },
+    { caption: 'Now let’s give the model a 4,096-token text. Positions after 2,048 (in red) land on angles never seen in training, especially in the slowly rotating dimension pairs. The position interpolation paper shows that in this situation attention scores can blow up and break the mechanism completely.', x: 'POSITION →', yAxis: false,
+      pts: { '0': [0, 1.2], '512': [1.125, 2.4], '1,024': [2.25, 1.2], '1,536': [3.375, 2.4], '2,048': [4.5, 1.2], '2,560': [5.625, 3.8], '3,072': [6.75, 5.0], '3,584': [7.875, 3.8], '4,096': [9, 5.0] },
+      hl: ['2,560', '3,072', '3,584', '4,096'],
+      notes: [{ x: 0.3, y: 7.2, t: 'seen in training' }, { x: 5.4, y: 7.2, t: 'never-seen angles' }] },
+    { caption: 'The position interpolation fix is very simple. Instead of letting positions run past the trained range, it squeezes all of them back inside it. Here every position is multiplied by 2,048 / 4,096 = 0.5, so token 4,096 is rotated as if it were at position 2,048. Now every angle is in familiar territory.', x: 'POSITION →', yAxis: false,
+      pts: { '0': [0, 1.2], '512': [0.5625, 2.4], '1,024': [1.125, 1.2], '1,536': [1.6875, 2.4], '2,048': [2.25, 1.2], '2,560': [2.8125, 3.8], '3,072': [3.375, 5.0], '3,584': [3.9375, 3.8], '4,096': [4.5, 5.0] },
+      labels: { '4,096': '4,096 → acts like 2,048', '2,048': '2,048 → acts like 1,024', '512': '', '1,024': '', '1,536': '', '2,560': '', '3,072': '', '3,584': '' },
+      notes: [{ x: 0.3, y: 7.2, t: 'all in familiar territory' }] },
+    { caption: 'There’s a price. Neighbouring tokens are now only half a step apart, and the model finds it a little harder to tell nearby tokens apart. That’s why the squeeze is followed by a short fine-tune. The paper stretched LLaMA models to 32,768 tokens this way with fewer than 1,000 training steps. Later methods such as YaRN reduce the price by leaving the fast-rotating dimensions alone and squeezing only the slow ones.', x: 'POSITION →', yAxis: false,
+      pts: { '0': [0, 1.2], '512': [0.5625, 2.4], '1,024': [1.125, 1.2], '1,536': [1.6875, 2.4], '2,048': [2.25, 1.2], '2,560': [2.8125, 3.8], '3,072': [3.375, 5.0], '3,584': [3.9375, 3.8], '4,096': [4.5, 5.0] },
+      lines: [['0', '512']],
+      labels: { '512': '512 → acts like 256', '2,048': '', '4,096': '', '1,024': '', '1,536': '', '2,560': '', '3,072': '', '3,584': '' },
+      notes: [{ x: 0.3, y: 7.2, t: 'gaps cut in half' }] },
+  ]}
+  note="Illustrative: positions on a single axis. In reality every dimension pair rotates at its own speed, and the trouble shows up mostly in the slow pairs."
+/>
+
+The idea in the animation comes from the *position interpolation* paper, published in 2023 by Shouyuan Chen and colleagues at Meta. It shows that squeezing positions into the old range (interpolation) is much more stable than letting them run past it (extrapolation). The arithmetic is this simple:
+
+```text
+new position = position × (training length / target length)
+
+training 2,048, target 4,096 → scale 0.5
+token 3,000 → rotated as if it were at 3,000 × 0.5 = 1,500
+```
+
+Later methods refined the idea. Going back to the clock analogy from LL-03, the fast second hands have already gone all the way round many times during training, so there’s no need to squeeze them. The trouble is only in the slow hour hands that never completed a full turn. That’s why *NTK-aware* scaling and *YaRN* scale each dimension pair by a different amount. Another common trick is to raise the base number in the RoPE formula (the 10000 from LL-03), because a bigger base slows every hand down and spreads the same angles over longer distances. Meta raised this base to 1,000,000 in Code Llama and to 500,000 in Llama 3. So when you read something like “trained at 8K, extended to 128K”, there’s usually a RoPE adjustment of this kind behind it, followed by some extra training on long texts.
+
+## 8. Practical tips
+
+Once you accept that the context window is a limited resource that doesn’t get read evenly, filling it becomes an engineering problem. That’s exactly what PR-20, the last stop on the Prompt line, is about, and the idea of *context engineering* there is built on this station. The list below collects the most practical rules that follow from what we’ve seen here.
+
+<KeyList
+  items={[
+    { k: 'COUNT', t: 'Count first, then send.', d: 'Don’t guess token counts; measure them with the tokenizer or your provider’s token counting API. And don’t forget to leave room for the answer.' },
+    { k: 'EDGES', t: 'Put what matters at the start and the end.', d: 'Remember the U-curve. Instructions at the top, long documents in the middle and the actual question at the very end usually works better.' },
+    { k: 'LESS', t: 'A few relevant pieces beat a pile of loosely related ones.', d: 'Instead of dumping everything on the desk, bring the few pieces most relevant to the question. Every extra document raises the cost and pushes the real information toward the middle.' },
+    { k: 'SUM', t: 'Summarize long conversations.', d: 'As history grows, summarize old turns and clear out old tool outputs. Keep important decisions and identifying details explicitly in the summary.' },
+    { k: 'TEST', t: 'Test with your own data.', d: 'The window size is an upper bound. Measure with your own examples whether the model actually does well on inputs as long as yours.' },
+    { k: 'CACHE', t: 'Keep the stable part stable.', d: 'If the system prompt and fixed documents stay in the same order on every request, prompt caching makes them cheaper. More on that in LL-15.' },
+  ]}
+/>
+
+## 9. Try it yourself
+
+There are two small experiments here. The first computes the token budget of a chat history with a real tokenizer and drops the oldest messages until it fits, which is a tiny version of the truncation strategy from Figure 1. The second repeats the KV cache and n² arithmetic from section 5 for different lengths.
+
+```python title="token_budget.py"
+# pip install tiktoken
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")   # GPT-4o’s tokenizer (LL-02)
+def count(text): return len(enc.encode(text))
+
+WINDOW = 4_096          # a Llama 2-sized window
+ANSWER_RESERVE = 1_500  # the answer has to fit in the same window
+
+system = "You are a marketing assistant who gives short, clear answers."
+history = [
+    ("user", "Could you write a launch email for our new coffee machine? " * 40),
+    ("assistant", "Sure, here is a first draft: A cup that changes your mornings. " * 120),
+    ("user", "Make it a bit shorter and add the discount code. " * 30),
+    ("assistant", "Shorter draft: Twenty percent off with the code COFFEE20. " * 100),
+    ("user", "Finally, give me three subject line ideas."),
+]
+
+def budget(system, history):
+    return count(system) + sum(count(m) for _, m in history) + ANSWER_RESERVE
+
+print("total:", budget(system, history), "/", WINDOW)
+
+# Drop the oldest messages until it fits; keep the system prompt and the last message.
+trimmed = list(history)
+while budget(system, trimmed) > WINDOW and len(trimmed) > 1:
+    role, message = trimmed.pop(0)
+    print(f"dropped: {role} message ({count(message)} tokens)")
+print("after trimming:", budget(system, trimmed), "/", WINDOW)
+```
+
+```python title="long_context_cost.py"
+# No extra libraries needed.
+# Llama 3 8B: 32 layers, 8 KV heads, head size 128, 16-bit (2 bytes)
+layers, kv_heads, head_dim, nbytes = 32, 8, 128, 2
+per_token = 2 * layers * kv_heads * head_dim * nbytes   # key + value
+print("KV cache per token:", per_token // 1024, "KiB")
+
+for n in [8_000, 128_000, 1_000_000]:
+    gib = n * per_token / 2**30
+    print(f"{n:>9,} tokens → KV cache ≈ {gib:.1f} GiB · score table n² = {n * n:.1e}")
+```
+
+When you run the first file, you’ll see that the total is over the window and that the code drops the first user message and then the first assistant answer. Notice how many more tokens the assistant answer takes than the user message. That’s usually true in real chats too, so when you trim, the model’s own old answers are often what frees up the most room. Then change `WINDOW` up and down and see how many messages get dropped. If you want to go one step further, try writing a function that replaces the dropped messages with a single “summary” message instead of deleting them. That’s the summarization strategy from the last frame of Figure 1.
+
+In the second file you’ll see side by side that the KV cache grows linearly with the number of tokens while the score table grows with its square. The KV cache number for 1M tokens explains why even a single request may need to be spread across more than one GPU.
+
+<Callout type="hata">
+A common mistake is to read “the model supports long context” as “I can put everything in the prompt”. That’s wrong for two reasons. First, cost and latency grow with the input, and the whole history gets sent again every turn. Second, as we saw in section 6, the model doesn’t read everything on the desk with equal care, and every irrelevant piece of text pushes the real information toward the middle, where it’s more likely to be missed. A big window gives you some slack, but it doesn’t remove the need to fill the context selectively.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What counts toward the context window?', a: 'The system prompt, every earlier message in the conversation, tool definitions and tool results, attached documents and images, and the answer the model is about to write. Input and output share the same budget.' },
+    { q: 'Why might a model “forget” your first message by the end of a long chat?', a: 'The model has no memory between turns, and the whole conversation is sent again every turn. When the window fills up, the app drops or summarizes the oldest messages. A dropped message is no longer on the desk, so the model can’t see it.' },
+    { q: 'System prompt 2,000 tokens, history 30 turns × 500 tokens, 6 documents × 1,000 tokens and an answer reserve of 3,000 tokens. How many tokens is that, and does it fit in a 16K window?', a: '2,000 + 15,000 + 6,000 + 3,000 = 26,000 tokens. That’s about 10,000 tokens over a 16K window, so it doesn’t fit.' },
+    { q: 'If the input grows 10 times, how much do attention scores grow? Why?', a: 'A hundredfold. Every token computes a score with every other token, so the table is n × n and the cost is O(n²).' },
+    { q: 'Why is the KV cache a memory problem for long context?', a: 'Key and value vectors are stored for every token in every layer. For Llama 3 8B that’s 128 KiB per token, so a 128K-token conversation takes about 16.8 GB (15.6 GiB), slightly more than the model’s roughly 16 GB of weights.' },
+    { q: 'How does sliding window attention cut the cost, and is distant information lost completely?', a: 'Each token only looks at the last W tokens, so the work is n × W and grows linearly. Distant information isn’t lost: it gets passed along indirectly as layers stack, and after k layers a token can reach roughly k × W tokens back.' },
+    { q: 'What did the “Lost in the Middle” experiment find?', a: 'Accuracy is highest when the document with the answer is at the start or end of the input and lowest when it’s in the middle (a U-curve). For GPT-3.5-Turbo, accuracy in the middle dropped below even the no-documents case.' },
+    { q: 'A model passes needle-in-a-haystack perfectly. Does that prove it uses long context well?', a: 'No. That test only measures finding a single sentence. On harder tests like RULER, only half of the models that claimed 32K or longer windows performed satisfactorily at 32K.' },
+    { q: 'How does position interpolation stretch the window of a RoPE model?', a: 'Instead of letting positions run past the trained range, it squeezes them inside it (for example by multiplying by 0.5). Every rotation angle stays familiar, and a short fine-tune follows.' },
+  ]}
+/>

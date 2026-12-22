@@ -1,0 +1,145 @@
+---
+// LL-12 · Kaynaksız ve kaynaklı cevap yan yana, aşama aşama.
+// Aşamalar: 0 soru, 1 context (kaynak var mı), 2 sıradaki kritik token’ın dağılımı, 3 cevap, 4 değerlendirme.
+// stages: her aşamanın anlatımı. Bütün metinler props’tan gelir.
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Cand { tok: string; p: number }
+interface Side { title: string; context: string; cands: Cand[]; answer: string; verdict: string; ok: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  question: string;
+  left: Side;
+  right: Side;
+  stages: string[];
+  text: { question: string; context: string; dist: string; answer: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, question, left, right, stages, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const lang = Astro.url.pathname.startsWith('/en/') ? 'en' : 'tr';
+const pct = (v: number) => v.toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 });
+const data = JSON.stringify({ stages });
+---
+
+<air-l12-grounded data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l12r-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+    <div class="l12r-q">
+      <span class="l12r-k">{text.question}</span>
+      <p>{question}</p>
+    </div>
+    <div class="l12r-cols" data-stage="0">
+      {[left, right].map((s) => (
+        <div class={`l12r-col ${s.ok ? 'ok' : 'bad'}`}>
+          <p class="l12r-title">{s.title}</p>
+          <div class="l12r-sec" data-s="1">
+            <span class="l12r-k">{text.context}</span>
+            <p class="l12r-ctx">{s.context}</p>
+          </div>
+          <div class="l12r-sec" data-s="2">
+            <span class="l12r-k">{text.dist}</span>
+            <ol class="l12r-bars">
+              {s.cands.map((c, i) => (
+                <li class={i === 0 ? 'pick' : ''}>
+                  <span class="tok">{c.tok}</span>
+                  <span class="bar"><span style={`--w:${c.p * 100}%`}></span></span>
+                  <span class="pct">{pct(c.p)}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div class="l12r-sec" data-s="3">
+            <span class="l12r-k">{text.answer}</span>
+            <p class="l12r-ans">{s.answer}</p>
+          </div>
+          <p class="l12r-sec l12r-verdict" data-s="4">{s.verdict}</p>
+        </div>
+      ))}
+    </div>
+    <div class="l12r-foot">
+      <span class="l12r-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="l12r-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l12r-note">{note}</p>}
+  </Figure>
+</air-l12-grounded>
+
+<script>
+  class AirL12Grounded extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stages: string[] = JSON.parse(this.dataset.demo!).stages;
+      const cols = this.querySelector<HTMLElement>('.l12r-cols')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        cols.dataset.stage = String(i);
+        this.querySelectorAll<HTMLElement>('[data-s]').forEach((el) => el.classList.toggle('on', Number(el.dataset.s) <= i));
+        cap.textContent = stages[i];
+        dots.forEach((x, j) => x.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= stages.length - 1) return stop();
+          show(this.i + 1);
+        }, 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-l12-grounded', AirL12Grounded);
+</script>
+
+<style>
+  .l12r-ctl { display: flex; gap: 6px; }
+  .l12r-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l12r-ctl .go { background: var(--ink); color: var(--cream); }
+  .l12r-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 6px; }
+  .l12r-q p { margin: 0; font-size: 18px; font-weight: 600; }
+  .l12r-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .l12r-col { border: 2px solid var(--ink); background: var(--paper); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .l12r-title { margin: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.08em; }
+  .l12r-sec { opacity: 0.12; transition: opacity 0.6s; margin: 0; }
+  .l12r-sec.on { opacity: 1; }
+  .l12r-ctx { margin: 0; font-size: 14px; line-height: 1.5; font-family: var(--font-mono); white-space: pre-wrap; }
+  .l12r-col.ok .l12r-ctx { border-left: 4px solid #2C7A51; padding-left: 10px; }
+  .l12r-col.bad .l12r-ctx { color: var(--ink-2); font-style: italic; }
+  .l12r-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+  .l12r-bars li { display: grid; grid-template-columns: 70px 1fr 40px; align-items: center; gap: 8px; margin: 0; font-family: var(--font-mono); font-size: 12px; }
+  .l12r-bars .tok { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .l12r-bars .bar { height: 14px; border: 2px solid var(--ink); background: var(--cream); }
+  .l12r-bars .bar span { display: block; height: 100%; width: 0; background: var(--lavender); transition: width 0.8s cubic-bezier(0.45, 0, 0.2, 1); }
+  .l12r-sec.on .bar span { width: var(--w); }
+  .l12r-bars li.pick .bar span { background: var(--ll); }
+  .l12r-bars .pct { text-align: right; }
+  .l12r-ans { margin: 0; font-size: 16px; line-height: 1.5; font-weight: 600; }
+  .l12r-verdict { font-size: 14px; line-height: 1.5; padding: 8px 10px; border: 2px solid var(--ink); }
+  .l12r-col.ok .l12r-verdict { background: rgba(44, 122, 81, 0.16); }
+  .l12r-col.bad .l12r-verdict { background: rgba(106, 63, 163, 0.18); }
+  .l12r-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l12r-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l12r-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l12r-dots :global(i.on) { background: var(--ll); }
+  .l12r-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l12r-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l12r-cols { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .l12r-sec, .l12r-bars .bar span { transition: none; } }
+</style>

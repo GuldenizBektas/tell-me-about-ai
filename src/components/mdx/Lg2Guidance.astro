@@ -1,0 +1,124 @@
+---
+// LL-G2 · Şekil: classifier-free guidance. Kaydırıcı guidance scale (w) değerini seçer.
+// Solda iki gürültü tahmini ve birleşimi (ok diyagramı), sağda sonucun temsili görüntüsü.
+//   say: [{ w, s }]  w'den itibaren geçerli anlatım
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  ui: { w: string; uncond: string; cond: string; guided: string; result: string; prompt: string };
+  say: { w: number; s: string }[];
+  note?: string;
+}
+const { n, label, ui, say, note } = Astro.props;
+const data = JSON.stringify({ say: [...say].sort((a, b) => a.w - b.w) });
+---
+
+<lg2-guidance data-demo={data}>
+  <Figure n={n} label={label}>
+    <p class="lg2g-prompt"><span class="lg2g-k">PROMPT</span> “{ui.prompt}”</p>
+    <div class="lg2g-body">
+      <svg viewBox="0 0 260 220" class="lg2g-svg" role="img" aria-label={label}>
+        <defs>
+          <marker id="lg2g-a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8094" /></marker>
+          <marker id="lg2g-a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#D9731F" /></marker>
+          <marker id="lg2g-a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6A3FA3" /></marker>
+        </defs>
+        <line data-ext class="lg2g-ext" x1="0" y1="0" x2="0" y2="0" />
+        <line data-g class="lg2g-g" x1="20" y1="200" x2="20" y2="200" marker-end="url(#lg2g-a3)" />
+        <line class="lg2g-u" x1="20" y1="200" x2="80" y2="180" marker-end="url(#lg2g-a1)" />
+        <line class="lg2g-c" x1="20" y1="200" x2="88" y2="170" marker-end="url(#lg2g-a2)" />
+        <circle cx="20" cy="200" r="5" class="lg2g-o" />
+        <text x="88" y="196" class="lg2g-t u">{ui.uncond}</text>
+        <text x="96" y="168" class="lg2g-t c">{ui.cond}</text>
+        <text data-gl class="lg2g-t g" x="0" y="0" text-anchor="end">{ui.guided}</text>
+      </svg>
+      <div class="lg2g-img">
+        <canvas data-img width="24" height="24"></canvas>
+        <span class="lg2g-k">{ui.result}</span>
+      </div>
+    </div>
+
+    <label class="lg2g-slider">
+      <span class="lg2g-k">{ui.w}</span>
+      <input type="range" min="0" max="15" step="0.5" value="1" data-slider />
+      <output data-wout>1</output>
+    </label>
+    <code class="lg2g-formula" data-formula></code>
+
+    <p class="lg2g-cap" data-cap aria-live="polite"></p>
+    {note && <p class="lg2g-note">{note}</p>}
+  </Figure>
+</lg2-guidance>
+
+<script>
+  import { baseImage, blur, meanImage, lerp, paint, fmt } from './Lg2Pixels';
+
+  class Lg2Guidance extends HTMLElement {
+    connectedCallback() {
+      const { say } = JSON.parse(this.dataset.demo!) as { say: { w: number; s: string }[] };
+      const target = baseImage();
+      // koşulsuz tahminin ürettiği "ortalama" resim: bulanık, soluk, gri
+      const generic = lerp(blur(target, 6, 3), meanImage(target), 0.55);
+      const out = new Float32Array(target.length);
+      const q = <T extends Element>(s: string) => this.querySelector<T>(s)!;
+      const slider = q<HTMLInputElement>('[data-slider]');
+      const O = [20, 200], U = [60, -20], C = [68, -30];
+      const draw = (w: number) => {
+        // ok diyagramı: ε̂ = ε_u + w·(ε_c − ε_u)
+        const gx = O[0] + U[0] + w * (C[0] - U[0]), gy = O[1] + U[1] + w * (C[1] - U[1]);
+        const g = q('[data-g]'); g.setAttribute('x2', gx.toFixed(1)); g.setAttribute('y2', gy.toFixed(1));
+        const e = q('[data-ext]');
+        e.setAttribute('x1', String(O[0] + U[0])); e.setAttribute('y1', String(O[1] + U[1]));
+        e.setAttribute('x2', gx.toFixed(1)); e.setAttribute('y2', gy.toFixed(1));
+        // etiket ok ucunun sol üstünde duruyor, böylece w ≈ 1'de “prompt’lu” etiketinin üstüne binmiyor
+        const gl = q('[data-gl]'); gl.setAttribute('x', (gx - 8).toFixed(1)); gl.setAttribute('y', Math.max(gy - 10, 14).toFixed(1));
+        // temsili sonuç: w küçükse genel/bulanık, 5–9 arası net, büyüdükçe aşırı doygun
+        let s: number;
+        if (w <= 1) s = 0.2 + 0.35 * w;
+        else if (w <= 7) s = 0.55 + (0.45 * (w - 1)) / 6;
+        else s = 1 + (w - 7) * 0.11;
+        lerp(generic, target, s, out);
+        if (w > 7) {
+          const k = (w - 7) * 0.09;
+          for (let i = 0; i < out.length; i += 3) {
+            const m = (out[i] + out[i + 1] + out[i + 2]) / 3;
+            for (let ch = 0; ch < 3; ch++) out[i + ch] = out[i + ch] + (out[i + ch] - m) * k * 2 + Math.sign(out[i + ch]) * k * 0.3;
+          }
+        }
+        paint(q<HTMLCanvasElement>('[data-img]'), out);
+        q('[data-wout]').textContent = fmt(w, 1);
+        q('[data-formula]').textContent = `ε̂ = ε_uncond + ${fmt(w, 1)} × (ε_cond − ε_uncond)`;
+        let line = say[0];
+        for (const s2 of say) if (s2.w <= w) line = s2;
+        q('[data-cap]').textContent = line.s;
+      };
+      slider.addEventListener('input', () => draw(Number(slider.value)));
+      draw(Number(slider.value));
+    }
+  }
+  customElements.define('lg2-guidance', Lg2Guidance);
+</script>
+
+<style>
+  .lg2g-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .lg2g-prompt { margin: 0; font-size: 16px; font-weight: 600; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .lg2g-body { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; align-items: center; }
+  .lg2g-svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .lg2g-u { stroke: #8a8094; stroke-width: 3; }
+  .lg2g-c { stroke: #D9731F; stroke-width: 3; }
+  .lg2g-g { stroke: #6A3FA3; stroke-width: 4; }
+  .lg2g-ext { stroke: #6A3FA3; stroke-width: 1.5; stroke-dasharray: 4 4; }
+  .lg2g-o { fill: var(--ink); }
+  .lg2g-t { font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .lg2g-t.u { fill: #8a8094; } .lg2g-t.c { fill: #D9731F; } .lg2g-t.g { fill: #6A3FA3; }
+  .lg2g-img { display: flex; flex-direction: column; gap: 6px; }
+  .lg2g-img canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; border: 2px solid var(--ink); display: block; }
+  .lg2g-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) 48px; gap: 10px; align-items: center; }
+  .lg2g-slider input { width: 100%; accent-color: #6A3FA3; }
+  .lg2g-slider output { font-family: var(--font-mono); font-size: 14px; font-weight: 700; text-align: right; }
+  .lg2g-formula { font-size: 13px; background: none; padding: 0; }
+  .lg2g-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .lg2g-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

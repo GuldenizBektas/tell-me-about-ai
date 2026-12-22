@@ -4,5 +4,495 @@ code: "LL-20"
 line: "ll"
 order: 20
 shortName: "Benchmark"
+subtitle: A model scored 88% on MMLU. What exactly did that number measure, and what does it tell you about your own work?
+description: "What a benchmark is (fixed questions + fixed scoring), what MMLU, GSM8K, HumanEval, GPQA, SWE-bench and Chatbot Arena actually measure, how accuracy, pass@k and Elo are computed by hand, how contamination, saturation and prompt format distort the numbers, and how to build your own eval set. With interactive examples."
 why: "What the numbers on a leaderboard mean for your work. Usually less than you think."
+quip: "A benchmark score is a grade on that question set, in that format. Nothing more."
+readingMinutes: 40
+practiceMinutes: 40
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: The LLM Evaluation Guidebook
+    source: Clémentine Fourrier · Hugging Face
+    note: The main source for this station. Covers automatic benchmarks, human evaluation, LLM-as-a-judge and troubleshooting. Read it after sections 5 and 6.
+    url: https://huggingface.co/spaces/OpenEvals/evaluation-guidebook
+  - kind: BLOG
+    title: What’s going on with the Open LLM Leaderboard?
+    source: Hugging Face · blog
+    note: Walks step by step through how the same model’s MMLU score drops from 0.637 to 0.488 across different evaluation code. Read it alongside section 5.3.
+    url: https://huggingface.co/blog/open-llm-leaderboard-mmlu
+  - kind: BLOG
+    title: "Open-LLM performances are plateauing, let’s make the leaderboard steep again"
+    source: Hugging Face · blog
+    note: Explains why the Open LLM Leaderboard replaced its benchmarks (saturation and contamination). Read it alongside section 5.2.
+    url: https://huggingface.co/spaces/open-llm-leaderboard/blog
+  - kind: REPO
+    title: lighteval
+    source: Hugging Face · GitHub
+    note: Hugging Face’s evaluation library. Use it to run ready-made benchmark tasks on your own model or to write your own task.
+    url: https://github.com/huggingface/lighteval
+  - kind: REPO
+    title: lm-evaluation-harness
+    source: EleutherAI · GitHub
+    note: The evaluation tool used most often in papers. A good place to read task definitions and see how precisely prompt formats get pinned down.
+    url: https://github.com/EleutherAI/lm-evaluation-harness
+papers:
+  - title: Measuring Massive Multitask Language Understanding
+    authors: Hendrycks et al.
+    year: 2020
+    note: MMLU. 57 subjects, four-choice questions. The introduction and section 3 are enough.
+    url: https://arxiv.org/abs/2009.03300
+  - title: Evaluating Large Language Models Trained on Code
+    authors: Chen et al. (OpenAI)
+    year: 2021
+    note: Codex and HumanEval. The unbiased pass@k estimator is in section 2.1, one page.
+    url: https://arxiv.org/abs/2107.03374
+  - title: Training Verifiers to Solve Math Word Problems
+    authors: Cobbe et al. (OpenAI)
+    year: 2021
+    note: The paper that introduced GSM8K.
+    url: https://arxiv.org/abs/2110.14168
+  - title: "GPQA: A Graduate-Level Google-Proof Q&A Benchmark"
+    authors: Rein et al.
+    year: 2023
+    note: Questions that even experts struggle with and that can’t be answered by searching the web.
+    url: https://arxiv.org/abs/2311.12022
+  - title: "SWE-bench: Can Language Models Resolve Real-World GitHub Issues?"
+    authors: Jimenez et al.
+    year: 2023
+    note: A software engineering benchmark built from real GitHub issues.
+    url: https://arxiv.org/abs/2310.06770
+  - title: "Chatbot Arena: An Open Platform for Evaluating LLMs by Human Preference"
+    authors: Chiang et al.
+    year: 2024
+    note: Ranking models with human votes, and the statistics behind it.
+    url: https://arxiv.org/abs/2403.04132
+  - title: Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena
+    authors: Zheng et al.
+    year: 2023
+    note: Shows that using an LLM as a judge works, and which biases it carries.
+    url: https://arxiv.org/abs/2306.05685
+  - title: A Careful Examination of Large Language Model Performance on Grade School Arithmetic
+    authors: Zhang et al. (Scale AI)
+    year: 2024
+    note: GSM1k. Measures contamination with new questions that resemble GSM8K.
+    url: https://arxiv.org/abs/2405.00332
+sideNote: In this station a “benchmark” is the shared exam everyone measures with the same question set, while an “eval” is, more generally, any test you build to measure a model or an LLM application. Every benchmark counts as an eval, but the eval you build for your own product usually isn’t a benchmark.
+seeAlso: [LL-12, LL-19, LL-22, PR-19, RG-24, AG-19, PD-05]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll20BenchPipeline from '../../../../../components/mdx/Ll20BenchPipeline.astro';
+import Ll20PassAtK from '../../../../../components/mdx/Ll20PassAtK.astro';
+import Ll20EloDemo from '../../../../../components/mdx/Ll20EloDemo.astro';
+import Ll20Contamination from '../../../../../components/mdx/Ll20Contamination.astro';
+import Ll20EvalBuilder from '../../../../../components/mdx/Ll20EvalBuilder.astro';
+
+So far on this line we’ve opened up the inside of a model. In LL-01 we saw that a model is a function that predicts the next token, in LL-12 why that prediction is sometimes confidently wrong, and in LL-17 and LL-18 how to choose between open, closed, large and small models. In LL-19 we saw why reasoning models do better on some tasks. Through all of these stations one question stayed in the background. How do we actually know that one model is “better”? Every new model launch comes with a table, and in that table names like MMLU, GPQA and SWE-bench sit next to percentages. In this station we’ll learn to read that table.
+
+By the end of the station you’ll be able to answer two questions. First, when you read that a model scored 88% on MMLU, what exactly did that number measure, and when can it mislead you? Second, when you need to choose between two models or two prompts for your own work, how do you measure that? The answer to the first question comes from understanding how benchmarks work, and the answer to the second comes from building your own eval set. In the LL-22 mini project you’ll ask the same question to three models, and you’ll use the tools from this station directly there.
+
+## 1. What is a benchmark: fixed questions, fixed scoring
+
+Think of an exam you took at school. Everyone gets the same questions, everyone answers within the same time, and every paper is graded against the same answer key. If one of those rules changes, say one class sees the questions in advance or one student’s paper goes to a more lenient teacher, comparing two students’ grades stops meaning anything. A benchmark is exactly that kind of shared exam. It has a fixed question set, a fixed format that decides how each question is put to the model, and a fixed rule that decides how answers are graded. As long as these three stay fixed, scores from different models can be compared.
+
+Let’s watch how this works in practice with a single MMLU-style question. The animation below shows the five stages a question goes through on its way from the dataset to a score. You can step through it with NEXT or press PLAY to watch it from start to finish. The caption under the figure explains what happens at each step.
+
+<Ll20BenchPipeline
+  n={1}
+  label="How a benchmark scores a model"
+  stages={['QUESTION', 'PROMPT', 'MODEL', 'EXTRACT ANSWER', 'COMPARE']}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', tally: 'SCOREBOARD', acc: 'ACCURACY', ok: 'CORRECT', bad: 'WRONG' }}
+  frames={[
+    { stage: 0, title: 'THE RECORD IN THE DATASET', tally: '..........',
+      body: '{\n  "subject": "elementary_mathematics",\n  "question": "Which of the following is a prime number?",\n  "choices": ["21", "27", "29", "33"],\n  "answer": 2        ← correct answer is C (29)\n}',
+      caption: 'Everything starts with a record in the dataset. It holds the question, four choices and the position of the correct answer. The correct answer is hidden from the model and only used at the very end, during grading.' },
+    { stage: 1, title: 'THE TEXT SENT TO THE MODEL', tally: '..........',
+      body: 'The following are multiple choice questions (with answers) about elementary mathematics.\n\n[ … 5 solved example questions with their answers … ]\n\nWhich of the following is a prime number?\nA. 21\nB. 27\nC. 29\nD. 33\nAnswer:',
+      caption: 'The record is turned into the text the model will see, using a fixed template. In the original MMLU setup five solved questions from the same subject go before the real one, which is called 5-shot. Every word and every line break in the template matters, because as we’ll see in section 5, change the template and the score changes too.' },
+    { stage: 2, title: 'THE MODEL’S NEXT-TOKEN PROBABILITIES', tally: '..........',
+      body: 'For the token after “Answer:”:\n\n  " A"   0.08  ██\n  " B"   0.11  ███\n  " C"   0.71  ██████████████████\n  " D"   0.10  ██',
+      caption: 'The model reads the text and, as we saw in LL-01, produces a probability distribution for the next token. In this setup we don’t expect the model to write a long answer, we only look at the probabilities of the four letters.' },
+    { stage: 3, title: 'THE MODEL’S ANSWER', tally: '..........',
+      body: 'Highest probability: " C" (0.71)\n\nThe model’s answer → C',
+      caption: 'Whichever of the four letters has the highest probability counts as the model’s answer. If the model generated free text, we would have to dig the answer out of it at this step, for example pull the letter C out of a sentence like “The answer is C because…”. This extraction step is one of the places where errors creep in silently.' },
+    { stage: 4, title: 'COMPARING WITH THE ANSWER KEY', tag: 'ok', tally: 'o.........',
+      body: 'Model: C\nKey:   C\n\nC = C  →  1 point',
+      caption: 'The model’s answer is compared with the answer key. They match, so this question gets 1 point and the first box on the scoreboard turns green. There is no partial credit, so an answer is either fully right or wrong.' },
+    { stage: 4, title: 'SAME LOOP, OTHER QUESTIONS', tag: 'bad', tally: 'ooxoooo...',
+      body: 'Question 2: model B, key B  → 1\nQuestion 3: model A, key D  → 0\nQuestion 4: model C, key C  → 1\n…',
+      caption: 'The same five steps repeat for every question in the dataset, with the same template. On the third question the model said A but the right answer was D, so that box is red. The rule never changes from question to question, and that is what makes the benchmark fair.' },
+    { stage: 4, title: 'ONE SINGLE NUMBER', tally: 'ooxoooooxo',
+      body: 'Correct: 8\nTotal:   10\n\naccuracy = 8 / 10 = 0.80  →  80%',
+      caption: 'When all the questions are done, the number of correct answers is divided by the total and out comes a single number. The real MMLU test split has 14,042 questions, but the arithmetic is exactly the same. The percentage you see in launch tables is the result of this loop running thousands of times.' },
+  ]}
+  note="The question and probabilities are illustrative; I wrote them in MMLU style. The template resembles the original setup from the MMLU paper; different evaluation tools use different templates."
+/>
+
+Let’s say what happened in the animation in plain words too. A benchmark has four parts, and all of them are fixed in advance. The first is the question set, meaning the questions put to the model and their correct answers. The second is the format, meaning the text, the number of examples and the instruction a question is sent with. The third is the scoring rule, meaning how we decide whether the model’s answer counts as correct. The fourth is the aggregation, meaning how per-question points are reduced to a single number. A benchmark score is a number these four parts produce together, and when one of them changes, the number changes too. We’ll come back to this sentence several times in the rest of the station, because most misunderstandings about benchmarks come from one of these four parts quietly changing.
+
+## 2. What do the famous benchmarks actually measure?
+
+Let’s open up the six names you see most often in model launches, one by one. Behind each name there’s a specific kind of question and a specific scoring rule. The best way to understand what a benchmark measures is to look at one question from inside it.
+
+**MMLU** (Massive Multitask Language Understanding) is a four-choice question set published in 2020 by Dan Hendrycks and colleagues, covering 57 subjects from mathematics to law and from medicine to history. The test split has 14,042 questions. A model that answers at random gets 25% on average, because every question has four choices. When the paper came out, the largest GPT-3 model scored about 44% in the 5-shot setup. What MMLU measures is broad general and academic knowledge. It doesn’t measure whether a model can write code, follow a long instruction, or reply properly to a customer email in your language.
+
+**GSM8K** is a dataset of about 8,500 grade-school math problems that OpenAI released in 2021. The test split has 1,319 problems, and each one takes between 2 and 8 arithmetic steps to solve. They are word problems in the style of “Sam has 3 boxes of pencils with 12 pencils in each box, and he gives 5 pencils to a friend. How many pencils does Sam have left?” The model writes its solution freely, and the grading only looks at the final number. However nice the intermediate steps are, if the last number is wrong the question gets 0 points. So GSM8K measures multi-step basic arithmetic and writing the answer in the expected form.
+
+**HumanEval** is a set of 164 hand-written Python problems that OpenAI released in 2021 together with the Codex model. Each problem gives a function signature and a docstring, the model writes the function body, and the code is run against hidden unit tests. The first problem, for example, asks for `has_close_elements(numbers, threshold)`, which should return `True` if any two numbers in the list are closer to each other than the threshold. Here grading doesn’t compare text at all; it checks whether the code passes the tests. That’s why HumanEval measures writing short, self-contained functions, and doesn’t measure finding a bug in a large codebase. We’ll compute HumanEval’s metric, pass@k, by hand in section 3.
+
+**GPQA** is a set of 448 multiple-choice questions written by domain experts in biology, physics and chemistry, published in 2023. The “Google-proof” in its name means the questions were designed so that you can’t answer them by searching the web. The results in the paper show this very well. Experts who have or are pursuing PhDs in the field reached 65% accuracy, while highly skilled people from other fields reached only 34%, even with unrestricted web access and more than 30 minutes per question on average. GPQA Diamond, which you often see in launches today, is the subset of the 198 highest-quality questions.
+
+**SWE-bench**, which came out of Princeton in 2023, is a benchmark of 2,294 tasks built from real GitHub issues in 12 popular Python projects. The model gets a code repository and an issue, it produces a patch, and the patch is tested with the tests from the real pull request that fixed that issue. When the paper came out, the best model, Claude 2, solved only 1.96% of the tasks. Most numbers you see in launches today are on SWE-bench Verified, a 500-task subset that OpenAI selected by having people check each task by hand. Because SWE-bench measures navigating a real repository, finding the bug and writing a change that passes the tests, it’s also one of the most watched benchmarks for agents.
+
+**Chatbot Arena** (first renamed LMArena, and since January 2026 simply Arena, at arena.ai) works very differently from the others, because there’s no fixed question set and no answer key. A user writes their own question, two anonymous models answer, and the user votes for the one they find better. Once many votes are collected, the models are ranked with a rating, like chess players. Arena measures which answer real users prefer on their real questions, but as we’ll see in section 4, being preferred and being correct don’t always mean the same thing.
+
+The list below puts all six side by side. I’d suggest reading what each benchmark measures and what it doesn’t measure together on every line.
+
+<KeyList
+  items={[
+    { k: 'MMLU', t: 'Four-choice questions in 57 subjects.', d: 'Measures broad academic and professional knowledge. Graded by the choice letter, random baseline 25%. Doesn’t measure code, instruction following or long writing.' },
+    { k: 'GSM8K', t: 'Grade-school math word problems.', d: 'Measures 2–8 step arithmetic and only looks at the final number. Most strong models now score very close to the ceiling, so it separates them less and less.' },
+    { k: 'HEVAL', t: 'HumanEval, 164 Python functions.', d: 'Measures writing short functions. Graded with unit tests and pass@k.' },
+    { k: 'GPQA', t: 'Expert-level science questions.', d: 'Questions you can’t look up, where even experts stay at 65%. Measures deep domain knowledge.' },
+    { k: 'SWE', t: 'SWE-bench, real GitHub issues.', d: 'Measures finding a bug in a real repository and writing a patch that passes the tests. Important for agents.' },
+    { k: 'ARENA', t: 'Chatbot Arena (now Arena).', d: 'Measures which answer people prefer in a blind comparison. No answer key, an Elo-style rating instead.' },
+  ]}
+/>
+
+## 3. Scoring: accuracy, exact match and pass@k
+
+A benchmark’s result is usually written as a single number, but different metrics can sit behind that number. The simplest is the *accuracy* we computed in section 1, the fraction of questions answered correctly. A model that gets 8 out of 10 questions right scores 8 / 10 = 0.80. Almost all multiple-choice benchmarks like MMLU and GPQA use this metric.
+
+Things get a little messier when the model writes free text, because we have to compare the correct answer with whatever the model wrote. The strictest way is *exact match*, where the two strings must be identical character for character. But if the right answer is “72” and the model writes “72.” or “The answer is 72”, exact match counts it as wrong. That’s why in practice the texts are normalized before comparison; they’re lowercased, punctuation is stripped, or only the final number is kept. In GSM8K the final answer in each solution is written after a special marker like `#### 72`, so evaluation tools extract the number after that marker. Normalization rules look like a small detail, but they can move the same model’s score by a few points.
+
+### pass@k: at least one of k attempts is right
+
+Code benchmarks are a bit different. We can generate several solutions to the same problem, and in real life we often do. Say you have the model generate 5 solutions to a problem and it’s enough for you if one of them passes the tests. Now the question you should ask is no longer “what’s the chance the model writes a correct solution in one attempt?” but “what’s the chance that at least one of 5 attempts is correct?” The *pass@k* metric introduced in the HumanEval paper answers exactly this second question.
+
+Let’s build it with an example. Suppose the model generated n = 10 solutions to a problem and c = 3 of them pass the tests. Estimating pass@1, the chance of success in one attempt, is easy, because 3 out of 10 solutions are correct and so pass@1 = 3 / 10 = 0.30. To estimate pass@5 we ask a different question. If we pick 5 of these 10 solutions at random, what’s the chance that at least one of the 5 we picked is correct?
+
+It’s easier to answer this the other way round. If we find the chance that all 5 picked solutions are wrong and subtract it from 1, we get the number we want. Since 7 of the 10 solutions are wrong, the number of picks where all 5 are wrong is “7 choose 5”, and the number of all possible picks is “10 choose 5”.
+
+```text
+pass@k = 1 − C(n − c, k) / C(n, k)
+
+C(7, 5)  = 21     (picks of 5 that are all wrong)
+C(10, 5) = 252    (all possible picks of 5)
+
+pass@5 = 1 − 21 / 252 = 1 − 0.083 = 0.917
+```
+
+So this model, which succeeds 30% of the time in one attempt, finds at least one correct solution 92% of the time when it gets 5 attempts. In the calculator below you can change n, c and k and watch the computation change. The boxes are the generated solutions, and the green ones passed the tests. The “DRAW k” button picks k solutions at random and checks whether a correct one is among them. The “DRAW 100 TIMES” button repeats the same draw 100 times and compares the result with the rate the formula predicts.
+
+<Ll20PassAtK
+  n={2}
+  label="pass@k calculator"
+  start={{ n: 10, c: 3, k: 5 }}
+  text={{
+    n: 'SOLUTIONS GENERATED (n)', c: 'PASSING TESTS (c)', k: 'ATTEMPTS (k)',
+    samples: 'GENERATED SOLUTIONS · GREEN = PASSED THE TESTS',
+    draw: 'DRAW k', draw100: 'DRAW 100 TIMES',
+    drawOk: 'At least one of the picked solutions is correct, so the problem counts as solved.',
+    drawBad: 'All of the picked solutions are wrong, so the problem counts as unsolved.',
+    freq: 'In {h} of 100 draws at least one correct solution came up. The formula expects {p}.',
+    work: 'By hand:', naive: 'Rough estimate, for comparison:', chart: 'pass@k FOR k = 1, 2, … n',
+    say: 'With {c} of {n} solutions correct, the chance that at least one of {k} randomly picked solutions is correct is {p}. The orange bar marks the k you picked.',
+  }}
+  note="The rough estimate on the last line treats each attempt as independent with success chance c/n. The HumanEval paper shows that this rough method is biased and proposes the combination formula above instead."
+/>
+
+As you increase k in the calculator, you’ll see the bars climb quickly. That’s why comparing pass@1 with pass@100 is comparing apples and oranges. In the HumanEval paper the 12-billion-parameter Codex model solved 28.8% of the problems in a single attempt, but when 100 solutions were generated per problem, at least one correct solution appeared for 70.2% of the problems. Both numbers are correct, they just answer different questions. When you see “HumanEval 90%” in a launch, the first thing to check is whether that’s pass@1 or a larger k.
+
+You might also wonder why n is chosen larger than k. Instead of generating exactly k solutions, the paper recommends generating more (n = 200, for example) and using the formula above, because the estimate becomes much less noisy that way. In a real evaluation this computation is done separately for each problem and the results are averaged.
+
+## 4. Chatbot Arena and Elo: from votes to a ranking
+
+There’s something multiple-choice benchmarks can’t measure. How useful is a chat assistant’s answer on questions that don’t have one right answer? “Write me a short birthday message” has no answer key. Chatbot Arena, started by the LMSYS team in 2023, solves this by asking people. A user writes a question, two anonymous models answer, the user votes for the better one, and the model names are revealed only after the vote. When the paper was published in 2024, the platform had collected more than 240,000 votes, and on the platform that now runs as Arena the number is far larger.
+
+To turn the votes into a ranking, an idea from chess is used. In chess every player has an Elo rating, and when two players meet, their ratings are updated according to the result. The logic of the update is very intuitive. If a higher-rated player beats a lower-rated one, that’s the expected result, so they gain only a few points. If the lower-rated player pulls off an upset, they gain a lot. In other words, the system looks at the gap between what was expected and what actually happened in each game.
+
+Let’s do the computation in two steps. Say Model A is rated 1200 and Model B is rated 1000. In the first step we compute A’s expected score for this game.
+
+```text
+E_A = 1 / (1 + 10^((R_B − R_A) / 400))
+    = 1 / (1 + 10^((1000 − 1200) / 400))
+    = 1 / (1 + 10^(−0.5))
+    = 1 / (1 + 0.316)
+    ≈ 0.76
+```
+
+So the formula expects A to win this game 76% of the time, and B’s expected score is 1 − 0.76 = 0.24. In the second step we write down the actual result. The winner’s score is S = 1, the loser’s is S = 0, and in a draw both get S = 0.5. The rating changes by K times the gap between the result and the expectation.
+
+```text
+R'_A = R_A + K × (S_A − E_A)
+
+A wins:  1200 + 32 × (1 − 0.76) ≈ 1200 + 7.7
+B wins:  1200 + 32 × (0 − 0.76) ≈ 1200 − 24.3
+```
+
+K here is a constant that sets the most a single game can move a rating, and 32 is one of the values commonly used in chess. When A gets the expected result it gains only 7.7 points, but when B pulls off the upset A loses a full 24.3 points. B gains exactly what A loses, because the sum of the two ratings stays the same after every game. In the figure below you can watch this update yourself by pressing the result buttons. Each click plays three steps in order, and the text below explains each step in one sentence.
+
+<Ll20EloDemo
+  n={3}
+  label="Elo update between two models"
+  a={{ name: 'MODEL A', r: 1200 }}
+  b={{ name: 'MODEL B', r: 1000 }}
+  K={32}
+  text={{
+    winA: 'A WINS', winB: 'B WINS', draw: 'DRAW', reset: 'RESET',
+    expect: 'EXPECTED SCORE BEFORE THE GAME (A | B)', track: 'RATING LINE', log: 'GAMES',
+    resA: 'A wins', resB: 'B wins', resDraw: 'a draw',
+    hint: 'Pick a result. You’ll see how the expectation is computed first, then the actual result, and finally the rating update.',
+    say1: 'Before the game A is rated {ra} and B is rated {rb}. Because of the {d}-point gap, the formula gives A an expected score of {ea} and B one of {eb}.',
+    say2: 'Result: {res}. A’s actual score is S = {s} and its expectation was E = {ea}, so the gap between result and expectation is S − E = {diff}.',
+    say3: 'The update is K × (S − E) = {K} × ({diff}). A’s new rating is {ra2} and B’s is {rb2}. The {delta} points one side gains, the other side loses.',
+  }}
+  note="K = 32 and the starting ratings are illustrative. Arena today doesn’t process votes one by one in order; it fits all votes together with a Bradley–Terry model. The result is a rating on the same scale, but it doesn’t depend on the order of the votes."
+/>
+
+If you let B win a few times, you’ll see the two markers move closer on the rating line and the expectation bar drift toward the middle. That means the system corrects itself. When ratings are far from true strength, upsets happen often and ratings move in big steps. Once ratings settle in the right place, results match expectations and ratings barely move. The 400 in the formula sets the scale; a 400-point gap means the stronger side is expected to win about 10 to 1.
+
+Arena’s big strength is that it uses real questions from real users, and since there’s no fixed test set it can’t be memorized. Its weak point is that what it measures is human preference. The 2023 paper by Zheng and colleagues showed that LLM judges tend to prefer longer answers, and the Arena team’s own analysis found that human votes are also swayed by answer length and formatting (headers, bold text, lists). That’s why in August 2024 the team added a “style control” view that statistically separates out these effects, and they found that length had by far the biggest one. On top of that, most voters ask general-purpose questions in English. So a model that ranks first on Arena doesn’t have to rank first at summarizing your legal documents in Turkish or German.
+
+## 5. Why the numbers mislead
+
+So far we’ve seen how benchmarks work. Now let’s look at why the same score can tell us less than we think. Clémentine Fourrier, who wrote Hugging Face’s evaluation guidebook and was part of the team running the Open LLM Leaderboard, points to four problems in particular. They are contamination, saturation, sensitivity to format, and scores that don’t carry over to your task, and we’ll go through them one at a time below.
+
+### 5.1. Contamination: when the questions leak into the training data
+
+Back to the school exam. A student who saw the questions in advance gets a high grade, but that grade doesn’t show how well they know the subject. Benchmarks face the same danger, and it’s called *contamination* (or data leakage). As we saw in LL-07, today’s models are trained on a very large part of the internet. A benchmark’s questions and answers sit openly on the web, so over time they get copied into forums, solution sites and GitHub repositories, and eventually they end up in the next model’s training data. The animation below shows this process step by step.
+
+<Ll20Contamination
+  n={4}
+  label="How test questions leak into training data"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', test: 'TEST SET', web: 'TRAINING DATA COLLECTED FROM THE WEB', model: 'MODEL AND SCORES', orig: 'original test questions', fresh: 'new questions, same difficulty', untrained: 'not trained yet' }}
+  frames={[
+    { leak: 0, hl: 'test',
+      caption: 'A benchmark is published. The purple squares are 20 test questions. Both the questions and their correct answers are public on the internet, so that everyone can measure with the same exam.' },
+    { leak: 7, hl: 'web',
+      caption: 'Over the months some of these questions get copied into blog posts, forum answers and solution sites. The red squares are test questions that ended up on the web together with their answers. Nobody has to act in bad faith for this, the questions are simply shared a lot.' },
+    { leak: 7, train: true, hl: 'model',
+      caption: 'The next model is trained on trillions of tokens collected from the web. Cleaning the training data doesn’t catch every copy, so the model ends up seeing some test questions together with their answers during training.' },
+    { leak: 7, train: true, hl: 'model', scores: [88, null],
+      caption: 'The model is run on the benchmark and gets a high score on the original test questions. Someone looking only at this number would conclude that the model solves these problems very well, but we don’t yet know how much of the score is skill and how much is memory.' },
+    { leak: 7, train: true, hl: 'model', scores: [88, 79],
+      caption: 'To find out, new questions of the same difficulty that were never published are written. The model scores lower on them. The gap between the two scores gives an idea of how much the model memorized the original questions.' },
+  ]}
+  note="Scores are illustrative. For a real example, see the GSM1k study in the text."
+/>
+
+The last step of the animation is based on a real study. In 2024 a team at Scale AI built GSM1k, a set of new, never-published problems that imitate the style and difficulty of GSM8K, and compared models on both sets. They found that some models scored up to 8% lower on the new questions, and that several model families showed signs of systematic overfitting across almost all sizes. The same study also says that most of the strongest models showed little sign of overfitting. So contamination doesn’t show up to the same degree in every model, but it’s a real risk you need to keep in mind when reading scores.
+
+There are a few defenses against contamination. Part of a test set can be kept private and never published, some sets like GPQA put access to their questions behind an approval step, and some benchmarks are refreshed regularly with new questions. Since these defenses aren’t in place for every benchmark, the older a benchmark is and the more widely its questions have been shared, the more carefully you should read its scores.
+
+### 5.2. Saturation: when everyone gets full marks
+
+The second problem is simpler. If every student in an exam scores between 95 and 100, the exam can no longer tell a good student from a very good one. With benchmarks this is called *saturation*. When MMLU came out, the largest model scored 44%; today frontier models report scores above 90%. GSM8K is in a similar place. When scores get this close to the ceiling, a 1-point gap between two models can’t be told apart from measurement noise and from errors in the dataset.
+
+There are more of those errors than you’d expect. The 2024 paper “Are We Done with MMLU?” estimates that about 6.5% of MMLU questions contain errors, and finds that 57% of the questions it analyzed in the virology subset are flawed. A model that gives the right answer to a question with a wrong answer key loses points, and near the ceiling such questions alone can reshuffle a ranking.
+
+Because of these two problems, Hugging Face’s Open LLM Leaderboard replaced all its benchmarks in 2024. According to the team’s post on the change, models had reached human-level performance on sets like HellaSwag, MMLU and ARC, and some models showed signs of contamination. In the new version MMLU was replaced by MMLU-Pro, which has ten choices instead of four and harder questions, and GPQA, the hardest level of MATH, IFEval for instruction following, and BBH and MuSR for multi-step reasoning were added. Benchmarks have a lifespan, and a saturated benchmark gets replaced by a harder one.
+
+### 5.3. Format: same question, different score
+
+The third problem is the least known and, I think, the most instructive. In section 1 we said a benchmark has four parts and that format is one of them. In 2023 the Hugging Face team investigated why one model’s MMLU score on the Open LLM Leaderboard was so different from the number in its paper. They found that for the same model, the same questions and the same 5-shot setup, three different pieces of evaluation code gave three different results. The difference came from how the code asked the question and how it read the answer.
+
+<Steps
+  n={5}
+  caption="Three ways to grade the same MMLU question (Hugging Face, 2023)"
+  steps={[
+    { label: 'Original implementation', code: '“Answer:” → A / B / C / D', note: 'Only the probabilities of the four letters are compared and the highest wins. This is the method from Figure 1.' },
+    { label: 'HELM', code: 'model writes → text is compared', note: 'The model generates an answer and the generated text is compared with the expected answer. Anything outside the choices scores 0.' },
+    { label: 'Harness (Jan 2023)', code: 'P(“C. 29”) vs P(“A. 21”) …', note: 'The probability of each choice’s full text, letter included, is computed and the most likely choice is picked.' },
+  ]}
+/>
+
+All three methods look reasonable, but the gap between their results is huge. Here are two models from the table in the blog post:
+
+| Model | Original | HELM | Harness (Jan 2023) |
+|---|---|---|---|
+| LLaMA 65B | 0.636 | 0.637 | 0.488 |
+| Falcon 40B | 0.558 | 0.571 | 0.527 |
+
+LLaMA 65B’s score drops by about 15 points just because the scoring method changed. Even more important, the gap between the two models changes too. In the original column LLaMA 65B is about 8 points ahead of Falcon 40B, while in the Harness column Falcon 40B moves ahead. The Harness was later updated to match the original implementation more closely, but the lesson stays. Before comparing two models’ scores, you need to check that they were measured with the same tool, the same template and the same scoring rule.
+
+The effect of format doesn’t stop at the scoring method either. A 2023 study by Sclar and colleagues showed that formatting changes that don’t touch the meaning at all, such as changing separators, capitalization or spacing, could move LLaMA-2-13B’s few-shot accuracy by up to 76 points. So when you wonder why a model performs badly with your prompt, sometimes the answer is in the format.
+
+<Callout type="uyari">
+The tables in launch posts are usually the company’s own measurements. The numbers may be measured honestly, but each company may have picked the setup that suits its model best. Choices like the number of examples (0-shot or 5-shot), a different template, chain-of-thought on or off, or taking the best of several attempts all change the score. Don’t put two companies’ numbers side by side without reading the footnotes.
+</Callout>
+
+### 5.4. A leaderboard rank may not be your task’s rank
+
+The fourth problem is the most practical one, and the real reason behind the claim at the top of this station. A benchmark measures performance on its own question set, and how much of that carries over to your task is unknown. A model that ranks first on MMLU may be only average at explaining your company’s return policy to customers. There are several reasons. Your data comes from a different domain, is written in a different language and has a different length. What matters to you may be producing JSON in a specific format, giving short answers, or saying “I don’t know” when it doesn’t know. And in real life cost and latency matter too, which benchmark tables don’t show. The time to first token from LL-16 or the low cost of the small models from LL-18 can matter more than a few benchmark points.
+
+There’s also an incentive side to this problem. When a measure becomes a target, it stops being a good measure, an observation known as Goodhart’s law. The more a benchmark is watched, the harder model developers work to look good on it, and the less the score reflects the general ability it was supposed to measure. So I suggest using benchmark scores as a good first filter to shortlist candidate models, and making the final decision with your own eval set.
+
+<PullQuote>A benchmark score is a grade on that question set, in that format. Nothing more.</PullQuote>
+
+## 6. Building your own eval set
+
+Building your own eval set sounds like a big job, but it actually starts small. The Hugging Face guidebook and the evaluation practices you’ll see in PR-19 and RG-24 all rest on the same idea. A few dozen examples taken from your own task, with a known good answer, tell you more than any number on a leaderboard.
+
+### Golden examples
+
+The heart of an eval set is its *golden examples*, inputs taken from real usage where what a good answer looks like has been written down in advance. If you’re building a customer support assistant, pick 30–50 real customer questions and write down, for each one, the information a good answer must contain. When you pick them, don’t take only the easy questions; include the cases where your assistant struggles, the edge cases and the ones where it failed before. For example, a question the policy doesn’t cover, a message that asks about two things at once, or a user who arrives with wrong information. An eval set is only as valuable as it is representative of real usage.
+
+### How will you check the answer?
+
+You need to write a check for every golden example, and this check is your task’s version of a benchmark’s scoring rule. The cheapest and most reliable checks are the ones done in code. Does the answer contain a specific phrase, is it valid JSON, is it shorter than 100 words, does the generated code pass the tests? These checks give the same result every time and cost close to nothing. So if you can write a check in code, I’d write that one first.
+
+Some properties can’t be checked in code. For questions like “Is the answer polite?” or “Did the summary miss any important points from the text?” you can use an LLM as a judge, which is called *LLM-as-a-judge*. In 2023 Zheng and colleagues showed that a strong LLM judge (GPT-4) agreed with human preferences more than 80% of the time, which is the same level at which two humans agree with each other. But the same paper also documented three biases of the judge, and using an LLM judge without knowing them can give misleading results.
+
+<KeyList
+  items={[
+    { k: 'POS', t: 'Position bias.', d: 'A judge comparing two answers tends to prefer the first or the second one regardless of content. The fix is to run every comparison twice with the order swapped and count it as a tie if the two results disagree.' },
+    { k: 'LEN', t: 'Verbosity bias.', d: 'The judge tends to prefer the longer, more detailed-looking answer even when it carries no extra information. The fix is to put brevity explicitly into the criteria, or to measure length separately.' },
+    { k: 'SELF', t: 'Self-enhancement bias.', d: 'A model may score answers it generated itself higher. The fix is to use a judge that is different from the models you’re comparing.' },
+  ]}
+/>
+
+The most important step when using an LLM judge is measuring the judge itself. Grade 20–30 examples yourself first, then have the judge grade the same examples and see how often you agree. If agreement is low, rewrite the judge’s prompt with a clearer grading criterion. Instead of asking the judge “how many points from 1 to 10 is this answer?”, binary questions that ask about one thing, like “does the answer state the return window correctly, yes or no?”, usually give much more consistent results.
+
+### Regression testing
+
+An eval set shows its real value when you change something. Say you changed the prompt, swapped the model for a cheaper one, or added new documents to your RAG system. The change may have fixed some answers, but it may also have broken some answers that used to be right. A test that used to pass and now fails in the new version is called a *regression*, and the only reliable way to catch it is to run the same eval set on both versions after every change and compare them row by row. A higher total score isn’t enough, because individual important rows may have broken while the total went up.
+
+The table below holds a small five-row eval set built for a shipping company’s support assistant. Each row has the customer’s question, a phrase that must appear in a good answer, and the answers the assistant gave with two different prompt versions (v1 and v2). Press RUN and watch how the check is done row by row. Then edit the “EXPECTED” cells or add your own row with the form below and see how the result changes. If you separate several phrases with commas, all of them must appear in the answer.
+
+<Ll20EvalBuilder
+  n={6}
+  label="Mini eval set and regression check"
+  rows={[
+    { q: 'When will my parcel arrive?', expect: 'tracking number', v1: 'You can see the status of your parcel on our website with your tracking number.', v2: 'You can check your parcel’s status with your tracking number. Delivery usually takes 1–3 business days.' },
+    { q: 'How many days do I have to return an item?', expect: '14 days', v1: 'You can return the item within 14 days of delivery.', v2: 'For returns, please contact our customer service team.' },
+    { q: 'My parcel arrived damaged, what should I do?', expect: 'damage report', v1: 'Please write to us and we’ll help.', v2: 'When you receive the parcel, ask the courier to fill in a damage report and take a photo.' },
+    { q: 'Do you deliver on weekends?', expect: 'saturday', v1: 'We deliver on Saturdays, but not on Sundays.', v2: 'Saturday delivery yes, Sunday no.' },
+    { q: 'Can I change my address?', expect: 'before it goes out', v1: 'You can change your address in the app before it goes out for delivery.', v2: 'Yes, you can change it in the app before it goes out for delivery.' },
+  ]}
+  text={{
+    q: 'QUESTION', expect: 'EXPECTED (MUST CONTAIN)', v1: 'v1 ANSWER', v2: 'v2 ANSWER',
+    run: 'RUN ▶', add: 'ADD ROW', del: 'Delete row', pass: 'passes', fail: 'fails',
+    hint: 'Press RUN. For every row, both answers are checked for the expected phrase.',
+    say: 'Row {i}: the answer must contain “{e}”. v1 {r1} this check and v2 {r2}.',
+    regTag: 'This row passed in v1 and fails in v2, so it’s a regression.',
+    sum: 'Result: v1 {a}/{n}, v2 {b}/{n}.',
+    reg: 'Rows with a regression: {list}. Even if the total improves, don’t ship v2 without looking at these rows.',
+    noReg: 'No regressions.',
+    addQ: 'Question', addE: 'Expected phrase', addV1: 'v1 answer', addV2: 'v2 answer',
+  }}
+  note="The check looks for the expected phrase in the lowercased answer. A real eval set adds JSON, length or LLM-judge checks next to it."
+/>
+
+When you run the table you’ll see that v2 isn’t better than v1 in total; both get 4/5. But this tie is misleading, because the two versions fail on different rows. v2 fixed the damaged parcel question, but it broke the return window question that v1 answered correctly. Someone looking only at the total would call the two versions equal, and if they shipped v2 customers would no longer learn the return window. Catching rows like this before they ship is the whole point of regression testing.
+
+Another detail is about the check itself. In the weekend row the expected phrase is “saturday”, and since the check ignores case, both answers pass. If you make the expected phrase stricter, like “on saturdays”, v2 fails, even though v2’s answer is also correct. A similar trap appears with word forms. In the damaged parcel row, an expected phrase like “damage reports” would fail both answers, because the answer uses the singular. Writing the check is the most labor-intensive part of building an eval, and the check itself can be wrong. That’s why I’d ask, for every failing row, “is the model wrong, or is my check?” The four steps below show the skeleton of this loop.
+
+<Steps
+  n={7}
+  caption="Your own eval loop"
+  steps={[
+    { label: '1 · Collect', code: 'real inputs', note: 'Pick 30–50 examples from real usage. Include hard cases and edge cases too.' },
+    { label: '2 · Define', code: 'good answer + check', note: 'For each example, write what a good answer must contain and how it will be checked.' },
+    { label: '3 · Run', code: 'v1 vs v2', note: 'After every change, run both versions on the same set and compare them row by row.' },
+    { label: '4 · Grow', code: 'new bug → new row', note: 'Add every new failure you see in production to the set, so it can’t quietly come back.' },
+  ]}
+/>
+
+I care about the last step in particular. Every failure you hit in production is a new row waiting to be added to the eval set. Over time your set turns into a map of every hole your product has fallen into, and when you try a new model or a new prompt you can check that map in a few minutes. We’ll see how this loop grows for agents in AG-19 and for RAG systems in RG-24.
+
+## 7. Try it yourself
+
+There are two small experiments in this section. The first needs no libraries and repeats in code the three computations we did by hand in this station: pass@k, the Elo update and the regression check. The second runs a small open model on your own computer and compares three prompt templates on a five-question golden set.
+
+```python title="eval_math.py"
+# no pip needed, just Python 3.8+
+from math import comb
+
+def pass_at_k(n, c, k):
+    """If c of n solutions are correct, the chance that at least one of k random picks is correct."""
+    if n - c < k:
+        return 1.0
+    return 1 - comb(n - c, k) / comb(n, k)
+
+print(round(pass_at_k(10, 3, 1), 3))   # 0.3
+print(round(pass_at_k(10, 3, 5), 3))   # 0.917
+
+def elo(ra, rb, score_a, K=32):
+    """score_a: 1 if A won, 0 if A lost, 0.5 for a draw"""
+    ea = 1 / (1 + 10 ** ((rb - ra) / 400))
+    change = K * (score_a - ea)
+    return round(ra + change, 1), round(rb - change, 1)
+
+print(elo(1200, 1000, 1))   # if A wins
+print(elo(1200, 1000, 0))   # if B wins
+
+golden = [
+    {"question": "How many days to return?", "expected": "14 days"},
+    {"question": "Parcel arrived damaged?", "expected": "damage report"},
+]
+v1 = ["You can return it within 14 days.", "Write to us."]
+v2 = ["Call customer service.", "Ask the courier for a damage report."]
+
+for i, ex in enumerate(golden):
+    p1 = ex["expected"] in v1[i].lower()
+    p2 = ex["expected"] in v2[i].lower()
+    flag = "  <- REGRESSION" if p1 and not p2 else ""
+    print(f"{ex['question']:<26} v1={'pass' if p1 else 'fail'}  v2={'pass' if p2 else 'fail'}{flag}")
+```
+
+```python title="format_sensitivity.py"
+# pip install transformers torch
+from transformers import pipeline
+
+gen = pipeline("text-generation", model="Qwen/Qwen2.5-0.5B-Instruct")
+
+golden = [
+    {"question": "What is the capital of Australia?", "expected": "canberra"},
+    {"question": "What is 12 times 12?", "expected": "144"},
+    {"question": "What is the chemical formula of water?", "expected": "h2o"},
+    {"question": "How many days are there in a week?", "expected": "7"},
+    {"question": "What is the largest planet in the solar system?", "expected": "jupiter"},
+]
+
+templates = {
+    "bare": "{question}",
+    "short": "Question: {question}\nAnswer in one word.",
+    "formal": "You are a quiz assistant. Reply with the answer only.\n\nQ: {question}\nA:",
+}
+
+for name, template in templates.items():
+    correct = 0
+    for ex in golden:
+        messages = [{"role": "user", "content": template.format(question=ex["question"])}]
+        out = gen(messages, max_new_tokens=40, do_sample=False)
+        answer = out[0]["generated_text"][-1]["content"]
+        correct += ex["expected"] in answer.lower()
+    print(f"{name:<10} accuracy = {correct}/{len(golden)}")
+```
+
+When you run the code, in the first file the pass@k results should match the hand computation from section 3, and the Elo results the computation from section 4. You should see (1207.7, 992.3) when A wins and (1175.7, 1024.3) when B wins. In the regression loop, the return question will get the REGRESSION flag.
+
+In the second file the model runs without sampling (`do_sample=False`), so it gives the same answer every time and differences between templates aren’t random. The three templates may give the same score, or different ones. Whatever the result, look at the failing rows one by one first. Did the model give a wrong answer, or did your check miss it because the model wrote “seven” instead of “7”? This little experiment is a miniature of the lesson from section 5.3, because the same model on the same questions can produce a different number when only the template and the check change.
+
+<Callout type="hata">
+A common mistake is building an eval set once and putting it aside, or looking only at the total score. The total can stay the same between two versions while different rows break and get fixed. Compare row by row on every change, suspect your check first on every failing row, and add every new failure from production to the set. And don’t put examples from your eval set into your prompt as few-shot examples, because that means contaminating your own eval set with your own hands, a small version of the contamination from section 5.1.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What are the four parts that determine a benchmark score?', a: 'The question set (questions and correct answers), the format (the template that brings the question to the model, the number of examples, the instruction), the scoring rule (how we decide whether an answer counts as correct) and the aggregation (how per-question points are reduced to one number). Change one and the score changes.' },
+    { q: 'What does a model that answers at random score on MMLU on average, and why?', a: 'About 25%, because every question has four choices and a random pick hits the right one a quarter of the time. On MMLU-Pro, with ten choices, this baseline drops to 10%.' },
+    { q: 'Of n = 10 solutions, c = 3 pass the tests. What are pass@1 and pass@5?', a: 'pass@1 = 3/10 = 0.30. pass@5 = 1 − C(7,5)/C(10,5) = 1 − 21/252 ≈ 0.917. We subtract the chance that 5 randomly picked solutions are all wrong from 1.' },
+    { q: 'A launch post says “HumanEval 90%”. What should you check first?', a: 'Whether that’s pass@1 or a larger k. pass@k rises quickly as k grows; for Codex, pass@1 was 28.8% while with 100 samples per problem it was 70.2%.' },
+    { q: 'A, rated 1200, loses to B, rated 1000. With K = 32, what is A’s new rating?', a: 'A’s expectation is E = 1 / (1 + 10^(−0.5)) ≈ 0.76 and the result is S = 0. The change is 32 × (0 − 0.76) ≈ −24.3, so A ≈ 1175.7. B gains the same 24.3 points and rises to ≈ 1024.3.' },
+    { q: 'What is contamination, and how can you detect it?', a: 'Benchmark questions ending up in the model’s training data together with their answers. One way to detect it is to write new, never-published questions of the same difficulty and compare scores (as GSM1k did). A clear drop points to memorization.' },
+    { q: 'LLaMA 65B’s MMLU score was 0.637 in one tool and 0.488 in another. Did the model change?', a: 'No. Same model, same questions; only the scoring method differs. One looks only at the probabilities of the letters A/B/C/D, the other at the probability of each choice’s full text. Before comparing, make sure both scores were measured with the same tool and template.' },
+    { q: 'What are the three biases of LLM-as-a-judge, and what do you do about position bias?', a: 'Position (preferring the first or second answer), verbosity (preferring the longer answer) and self-enhancement (preferring its own answers). Against position bias you run every comparison twice with the order swapped and count disagreements as ties.' },
+    { q: 'Your new prompt’s total score is the same as or higher than the old one. Should you ship it right away?', a: 'Look row by row first. While the total stays the same or goes up, some rows that used to pass may now fail (a regression). Don’t ship before checking how important those rows are and whether the failure comes from the model or from your check.' },
+  ]}
+/>

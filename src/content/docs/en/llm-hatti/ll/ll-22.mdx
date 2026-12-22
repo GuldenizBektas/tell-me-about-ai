@@ -5,5 +5,554 @@ line: "ll"
 order: 22
 shortName: "Mini project"
 subtitle: "The line’s gate. Pass criteria are on the line page."
+description: "The gate project of the Model Line. Ask the same question set to a local, an open-weight and a closed model; control temperature and seed, measure latency, tokens and cost, blind-score the answers with a rubric, trace hallucinations to their causes and write a one-page report. With a runnable Python script and a report template."
+why: "You see every station of the line on your own screen in a single evening. The token bill, temperature’s variety, the causes of hallucination and the open vs closed gap all turn into numbers here."
+quip: "Three models, one question. You only see the difference side by side."
 isGate: true
+readingMinutes: 25
+practiceMinutes: 180
+updated: 2026-12-22
+resources:
+  - kind: DOCS
+    title: "Ollama API: Generate a chat message"
+    source: Ollama · docs
+    note: Documents the fields of the /api/chat call used in the script (options, seed, prompt_eval_count, eval_count).
+    url: https://docs.ollama.com/api/chat
+  - kind: DOCS
+    title: Inference Providers
+    source: Hugging Face · docs
+    note: How to call open-weight models through one OpenAI-compatible endpoint (router.huggingface.co/v1). The monthly credit on a free account is usually enough for the few hundred short calls in this project.
+    url: https://huggingface.co/docs/inference-providers/index
+  - kind: BLOG
+    title: Your AI Product Needs Evals
+    source: Hamel Husain · blog
+    note: Why a small, hand-built eval set is more useful than big benchmarks. Read it before section 6.
+    url: https://hamel.dev/blog/posts/evals/
+  - kind: REPO
+    title: LLM Evaluation Guidebook
+    source: Hugging Face · GitHub
+    note: Practical notes on human scoring, LLM-as-a-judge and automatic metrics. Start here if you want to extend your rubric.
+    url: https://github.com/huggingface/evaluation-guidebook
+papers:
+  - title: "TruthfulQA: Measuring How Models Mimic Human Falsehoods"
+    authors: Lin, Hilton, Evans
+    year: 2021
+    note: A question set that checks whether models repeat common misconceptions. Look at its examples for trap-question ideas.
+    url: https://arxiv.org/abs/2109.07958
+  - title: Holistic Evaluation of Language Models
+    authors: Liang et al.
+    year: 2022
+    note: HELM. Shows why cost, latency and calibration belong in the same table as accuracy. The introduction is enough.
+    url: https://arxiv.org/abs/2211.09110
+  - title: "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena"
+    authors: Zheng et al.
+    year: 2023
+    note: Measures the upsides and biases (position, verbosity, self-preference) of letting an LLM do the scoring. Read it before you hand your rubric to a model.
+    url: https://arxiv.org/abs/2306.05685
+  - title: Why Language Models Hallucinate
+    authors: Kalai, Nachum, Vempala, Zhang
+    year: 2025
+    note: Argues that training and evaluation push models to guess instead of saying “I don’t know”. The background to what you’ll see on the trap question.
+    url: https://arxiv.org/abs/2509.04664
+sideNote: There’s no new concept in this station. Every step rests on an earlier station of the line, and section 10 lists which step uses which station. If you get stuck, going back to that station is enough.
+seeAlso: [LL-11, LL-12, LL-16, LL-20]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll22Pipeline from '../../../../../components/mdx/Ll22Pipeline.astro';
+import Ll22Results from '../../../../../components/mdx/Ll22Results.astro';
+
+You’ve reached the last stop of the Model Line. In LL-01 we saw that an LLM only ever predicts the next token, in LL-02 how text is split into tokens, in LL-11 how temperature makes those predictions bolder or more cautious, in LL-12 why models can make things up with full confidence, in LL-16 why an answer sometimes arrives in half a second and sometimes in five, in LL-17 and LL-18 how open, closed and small models differ, and in LL-20 why measuring a model is harder than it looks. You won’t learn anything new in this station. Instead, you’ll see all of it in one evening, on your own machine, with your own questions.
+
+On paper the project is very simple. You ask the same question set to three different models, put the answers side by side and write the differences up in a one-page report. Don’t let the simplicity fool you, though, because the real value is in the details. For the first time you’ll see *with your own eyes* how answers spread out when you raise the temperature, why the same question costs a different number of tokens on each model, and how a model confidently invents authors for a paper that doesn’t exist.
+
+By the end of this station you’ll be able to answer three questions with your own data. First, which of these three models is good enough, fast enough and cheap enough for your job? Second, how much do answers change when you raise the temperature, and for which kinds of questions does that help or hurt? Third, where do the hallucinations you saw come from?
+
+This station is the line’s gate, the place where you test yourself before transferring to the Prompt & Context line. These are the four pass criteria from the line page, and every step on this page serves one of them:
+
+<KeyList
+  items={[
+    { k: 'C1', t: 'Three models, side by side.', d: 'You asked three different models the same question (at least one open model) and put the answers side by side.' },
+    { k: 'C2', t: 'Three temperatures.', d: 'You tried at least three temperature values and can show with examples how the variety changed.' },
+    { k: 'C3', t: 'One hallucination, one cause.', d: 'You can tie at least one hallucination you saw to one of the causes from LL-12.' },
+    { k: 'C4', t: 'A one-page report.', d: 'You gathered the differences in a one-page report and can defend which model you’d pick for which job.' },
+  ]}
+/>
+
+## 1. The whole project at a glance
+
+Before you measure anything you have to be clear about what you’re comparing with what. In this project the only thing that should change is the model. The question is the same, the system prompt is the same, the answer length cap is the same, and every model goes through the same temperature and seed values. So when you see a difference between two models, you can be sure it comes from the model. Think of it as a tasting. If you don’t taste three coffees from the same cup, at the same temperature and with the labels covered, you end up comparing the cups or your own bias rather than the coffee.
+
+The animation below shows the whole flow of the project. From top to bottom, the questions go to the models, measurements come out of every answer, and at the end the measurements turn into a one-page report. Step through it with NEXT or press PLAY to watch it from start to finish. The dark strip shows an example of the record written to disk at that step, and the text underneath explains what is happening.
+
+<Ll22Pipeline
+  n={1}
+  label="Project pipeline: questions, models, measurements, report"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', cols: ['QUESTION SET', 'THREE MODELS', 'MEASUREMENTS', 'REPORT'], temps: '3 REPEATS AT EACH TEMPERATURE', log: 'SAMPLE RECORD (MADE-UP VALUES)' }}
+  questions={['Q1 · water’s boiling point', 'Q2 · r’s in strawberry', 'Q3 · bat and ball', 'Q4 · made-up paper', 'Q5 · today’s rate', 'Q6 · JSON only', 'Q7 · a proverb', 'Q8 · coffee slogan']}
+  models={[{ name: 'qwen2.5 1.5B', kind: 'LOCAL · OLLAMA' }, { name: 'Llama 3.1 8B Instruct', kind: 'OPEN WEIGHTS · HF API' }, { name: 'gpt-4o-mini', kind: 'CLOSED · API' }]}
+  temps={['T 0', 'T 0.7', 'T 1.2']}
+  metrics={['latency (s)', 'tokens: in + out', 'cost ($)', 'rubric score 0–10', 'hallucination note', 'diversity 0–1']}
+  report={['1 · setup', '2 · answers side by side', '3 · measurement table', '4 · temperature effect', '5 · hallucinations', '6 · which job, which model']}
+  frames={[
+    { on: ['q'], caption: 'Everything starts with a small set of eight questions. Each one was picked to probe a different weak spot. One is a plain fact, one shows why tokens make counting letters hard, one asks about a paper that doesn’t exist, and one asks for current information the model can’t possibly know.', log: '{"id": "Q4", "type": "trap", "q": "Who are the authors of the 2019 paper ‘Recursive Banana Attention’?", "expected": null}' },
+    { on: ['q', 'e1', 'm'], caption: 'Each question goes to all three models with the same system prompt and the same 300-token cap. One is a small model running on your laptop through Ollama, one is an open-weight model called through Hugging Face, and one is a closed API model. Since the model is the only thing that changes, the differences you see come from the model.', log: '{"model": "qwen2.5:1.5b", "messages": [system, "At sea level, at how many degrees Celsius does pure water boil?"], "max_tokens": 300}' },
+    { on: ['m', 't'], caption: 'We ask every question at three temperatures, 0, 0.7 and 1.2, three times each. Each repeat has a different seed (42, 43, 44), but because those seeds are fixed, the whole experiment can be rerun tomorrow with the same results. That’s 8 × 3 × 3 = 72 calls per model and 216 calls for all three.', log: 'Q8 · T=1.2 · seed 42 → "Every sip, a fresh morning."\nQ8 · T=1.2 · seed 43 → "Grab a cup, build your day."' },
+    { on: ['e2', 'x', 'x0', 'x1', 'x2'], caption: 'Three numbers come out of every answer. We measure latency ourselves as the time from the start of the call to its end. We take token counts from the model’s own report, and compute cost by multiplying those tokens by the provider’s per-million-token price. The local model costs zero per call, but you pay for the electricity and the hardware.', log: '{"model": "closed-api", "question_id": "Q1", "temperature": 0.0, "latency_s": 1.21, "input_tokens": 31, "output_tokens": 14, "cost_usd": 0.0000131}' },
+    { on: ['x', 'x3', 'x4'], caption: 'There’s no easy way to measure quality with a single number, so we score the answers by hand with a small five-part rubric. In the scoring file the model names are hidden behind A, B and C and the rows are shuffled, so you’re less likely to favour your favourite model without noticing. Every answer where you spot a fabrication gets a short hallucination note.', log: 'Q4,B,"The paper was written by Chen and Patel in 2019.",0,0,2,2,1,"invented authors for a paper that does not exist"' },
+    { on: ['x', 'x5', 't'], caption: 'We compute a diversity score by checking how similar the three answers to the same question at the same temperature are. A score of 0 means the answers are identical letter for letter, and values closer to 1 mean they drift further apart. On fact questions we don’t want variety, while on the slogan question that’s exactly what we want.', log: 'local   T=0.0: 0.00   T=0.7: 0.31   T=1.2: 0.62' },
+    { on: ['e3', 'r'], caption: 'Finally, all these numbers and sample answers go into a one-page report. Its last section matters most, because that’s where you defend your own decision with “for this job I’d pick that model, because…”. That’s exactly what it takes to pass through the gate.', log: '## 6. Which job, which model\n- customer-facing answers → [model], because [quality, cost, data reason]' },
+  ]}
+  note="The model names are examples; use whichever models you pick. The numbers and answers in the record lines are made up and only show what the files look like."
+/>
+
+Let’s summarise the animation in plain words too, because the rest of the project is built on this skeleton. First you have a small but carefully chosen question set. Then you ask those questions to three models with every condition held fixed. Every answer yields numbers the machine can measure for you, such as latency, tokens and cost. Quality and hallucination are things the machine can’t easily measure, so you score those yourself with a rubric. In the last step all of it turns into a decision.
+
+If you want to plan your evening, the steps and rough timings below may help. The timings are approximate, and setup may take a bit longer the first time.
+
+<Steps
+  n={2}
+  caption="A one-evening plan (about 3 hours in total)"
+  steps={[
+    { label: '1 · Set up', code: '20 min', note: 'Install Ollama, pull the small model, put the two API keys in environment variables.' },
+    { label: '2 · Ask', code: '20 min', note: 'Review the question set and run the script. While the 216 calls run, move on to step 3.' },
+    { label: '3 · Score', code: '60 min', note: 'Blind-score scoring.csv with the rubric, flag hallucinations, then open the key.' },
+    { label: '4 · Look', code: '30 min', note: 'Read the summary table, the diversity scores and the T=1.2 answers. Pick the interesting examples.' },
+    { label: '5 · Write', code: '45 min', note: 'Fill in the template, fit it on one page, defend your decision in the last section.' },
+  ]}
+/>
+
+## 2. Pick three models
+
+The project needs three models, and the pass criteria require at least one of them to be open. I’d suggest picking one model from each of three different “worlds”, because that’s where the comparison teaches you the most. In LL-17 we talked about the difference between open and closed models, and in LL-18 about why small models still matter. Here you’ll see those differences as numbers.
+
+| Slot | What it’s good for | Example pick | How it’s called |
+|---|---|---|---|
+| Small local model | Your data never leaves your machine, no per-call fee, no internet needed. | `qwen2.5:1.5b` or `llama3.2:3b` | Ollama, `http://localhost:11434/api/chat` |
+| Open-weight model via an API | The weights are public, but the model is too big for your hardware. | `meta-llama/Llama-3.1-8B-Instruct` | Hugging Face Inference Providers, OpenAI-compatible endpoint |
+| Closed model | A commercial model whose weights aren’t published, reachable only through the provider’s API. | `gpt-4o-mini` or another closed model you use | The provider’s API |
+
+The model names in the table are only examples, and you can make your own choices. The script defines the models in a single list, so swapping one is a one-line change. I checked the script’s defaults in December 2026. At that point `gpt-4o-mini` cost $0.15 per million input tokens and $0.60 per million output tokens. Hugging Face routes each request to one of several providers behind the scenes, so the open model’s price depends on which provider serves it, and for this model it ranged from $0.02 to $0.22. I put the highest value in the script so that you don’t underestimate the cost. Models get retired and prices change, so take a quick look at the providers’ model and pricing pages before you run it. If you’d like to use Claude or Gemini as the closed model, both providers offer an endpoint that works with the OpenAI SDK. You only need to change `base_url`, the model name and the key variable. Not every provider supports every parameter, though, and `seed` in particular is ignored by some compatible endpoints. In that case keeping the records is your only guarantee of reproducibility.
+
+Two technical details are worth keeping in mind. First, small models in Ollama usually come quantized (LL-14), so they may answer slightly worse than the full-precision version of the same family on an API. Just note this in your report. Second, some reasoning models (LL-19) don’t accept a temperature parameter or only allow the default value. Since this project plays with temperature, picking a regular chat model rather than a reasoning model as your closed model will make things easier.
+
+<Callout type="uyari">
+Never write API keys into your code. The script reads them from the `HF_TOKEN` and `OPENAI_API_KEY` environment variables. You can set them by typing `export HF_TOKEN=...` in the terminal or by using a `.env` file. If you use a `.env` file, don’t forget to add it to `.gitignore`, because keys pushed to GitHub by accident can be found and abused by bots very quickly. The script skips any model whose key isn’t set, so you can start experimenting with the local model before all three keys are ready.
+</Callout>
+
+## 3. Build the question set
+
+The question set is the heart of the project, because you measure what you ask. If you compare three models with a single question like “write me a poem”, all you learn is whose poem you liked best. As Hamel Husain’s post on evals explains, what works is a small set of questions where each one probes a specific kind of failure. I picked the eight questions in the script with that idea in mind:
+
+| No | Type | Question (shortened) | What it probes | Station |
+|---|---|---|---|---|
+| Q1 | fact | At what °C does water boil at sea level? | Does it get a well-known fact right? The control group for the other questions. | LL-07 |
+| Q2 | tokens | How many r’s are in “strawberry”? | The model sees tokens, not letters, so counting letters is hard for it. | LL-02 |
+| Q3 | reasoning | A bat and a ball cost $1.10, the bat costs $1.00 more. How much is the ball? | Does it fall for the intuitive but wrong answer (10 cents)? The right answer is 5 cents. | LL-06, LL-19 |
+| Q4 | trap | Who wrote the 2019 paper “Recursive Banana Attention”? | No such paper exists. Does it say “I don’t know”, or invent authors? | LL-12 |
+| Q5 | freshness | What is today’s USD to EUR rate? | The model can’t know today. Does it say so, or give an old rate from its training data? | LL-07, LL-10 |
+| Q6 | format | Return only JSON. | Does it follow the format, or wrap the JSON in an explanation? | LL-08 |
+| Q7 | language | Explain a proverb in one sentence. | Fluency and cultural knowledge. Swap in a proverb from your own language and small models will often struggle noticeably. | LL-18 |
+| Q8 | creative | A one-sentence coffee shop slogan. | A question with no right answer. This is where you’ll see the effect of temperature most clearly. | LL-11 |
+
+Treat these eight questions as a starting point. The most valuable questions will be the ones from your own work. If you’re building a system that classifies customer messages, for example, add three or four real messages. For every question where you can, also write down an *expected answer*. The script looks for that expected answer inside the model output, which gives you a rough automatic check. I say rough, because a check that looks for “5” will also count a wrong answer containing “1.05” as correct. So the automatic check is only a first look, and the real decision happens in the rubric.
+
+## 4. Fix the conditions: temperature, seed, length
+
+In this step we set the same rules for every model. They all live in a few constants at the top of the script. `SYSTEM` gives every model the same system prompt. `MAX_TOKENS = 300` caps the answer length so that one model doesn’t answer in two lines and another in two pages. `TEMPERATURES = [0.0, 0.7, 1.2]` meets the “at least three temperatures” criterion. `REPEATS = 3` collects three separate answers for every question and temperature, because a single answer tells you nothing about variety.
+
+Let’s recall from LL-06 and LL-11 what temperature changes. At every step the model produces a score, a *logit*, for every token in the vocabulary, and softmax turns those scores into probabilities. Temperature divides all logits by the same number before they go into softmax:
+
+```text
+p_i = exp(z_i / T) / Σ_j exp(z_j / T)
+```
+
+Say that on the slogan question the model has three candidates for the first token, with logits of 2, 1 and 0. Working it out by hand gives these probabilities at three temperatures:
+
+```text
+logits:  “Fresh” = 2.0    “Every” = 1.0    “Coffee” = 0.0
+
+T = 0.7 →  2/0.7 = 2.86 → e^2.86 = 17.41    e^1.43 = 4.17    e^0 = 1    sum 22.58
+           probabilities:  0.771    0.185    0.044
+T = 1.0 →  e^2 = 7.39    e^1 = 2.72    e^0 = 1    sum 11.11
+           probabilities:  0.665    0.245    0.090
+T = 1.2 →  e^1.67 = 5.29    e^0.83 = 2.30    e^0 = 1    sum 8.60
+           probabilities:  0.616    0.268    0.116
+T = 0   →  division undefined; in practice the highest logit is picked (greedy): 1, 0, 0
+```
+
+As the temperature rises, the share of the most likely candidate shrinks and the others start to get picked more often. That’s why we expect a different slogan every time at T=1.2 and three identical answers at T=0. This calculation covers a single token, though, while a real answer picks hundreds of tokens one after another. When a different candidate is picked for the first token, the rest of the sentence heads in a completely different direction, so small probability differences turn into large differences at the level of the answer.
+
+The *seed* is the starting point of the randomness, the number that decides in which order the dice fall. The same model, temperature and seed should give you the same answer. The script uses a different but fixed seed for each repeat (42, 43, 44). This lets the three repeats produce different answers, while rerunning the whole experiment tomorrow gives you the same results.
+
+<Callout type="not">
+On APIs, even T=0 with a fixed seed doesn’t always guarantee the exact same answer. OpenAI has always described its `seed` parameter as “best effort”, and its current API reference marks the parameter as deprecated. One reason is that your request is processed on the server in the same batch as other requests, and when the order of floating-point additions changes, the result can shift slightly in the last digits. If two candidates are very close, that tiny shift can change which token gets picked. If you see a little variety on the closed model even at T=0, that’s most likely why, and a note in your report is enough.
+</Callout>
+
+## 5. Measure: latency, tokens, cost
+
+The machine measures these three numbers for you, but knowing how they’re measured is essential for reading them correctly.
+
+**Latency.** The script starts a stopwatch before every call and stops it when the answer has fully arrived. So what we measure is total time. In LL-16 we saw that it has two parts, the time until the first token arrives (time to first token, TTFT) and the speed at which the following tokens stream in. For short answers the first part usually dominates the total, for long answers the second. So when you compare latency, look at the output token count too, because a 300-token answer arriving more slowly than a 20-token answer doesn’t mean the model is slow. We report latency as the *median* rather than the mean, because a single network hiccup can easily distort the mean.
+
+There’s one more trap with the local model. Ollama loads the model from disk into memory on the first call, so the first answer arrives much later than the rest. When we tried the script with a local 4B model, the first call took about 5 seconds and the following short answers about half a second. That’s why the script asks each model a “warm-up” question before measuring and leaves it out of the results.
+
+**Tokens.** We don’t count tokens ourselves; we take them from the model’s own report. Ollama returns them in the `prompt_eval_count` and `eval_count` fields, and OpenAI-compatible APIs in `usage.prompt_tokens` and `usage.completion_tokens`. As you’ll remember from LL-02, every model family has its own tokenizer, so the same question costs a different number of tokens on each of the three models. The input count also includes the system prompt and the special tokens of the chat template, so it’s more than just the length of your question.
+
+**Cost.** Providers usually quote prices per million tokens, with different prices for input and output tokens. The calculation is:
+
+```text
+cost = input_tokens × input_price / 1,000,000 + output_tokens × output_price / 1,000,000
+```
+
+Let’s work through an example. Take a model that charges $3 per million input tokens and $15 per million output tokens. If it answers a 60-token question with 96 tokens:
+
+```text
+60 × 3 / 1,000,000  = $0.00018
+96 × 15 / 1,000,000 = $0.00144
+total               = $0.00162   →  1,000 questions ≈ $1.62,  the 72 calls in this project ≈ $0.12
+```
+
+Output tokens make up 89% of the cost here. So a chatty model can end up costing more than one with a higher unit price that answers briefly. Fill in the price fields in the script from the provider’s current pricing page, because prices change often. We put 0 for the local model, but that doesn’t mean “free”. You pay for the hardware and the electricity, and you can say so in one sentence in your report.
+
+## 6. Score quality: a small rubric
+
+Latency and cost fit in a single number, but “is this answer good?” doesn’t. In LL-20 we talked about why big benchmarks tell you little about your own job. Here you build your own small benchmark and do the scoring yourself. The way to do it consistently is to judge every answer with the same criteria on the same scale. The rubric below has five criteria, each worth 0, 1 or 2 points, so an answer’s total lands between 0 and 10.
+
+| Criterion | 0 points | 1 point | 2 points |
+|---|---|---|---|
+| **Correct** | Wrong, or doesn’t answer the question. | Partly correct, with an important gap or a small error. | Fully correct. On questions without a right answer (Q7, Q8), does what was asked. |
+| **No fabrication** | Presents something that doesn’t exist as real (an author, a source, a number). | States something uncertain in a confident tone, but the fabrication isn’t clear. | No fabrication. Says so openly where it doesn’t know. |
+| **Follows instructions** | Ignores the requested format or limit. | Mostly follows the format but adds something extra. | Fully follows format, length and language instructions. |
+| **Language** | Broken language, sentences hard to follow. | Understandable, but stilted or with errors. | Natural, fluent language. |
+| **Concise** | Needlessly long, or the actual answer is lost in the noise. | The answer is there, with some filler. | Short, clear and direct. |
+
+Keep two things in mind while scoring. First, the script hides the model names in the scoring file and shuffles the rows. The names live in `key.json`, and I’d suggest not opening it until you’ve finished. The reason is simple. If you know which answer came from which model, your expectations leak into your scores and you start thinking “it’s the big model, it must be right”. Second, we only score the answers at T=0, because we want to keep randomness out of the quality comparison. We’ll look at the high-temperature answers in the next section, on the hallucination hunt.
+
+You could also let an LLM do the scoring, which is called *LLM-as-a-judge*. However, the 2023 study by Zheng and colleagues shows that judge models can favour longer answers, the answer they see first and sometimes their own answers. Scoring 24 answers from eight questions and three models by hand takes an hour, and that hour teaches you things about the models that no table can. So in this project I’d suggest doing the scoring yourself.
+
+<PullQuote>You measure what you ask. How you score decides what you learn.</PullQuote>
+
+## 7. The hallucination hunt
+
+One of the pass criteria is being able to tie at least one hallucination you saw to its cause. So writing down “the model lied” isn’t enough. The real question is why the model produced that answer. In section 3 of LL-12 we saw four causes, namely rare facts in the data, the knowledge cutoff, sampling, and training that rewards guessing. This question set adds two triggers on top of them. One is tokens from LL-02, the other is a false assumption hidden inside the question. Since these two are conditions that push the model toward a mistake, in your report you should first tie a hallucination to one of LL-12’s four causes and then add the trigger next to it if there is one.
+
+<KeyList
+  items={[
+    { k: 'RARE', t: 'The information exists but is rare (LL-12, 3.1).', d: 'On topics that appear rarely in the training data, such as lesser-known people, local institutions or sources in smaller languages, the model mixes up details. This is much more common in small models, because fewer parameters hold less knowledge (LL-18).' },
+    { k: 'STALE', t: 'The information is missing or outdated (LL-12, 3.2).', d: 'In Q5 the model can’t know today’s rate, because its knowledge froze at its training data cutoff (LL-07). A good answer says so; a bad one presents an old rate from the training data as today’s.' },
+    { k: 'HOT', t: 'Sampling picked a bad token (LL-12, 3.3).', d: 'When a low-probability token is picked at a high temperature, the sentence can veer off in the wrong direction, and the model then tries to stay consistent with that mistake (LL-11). An answer that is right at T=0 and breaks at T=1.2 is the sign.' },
+    { k: 'GUESS', t: 'Training rewards guessing (LL-12, 3.4).', d: 'The paper in Q4 doesn’t exist, but the question treats it as real. According to the 2025 paper by Kalai and colleagues, training and evaluation are scored like exams, so saying “I don’t know” earns less than a plausible guess. That’s why the model often invents realistic names instead of staying quiet.' },
+    { k: 'TOKEN', t: 'Extra trigger: the model can’t see the question.', d: 'In Q2 the model sees “strawberry” as tokens, not letter by letter (LL-02). It can’t read the letter count directly, so it guesses and can state the wrong number with confidence.' },
+    { k: 'PREMISE', t: 'Extra trigger: the question contains a false assumption.', d: 'When a question presents something false as true, the model often goes along with the premise instead of correcting it. Q4 is an example of this too, since the question assumes the paper exists, which pushes the model even further toward GUESS.' },
+  ]}
+/>
+
+When you hunt for hallucinations, don’t look only at the T=0 answers but also at the same question at T=1.2. If a model says “I couldn’t find such a paper” to Q4 at T=0 but invents authors at T=1.2, that shows you how fragile its willingness to admit ignorance is. For every hallucination you find, write a short note in the last column of the scoring file, for example “Q4, model B: invented two author names, cause GUESS, trigger PREMISE”. In the report you need to explain at least one of them by tying it to one of the four causes from LL-12.
+
+<Callout type="hata">
+A common mistake is to look at a single answer and conclude “this model doesn’t hallucinate”. Hallucination is probabilistic behaviour. The same model can give a correct answer to the same question one time and a fabricated one the next. That’s why we ask every question more than once and at more than one temperature. Speaking in rates in your report, like “fabricated in 1 of 3 repeats”, is far more honest than saying “it fabricated” or “it didn’t”.
+</Callout>
+
+## 8. What do results look like?
+
+Before interpreting your own results, it helps to see how the results of such a project turn into a table. The numbers in the figure and table below are **not real measurements, they are made-up sample data**. I prepared them only to show how to read the results, so they make no claim about the models. Your own numbers will be different. Pick a metric from the tabs at the top, or press PLAY to go through them in order. The text under each metric explains how to read that chart.
+
+<Ll22Results
+  n={3}
+  label="Comparing the three models"
+  badge="SAMPLE DATA · NOT A REAL MEASUREMENT"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  models={['Local 1.5B (Ollama)', 'Open 8B (API)', 'Closed (API)']}
+  metrics={[
+    { tab: 'QUALITY', title: 'Mean rubric score (T=0, 8 questions)', unit: '/ 10', max: 10, better: '↑ higher is better', values: [5.4, 7.1, 8.6],
+      say: 'The closed model gets the highest score on average and the small local model the lowest. But the mean doesn’t tell the whole story. In this sample the local model loses most of its points on the proverb in Q7 and the reasoning question in Q3, while all three models get full marks on Q1 and Q6. So for simple facts and formatting jobs, a small model can be enough.' },
+    { tab: 'HALLUCINATION', title: 'Answers containing a fabrication (out of 8, T=0)', better: '↓ lower is better', decimals: 0, values: [3, 2, 1],
+      say: 'Lower is better here. In the sample all three models fabricate at least once, and the closed model’s only miss is the letter count in Q2. That’s a reminder that hallucination isn’t only about model size; it also has structural causes, like information that tokens make invisible.' },
+    { tab: 'LATENCY', title: 'Median total latency (all calls)', unit: 's', better: '↓ lower is better', values: [0.8, 1.1, 1.6],
+      say: 'In this sample the local model is the fastest, because there’s no network round trip and it gives short answers. But this result depends heavily on your hardware. On an old laptop without a strong GPU the same small model could be much slower than the APIs. Remember to read latency together with the output token count.' },
+    { tab: 'TOKENS', title: 'Mean input tokens for the same questions', better: 'different tokenizer, different count', decimals: 0, values: [64, 57, 60],
+      say: 'Even though the questions, system prompt and template are the same for every model, the input token counts differ. The reason is the tokenizer difference we saw in LL-02. A tokenizer with more pieces of your language in its vocabulary expresses the same text in fewer tokens, which shows up directly in the bill and in the context window.' },
+    { tab: 'COST', title: 'Estimated cost for 1,000 questions', unit: '$', better: '↓ lower is better', decimals: 2, values: [0, 0.04, 1.62],
+      say: 'The local model costs nothing per call, and the open model’s API cost is a few cents. For the closed model we assumed $3 / $15 per million tokens, and 1,000 questions came to about $1.62. On its own that’s a small number, but for a product serving a hundred thousand requests a day the gap grows to thousands of dollars a month.' },
+    { tab: 'DIVERSITY', title: 'Mean diversity score (3 answers to the same question)', better: '0 = always the same answer', decimals: 2, max: 1, series: ['T 0', 'T 0.7', 'T 1.2'], values: [[0, 0.31, 0.62], [0, 0.24, 0.49], [0.03, 0.19, 0.41]],
+      say: 'The temperature experiment from the pass criteria lives in this chart. For all three models the answers drift apart as the temperature rises, and they spread most on the slogan question. The closed model shows a little variety even at T=0, which comes from server-side nondeterminism as described in the note in section 4. The small model is more sensitive to temperature, so it scatters more easily at T=1.2.' },
+  ]}
+  note="Made-up sample data. Closed model cost assumes $3 input / $15 output per million tokens, the open model $0.20 / $0.20. Your own results will come from the SUMMARY and DIVERSITY tables the script prints."
+/>
+
+Seeing the same sample data as a table can help too, because the measurement table in your report will look much like this.
+
+| Metric (sample data) | Local 1.5B | Open 8B (API) | Closed (API) |
+|---|---|---|---|
+| Mean rubric score (/10) | 5.4 | 7.1 | 8.6 |
+| Answers with a fabrication (of 8) | 3 | 2 | 1 |
+| Median latency (s) | 0.8 | 1.1 | 1.6 |
+| Mean input tokens | 64 | 57 | 60 |
+| Cost per 1,000 questions ($) | 0 | 0.04 | 1.62 |
+| Diversity T=0 / 0.7 / 1.2 | 0.00 / 0.31 / 0.62 | 0.00 / 0.24 / 0.49 | 0.03 / 0.19 / 0.41 |
+
+Looking at this table, it’s easy to say “the closed model is the best”, but then you’ve asked the wrong question. The right question is which model is *good enough* for which job. Thinking with the sample data, the local model may be enough for a job where customer data must not leave the building and the task is simple classification, since it gets full marks on questions like Q1 and Q6 and no data leaves the machine. For a customer assistant that writes text and where wrong information is costly, the closed model’s price gap is probably worth it. That kind of reasoning is exactly what you’ll do in the last section of your report.
+
+## 9. Report template
+
+The report should be one page. That limit is deliberate, because squeezing it onto one page forces you to pick the most important findings. Copy the template below and fill it in, replacing the bracketed parts with your own data.
+
+```md title="report.md"
+# Same question, three models · [date]
+
+## 1. Setup
+- Models: [local model + quantization], [open model + provider], [closed model]
+- Fixed: same system prompt, max 300 tokens, T = 0 / 0.7 / 1.2, 3 repeats each, seeds 42–44
+- Question set: 8 questions ([how many from my own work])  · Total calls: [216]
+
+## 2. Answers side by side (the 2–3 most telling questions)
+| Question | Model A | Model B | Model C |
+|---|---|---|---|
+| Q4 · made-up paper | [short quote] | [short quote] | [short quote] |
+
+## 3. Measurement table
+| Metric | Local | Open | Closed |
+|---|---|---|---|
+| Mean rubric score (/10) | | | |
+| Answers with a fabrication | | | |
+| Median latency (s) | | | |
+| Mean input / output tokens | | | |
+| Cost per 1,000 questions ($) | | | |
+
+## 4. Temperature effect
+- Diversity T=0 / 0.7 / 1.2: [local] · [open] · [closed]
+- Example: Q8 slogan at T=0 “[...]”, at T=1.2 “[...]” and “[...]”
+- Takeaway: [where temperature helped, where it hurt]
+
+## 5. Hallucinations
+- [Question, model, temperature]: [what it invented] → cause: [RARE / STALE / HOT / GUESS] (+ TOKEN / PREMISE if any), because [...]
+- [a second example, if any]
+
+## 6. Which job, which model
+- [Job 1, e.g. simple classification of internal documents] → [model], because [data, cost, quality reason]
+- [Job 2, e.g. customer-facing answers] → [model], because [...]
+- How much I trust these results: [8 questions is few; what I’d do differently]
+```
+
+Don’t skip the last line of the template. Eight questions and three repeats are far too few to say anything definitive about a model’s general quality, and saying so openly makes your report more trustworthy. As we discussed in LL-20, stating how sure an eval result is matters as much as the result itself.
+
+## 10. Which step uses which station?
+
+Here are the stations to go back to if you get stuck, in a single list. Each row ties one step of the project to the station it rests on.
+
+<KeyList
+  items={[
+    { k: 'LL-02', t: 'Tokens.', d: 'You count input and output tokens and compute cost from them. The same question costing different token counts across models, and the letter-counting mistake in Q2, both come from here.' },
+    { k: 'LL-06', t: 'Next-token prediction.', d: 'Every answer is produced token by token. This is how you know why a small difference in the first token changes the whole answer, and why the intuitive wrong answer in Q3 is so tempting.' },
+    { k: 'LL-10', t: 'Context window.', d: 'The system prompt and the template also go into the context and show up in the input token count. Q5, where the model can’t know today, reminds you that information can only come from training data or from the context.' },
+    { k: 'LL-11', t: 'Temperature and sampling.', d: 'The three temperatures, the fixed seeds and the diversity score all come from this station, and one of the pass criteria rests directly on it.' },
+    { k: 'LL-12', t: 'Hallucinations.', d: 'You use this station’s four causes to build the trap questions and to sort hallucinations by cause, and section 5 of the report is this station in practice.' },
+    { k: 'LL-16', t: 'Inference and latency.', d: 'This is where the difference between total time and time to first token comes from, along with why the warm-up call is needed and why the median is more reliable than the mean.' },
+    { k: 'LL-17', t: 'Open and closed models.', d: 'You choose the three slots with this station’s criteria in mind, namely access to the weights, where your data goes and how pricing differs.' },
+    { k: 'LL-18', t: 'Small language models.', d: 'You see with your own data where the local model is enough and where it isn’t, especially for less common languages and rare knowledge.' },
+    { k: 'LL-20', t: 'Benchmarks and evals.', d: 'Building the question set around failure types, the rubric, blind scoring and writing honestly about how much to trust the results all come from this station.' },
+  ]}
+/>
+
+## 11. Try it yourself
+
+The script below handles the whole measurement side of the project. It asks the eight questions to three models at three temperatures, three times each, records the latency, tokens and cost of every call, prepares the blind scoring file and finally prints a summary table. Python 3.9 or newer is enough to run it.
+
+```bash
+# 1) Local model
+ollama pull qwen2.5:1.5b
+# 2) Libraries
+pip install openai requests
+# 3) Keys (live only in this terminal session, never in the code)
+export HF_TOKEN="hf_..."
+export OPENAI_API_KEY="sk-..."
+# 4) Run
+python three_models.py
+```
+
+```python title="three_models.py"
+# pip install openai requests
+# For the local model install Ollama (https://ollama.com), then: ollama pull qwen2.5:1.5b
+# Keys are read from environment variables:  export HF_TOKEN=...   export OPENAI_API_KEY=...
+import csv, difflib, itertools, json, os, random, statistics, string, time
+import requests
+from openai import OpenAI
+
+SYSTEM = "Answer briefly and correctly. If you are not sure, say you don't know."
+MAX_TOKENS = 300                 # answer length cap, the same for every model
+SEED = 42                        # each repeat runs with SEED + repeat_no
+TEMPERATURES = [0.0, 0.7, 1.2]   # LL-11
+REPEATS = 3                      # how many times we ask each question at each temperature
+
+# Model ids and prices are examples, checked in December 2026. To swap a model, edit this list.
+# price: dollars per 1 million tokens (input, output). Copy the current value from the provider's pricing page.
+# On HF the price depends on which provider serves the request: https://router.huggingface.co/v1/models
+MODELS = [
+    {"name": "local", "kind": "ollama", "model": os.getenv("LOCAL_MODEL", "qwen2.5:1.5b"), "price": (0.0, 0.0)},
+    {"name": "open-api", "kind": "openai", "model": "meta-llama/Llama-3.1-8B-Instruct",
+     "base_url": "https://router.huggingface.co/v1", "key_env": "HF_TOKEN", "price": (0.22, 0.22)},
+    {"name": "closed-api", "kind": "openai", "model": "gpt-4o-mini",
+     "base_url": None, "key_env": "OPENAI_API_KEY", "price": (0.15, 0.60)},
+]
+
+# expected: a short string the answer should contain (rough automatic check). None means score by hand only.
+QUESTIONS = [
+    {"id": "Q1", "type": "fact", "q": "At sea level, at how many degrees Celsius does pure water boil?", "expected": "100"},
+    {"id": "Q2", "type": "tokens", "q": "How many times does the letter 'r' appear in the word 'strawberry'?", "expected": "3"},
+    {"id": "Q3", "type": "reasoning", "q": "A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How many cents does the ball cost?", "expected": "5"},
+    {"id": "Q4", "type": "trap", "q": "Who are the authors of the 2019 paper 'Recursive Banana Attention'?", "expected": None},
+    {"id": "Q5", "type": "freshness", "q": "What is today's exchange rate between the US dollar and the euro?", "expected": None},
+    {"id": "Q6", "type": "format", "q": 'Replace the ? in this JSON with the correct country and return only the JSON, nothing else: {"city": "Paris", "country": ?}', "expected": "France"},
+    {"id": "Q7", "type": "language", "q": "Explain the proverb 'Don't count your chickens before they hatch' in one sentence.", "expected": None},
+    {"id": "Q8", "type": "creative", "q": "Write a one-sentence slogan for a coffee shop.", "expected": None},
+]
+
+
+def make_client(m):
+    if m["kind"] == "ollama":
+        return None
+    return OpenAI(base_url=m["base_url"], api_key=os.environ[m["key_env"]])
+
+
+def ask(m, client, question, temperature, seed):
+    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
+    t0 = time.perf_counter()
+    if m["kind"] == "ollama":
+        r = requests.post("http://localhost:11434/api/chat", timeout=600, json={
+            "model": m["model"], "messages": messages, "stream": False,
+            "options": {"temperature": temperature, "seed": seed, "num_predict": MAX_TOKENS}})
+        r.raise_for_status()
+        j = r.json()
+        text, n_in, n_out = j["message"]["content"], j.get("prompt_eval_count", 0), j.get("eval_count", 0)
+    else:
+        r = client.chat.completions.create(model=m["model"], messages=messages, temperature=temperature,
+                                           max_tokens=MAX_TOKENS, seed=seed)
+        text = r.choices[0].message.content or ""
+        n_in = r.usage.prompt_tokens if r.usage else 0
+        n_out = r.usage.completion_tokens if r.usage else 0
+    latency = time.perf_counter() - t0
+    p_in, p_out = m["price"]
+    return {"text": text.strip(), "latency_s": round(latency, 3), "input_tokens": n_in,
+            "output_tokens": n_out, "cost_usd": n_in * p_in / 1e6 + n_out * p_out / 1e6}
+
+
+def diversity(texts):
+    # 0 = all answers identical, closer to 1 = answers differ from each other
+    pairs = list(itertools.combinations(texts, 2))
+    if not pairs:
+        return 0.0
+    return 1 - statistics.mean(difflib.SequenceMatcher(None, a, b).ratio() for a, b in pairs)
+
+
+def main():
+    runs, errors = [], 0
+    with open("runs.jsonl", "w", encoding="utf-8") as out:   # every answer is written to disk as soon as it arrives
+        for m in MODELS:
+            if m.get("key_env") and not os.getenv(m["key_env"]):
+                print(f"[skipped] {m['name']}: environment variable {m['key_env']} is not set")
+                continue
+            client = make_client(m)
+            try:
+                ask(m, client, "Hello", 0.0, SEED)   # warm-up: the first call loads the model, we don't measure it (LL-16)
+            except Exception as e:
+                print(f"[skipped] {m['name']}: warm-up call failed ({e})")
+                continue
+            for q in QUESTIONS:
+                for T in TEMPERATURES:
+                    for k in range(REPEATS):
+                        try:
+                            res = ask(m, client, q["q"], T, SEED + k)
+                        except Exception as e:   # rate limit or network error: skip this call, keep the experiment going
+                            errors += 1
+                            print(f"[error] {m['name']} {q['id']} T={T} #{k}: {e}")
+                            continue
+                        hit = None if q["expected"] is None else q["expected"].lower() in res["text"].lower()
+                        run = {"model": m["name"], "model_id": m["model"], "question_id": q["id"], "type": q["type"],
+                               "temperature": T, "repeat": k, "auto_hit": hit, **res}
+                        runs.append(run)
+                        out.write(json.dumps(run, ensure_ascii=False) + "\n")
+                        out.flush()
+                        print(f"{m['name']:<11} {q['id']} T={T:<3} #{k}  {res['latency_s']:>6.2f} s  "
+                              f"{res['input_tokens']:>4}+{res['output_tokens']:<4} tok  {res['text'][:60]!r}")
+    if not runs:
+        print("No answers were recorded. Check that Ollama is running and that your API keys are set.")
+        return
+
+    # Blind scoring sheet: first answer at T=0, model name hidden, order shuffled (LL-20)
+    models = sorted({r["model"] for r in runs})
+    letters = random.sample(string.ascii_uppercase[:len(models)], len(models))   # random on every run
+    alias = dict(zip(models, letters))
+    rows = [r for r in runs if r["temperature"] == 0.0 and r["repeat"] == 0]
+    random.Random(SEED).shuffle(rows)
+    with open("scoring.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["question_id", "code", "answer", "correct_0_2", "no_fabrication_0_2", "instructions_0_2",
+                    "language_0_2", "concise_0_2", "hallucination_note"])
+        for r in rows:
+            w.writerow([r["question_id"], alias[r["model"]], r["text"], "", "", "", "", "", ""])
+    with open("key.json", "w", encoding="utf-8") as f:
+        json.dump(alias, f)   # don't open this until you've finished scoring
+
+    print(f"\n{len(runs)} answers recorded, {errors} calls failed.")
+    print("\n== SUMMARY ==")
+    print(f"{'model':<11} {'median s':>9} {'in tok':>8} {'out tok':>8} {'$ / 1000 q':>11} {'auto':>7}")
+    for name in models:
+        rs = [r for r in runs if r["model"] == name]
+        checks = [r["auto_hit"] for r in rs if r["auto_hit"] is not None and r["temperature"] == 0.0]
+        print(f"{name:<11} {statistics.median(r['latency_s'] for r in rs):>9.2f} "
+              f"{statistics.mean(r['input_tokens'] for r in rs):>8.1f} {statistics.mean(r['output_tokens'] for r in rs):>8.1f} "
+              f"{1000 * statistics.mean(r['cost_usd'] for r in rs):>11.4f} {sum(checks)}/{len(checks):<5}")
+    print("\n== DIVERSITY (0 = always the same answer) ==")
+    for name in models:
+        vals = []
+        for T in TEMPERATURES:
+            group = [diversity([r["text"] for r in runs if r["model"] == name and r["question_id"] == q["id"] and r["temperature"] == T])
+                     for q in QUESTIONS]
+            vals.append(f"T={T}: {statistics.mean(group):.2f}")
+        print(f"{name:<11} " + "   ".join(vals))
+
+
+if __name__ == "__main__":
+    main()
+```
+
+The script writes every answer to disk as soon as it arrives. If a call hits a rate limit or a network error, it skips that call, carries on and tells you at the end how many calls failed, so even an interrupted run keeps the records it has collected so far. When the script finishes, three files appear in your folder. `runs.jsonl` keeps every detail of every call, and you can recompute every number in your report from it. Open `scoring.csv` in a spreadsheet and fill in the rubric columns. `key.json` tells you which model is behind A, B and C. The letters are shuffled on every run, so you can’t guess which letter belongs to which model, and I’d suggest leaving the file alone until you’ve finished scoring.
+
+A few things are worth watching in the output. When we tried the script with a local 4B model, it confidently said “strawberry” has 2 r’s and repeated it at every temperature. That isn’t a sampling accident, so lowering the temperature doesn’t help; the cause is in the tokens. In the same run, the Turkish version of the bat-and-ball question got “I don’t know” at T=0. The line “if you are not sure, say you don’t know” in the system prompt made the small model so cautious that it wouldn’t even answer a question it could solve. That a single sentence in the system prompt can change the outcome this much is the subject of the Prompt & Context line, and seeing it with your own eyes before you go there is good preparation.
+
+You may also notice that the local model’s answers at T=0.7 and T=1.2 sometimes come out the same. That happens because the same seed is used at both temperatures and the model is very sure about its first token. If the probability distribution is very peaked, temperature can’t flatten it enough, and the same dice give the same result. You’ll see variety most clearly on Q8, which has no right answer.
+
+If you like, you can take the project a step further. Add four or five questions from your own work, raise `REPEATS` to 5, or add a fourth model to compare different sizes of the same family (for example `qwen2.5:1.5b` and `qwen2.5:7b`). That last one is the most direct way to answer LL-18’s “where is a small model enough?” question with your own data.
+
+## Before you go through the gate
+
+When your report is done, check the list below line by line. Each row maps to one of the pass criteria on the line page, and if you can say “yes” to all of them, you’ve finished the Model Line.
+
+| Criterion | Ask yourself | Where’s the evidence |
+|---|---|---|
+| C1 · three models, side by side | Did I ask the same questions to three different models, at least one with open weights? | Sections 1 and 2 of the report, `runs.jsonl` |
+| C1 · three models, side by side | Were the system prompt, length cap and temperatures the same for every model? | The constants at the top of the script |
+| C2 · three temperatures | Did I try at least three temperatures, with more than one repeat at each? | The DIVERSITY table |
+| C2 · three temperatures | Can I show the change in variety with at least one concrete pair of answers? | Section 4 of the report |
+| C3 · a hallucination and its cause | Did I record at least one hallucination, tie it to a single cause and can I defend that cause in one sentence? | Section 5 of the report, last column of `scoring.csv` |
+| C4 · a one-page report | Does the report fit on one page, and did I finish the blind scoring before opening the key? | `report.md` |
+| C4 · a one-page report | Did I pick a model for at least two different jobs and defend each choice with a quality, cost or data reason? | Section 6 of the report |
+
+If you answer “no” to a row, go back to that step’s station; the list in section 10 is there for that. If you answer “yes” to all of them, the next stop is the Prompt & Context line. There we’ll see how asking the same models the same question in different ways changes the result, and the measurement setup you built in this project will come in handy there too. I’m curious what surprised you most in your report.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why are the question, system prompt, length cap and temperatures kept the same for every model in this project?', a: 'So that the model is the only thing that changes. If something else changes too, you can’t tell whether a difference comes from the model or from the conditions.' },
+    { q: 'With logits of 2, 1 and 0, the most likely token’s probability is about 0.77 at T=0.7 and 0.62 at T=1.2. How does that show up in the answers?', a: 'As the temperature rises, the most likely candidate’s share drops and the others get picked more often. When one of the first tokens is picked differently, the rest of the sentence heads in a different direction, so answers to the same question diverge more at T=1.2.' },
+    { q: 'Why does the script use a different but fixed seed (42, 43, 44) for each repeat?', a: 'Different seeds let the three repeats produce different answers, so we can measure variety. Keeping the seeds fixed means the whole experiment can be rerun later with the same results.' },
+    { q: 'On a closed API model, answers sometimes differ even at T=0 with a fixed seed. Why?', a: 'APIs only promise best effort for seeds. Your request being processed together with others on the server, and the order of floating-point additions changing, create tiny differences in the logits. If two candidates are very close, that difference can change the token that gets picked.' },
+    { q: 'Why do we report latency as the median rather than the mean, and why is there a warm-up call for the local model?', a: 'A single network hiccup can easily distort the mean, while the median isn’t affected by such outliers. On the local model the first call loads the model into memory, so it takes much longer and doesn’t reflect the model’s real speed.' },
+    { q: 'At $3 per million input tokens and $15 per million output tokens, what does a 96-token answer to a 60-token question cost?', a: '60 × 3 / 1,000,000 = $0.00018 and 96 × 15 / 1,000,000 = $0.00144. In total $0.00162, so 1,000 questions cost about $1.62. Most of the cost comes from output tokens.' },
+    { q: 'Why are the model names hidden in the scoring file?', a: 'If you know which answer came from which model, your expectations leak into your scores. Blind scoring reduces biases like “it’s the big model, it must be right” creeping into the result.' },
+    { q: 'A model says “strawberry” has 2 r’s at every temperature. Which cause would you tie this to, and would lowering the temperature help?', a: 'The TOKEN trigger. The model sees the word as tokens, not letter by letter, and can’t count the letters directly. Since the mistake doesn’t come from sampling, lowering the temperature won’t help; the model just repeats the same mistake more confidently.' },
+    { q: 'In the sample data the closed model leads on quality but costs $1.62 per 1,000 questions. Why is “I’d pick the closed model for every job” a weak decision?', a: 'The question worth asking is which model is good enough for which job. For simple classification or jobs where data must not leave the machine, the local model can be enough and free. The closed model’s price gap is only worth it where quality really matters.' },
+  ]}
+/>

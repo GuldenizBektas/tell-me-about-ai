@@ -1,0 +1,162 @@
+---
+// LL-17 · Takas radarı. Seçenekleri (kapalı API, yönetilen açık model, kendi sunucun) eksenlerde puanlar,
+// okurun ağırlık kaydırıcılarıyla ağırlıklı skor hesaplar. Hazır profiller (presets) ağırlıkları ayarlar ve
+// kendi anlatım cümlesini gösterir; altına her durumda hesaplanmış bir cümle eklenir.
+//   axes: eksen adları; options: [{ name, s: number[] }] 0–10 puan
+//   presets: [{ name, w: number[] (0–3), say }]
+//   text: { weights, score, say: '{best} … {score} … {second} … {axis}', w: [0..3 etiketleri] }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  axes: string[];
+  options: { name: string; s: number[] }[];
+  presets: { name: string; w: number[]; say: string }[];
+  text: { weights: string; score: string; presets: string; say: string; w: string[] };
+  note?: string;
+}
+const { n, label, axes, options, presets, text, note } = Astro.props;
+const COLORS = ['#B8323F', '#2A5BA8', '#D9731F'];
+const SW = 480, S = 340, CX = SW / 2, C = S / 2, Rr = 110;
+const pt = (k: number, v: number) => {
+  const a = -Math.PI / 2 + (2 * Math.PI * k) / axes.length;
+  return [CX + Math.cos(a) * Rr * (v / 10), C + Math.sin(a) * Rr * (v / 10)];
+};
+const poly = (s: number[]) => s.map((v, k) => pt(k, v).map((q) => q.toFixed(1)).join(',')).join(' ');
+const data = JSON.stringify({ axes, options, presets, text });
+---
+
+<ll17-radar data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l17r-pre">
+      <span>{text.presets}</span>
+      {presets.map((p, i) => (<button type="button" class="pxs" data-pre={i}>{p.name}</button>))}
+    </div>
+    <div class="l17r-body">
+      <div class="l17r-chart">
+        <svg viewBox={`0 0 ${SW} ${S}`} role="img" aria-label={label}>
+          {[2.5, 5, 7.5, 10].map((v) => (<polygon class="l17r-ring" points={poly(axes.map(() => v))} />))}
+          {axes.map((a, k) => {
+            const [x, y] = pt(k, 10);
+            const [lx, ly] = pt(k, 11.7);
+            return (<>
+              <line class="l17r-spoke" x1={CX} y1={C} x2={x} y2={y} />
+              <text class="l17r-axl" data-ax={k} x={lx} y={ly + 4} text-anchor={Math.abs(lx - CX) < 8 ? 'middle' : lx > CX ? 'start' : 'end'}>{(() => {
+                const sp = a.indexOf(' ');
+                const lines = sp > 0 ? [a.slice(0, sp), a.slice(sp + 1)] : [a];
+                const first = lines.length === 1 ? 0 : ly < C - 20 ? -1.1 : ly > C + 60 ? 0 : -0.55;
+                return lines.map((ln, j) => (<tspan x={lx} dy={`${j === 0 ? first : 1.1}em`}>{ln}</tspan>));
+              })()}</text>
+            </>);
+          })}
+          {options.map((o, i) => (<polygon class="l17r-poly" data-poly={i} points={poly(o.s)} style={`--c:${COLORS[i]}`} />))}
+        </svg>
+        <div class="l17r-legend">
+          {options.map((o, i) => (<span><i style={`background:${COLORS[i]}`}></i>{o.name}</span>))}
+        </div>
+      </div>
+      <div class="l17r-side">
+        <p class="l17r-h">{text.weights}</p>
+        {axes.map((a, k) => (
+          <label class="l17r-w">
+            <span>{a}</span>
+            <input type="range" min="0" max="3" step="1" value="1" data-w={k} aria-label={a} />
+            <b data-wv={k}></b>
+          </label>
+        ))}
+        <p class="l17r-h">{text.score}</p>
+        {options.map((o, i) => (
+          <div class="l17r-bar" data-bar={i}>
+            <span>{o.name}</span>
+            <div class="l17r-track"><i style={`background:${COLORS[i]}`}></i></div>
+            <b></b>
+          </div>
+        ))}
+      </div>
+    </div>
+    <p class="l17r-say" aria-live="polite"><span data-pre-say></span> <span data-say></span></p>
+    {note && <p class="l17r-note">{note}</p>}
+  </Figure>
+</ll17-radar>
+
+<script>
+  class Ll17Radar extends HTMLElement {
+    connectedCallback() {
+      const { axes, options, presets, text } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const num = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+      const ws = [...this.querySelectorAll<HTMLInputElement>('[data-w]')];
+      const preBtns = [...this.querySelectorAll<HTMLButtonElement>('[data-pre]')];
+      const preSay = this.querySelector('[data-pre-say]')!;
+      const say = this.querySelector('[data-say]')!;
+      const calc = () => {
+        const w = ws.map((r) => Number(r.value));
+        const tot = w.reduce((a, b) => a + b, 0) || 1;
+        ws.forEach((r, k) => { this.querySelector(`[data-wv="${k}"]`)!.textContent = text.w[w[k]]; });
+        this.querySelectorAll<SVGTextElement>('[data-ax]').forEach((t, k) => t.classList.toggle('strong', w[k] >= 3));
+        const sc = options.map((o: { s: number[] }) => o.s.reduce((a, v, k) => a + v * w[k], 0) / tot);
+        const order = sc.map((_: number, i: number) => i).sort((a: number, b: number) => sc[b] - sc[a]);
+        const [b1, b2] = order;
+        sc.forEach((v: number, i: number) => {
+          const bar = this.querySelector(`[data-bar="${i}"]`)!;
+          bar.querySelector<HTMLElement>('i')!.style.width = `${v * 10}%`;
+          bar.querySelector('b')!.textContent = num(v);
+          bar.classList.toggle('best', i === b1);
+          this.querySelector(`[data-poly="${i}"]`)!.classList.toggle('best', i === b1);
+        });
+        // En büyük katkıyı yapan eksen: ağırlık × (birinci − ikinci)
+        let ax = 0, best = -Infinity;
+        axes.forEach((_: string, k: number) => {
+          const d = w[k] * (options[b1].s[k] - options[b2].s[k]);
+          if (d > best) { best = d; ax = k; }
+        });
+        say.textContent = text.say.replace('{best}', options[b1].name).replace('{score}', num(sc[b1]))
+          .replace('{second}', options[b2].name).replace('{axis}', axes[ax]);
+      };
+      ws.forEach((r) => r.addEventListener('input', () => {
+        preBtns.forEach((b) => b.classList.remove('on')); preSay.textContent = ''; calc();
+      }));
+      preBtns.forEach((b, i) => b.addEventListener('click', () => {
+        presets[i].w.forEach((v: number, k: number) => { ws[k].value = String(v); });
+        preBtns.forEach((x, j) => x.classList.toggle('on', j === i));
+        preSay.textContent = presets[i].say;
+        calc();
+      }));
+      calc();
+    }
+  }
+  customElements.define('ll17-radar', Ll17Radar);
+</script>
+
+<style>
+  .l17r-pre { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .l17r-pre span { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; margin-right: 4px; }
+  .l17r-pre button { border: 2px solid var(--ink); min-height: 38px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .l17r-pre button.on { background: var(--ll); }
+  .l17r-body { display: grid; grid-template-columns: 1fr; gap: 20px; align-items: start; }
+  .l17r-chart { max-width: 520px; width: 100%; margin: 0 auto; }
+  .l17r-chart svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); overflow: visible; }
+  .l17r-ring { fill: none; stroke: var(--ink); stroke-opacity: 0.12; }
+  .l17r-spoke { stroke: var(--ink); stroke-opacity: 0.2; }
+  .l17r-axl { font-family: var(--font-mono); font-size: 14px; font-weight: 700; fill: var(--ink-2); }
+  @media (max-width: 560px) { .l17r-axl { font-size: 20px; } }
+  .l17r-axl.strong { fill: var(--ink); text-decoration: underline; }
+  .l17r-poly { fill: var(--c); fill-opacity: 0.12; stroke: var(--c); stroke-width: 2.5; transition: fill-opacity 0.4s, stroke-width 0.4s; }
+  .l17r-poly.best { fill-opacity: 0.3; stroke-width: 4; }
+  .l17r-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-family: var(--font-mono); font-size: 11px; }
+  .l17r-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l17r-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .l17r-side { display: flex; flex-direction: column; gap: 8px; }
+  .l17r-h { margin: 4px 0 0; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; }
+  .l17r-w { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1.4fr) 64px; gap: 8px; align-items: center; font-size: 13px; line-height: 1.3; }
+  .l17r-w input { width: 100%; accent-color: var(--ll); min-height: 30px; }
+  .l17r-w b { font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); }
+  .l17r-bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1.4fr) 40px; gap: 8px; align-items: center; font-size: 13px; padding: 4px; border: 2px solid transparent; }
+  .l17r-bar.best { border-color: var(--ink); background: var(--lavender); }
+  .l17r-track { height: 12px; border: 2px solid var(--ink); background: var(--paper); }
+  .l17r-track i { display: block; height: 100%; transition: width 0.4s; }
+  .l17r-bar b { font-family: var(--font-mono); font-size: 13px; }
+  .l17r-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  .l17r-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

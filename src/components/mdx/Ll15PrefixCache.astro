@@ -1,0 +1,157 @@
+---
+// LL-15 · Prefix (prompt) caching: aynı system prompt’la gelen istekler, ortak başlangıcın K/V’sini cache’ten okuyor.
+//   frames: { caption, rows: { label, segs: { t, len, st: 'new' | 'hit' }[] }[] }
+//     new: bu istekte hesaplanan token’lar, hit: cache’ten okunan token’lar
+//   text: { computed, reused, tok }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Seg { t: string; len: number; st: 'new' | 'hit' }
+interface Frame { caption: string; rows: { label: string; segs: Seg[] }[] }
+interface Props {
+  n?: number;
+  label?: string;
+  frames: Frame[];
+  text: { computed: string; reused: string; tok: string };
+  note?: string;
+}
+const { n, label, frames, text, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+const resolved = frames.map((f) => {
+  let c = 0, r = 0;
+  f.rows.forEach((row) => row.segs.forEach((s) => (s.st === 'new' ? (c += s.len) : (r += s.len))));
+  return { ...f, c, r };
+});
+const data = JSON.stringify({ frames: resolved, text });
+---
+
+<air-ll15-prefix data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l15p-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+    <div class="l15p-legend">
+      <span><i class="l15p-sw new"></i>{text.computed}</span>
+      <span><i class="l15p-sw hit"></i>{text.reused}</span>
+    </div>
+    <div class="l15p-rows" data-rows></div>
+    <div class="l15p-tot">
+      <div><span>{text.computed}</span><b data-c></b></div>
+      <div><span>{text.reused}</span><b data-r></b></div>
+    </div>
+    <div class="l15p-foot">
+      <span class="l15p-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="l15p-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l15p-note">{note}</p>}
+  </Figure>
+</air-ll15-prefix>
+
+<script>
+  type Seg = { t: string; len: number; st: 'new' | 'hit' };
+  type F = { caption: string; rows: { label: string; segs: Seg[] }[]; c: number; r: number };
+  class AirLl15Prefix extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, text } = JSON.parse(this.dataset.demo!) as { frames: F[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => v.toLocaleString(lang);
+      const rowsEl = this.querySelector<HTMLElement>('[data-rows]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        const prevRows = i > 0 && i === this.i + 1 ? frames[this.i].rows.length : 0;
+        this.i = i;
+        const f = frames[i];
+        rowsEl.innerHTML = '';
+        f.rows.forEach((row, ri) => {
+          const total = row.segs.reduce((a, s) => a + s.len, 0);
+          const r = document.createElement('div');
+          r.className = 'l15p-row' + (ri >= prevRows ? ' fresh' : '');
+          const lab = document.createElement('span');
+          lab.className = 'l15p-rl';
+          lab.textContent = row.label;
+          r.appendChild(lab);
+          const bar = document.createElement('div');
+          bar.className = 'l15p-bar';
+          row.segs.forEach((s) => {
+            const seg = document.createElement('div');
+            seg.className = 'l15p-seg ' + s.st;
+            seg.style.flexGrow = String(Math.max(s.len / total, 0.3));
+            const a = document.createElement('span');
+            a.textContent = s.t;
+            const b = document.createElement('em');
+            b.textContent = `${fmt(s.len)} ${text.tok}`;
+            seg.append(a, b);
+            bar.appendChild(seg);
+          });
+          r.appendChild(bar);
+          rowsEl.appendChild(r);
+        });
+        this.querySelector('[data-c]')!.textContent = `${fmt(f.c)} ${text.tok}`;
+        this.querySelector('[data-r]')!.textContent = `${fmt(f.r)} ${text.tok}`;
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        this.i = -1;
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll15-prefix', AirLl15Prefix);
+</script>
+
+<style>
+  .l15p-ctl { display: flex; gap: 6px; }
+  .l15p-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l15p-ctl .go { background: var(--ink); color: var(--cream); }
+  .l15p-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
+  .l15p-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l15p-sw { width: 14px; height: 14px; border: 2px solid var(--ink); display: inline-block; }
+  .l15p-sw.new { background: var(--ll); }
+  .l15p-sw.hit { background: var(--lavender); }
+  .l15p-rows { display: flex; flex-direction: column; gap: 10px; min-height: 120px; }
+  :global(.l15p-row) { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: center; }
+  :global(.l15p-row.fresh) { animation: l15p-in 0.6s both; }
+  :global(.l15p-rl) { font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--ink); letter-spacing: 0.06em; }
+  :global(.l15p-bar) { display: flex; gap: 3px; min-width: 0; }
+  :global(.l15p-seg) { border: 2px solid var(--ink); padding: 6px 8px; min-width: 0; display: flex; flex-direction: column; gap: 2px; flex-basis: 0; }
+  :global(.l15p-seg span) { font-size: 13px; color: #1B1522; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :global(.l15p-seg em) { font-style: normal; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: #1B1522; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :global(.l15p-seg.new) { background: #D9731F; }
+  :global(.l15p-seg.hit) { background: #DCD3EE; }
+  @keyframes l15p-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+  .l15p-tot { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .l15p-tot div { border: 2px solid var(--ink); padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; background: var(--paper); }
+  .l15p-tot span { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); letter-spacing: 0.06em; }
+  .l15p-tot b { font-family: var(--font-mono); font-size: 18px; color: var(--ink); }
+  .l15p-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l15p-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l15p-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l15p-dots :global(i.on) { background: var(--ll); }
+  .l15p-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l15p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 520px) {
+    :global(.l15p-row) { grid-template-columns: 1fr; gap: 4px; }
+    .l15p-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(.l15p-row.fresh) { animation: none; } }
+</style>

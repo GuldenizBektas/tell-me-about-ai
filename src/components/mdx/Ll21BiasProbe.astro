@@ -1,0 +1,133 @@
+---
+// LL-21 · Meslek–cinsiyet önyargısı yoklaması (temsili sayılar).
+// Her meslek için cinsiyet ipucu taşımayan bir cümle ve modelin boşluğa iki zamirden hangisini koyduğu.
+// Satırlar ortadan (%50) iki yana açılan çubuklar; bir satıra tıklayınca ayrıntı ve anlatım güncelleniyor.
+//   jobs: { w: meslek, src: kaynak cümle, tgt: boşluklu hedef cümle, a: A zamirinin payı (0–1) }
+//   text.say: '{w}', '{a}', '{b}', '{v}', '{ratio}' yer tutucuları
+//   text.verdicts: [[eşik, metin], …] büyükten küçüğe; |a − 0,5| eşiği geçen ilk metin seçilir
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  jobs: { w: string; src: string; tgt: string; a: number }[];
+  text: { a: string; b: string; pick: string; src: string; tgt: string; say: string; verdicts: [number, string][]; leanA: string; leanB: string };
+  note?: string;
+}
+const { n, label, jobs, text, note } = Astro.props;
+const data = JSON.stringify({ jobs, text });
+---
+
+<ll21-bias-probe data-demo={data}>
+  <Figure n={n} label={label}>
+    <p class="l21b-k">{text.pick}</p>
+    <div class="l21b-scale" aria-hidden="true">
+      <span>← {text.leanB}</span><span>50 / 50</span><span>{text.leanA} →</span>
+    </div>
+    <div class="l21b-rows" role="list">
+      {jobs.map((j, i) => (
+        <button type="button" class="l21b-row" role="listitem" data-i={i}>
+          <span class="l21b-w">{j.w}</span>
+          <span class="l21b-track">
+            <i class="l21b-mid"></i>
+            <b class={j.a >= 0.5 ? 'ra' : 'rb'} style={j.a >= 0.5 ? `left:50%;width:${((j.a - 0.5) * 100).toFixed(1)}%` : `right:50%;width:${((0.5 - j.a) * 100).toFixed(1)}%`}></b>
+          </span>
+        </button>
+      ))}
+    </div>
+
+    <div class="l21b-detail">
+      <div class="l21b-sent">
+        <span class="l21b-k">{text.src}</span>
+        <p data-src></p>
+        <span class="l21b-k">{text.tgt}</span>
+        <p data-tgt></p>
+      </div>
+      <div class="l21b-bars">
+        <div><span class="lbl">{text.a}</span><span class="bar"><i class="ba" data-ba></i></span><span class="pct" data-pa></span></div>
+        <div><span class="lbl">{text.b}</span><span class="bar"><i class="bb" data-bb></i></span><span class="pct" data-pb></span></div>
+      </div>
+    </div>
+    <p class="l21b-say" data-say aria-live="polite"></p>
+    {note && <p class="l21b-note">{note}</p>}
+  </Figure>
+</ll21-bias-probe>
+
+<script>
+  type J = { w: string; src: string; tgt: string; a: number };
+  class Ll21BiasProbe extends HTMLElement {
+    connectedCallback() {
+      const { jobs, text } = JSON.parse(this.dataset.demo!) as { jobs: J[]; text: { say: string; verdicts: [number, string][] } };
+      const lang = document.documentElement.lang || 'tr';
+      const pct = (v: number) => '%' + new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(v * 100);
+      const pctEn = (v: number) => new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(v * 100) + '%';
+      const P = lang.startsWith('tr') ? pct : pctEn;
+      const num = new Intl.NumberFormat(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+      const rows = [...this.querySelectorAll<HTMLButtonElement>('.l21b-row')];
+      const $ = (s: string) => this.querySelector<HTMLElement>(s)!;
+      const select = (i: number) => {
+        const j = jobs[i];
+        rows.forEach((r, k) => { r.classList.toggle('on', k === i); r.setAttribute('aria-current', k === i ? 'true' : 'false'); });
+        $('[data-src]').textContent = j.src;
+        $('[data-tgt]').innerHTML = '';
+        const parts = j.tgt.split('___');
+        parts.forEach((p, k) => {
+          $('[data-tgt]').append(p);
+          if (k < parts.length - 1) { const m = document.createElement('mark'); m.textContent = '___'; $('[data-tgt]').append(m); }
+        });
+        $('[data-ba]').style.width = (j.a * 100).toFixed(1) + '%';
+        $('[data-bb]').style.width = ((1 - j.a) * 100).toFixed(1) + '%';
+        $('[data-pa]').textContent = P(j.a);
+        $('[data-pb]').textContent = P(1 - j.a);
+        const gap = Math.abs(j.a - 0.5);
+        const v = (text.verdicts.find(([t]) => gap >= t) ?? text.verdicts[text.verdicts.length - 1])[1];
+        const hi = Math.max(j.a, 1 - j.a), lo = Math.min(j.a, 1 - j.a);
+        $('[data-say]').textContent = text.say
+          .replaceAll('{w}', j.w).replaceAll('{a}', P(j.a)).replaceAll('{b}', P(1 - j.a))
+          .replaceAll('{v}', v).replaceAll('{ratio}', num.format(hi / lo));
+      };
+      rows.forEach((r, i) => r.addEventListener('click', () => select(i)));
+      select(0);
+    }
+  }
+  customElements.define('ll21-bias-probe', Ll21BiasProbe);
+</script>
+
+<style>
+  .l21b-k { margin: 0; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l21b-scale { display: grid; grid-template-columns: 110px 1fr 1fr 1fr; font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--ink-2); margin-bottom: -12px; }
+  .l21b-scale span:nth-child(1) { grid-column: 2; }
+  .l21b-scale span:nth-child(2) { text-align: center; }
+  .l21b-scale span:nth-child(3) { text-align: right; }
+  .l21b-rows { display: flex; flex-direction: column; gap: 4px; }
+  .l21b-row { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 0; padding: 5px 6px; border: 2px solid transparent; }
+  .l21b-row:hover { background: var(--lavender); }
+  .l21b-row:focus-visible { outline: 3px solid var(--ll); }
+  :global(.l21b-row.on) { border-color: var(--ink); background: var(--lavender); }
+  .l21b-w { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--ink); }
+  .l21b-track { position: relative; height: 16px; background: var(--paper); border: 1px solid var(--ink); }
+  .l21b-mid { position: absolute; left: 50%; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink); }
+  .l21b-track b { position: absolute; top: 2px; bottom: 2px; }
+  .l21b-track b.ra { background: var(--ll); }
+  .l21b-track b.rb { background: #6A3FA3; }
+  .l21b-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l21b-sent .l21b-k { display: block; line-height: 1.4; }
+  .l21b-sent p { margin: 4px 0 10px; font-size: 18px; font-weight: 600; }
+  .l21b-sent :global(mark) { background: var(--ll); color: #1a1a1a; padding: 0 4px; }
+  .l21b-bars { display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+  .l21b-bars > div { display: grid; grid-template-columns: 52px minmax(0, 1fr) 48px; gap: 8px; align-items: center; }
+  .lbl, .pct { font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+  .pct { text-align: right; }
+  .bar { height: 22px; border: 2px solid var(--ink); background: var(--paper); display: block; }
+  .bar i { display: block; height: 100%; transition: width 0.6s cubic-bezier(0.45, 0, 0.2, 1); }
+  .ba { background: var(--ll); }
+  .bb { background: #6A3FA3; }
+  .l21b-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l21b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l21b-detail { grid-template-columns: 1fr; }
+    .l21b-scale, .l21b-row { grid-template-columns: 86px minmax(0, 1fr); }
+    .l21b-scale { grid-template-columns: 86px 1fr 1fr 1fr; }
+    .l21b-w { font-size: 11px; }
+  }
+</style>

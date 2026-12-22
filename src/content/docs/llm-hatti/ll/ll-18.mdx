@@ -4,5 +4,458 @@ code: "LL-18"
 line: "ll"
 order: 18
 shortName: "Küçük modeller"
+subtitle: Birkaç milyar parametrelik bir model telefonuna sığıyor. Peki ne kadar iyi ve ne zaman yeterli?
+description: "Küçük dil modeli ne demek, birkaç milyar parametrelik modeller nasıl bu kadar iyi oluyor (veri kalitesi, sentetik veri, Chinchilla’nın ötesinde uzun eğitim, distillation), telefonda, dizüstünde ve tarayıcıda nasıl çalışıyorlar, belleğe sığıp sığmadıkları nasıl hesaplanıyor, nerede işe yarıyorlar, nerede tıkanıyorlar ve kolay soruları küçük modele, zorları büyük modele gönderen yönlendirme nasıl kuruluyor. Etkileşimli örneklerle."
 why: "Her işe dev model gerekmez: lokalde, telefonda, ucuza çalışanlar."
+quip: "Doğru soruya küçük model, zor soruya büyük model."
+readingMinutes: 40
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: "SmolLM - blazingly fast and remarkably powerful"
+    source: Hugging Face · blog
+    note: 135M, 360M ve 1,7B parametrelik SmolLM modellerinin nasıl eğitildiğini ve eğitim verisinin (sentetik ders kitapları, eğitim odaklı web sayfaları, eğitim amaçlı Python kodu) nasıl hazırlandığını anlatıyor. 3. bölümle birlikte oku.
+    url: https://huggingface.co/blog/smollm
+  - kind: BLOG
+    title: "Llama 3.2: Revolutionizing edge AI and vision with open, customizable models"
+    source: Meta AI · blog
+    note: 1B ve 3B modellerin Llama 3.1 8B’den budanarak ve 8B ile 70B modellerin logit’leriyle distillation yapılarak nasıl üretildiğini kısaca anlatıyor.
+    url: https://ai.meta.com/blog/llama-3-2-connect-2024-vision-edge-mobile-devices/
+  - kind: DOCS
+    title: Ollama
+    source: Ollama · GitHub README ve dokümantasyon
+    note: Küçük bir modeli tek komutla bilgisayarında çalıştırmanın en kolay yolu. 8. bölümdeki deneyler bunu kullanıyor.
+    url: https://github.com/ollama/ollama
+  - kind: REPO
+    title: llama.cpp
+    source: ggml-org · GitHub
+    note: Ollama dahil birçok yerel çalıştırma aracının altındaki motor. GGUF dosya biçimini ve quantization türlerini buradan öğrenebilirsin.
+    url: https://github.com/ggml-org/llama.cpp
+  - kind: DOCS
+    title: Transformers.js
+    source: Hugging Face · docs
+    note: Modelleri sunucu olmadan doğrudan tarayıcıda çalıştırmak için. 4. bölümdeki “tarayıcıda çalışan model” fikrinin pratik karşılığı.
+    url: https://huggingface.co/docs/transformers.js
+papers:
+  - title: "Phi-3 Technical Report: A Highly Capable Language Model Locally on Your Phone"
+    authors: Abdin ve ark. (Microsoft)
+    year: 2024
+    note: 3,8B parametrelik phi-3-mini’nin 3,3T token’la eğitilmesi, 4 bit ile yaklaşık 1,8 GB’a inmesi ve bir iPhone 14’te çalışması. Bu istasyonun ana kaynaklarından biri.
+    url: https://arxiv.org/abs/2404.14219
+  - title: Textbooks Are All You Need
+    authors: Gunasekar ve ark. (Microsoft)
+    year: 2023
+    note: phi-1. “Ders kitabı kalitesinde” filtrelenmiş web verisi ve sentetik ders kitaplarıyla eğitilmiş 1,3B’lik bir kod modeli. Veri kalitesi fikrinin başlangıç noktası.
+    url: https://arxiv.org/abs/2306.11644
+  - title: Distilling the Knowledge in a Neural Network
+    authors: Hinton, Vinyals, Dean
+    year: 2015
+    note: Distillation’ı ve temperature ile yumuşatılmış hedefleri tanıtan makale. Kısa ve okunaklı.
+    url: https://arxiv.org/abs/1503.02531
+  - title: "DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter"
+    authors: Sanh ve ark. (Hugging Face)
+    year: 2019
+    note: Distillation’ın dil modellerindeki klasik örneği. BERT’i %40 küçültüp %60 hızlandırırken dil anlama yeteneğinin %97’sini koruyor.
+    url: https://arxiv.org/abs/1910.01108
+  - title: Training Compute-Optimal Large Language Models
+    authors: Hoffmann ve ark. (DeepMind)
+    year: 2022
+    note: Chinchilla makalesi. “Parametre başına yaklaşık 20 token” kuralı buradan geliyor. Küçük modellerin bu kuralı neden bilerek aştığını 3.2. bölümde konuşuyoruz.
+    url: https://arxiv.org/abs/2203.15556
+  - title: "Gemma 2: Improving Open Language Models at a Practical Size"
+    authors: Gemma Team (Google DeepMind)
+    year: 2024
+    note: 2B ve 9B modellerin sıradaki token tahmini yerine knowledge distillation ile eğitildiğini anlatıyor.
+    url: https://arxiv.org/abs/2408.00118
+  - title: "RouteLLM: Learning to Route LLMs with Preference Data"
+    authors: Ong ve ark.
+    year: 2024
+    note: Soruları güçlü ve zayıf model arasında paylaştıran router’ların nasıl eğitildiği. 7. bölümle birlikte oku.
+    url: https://arxiv.org/abs/2406.18665
+sideNote: Bu istasyondaki bellek hesapları bilinçli olarak kaba tutuldu. Bir modelin gerçekte kapladığı yer quantization türüne, context uzunluğuna ve kullandığın programa göre değişiyor. Bit başına hesabın ayrıntısı LL-14’te, KV cache’in ne kadar yer tuttuğu LL-15’te.
+seeAlso: [LL-14, LL-15, LL-16, LL-13, LL-17]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Ll18FitCalc from '../../../../components/mdx/Ll18FitCalc.astro';
+import Ll18Distill from '../../../../components/mdx/Ll18Distill.astro';
+import Ll18Scatter from '../../../../components/mdx/Ll18Scatter.astro';
+import Ll18Router from '../../../../components/mdx/Ll18Router.astro';
+
+LL-01’de bir modelin aslında devasa bir sayı tablosu olduğunu, parametrelerin de bu tablodaki sayılar olduğunu görmüştük. LL-14’te bu sayıları daha az bitle saklayarak modeli küçültmeyi, LL-16’da da bir token üretmenin neden çoğunlukla belleğin hızına takıldığını konuştuk. LL-17’de ise ağırlıkları indirilebilen açık modellerle tanıştık. Bu istasyonda bu dört fikri bir araya getirip pratik bir soruya cevap arayacağız, çünkü günlük işlerin büyük kısmında karşına çıkacak soru tam olarak bu. Elimdeki iş için gerçekten dev bir model gerekiyor mu, yoksa telefonda ya da dizüstünde çalışan küçük bir model yeter mi?
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, 3,8 milyar parametrelik bir model telefonuma sığar mı ve bunu kafadan nasıl hesaplarım? İkincisi, bir yıl önce 70 milyar parametreyle alınan bir sonuç nasıl oluyor da 4 milyarın altında bir modelle alınabiliyor? Üçüncüsü, küçük bir model nerede yeterli, nerede tıkanıyor ve ikisini aynı sistemde nasıl birlikte kullanırım? Her fikri yine önce bir örnek ve bir şekille göstereceğim, sonra düz bir dille anlatacağım, formüller de en sona kalacak.
+
+## 1. “Küçük” ne demek?
+
+Küçük dil modeli (small language model, kısaca SLM) için herkesin kabul ettiği resmî bir sınır yok. Bu kelime göreceli, çünkü 2019’da 1,5 milyar parametrelik GPT-2 “büyük” sayılırken bugün aynı boyuttaki bir model rahatlıkla “küçük” diye anılıyor. Pratikte insanlar küçük model derken genellikle 10 milyar parametrenin altındaki modelleri kastediyor ve bunların en ilginç kısmı 1 ile 4 milyar arasındaki, yani telefona ve sıradan bir dizüstüne sığabilen modeller. Bu istasyonda ben de bu kaba sınırı kullanacağım.
+
+Bu boyuttaki modellerin hepsi aynı aileden gelmiyor ve her birinin farklı bir hikâyesi var. Aşağıdaki tabloda bu istasyonda adı geçecek ailelerden bazılarını topladım. Boyutları modellerin kendi duyurularından ve model kartlarından aldım.
+
+| Aile | Kim yaptı | Küçük boyutlar | Bu istasyonda neden önemli |
+|---|---|---|---|
+| SmolLM / SmolLM2 | Hugging Face | 135M, 360M, 1,7B | Eğitim verisi ve tarifi açık. |
+| Llama 3.2 | Meta | 1B, 3B | 8B modelden budanıp büyük modellerden distillation ile üretildi. |
+| Phi-3-mini | Microsoft | 3,8B | Telefonda çalıştırılan ve veri kalitesine dayanan bir model. |
+| Gemma 2 / Gemma 3 | Google | 2B (Gemma 2), 1B ve 4B (Gemma 3) | Gemma 2’nin küçük modelleri distillation ile eğitildi. |
+| Qwen2.5 | Alibaba | 0,5B, 1,5B, 3B, 7B | Aynı ailede çok sayıda boyut, çok dilli eğitim. |
+
+Tablodaki M milyon, B ise İngilizcedeki “billion” yani milyar anlamına geliyor, dolayısıyla 360M 360 milyon parametre demek. Bu modellerin neredeyse hepsi LL-17’de konuştuğumuz anlamda açık ağırlıklı, yani dosyalarını indirip kendi bilgisayarında çalıştırabiliyorsun. Küçük modellerin bu kadar ilgi görmesinin asıl sebebi de bu. Bir modeli kendi cihazında çalıştırabiliyorsan verin cihazından hiç çıkmıyor, internete ihtiyacın kalmıyor ve her soru için bir API faturası ödemiyorsun.
+
+## 2. Bir model nereye sığar?
+
+“Bu model telefonuma sığar mı?” sorusunun cevabı, birkaç saniyede kafadan yapabileceğin bir çarpma işlemi. Bir modelin bellekte kapladığı yerin büyük kısmı ağırlıklarından, yani parametrelerinden oluşuyor. Her parametre belirli sayıda bitle saklanıyor ve 8 bit 1 bayt ettiği için ağırlıkların kapladığı yer şu formülle bulunuyor:
+
+```text
+ağırlıkların boyutu (bayt) = parametre sayısı × parametre başına bit ÷ 8
+```
+
+Bunu Phi-3 teknik raporundaki örnekle deneyelim. phi-3-mini 3,8 milyar parametreli bir model ve rapor, modelin 4 bit’e quantize edildiğinde yaklaşık 1,8 GB yer kapladığını söylüyor. Hesabı elle yapalım:
+
+```text
+3,8 × 10⁹ parametre × 4 bit ÷ 8 = 1,9 × 10⁹ bayt = 1,9 GB
+1,9 × 10⁹ bayt ÷ 1.073.741.824 (1 GiB) ≈ 1,77 GiB
+```
+
+Bulduğumuz sayı raporla neredeyse birebir örtüşüyor. Aradaki küçük fark, bellek miktarlarının bazen 10’un katlarıyla (GB), bazen de 2’nin katlarıyla (GiB) yazılmasından kaynaklanıyor. Aynı model 16 bit ile saklansaydı bunun dört katı, yani yaklaşık 7,6 GB yer tutacaktı. LL-14’te gördüğün quantization’ın küçük modeller için neden bu kadar önemli olduğu bu iki sayının arasındaki farkta saklı.
+
+Ağırlıklar hikâyenin tamamı değil. Model çalışırken LL-15’te gördüğümüz KV cache de bellekte yer tutuyor ve bu yer context uzadıkça büyüyor. Bunun yanında modeli çalıştıran programın kendisi ve ara hesaplar için de biraz yer gerekiyor. Ben kafadan hesap yaparken ağırlıkların üstüne yaklaşık %20 pay ekliyorum. Bu resmî bir kural sayılmaz, kısa ve orta uzunluktaki sohbetler için işe yarayan kaba bir tahmin.
+
+Hesabın öbür tarafında cihaz var. 8 GB RAM’i olan bir telefonun bu belleğin tamamını tek bir modele vermesi mümkün değil, çünkü işletim sistemi ve açık uygulamalar da yer istiyor. Aynı şey dizüstü bilgisayar için de geçerli. Aşağıdaki hesaplayıcıda bir model seç ya da kaydırıcıyla parametre sayısını kendin ayarla, sonra bit genişliğini değiştir ve modelin üç farklı cihazın kullanılabilir belleğine sığıp sığmadığına bak. Hesaplayıcı her seçimden sonra sonucu bir cümleyle de özetliyor.
+
+<Ll18FitCalc
+  n={1}
+  label="Bu model sığar mı?"
+  models={[
+    { name: 'SmolLM2 360M', p: 0.36 },
+    { name: 'Llama 3.2 1B', p: 1.24 },
+    { name: 'Llama 3.2 3B', p: 3.21 },
+    { name: 'Phi-3-mini', p: 3.8 },
+    { name: 'Llama 3.1 8B', p: 8.03 },
+    { name: 'Llama 3.1 70B', p: 70.6 },
+  ]}
+  bits={[{ label: '16 bit', b: 16 }, { label: '8 bit', b: 8 }, { label: '4 bit', b: 4 }]}
+  devices={[
+    { name: 'TELEFON · 8 GB RAM', short: 'telefon', ram: 8, usable: 4, bw: 50 },
+    { name: 'DİZÜSTÜ · 16 GB ORTAK BELLEK', short: 'dizüstü', ram: 16, usable: 11, bw: 100 },
+    { name: 'MASAÜSTÜ GPU · 24 GB VRAM', short: 'masaüstü GPU', ram: 24, usable: 22, bw: 1000 },
+  ]}
+  start={{ model: 3, bits: 2 }}
+  text={{
+    model: 'HAZIR MODEL', custom: 'Seçtiğin boyuttaki model', params: 'PARAMETRE SAYISI', bits: 'PARAMETRE BAŞINA BİT',
+    weights: 'Ağırlıklar', total: 'Toplam (+%20 pay)', billion: 'milyar',
+    ok: 'RAHAT SIĞAR', tight: 'SINIRDA', no: 'SIĞMAZ', usable: 'Kullanılabilir', speed: 'hız üst sınırı', tps: 'token/sn',
+    say: '{m} {b} ile ağırlıklar için {w} GB, pay ile birlikte yaklaşık {t} GB bellek istiyor. Bu haliyle sığdığı cihazlar: {fit}.',
+    none: 'üç cihazdan hiçbiri',
+  }}
+  note="Temsili. Kullanılabilir bellek ve bant genişliği değerleri kaba varsayımlar: telefonda belleğin yarısı, dizüstünde Apple M2 sınıfı bir makine (100 GB/s), GPU olarak RTX 4090 sınıfı bir kart (yaklaşık 1 TB/s). Gerçek 4-bit dosyalar ölçek değerleri yüzünden parametre başına 4’ten biraz fazla bit kullanıyor."
+/>
+
+Hesaplayıcıyla biraz oynadıysan birkaç şey dikkatini çekmiştir. Phi-3-mini 4 bit ile telefonun kullanılabilir belleğine rahatça sığıyor, ama aynı model 16 bit ile telefona sığmıyor. Llama 3.1 8B 16 bit ile dizüstüne sığmazken 4 bit’e indiğinde rahatça sığıyor. Llama 3.1 70B ise 4 bit’te bile yaklaşık 35 GB tuttuğu için üç cihazın hiçbirine sığmıyor. Kısacası küçük boyut quantization ile birleştiğinde, modeli sıradan cihazlara taşıyan şey oluyor.
+
+Hesaplayıcının her cihaz için yazdığı “hız üst sınırı” da LL-16’dan tanıdık gelecek. Model her yeni token’ı üretirken bütün ağırlıklarını bellekten bir kez okumak zorunda olduğu için, saniyede üretebileceği token sayısı kabaca belleğin bant genişliğinin modelin boyutuna bölünmesiyle sınırlanıyor:
+
+```text
+token/sn üst sınırı ≈ bellek bant genişliği ÷ ağırlıkların boyutu
+telefon, phi-3-mini 4 bit: 50 GB/s ÷ 1,9 GB ≈ 26 token/sn
+```
+
+Phi-3 raporu, modelin bir iPhone 14’te saniyede 12 token’dan fazla ürettiğini söylüyor. Bu sayı bizim üst sınırımızın altında kalıyor ve beklediğimiz de bu, çünkü üst sınır belleğin her an tam hızla okunduğunu varsayıyor ve gerçekte buna hiçbir zaman ulaşılmıyor. Yine de bu basit bölme, bir modelin bir cihazda kullanılabilir bir hızda çalışıp çalışmayacağını önceden kestirmek için çok işe yarıyor. Aynı formül küçük modellerin neden hızlı olduğunu da açıklıyor, çünkü model küçüldükçe her token için okunması gereken bayt sayısı da azalıyor.
+
+## 3. Küçük modeller nasıl bu kadar iyi oluyor?
+
+Bu istasyonun en ilginç sorusu bu. 2020’de 175 milyar parametrelik GPT-3’ün zorlandığı bir sınavda, 2024’te 3,8 milyar parametrelik bir model çok daha yüksek puan alabiliyor. Bunun tek bir sihirli sebebi yok, birlikte çalışan üç ayrı fikir var ve aşağıda onları sırayla açacağım. Birincisi modele daha iyi veri vermek, ikincisi modeli çok daha uzun süre eğitmek, üçüncüsü ise büyük bir modelin bildiklerini küçük modele aktarmak.
+
+### 3.1. Daha az ama daha iyi veri
+
+Bir dil modeli ön eğitimde (pretraining) internetten toplanmış devasa miktarda metin okuyor. Bu metinlerin önemli bir kısmı reklam, tekrar eden şablon sayfalar, yarım kalmış forum mesajları ve bilgi açısından çok zayıf içerikler. Büyük bir model bu gürültüyü kaldırabiliyor, çünkü onu sindirecek çok yeri var. Küçük bir modelin ise her parametresi değerli ve onu gürültüyle harcamak pahalıya patlıyor.
+
+Microsoft’un 2023 tarihli “Textbooks Are All You Need” makalesi bu sezgiyi açıkça test etti. Ekip 1,3 milyar parametrelik phi-1 modelini, “ders kitabı kalitesinde” olacak şekilde filtrelenmiş yaklaşık 6 milyar token’lık web verisi ve GPT-3.5 ile üretilmiş yaklaşık 1 milyar token’lık sentetik ders kitabı ve alıştırmayla eğitti. Bu küçük model, Python kodu yazma testlerinde kendisinden çok daha büyük modellerle yarışabildi. Phi-3 teknik raporu da aynı yolu izliyor ve eğitim verisini yoğun biçimde filtrelenmiş web verisi ile sentetik verinin karışımı olarak tarif ediyor. Web verisi “eğitim değerine” göre filtreleniyor, sentetik veri ise büyük bir LLM’e yazdırılıyor.
+
+Hugging Face’in SmolLM ailesi bu tarifin açık bir örneği. SmolLM’in eğitim verisi olan SmolLM-Corpus üç parçadan oluşuyor. Birincisi Mixtral modeline yazdırılmış yaklaşık 28 milyar token’lık sentetik ders kitabı ve hikâyeden oluşan Cosmopedia v2. İkincisi, eğitim değeri yüksek bulunan web sayfalarından oluşan yaklaşık 220 milyar token’lık FineWeb-Edu. Üçüncüsü ise eğitim amaçlı Python kodlarından oluşan yaklaşık 4 milyar token’lık Python-Edu. FineWeb-Edu’daki “eğitim değeri yüksek” sayfaların seçiminde de bir model kullanıldığını belirtmekte fayda var. Yani bir modelin verisini başka bir model ayıklıyor ya da yazıyor.
+
+Burada bir uyarıyı atlamamak gerekiyor. Sentetik veri, onu üreten modelin hatalarını ve önyargılarını da beraberinde taşıyor. Bu yüzden iyi tarifler sentetik veriyi gerçek web verisiyle karıştırıyor ve üretilen metinleri de ayrıca filtreliyor.
+
+### 3.2. Chinchilla’nın önerdiğinden çok daha uzun eğitim
+
+2022’de DeepMind’ın yayımladığı Chinchilla makalesi, belirli bir eğitim bütçesiyle en iyi modeli elde etmek için parametre sayısı ile eğitim verisinin nasıl dengelenmesi gerektiğini inceledi. Vardığı sonuç kabaca her parametre için yaklaşık 20 token eğitim verisi kullanmaktı. Makalenin kendi modeli Chinchilla da 70 milyar parametreye sahipti ve 1,4 trilyon token ile eğitilmişti, yani parametre başına 20 token.
+
+Bugünün küçük modelleri bu kuralı bile bile çok aşıyor. Aşağıdaki tabloda bazı modellerin parametre başına kaç token gördüğünü hesapladım:
+
+| Model | Parametre | Eğitim token’ı | Token / parametre |
+|---|---|---|---|
+| Chinchilla (2022) | 70B | 1,4T | 20 |
+| Phi-3-mini (2024) | 3,8B | 3,3T | ≈ 870 |
+| Llama 3 8B (2024) | 8B | 15T’den fazla | ≈ 1.900 |
+| SmolLM2-1.7B (2024) | 1,7B | 11T | ≈ 6.500 |
+
+SmolLM2-1.7B, Chinchilla kuralının önerdiğinin 300 katından fazla veri görmüş. Peki ekipler neden “en verimli” noktayı bırakıp modellerini bu kadar uzun eğitiyor? Çünkü Chinchilla sadece eğitimin maliyetine bakıyor ve modelin sonra milyonlarca kez çalıştırılmasının maliyetini hesaba katmıyor. Kaba bir yaklaşımla eğitimin maliyeti parametre sayısı ile token sayısının çarpımıyla, bir token üretmenin maliyeti ise sadece parametre sayısıyla büyüyor:
+
+```text
+eğitim hesabı   ≈ 6 × N × D   (N: parametre, D: eğitim token’ı)
+çıkarım hesabı  ≈ 2 × N       (üretilen her token için)
+
+Llama 3 8B:  6 × 8×10⁹ × 15×10¹² ≈ 7,2 × 10²³ işlem
+Chinchilla’ya göre 8B için önerilen veri: 20 × 8×10⁹ = 160 milyar token
+```
+
+Bu hesabın asıl söylediği, bir modeli bir kez eğitip milyonlarca kullanıcı için milyarlarca kez çalıştırdığın. Eğitime fazladan harcadığın her işlem bir kere ödeniyor, modelin küçük olmasından kazandığın ise her soruda tekrar tekrar cebine giriyor. Üstelik Meta, Llama 3’ü duyururken 8B ve 70B modellerin 15 trilyon token’a kadar eğitildiklerinde bile iyileşmeye devam ettiğini yazıyordu. Yani küçük model kolay kolay doymuyor ve ona veri vermeye devam ettikçe yavaş da olsa iyileşiyor. Bu yaklaşıma bazen *over-training* deniyor. Buradaki “aşırı” kelimesi sadece Chinchilla’nın hesapladığı noktanın ötesine bilerek geçildiğini anlatıyor.
+
+### 3.3. Distillation: büyük modelden küçüğe ders
+
+Üçüncü fikir bence en zarif olanı. Elinde zaten çok iyi, büyük bir model varsa, küçük modeli sıfırdan öğrenmeye bırakmak yerine büyük modelden öğrenmesini sağlayabilirsin. Bu yönteme *knowledge distillation* deniyor. Büyük model *öğretmen* (teacher), küçük model ise *öğrenci* (student) oluyor.
+
+Bunun neden işe yaradığını görmek için LL-01’deki sıradaki token tahminine dönelim. Normal ön eğitimde model “Kedi süt ___” cümlesini görüyor ve verideki devam “içti” olduğu için sadece bu cevap doğru kabul ediliyor. Oysa “sevdi”, “döktü” ya da “istedi” de gayet makul devamlar. Büyük bir öğretmen model bu cümleye baktığında tek bir cevap vermiyor, bütün adaylara bir olasılık dağıtıyor ve bu dağılım tek bir doğru cevaptan çok daha fazla bilgi taşıyor. Aşağıdaki animasyonda öğrencinin bu dağılımı taklit etmeyi nasıl öğrendiğini adım adım izleyebilirsin.
+
+<Ll18Distill
+  n={2}
+  label="Öğretmenden öğrenciye"
+  prompt="Kedi süt ___"
+  words={['içti', 'sevdi', 'döktü', 'istedi', 'uçtu']}
+  rows={[
+    { id: 'hard', name: 'VERİDEKİ CEVAP (HARD LABEL)', kind: 'hard' },
+    { id: 'teacher', name: 'ÖĞRETMEN · BÜYÜK MODEL', kind: 'teacher' },
+    { id: 'student', name: 'ÖĞRENCİ · KÜÇÜK MODEL', kind: 'student' },
+  ]}
+  frames={[
+    { caption: 'Normal ön eğitimde model sadece veride gerçekten geçen kelimeyi görüyor. Bu cümlede o kelime “içti” olduğu için hedef, “içti” için %100 ve diğerleri için %0 oluyor. “Sevdi” ile “uçtu” arasında hiçbir fark gözetilmiyor, ikisi de aynı derecede yanlış sayılıyor.',
+      vals: { hard: [100, 0, 0, 0, 0] } },
+    { caption: 'Şimdi aynı cümleyi eğitilmiş büyük bir modele soruyoruz. Öğretmen “içti” için %68 veriyor, ama “sevdi”ye %17 ve “döktü”ye %9 ayırıyor, “uçtu”ya ise neredeyse hiç olasılık vermiyor. Bu dağılım hangi yanlışların makul, hangilerinin saçma olduğunu da anlatıyor. Hinton konuşmalarında bu ek bilgiye “karanlık bilgi” (dark knowledge) diyor.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [68, 17, 9, 5, 0.5] }, tag: { teacher: 'T = 1' } },
+    { caption: 'Öğretmenin dağılımı hâlâ “içti”ye çok yaslanmış durumda, bu yüzden diğer adaylardaki bilgi silik kalıyor. Bunu düzeltmek için softmax’tan önce bütün skorları bir temperature değerine, burada 2’ye bölüyoruz. Dağılım yumuşuyor, “içti” %45’e iniyor ve ikinci, üçüncü adaylar daha görünür hale geliyor. Öğrenci artık bu yumuşak hedefe bakarak öğrenecek.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [45, 22, 17, 12, 4] }, tag: { teacher: 'T = 2 · yumuşatılmış' } },
+    { caption: 'Eğitimin başında öğrencinin parametreleri rastgele olduğu için tahminleri de neredeyse düz bir dağılım ve “uçtu” ile “içti” arasında bir fark görmüyor. Kayıp fonksiyonu öğrencinin dağılımı ile öğretmenin yumuşatılmış dağılımı arasındaki farkı ölçüyor ve bu fark şu an çok büyük.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [45, 22, 17, 12, 4], student: [22, 18, 20, 19, 21] }, tag: { teacher: 'T = 2', student: 'eğitimin başı' } },
+    { caption: 'Gradient descent her adımda öğrencinin parametrelerini, dağılımı öğretmenin dağılımına biraz daha benzeyecek yönde kaydırıyor. Birkaç bin adım sonra öğrenci “içti”yi öne çıkarmaya ve “uçtu”yu geri plana itmeye başlıyor.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [45, 22, 17, 12, 4], student: [38, 20, 18, 15, 9] }, tag: { teacher: 'T = 2', student: 'birkaç bin adım sonra' } },
+    { caption: 'Eğitimin sonunda öğrencinin dağılımı öğretmeninkine çok yaklaştı. Öğrenci yalnızca doğru cevabı değil, öğretmenin hangi yanlışları makul bulduğunu da öğrendi. Pratikte kayıp çoğunlukla iki parçadan oluşuyor. Bir parça öğrenciyi öğretmenin yumuşak dağılımına, diğer parça ise verideki gerçek cevaba yaklaştırıyor.',
+      vals: { hard: [100, 0, 0, 0, 0], teacher: [45, 22, 17, 12, 4], student: [44, 23, 16, 12, 5] }, tag: { teacher: 'T = 2', student: 'eğitimin sonu' } },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', pause: '❚❚ DURDUR' }}
+  note="Temsili. Öğretmenin olasılıkları aşağıdaki skorlardan (4,0 / 2,6 / 2,0 / 1,4 / −1,0) softmax ile gerçekten hesaplandı, öğrencinin değerleri ise anlatım için seçildi. Gerçek bir modelde aday sayısı sözlüğün tamamı kadar, yani on binlerce."
+/>
+
+Animasyondaki olasılıkları elle hesaplayalım, çünkü temperature’ın ne yaptığı sayılarda çok net görülüyor. Öğretmenin beş aday için ürettiği ham skorlar, yani logit’ler `[4,0; 2,6; 2,0; 1,4; −1,0]`. Softmax her skorun üstelini alıp hepsini toplama bölüyor:
+
+```text
+T = 1:  e^4,0 = 54,6   e^2,6 = 13,5   e^2,0 = 7,4   e^1,4 = 4,1   e^−1,0 = 0,37
+        toplam = 79,9
+        içti = 54,6 / 79,9 ≈ %68    sevdi ≈ %17    döktü ≈ %9    istedi ≈ %5    uçtu ≈ %0,5
+
+T = 2:  skorları önce 2’ye böl → [2,0; 1,3; 1,0; 0,7; −0,5]
+        içti ≈ %45    sevdi ≈ %22    döktü ≈ %17    istedi ≈ %12    uçtu ≈ %4
+```
+
+Temperature büyüdükçe skorlar arasındaki farklar küçülüyor ve dağılım düzleşiyor. Bu, LL-11’de üretim sırasında kullandığımız temperature’la aynı işlem, sadece amacı farklı. Distillation’da temperature’ı, öğretmenin ikinci ve üçüncü tercihlerindeki bilgiyi öğrenci için görünür kılmak için kullanıyoruz. Öğrencinin kaybı da iki dağılım arasındaki farkı ölçen KL ıraksaması (KL divergence) ile hesaplanıyor ve çoğu zaman sıradan cross-entropy kaybıyla birleştiriliyor:
+
+```text
+kayıp = α × KL( öğretmen_T ‖ öğrenci_T ) + (1 − α) × cross-entropy( gerçek cevap, öğrenci )
+```
+
+Formüldeki `α`, iki parçanın ne kadar ağırlık alacağını belirleyen 0 ile 1 arasında bir sayı. Bu fikir 2015’te Geoffrey Hinton, Oriol Vinyals ve Jeff Dean’in makalesiyle yaygınlaştı. Dil modellerindeki en bilinen ilk örneklerden biri ise 2019’da Hugging Face’in yayımladığı DistilBERT. Makaleye göre DistilBERT, BERT’i %40 küçültüp %60 hızlandırırken dil anlama yeteneğinin %97’sini koruyor. Bugün aynı fikir LLM’lerde de yaygın. Google, Gemma 2’nin 2B ve 9B modellerini sıradaki token tahmini yerine knowledge distillation ile eğittiğini yazıyor. Meta da Llama 3.2’nin 1B ve 3B modellerini önce Llama 3.1 8B’den budayarak (pruning) küçülttüğünü, ardından ön eğitime 8B ve 70B modellerin logit’lerini ekleyerek distillation yaptığını anlatıyor.
+
+<Callout type="not">
+“Distill edilmiş model” ifadesini başka bir anlamda da göreceksin. Örneğin DeepSeek-R1-Distill-Qwen-1.5B gibi modellerde öğrenci, öğretmenin olasılık dağılımlarını görmüyor. Onun yerine öğretmenin ürettiği cevap metinleriyle sıradan bir fine-tuning yapılıyor. Bu yönteme sequence-level distillation ya da sentetik veriyle fine-tuning diyebilirsin. İki yöntem de büyük modelin bilgisini küçük modele aktarıyor, ama ilki öğretmenin iç dağılımına erişim istiyor, ikincisi ise sadece çıktılarıyla yetiniyor.
+</Callout>
+
+### Üç fikir bir arada: aynı puan, çok daha küçük model
+
+Bu üç fikrin birlikte ne kadar büyük bir fark yarattığını görmek için tek bir sınava bakalım. MMLU, matematikten hukuka ve tıptan tarihe kadar 57 konuda dört şıklı sorulardan oluşan bir sınav ve rastgele şık işaretleyen biri ortalama %25 alıyor. Aşağıdaki grafikte yatay eksen parametre sayısını logaritmik ölçekle, dikey eksen ise MMLU puanını gösteriyor. İLERİ ile yıllar içinde nelerin değiştiğini izleyebilirsin.
+
+<Ll18Scatter
+  n={3}
+  label="Boyut ve MMLU puanı, yıllar içinde"
+  points={[
+    { id: 'gpt3', name: 'GPT-3 175B · 43,9', p: 175, s: 43.9, g: 0, side: 'l', dy: 18 },
+    { id: 'l27', name: 'Llama 2 7B · 45,3', p: 7, s: 45.3, g: 1 },
+    { id: 'l213', name: 'Llama 2 13B · 54,8', p: 13, s: 54.8, g: 1 },
+    { id: 'l270', name: 'Llama 2 70B · 68,9', p: 70, s: 68.9, g: 1, side: 'r' },
+    { id: 'mis', name: 'Mistral 7B · 60,1', p: 7.3, s: 60.1, g: 2 },
+    { id: 'l38', name: 'Llama 3 8B · 66,6', p: 8, s: 66.6, g: 3 },
+    { id: 'phi3', name: 'Phi-3-mini 3,8B · 69', p: 3.8, s: 69, g: 3, dy: -12 },
+  ]}
+  frames={[
+    { caption: '2020’de GPT-3, 175 milyar parametreyle MMLU’da %43,9 aldı. Bu puan rastgele tahminin (%25) epey üstünde, ama modelin sınavın büyük kısmında hâlâ zorlandığını gösteriyor.', show: ['gpt3'], hl: ['gpt3'] },
+    { caption: '2023’te Meta’nın Llama 2 ailesi geldi. 7B model GPT-3’le aşağı yukarı aynı puanı aldı, yani 25 kat daha küçük bir model aynı yere ulaştı. 70B model ise %68,9 ile çok daha yükseğe çıktı. Aynı aile içinde boyut büyüdükçe puanın düzenli olarak arttığına dikkat et.', show: ['gpt3', 'l27', 'l213', 'l270'], hl: ['l27', 'l213', 'l270'] },
+    { caption: 'Aynı yıl Mistral 7B, Llama 2 7B ile neredeyse aynı boyutta olmasına rağmen %60,1 aldı ve iki kat büyük Llama 2 13B’yi geçti. Boyut aynı kaldığında farkı verinin ve eğitim tarifinin yarattığını gösteren güçlü işaretlerden biri bu.', show: ['gpt3', 'l27', 'l213', 'l270', 'mis'], hl: ['mis', 'l27', 'l213'] },
+    { caption: '2024’te Llama 3 8B, 15 trilyondan fazla token’la eğitilerek %66,6’ya ulaştı. Phi-3-mini ise filtrelenmiş ve sentetik veriyle eğitilmiş 3,8 milyar parametresiyle raporunda %69 puan bildirdi.', show: ['gpt3', 'l27', 'l213', 'l270', 'mis', 'l38', 'phi3'], hl: ['l38', 'phi3'] },
+    { caption: 'Turuncu ok hikâyenin özetini gösteriyor. 2023’te 70 milyar parametreyle alınan puan, 2024’te 18 kat daha küçük bir modelle alındı. Bunu mümkün kılan, 3. bölümde konuştuğumuz veri kalitesi, uzun eğitim ve distillation’dı ve bunun için yeni bir mimariye gerek olmadı.', show: ['gpt3', 'l27', 'l213', 'l270', 'mis', 'l38', 'phi3'], hl: ['l270', 'phi3'], arrow: ['l270', 'phi3'] },
+  ]}
+  text={{ x: 'PARAMETRE (LOG ÖLÇEK)', y: 'MMLU %', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', pause: '❚❚ DURDUR' }}
+  note="Puanlar her modelin kendi makalesinden ya da model kartından alındı (GPT-3: MMLU makalesi; Llama 2: Llama 2 makalesi; Mistral 7B: Mistral makalesi; Llama 3 8B: Meta model kartı; Phi-3-mini: Phi-3 raporu). Değerlendirme ayarları birebir aynı olmadığı için grafiği kesin bir sıralama olarak değil, genel eğilimi gösteren bir resim olarak oku."
+/>
+
+Bu grafiği yorumlarken bir konuda dikkatli olmak gerekiyor ve bunu LL-20’de ayrıntılı konuşacağız. Tek bir sınavdaki puan, bir modelin her şeyde aynı derecede iyi olduğu anlamına gelmiyor. Küçük modeller özellikle sınav tarzı sorularda çok iyileşti, ama 6. bölümde göreceğimiz gibi bazı konularda büyük modellerin gerisinde kalmaya devam ediyorlar.
+
+<PullQuote>Doğru soruya küçük model, zor soruya büyük model.</PullQuote>
+
+## 4. Nerede çalışıyorlar?
+
+Küçük bir modeli nerede çalıştırabileceğini 2. bölümdeki hesap belirliyor. Model ve onun için gereken pay cihazın kullanılabilir belleğine sığıyorsa, model o cihazda çalışabiliyor. Bugün bu sınır sana sandığından çok daha fazla seçenek bırakıyor.
+
+**Dizüstü ve masaüstü bilgisayar.** En kolay başlangıç noktası burası. llama.cpp, modelleri sıradan işlemcilerde ve Apple Silicon gibi ortak bellekli çiplerde verimli çalıştırmak için yazılmış açık kaynaklı bir C/C++ projesi ve modelleri, quantize edilmiş ağırlıkları taşıyan GGUF adlı bir dosya biçiminde kullanıyor. Ollama ve LM Studio gibi araçlar bu motoru kullanıcı dostu bir arayüzle sarıyor. Ollama’da tek bir komut modeli indiriyor, belleğe yüklüyor ve seninle sohbet etmeye başlıyor. 16 GB belleği olan bir dizüstü, 4 bit’e indirilmiş 7–8 milyar parametrelik bir modeli rahatça çalıştırabiliyor.
+
+**Telefon.** Phi-3 raporu, 4 bit’e quantize edilmiş phi-3-mini’nin A16 Bionic çipli bir iPhone 14’te, internet bağlantısı olmadan saniyede 12 token’dan fazla ürettiğini gösteriyor. Telefon üreticileri de kendi küçük modellerini işletim sistemine yerleştirmeye başladı. Apple, Apple Intelligence için yaklaşık 3 milyar parametrelik bir cihaz içi model kullandığını açıkladı, Google ise Gemini Nano’yu Android cihazlarda çalıştırıyor. Bu modeller bildirim özetleme, mesajlara hızlı cevap önerme ve metin düzeltme gibi kısa işleri cihazdan çıkmadan yapıyor.
+
+**Tarayıcı.** Bir modeli kurulum gerektirmeden doğrudan bir web sayfasının içinde çalıştırmak da mümkün. Transformers.js ve WebLLM gibi kütüphaneler modeli tarayıcıya indirip WebGPU ya da WebAssembly ile kullanıcının kendi cihazında çalıştırıyor. Hugging Face de SmolLM’in 135M ve 360M modelleri için tarayıcıda çalışan WebGPU demoları yayımladı. Bu yaklaşımın en güzel yanı, sunucuya hiçbir veri gitmemesi ve sunucu maliyetinin sıfır olması.
+
+**Edge cihazlar.** Fabrikadaki bir kontrol bilgisayarı, bir araç içi sistem ya da internete bağlı olmayan bir sahadaki küçük bir sunucu da aynı mantıkla çalışıyor. Bu cihazlarda bellek ve enerji çok kısıtlı olduğu için genellikle birkaç yüz milyon ile 1–2 milyar parametre arasındaki modeller tercih ediliyor.
+
+## 5. Ne işe yarıyorlar?
+
+Küçük bir model geniş ve açık uçlu işlerde büyük bir modelle yarışamıyor, ama dar ve iyi tanımlanmış işlerde çoğu zaman yeterli oluyor. İşin sırrı, görevi küçük modelin kapasitesine uygun hale getirmek. “Bu müşteri e-postasının konusu ne?” sorusu bir sınıflandırma görevi ve cevabı beş ihtimalden biri. “Bu faturadaki son ödeme tarihi ne?” sorusu ise bir bilgi çıkarma görevi ve cevap zaten metnin içinde yazıyor. Bu tür görevlerde modelin geniş bir dünya bilgisine ya da uzun bir akıl yürütmeye ihtiyacı yok, sadece önündeki metni iyi okuması gerekiyor. Aşağıdaki liste, küçük modellerin en çok işe yaradığı yerleri topluyor.
+
+<KeyList
+  items={[
+    { k: 'SINIF', t: 'Sınıflandırma.', d: 'Duygu analizi, spam tespiti, destek taleplerini kategorilere ayırma. Cevap birkaç etiketten biri olduğu için küçük model hızlı ve tutarlı biçimde karar verebiliyor.' },
+    { k: 'ÇIKAR', t: 'Bilgi çıkarma.', d: 'Faturadan tarih ve tutar, özgeçmişten beceriler, e-postadan adres. Cevap metnin içinde olduğu için modelin bir şey hatırlaması gerekmiyor ve JSON gibi yapılandırılmış bir çıktı istemek işi daha da kolaylaştırıyor.' },
+    { k: 'YÖNL', t: 'Yönlendirme.', d: 'Gelen isteğin hangi araca, hangi ekibe ya da hangi modele gitmesi gerektiğine karar vermek. 7. bölümde bunu ayrıntılı göreceğiz.' },
+    { k: 'GİZLİ', t: 'Cihaz içi çalışma ve gizlilik.', d: 'Sağlık notları, şirket içi belgeler ya da kişisel mesajlar cihazdan hiç çıkmadan işleniyor. Bazı sektörlerde bu bir tercih olmaktan çıkıp zorunluluğa dönüşüyor.' },
+    { k: 'HIZ', t: 'Düşük gecikme ve maliyet.', d: 'Otomatik tamamlama ya da canlı altyazı gibi milisaniyelerin önemli olduğu işlerde ve günde milyonlarca isteğin işlendiği sistemlerde küçük modelin hızı ve ucuzluğu belirleyici oluyor.' },
+  ]}
+/>
+
+Bu görevlerin çoğunda küçük model, LL-13’te gördüğümüz fine-tuning ile daha da iyileşiyor. Örneğin şirketinin destek taleplerini 12 kategoriye ayırmak için birkaç bin örnekle LoRA ile eğitilmiş 1B’lik bir model, o dar görevde genel amaçlı büyük bir modele yetişebiliyor, hatta bazen onu geçebiliyor. Küçük bir modeli fine-tune etmek de büyük bir modelden çok daha ucuz, çünkü çoğu zaman tek bir sıradan GPU yetiyor.
+
+## 6. Nerede tıkanıyorlar?
+
+Küçük modellerin sınırlarını bilmek, onları doğru yerde kullanmanın yarısı. Bu sınırların neredeyse hepsi aynı kaynaktan geliyor, çünkü az parametre, modelin içine sığabilecek bilginin ve becerinin de az olması demek.
+
+İlk ve en belirgin sınır dünya bilgisi. Bir model gerçekleri, isimleri ve tarihleri parametrelerinde saklıyor ve küçük bir modelin bunları saklayacak yeri sınırlı. Phi-3 raporu da bu konuda açık sözlü ve modelin çok fazla olgusal bilgiyi saklayacak kapasitesi olmadığını, bunun TriviaQA gibi bilgi yarışması tarzı testlerdeki düşük performansta görüldüğünü söylüyor. Küçük bir model bilmediği bir şey sorulduğunda genellikle “bilmiyorum” demiyor ve LL-12’de gördüğümüz gibi kendinden emin bir şekilde uyduruyor. Bunun en iyi çaresi, modelin bilmesi gereken bilgiyi soruyla birlikte context’e koymak. RAG hattında göreceğin yöntem tam olarak bu ve küçük modellerle çok iyi çalışıyor, çünkü modelin işi hatırlamaktan okumaya dönüşüyor.
+
+İkinci sınır uzun ve çok adımlı akıl yürütme. Birkaç adımda çözülen bir matematik problemi ya da birbirine bağlı birçok koşulu olan bir hukuki soru, küçük modelin bir adımda yaptığı küçük bir hatanın sonraki adımlara taşınmasıyla kolayca rayından çıkabiliyor. LL-19’da göreceğin reasoning modeller bu konuda ilerleme kaydetti, ama aynı problemde büyük bir model genellikle hâlâ daha güvenilir.
+
+Üçüncü sınır dil. Birçok küçük model ağırlıklı olarak İngilizce veriyle eğitiliyor. SmolLM2’nin model kartı modellerin öncelikle İngilizce anlayıp ürettiğini belirtiyor, Phi-3 raporu da phi-3-mini için dili büyük ölçüde İngilizceyle sınırladıklarını yazıyor. Türkçe bir uygulama yapıyorsan modelin çok dilli eğitilip eğitilmediğine mutlaka bakmalı ve onu kendi Türkçe örneklerinle test etmelisin.
+
+<Callout type="uyari">
+Küçük bir modelin bir benchmark’ta büyük bir modelle aynı puanı alması, iki modelin senin işinde de aynı sonucu vereceği anlamına gelmiyor. Bir model seçmeden önce kendi görevinden alınmış 50–100 gerçek örnekle küçük ve büyük modeli yan yana dene. Bu küçük test çoğu zaman bir benchmark tablosundan çok daha fazlasını söylüyor.
+</Callout>
+
+## 7. Küçükten büyüğe yönlendirme
+
+Buraya kadar anlattıklarımı tek cümleyle özetlersem, küçük model kolay işlerde yeterli oluyor ve zor işlerde yetersiz kalıyor. Gerçek bir uygulamada gelen soruların çoğu kolay, bir kısmı ise zor oluyor. O zaman en mantıklı yol, her soruyu tek bir modele göndermek yerine soruya göre karar vermek. Bu kararı veren bileşene *router*, yani yönlendirici deniyor.
+
+Bunu kurmanın iki yaygın yolu var. Birincisinde router soruyu modele göndermeden önce okuyor ve sorunun kolay mı zor mu olduğuna karar veriyor. Bu router’ın kendisi çoğu zaman küçük bir sınıflandırıcı ya da küçük bir dil modeli. İkincisine *cascade* deniyor. Burada soru önce küçük modele gidiyor, küçük model bir cevap üretiyor ve bu cevaba ne kadar güvenilebileceğini gösteren bir skor hesaplanıyor. Skor belirli bir eşiğin altında kalırsa soru büyük modele aktarılıyor. Aşağıdaki animasyonda altı soruyu bu sistemden geçirip her birinin nereye gittiğini ve toplam maliyetin nasıl biriktiğini izleyebilirsin.
+
+<Ll18Router
+  n={4}
+  label="Kolay soru küçük modele, zor soru büyük modele"
+  costs={{ small: 1, large: 20 }}
+  queries={[
+    { q: '“Kargo çok hızlı geldi, teşekkürler.” Bu yorum olumlu mu, olumsuz mu?', to: 'small', tag: 'kolay', conf: 'güven 0,97', caption: 'İlk soru bir duygu sınıflandırması ve cevabı iki seçenekten biri. Router soruyu kolay buluyor ve küçük modele gönderiyor. Küçük model “olumlu” cevabını veriyor ve cevabına çok güveniyor. Bu soru için 1 birim ödedik.' },
+    { q: 'Bu faturadaki son ödeme tarihini ve toplam tutarı JSON olarak çıkar.', to: 'small', tag: 'kolay', caption: 'İkinci soru bir bilgi çıkarma görevi. Aranan bilgi metnin içinde yazdığı için modelin bir şey hatırlamasına gerek yok. Router yine küçük modeli seçiyor ve toplam maliyet 2 birime çıkıyor.' },
+    { q: 'Kira sözleşmemdeki depozito maddesini Türk Borçlar Kanunu’ndaki kuralla karşılaştır ve hangi noktada aleyhime olduğunu gerekçeleriyle açıkla.', to: 'large', tag: 'zor', caption: 'Üçüncü soru uzun bir belgeyi bir yasa maddesiyle karşılaştırmayı ve çok adımlı bir gerekçe kurmayı istiyor. Router bunun küçük modelin kapasitesini aştığını tahmin ediyor ve soruyu doğrudan büyük modele gönderiyor. Bu tek soru 20 birim tuttu.' },
+    { q: 'Şifremi unuttum, nasıl sıfırlarım?', to: 'small', tag: 'kolay', caption: 'Dördüncü soru sık sorulan sorulardan biri ve cevabı yardım belgelerinde hazır duruyor. Küçük model bu soruyu rahatça cevaplıyor.' },
+    { q: 'İade ettiğim ürün kampanyalıydı ve hediye çeki de kullanmıştım. Bana ne kadar iade yapılır?', to: 'escalate', tag: 'kolay?', conf: 'güven 0,41 < eşik 0,7', caption: 'Beşinci soru ilk bakışta basit bir müşteri sorusu gibi göründüğü için router onu küçük modele gönderiyor. Ancak cevap, kampanya ve hediye çeki kurallarının birlikte hesaplanmasını gerektiriyor ve küçük modelin cevabına güven 0,41’de kalıyor. Skor eşiğin altında kaldığı için soru büyük modele aktarılıyor ve bu soruda iki modele de ödeme yapıyoruz.' },
+    { q: 'Şu Python fonksiyonu bazen yanlış sonuç veriyor. Hatayı bul, düzelt ve neden olduğunu adım adım açıkla.', to: 'large', tag: 'zor', caption: 'Son soru hata ayıklama ve adım adım açıklama istiyor. Router bunu zor buluyor ve büyük modele gönderiyor.' },
+    { q: 'Altı sorunun özeti', to: 'none', caption: 'Altı sorunun dördü küçük modelde başladı ve üçü orada bitti. Toplam maliyet 64 birim oldu. Bütün soruları büyük modele göndermiş olsaydık 120 birim ödeyecektik. Yani bu küçük örnekte maliyet neredeyse yarıya indi ve zor sorular yine büyük modelin elinden geçti.' },
+  ]}
+  text={{
+    prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', pause: '❚❚ DURDUR',
+    query: 'GELEN SORU', router: 'ROUTER', small: 'KÜÇÜK MODEL', large: 'BÜYÜK MODEL', smallSub: 'ör. 1–3B · 1 birim', largeSub: 'ör. 70B+ · 20 birim',
+    nSmall: 'KÜÇÜK MODEL ÇAĞRISI', nLarge: 'BÜYÜK MODEL ÇAĞRISI', cost: 'TOPLAM MALİYET', allLarge: 'HEPSİ BÜYÜĞE GİTSEYDİ',
+  }}
+  note="Temsili. Maliyetler (1 ve 20 birim), güven skorları ve router’ın kararları anlatım için seçildi. Gerçek fiyat farkı kullandığın modellere göre değişiyor."
+/>
+
+Animasyonda gördüğün hesabı genel bir formüle dökebiliriz. Gelen soruların `p` kadarı küçük modelde çözülüyorsa ve geri kalanı büyük modele gidiyorsa, soru başına ortalama maliyet şöyle hesaplanıyor:
+
+```text
+ortalama maliyet ≈ p × küçük + (1 − p) × büyük
+
+örnek: p = 0,7, küçük = 1, büyük = 20
+       0,7 × 1 + 0,3 × 20 = 0,7 + 6 = 6,7 birim   (hepsi büyük olsaydı: 20 birim)
+```
+
+Cascade’de büyük modele aktarılan sorular için iki modele birden ödeme yapıldığını unutma. Bu yüzden küçük modelin emin olamadığı soruların oranı çok yükselirse cascade’in getirdiği tasarruf da eriyor. Router’ın kendisinin de bir maliyeti ve bir hata payı var. Kolay bir soruyu büyük modele göndermek sadece para kaybettiriyor, ama zor bir soruyu küçük modele göndermek kötü bir cevaba yol açıyor. Bu yüzden eşiği belirlerken hangi hatanın senin için daha pahalı olduğunu düşünmen gerekiyor. RouteLLM makalesi, insanların hangi cevabı tercih ettiğini gösteren verilerle eğitilen router’ların bazı durumlarda cevap kalitesini düşürmeden maliyeti iki kattan fazla azaltabildiğini gösteriyor.
+
+## 8. Kendin dene
+
+Bu bölümde üç küçük deney var. İlki Ollama ile bir modeli tek komutla çalıştırıyor. İkincisi transformers ile küçük bir modeli yükleyip kapladığı belleği ve hızını ölçüyor, böylece 2. bölümdeki hesabı kendi bilgisayarında doğrulayabiliyorsun. Üçüncüsü ise 7. bölümdeki router fikrinin en basit halini kuruyor.
+
+Önce [ollama.com](https://ollama.com) adresinden Ollama’yı kur ve terminalde şu komutları dene:
+
+```bash title="terminal"
+ollama run llama3.2:1b      # 1B modeli indirir ve sohbeti başlatır (çıkmak için /bye)
+ollama run llama3.2         # varsayılan etiket 3B model
+ollama ps                   # yüklü modelin bellekte ne kadar yer kapladığını gösterir
+```
+
+`ollama ps` komutunun gösterdiği boyutu, hesaplayıcıda Llama 3.2 1B ve 4 bit için bulduğun sayıyla karşılaştır. Ollama kütüphanesindeki varsayılan sürümler genellikle 4 bit civarında quantize edilmiş GGUF dosyaları olduğu için iki sayının birbirine yakın çıkmasını bekleyebilirsin. Ollama’nın gösterdiği sayı, KV cache için ayrılan yeri de içerdiği için biraz daha büyük olacak.
+
+```python title="kucuk_model.py"
+# pip install "transformers>=4.56" torch
+import time, torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+ad = "HuggingFaceTB/SmolLM2-360M-Instruct"
+tok = AutoTokenizer.from_pretrained(ad)
+model = AutoModelForCausalLM.from_pretrained(ad, dtype=torch.bfloat16)
+
+n = sum(p.numel() for p in model.parameters())
+print(f"{n / 1e9:.2f} milyar parametre")
+print(f"bellek: {model.get_memory_footprint() / 1e9:.2f} GB")   # tahmin: n × 16 bit ÷ 8
+
+mesajlar = [{"role": "user", "content":
+    "Classify this review as POSITIVE or NEGATIVE. Answer with one word.\n"
+    "Review: The delivery was fast and the product works great."}]
+metin = tok.apply_chat_template(mesajlar, add_generation_prompt=True, tokenize=False)
+girdi = tok(metin, return_tensors="pt")
+
+cikti = model.generate(**girdi, max_new_tokens=20, do_sample=False)
+yeni = cikti[0][girdi["input_ids"].shape[1]:]
+print(tok.decode(yeni, skip_special_tokens=True))
+
+# Cevap tek kelime olduğu için hızı ayrıca 100 token ürettirerek ölçüyoruz.
+t0 = time.time()
+model.generate(**girdi, max_new_tokens=100, min_new_tokens=100, do_sample=False)
+print(f"{100 / (time.time() - t0):.1f} token/sn")
+```
+
+```python title="mini_router.py"
+# pip install ollama   (Ollama uygulaması arka planda açık olmalı)
+# Önce modelleri indir: ollama pull llama3.2:1b && ollama pull llama3.1:8b
+import ollama
+
+KUCUK, BUYUK = "llama3.2:1b", "llama3.1:8b"
+KURAL = ("Reply with only one word, EASY or HARD. EASY: sentiment, classification, "
+         "extracting a value from the text, short FAQ questions. HARD: multi-step "
+         "reasoning, math, legal or medical analysis, debugging code.")
+
+def sor(model, mesaj, sistem=None):
+    m = ([{"role": "system", "content": sistem}] if sistem else []) + [{"role": "user", "content": mesaj}]
+    return ollama.chat(model=model, messages=m, options={"temperature": 0})["message"]["content"]
+
+for soru in ["Is this review positive or negative? 'Great product, fast delivery.'",
+             "A train leaves at 9:40 and arrives at 13:15 with two 12-minute stops. "
+             "How long was it actually moving? Explain step by step."]:
+    zor = "HARD" in sor(KUCUK, soru, KURAL).upper()
+    secilen = BUYUK if zor else KUCUK
+    print(f"[{secilen}] {soru[:50]}...\n{sor(secilen, soru)}\n")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var. İlk Python dosyasında parametre sayısının yaklaşık 0,36 milyar, belleğin ise bunun yaklaşık iki katı, yani 0,7 GB civarında çıkmasını bekleyebilirsin, çünkü `bfloat16` parametre başına 16 bit, yani 2 bayt kullanıyor. `dtype=torch.float32` yazarsan model 32 bit ile yüklenir ve belleğin iki katına çıktığını görürsün. Hız ise tamamen donanımına bağlı. Aynı kodu farklı bir bilgisayarda çalıştırırsan 2. bölümdeki “bant genişliği ÷ boyut” ilişkisinin izini sürebilirsin.
+
+SmolLM2 ağırlıklı olarak İngilizce eğitildiği için örnekleri İngilizce yazdım. Aynı soruyu Türkçe sorup cevabın nasıl bozulduğuna bakmanı öneririm, çünkü 6. bölümdeki dil sınırını bundan daha iyi gösteren bir deney yok. Türkçe denemeler için Qwen2.5 ya da Gemma gibi çok dilli eğitilmiş ailelerin küçük modellerini kullanabilirsin.
+
+Router dosyasında 1B’lik modelin bazen ikinci soruyu da “EASY” diye etiketlediğini görebilirsin. Bu, 7. bölümdeki “router’ın da bir hata payı var” cümlesinin canlı bir örneği. Router’ı iyileştirmek için kurala örnekler ekleyebilir, router görevini biraz daha büyük bir modele verebilir ya da kendi sorularından topladığın etiketli örneklerle küçük bir sınıflandırıcı eğitebilirsin.
+
+<Callout type="hata">
+Sık yapılan hata, bir modelin parametre sayısına bakıp “bu bana sığar” demek ve context uzunluğunu unutmak. Kısa bir sohbette KV cache çok az yer tutuyor, ama aynı modele 100 sayfalık bir belge verdiğinde KV cache’in kapladığı yer ağırlıkların boyutuna yaklaşabiliyor, hatta onu geçebiliyor. Llama 3.2 gibi 128K token context destekleyen bir model, bu context’in tamamını küçük bir cihazda kullanamayabilir. Uzun belgelerle çalışacaksan hesabı LL-15’teki KV cache formülüyle birlikte yap.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: '3 milyar parametrelik bir model 4 bit ile yaklaşık ne kadar yer tutar? 16 bit ile?', a: '3 × 10⁹ × 4 ÷ 8 = 1,5 GB, 16 bit ile 3 × 10⁹ × 2 = 6 GB. Bunun üstüne KV cache ve çalışma zamanı için biraz pay eklemek gerekiyor.' },
+    { q: 'Bir modelin bir cihazda saniyede kaç token üretebileceğini kabaca nasıl kestirirsin?', a: 'Her token için bütün ağırlıklar bellekten bir kez okunduğu için, bellek bant genişliğini ağırlıkların boyutuna bölerek bir üst sınır bulursun. Gerçek hız bu sınırın altında kalır.' },
+    { q: 'Chinchilla parametre başına yaklaşık 20 token öneriyor. Llama 3 8B ve SmolLM2 neden bunun çok ötesinde eğitildi?', a: 'Chinchilla sadece eğitim maliyetini optimize ediyor. Model sonra milyarlarca kez çalıştırılacağı için daha uzun eğitilmiş küçük bir model toplamda daha ucuza geliyor. Eğitimin ek maliyeti bir kez ödeniyor, küçük modelin kazancı ise her soruda tekrar ediyor.' },
+    { q: 'Distillation’da öğrenci neden sadece doğru cevaptan değil, öğretmenin olasılık dağılımından öğreniyor?', a: 'Doğru cevap tek bir bilgi taşıyor. Öğretmenin dağılımı ise hangi yanlışların makul, hangilerinin saçma olduğunu da gösteriyor. Bu ek bilgi küçük modelin daha iyi genelleme yapmasını sağlıyor.' },
+    { q: 'Distillation’da temperature’ı büyütmek dağılımı nasıl değiştirir ve bu neden işe yarar?', a: 'Skorlar temperature’a bölündüğü için aralarındaki farklar küçülüyor ve dağılım düzleşiyor. Böylece öğretmenin ikinci ve üçüncü tercihlerindeki bilgi öğrenci için görünür hale geliyor.' },
+    { q: 'Küçük bir modele “2019 Nobel Kimya ödülünü kim aldı?” diye sormak neden riskli? Ne yaparsın?', a: 'Olgusal bilgi parametrelerde saklanıyor ve küçük modelin bunun için yeri az. Model büyük ihtimalle kendinden emin bir şekilde uydurur. Çözüm, ilgili bilgiyi context’e koymak (RAG) ya da bu tür soruları büyük modele yönlendirmek.' },
+    { q: 'Router ile cascade arasındaki fark nedir?', a: 'Router soruyu modele göndermeden önce okuyup kolay mı zor mu diye karar veriyor. Cascade’de ise soru önce küçük modele gidiyor ve küçük modelin cevabına güven düşükse büyük modele aktarılıyor; bu durumda iki modele de ödeme yapılıyor.' },
+    { q: 'Soruların %80’i küçük modelde çözülüyorsa ve büyük model 20 kat pahalıysa, ortalama maliyet ne olur?', a: '0,8 × 1 + 0,2 × 20 = 4,8 birim. Hepsi büyük modele gitseydi 20 birim olacaktı, yani maliyet yaklaşık dörtte bire iniyor (router’ın kendi maliyeti hariç).' },
+  ]}
+/>

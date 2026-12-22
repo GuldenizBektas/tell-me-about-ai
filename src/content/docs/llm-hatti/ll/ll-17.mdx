@@ -4,5 +4,417 @@ code: "LL-17"
 line: "ll"
 order: 17
 shortName: "Açık ve kapalı"
+subtitle: Bir modele “açık” dendiğinde elinde tam olarak ne oluyor ve şirketin için hangisi mantıklı?
+description: "Kapalı API modelleri, açık ağırlıklı modeller ve gerçekten açık kaynak modeller arasındaki fark, OSI’nin açık kaynak AI tanımı, Apache 2.0, MIT ve Llama lisansı, veri gizliliği, token başı maliyet ile GPU maliyetinin başa baş hesabı, fine-tuning ve quantization ile kontrol, gecikme, kalite farkı, barındırma seçenekleri ve bir şirket için karar rehberi. Etkileşimli örneklerle."
 why: "Veri, maliyet ve kontrol arasındaki takas."
+quip: "Ağırlıklar elindeyse model de elinde. Sorumluluk da."
+readingMinutes: 35
+practiceMinutes: 20
+updated: 2026-12-22
+resources:
+  - kind: DOCS
+    title: The Open Source AI Definition 1.0
+    source: Open Source Initiative · tanım metni
+    note: Açık kaynak AI’ın resmi tanımı. Dört özgürlük ve “veri bilgisi, kod, parametreler” şartı kısa bir sayfada. 2. bölümle birlikte oku.
+    url: https://opensource.org/ai/open-source-ai-definition
+  - kind: DOCS
+    title: Llama 3.1 Community License Agreement
+    source: Meta · lisans metni
+    note: 700 milyon aylık kullanıcı sınırı, “Built with Llama” ve isim şartı bu metinde. 3. bölümden sonra kendin oku, iki sayfa.
+    url: https://www.llama.com/llama3_1/license/
+  - kind: DOCS
+    title: Licenses (Hugging Face Hub dokümantasyonu)
+    source: Hugging Face · docs
+    note: Hub’daki lisans etiketlerinin listesi. Bir modelin lisansını model kartından nasıl okuyacağını gösteriyor.
+    url: https://huggingface.co/docs/hub/repositories-licenses
+  - kind: BLOG
+    title: Welcome GPT OSS, the new open-source model family from OpenAI
+    source: Hugging Face · blog
+    note: Yeni bir açık ağırlıklı modelin Hub’a gelişini, lisansını, donanım ihtiyacını ve çalıştırma yollarını tek yazıda görmek için iyi bir örnek.
+    url: https://huggingface.co/blog/welcome-openai-gpt-oss
+  - kind: DOCS
+    title: Inference Providers
+    source: Hugging Face · docs
+    note: Açık modelleri kendi GPU’n olmadan, token başı ödeyerek çağırmanın yolu. 8. bölümdeki “yönetilen açık model API’si” seçeneği.
+    url: https://huggingface.co/docs/inference-providers/index
+  - kind: DOCS
+    title: Open LLM Leaderboard arşivi
+    source: Hugging Face · docs
+    note: Açık modelleri yıllarca aynı benchmark’larla karşılaştıran liderlik tablosunun arşivi ve yöntemi. 7. bölümle birlikte bak.
+    url: https://huggingface.co/docs/leaderboards/open_llm_leaderboard/archive
+  - kind: BLOG
+    title: How Far Behind Are Open Models?
+    source: Epoch AI · rapor
+    note: Açık modellerin en iyi kapalı modelleri ne kadar geriden takip ettiğini ölçen rapor. 7. bölümdeki “yaklaşık bir yıl” rakamı buradan.
+    url: https://epoch.ai/blog/open-models-report
+papers:
+  - title: "OLMo: Accelerating the Science of Language Models"
+    authors: Groeneveld ve ark.
+    year: 2024
+    note: Ağırlıklarıyla birlikte eğitim verisini, kodunu ve ara checkpoint’lerini de yayımlayan “tamamen açık” bir modelin makalesi.
+    url: https://arxiv.org/abs/2402.00838
+  - title: "Pythia: A Suite for Analyzing Large Language Models Across Training and Scaling"
+    authors: Biderman ve ark.
+    year: 2023
+    note: Aynı veriyle, aynı sırayla eğitilmiş 16 model ve her biri için 154 checkpoint. Açıklığın araştırmaya ne kazandırdığının iyi bir örneği.
+    url: https://arxiv.org/abs/2304.01373
+sideNote: Bu istasyondaki fiyatların hepsi uydurma ve öyle etiketlendi. Gerçek fiyatlar sık sık değişiyor, ama hesabın mantığı değişmiyor. Kendi rakamlarını 5. bölümdeki formüle koyman yeterli.
+seeAlso: [LL-13, LL-14, LL-16, LL-20]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll17Spectrum from '../../../../components/mdx/Ll17Spectrum.astro';
+import Ll17DataFlow from '../../../../components/mdx/Ll17DataFlow.astro';
+import Ll17BreakEven from '../../../../components/mdx/Ll17BreakEven.astro';
+import Ll17Radar from '../../../../components/mdx/Ll17Radar.astro';
+
+LL-01’de bir dil modelinin aslında devasa bir sayı tablosu olduğunu, yani milyarlarca parametreden oluştuğunu görmüştük. LL-13’te bu parametreleri LoRA ile nasıl fine-tune edebileceğini, LL-14’te onları quantization ile nasıl küçültebileceğini, LL-16’da da bir modeli çalıştırmanın gecikmesini ve maliyetini konuştuk. Bütün bu tekniklerin ortak bir ön şartı var ve onu şimdiye kadar hiç sorgulamadık: o parametrelere erişebiliyor musun? Bu istasyon tam olarak bu sorunun etrafında dönüyor.
+
+Bu istasyonun sonunda iki soruya cevap verebiliyor olacaksın. Birincisi, bir modele “açık” dendiğinde elinde tam olarak ne oluyor ve “open-weight” ile “open source” neden aynı şey sayılmıyor? İkincisi, bir şirket müşteri verisiyle çalışan bir asistan kuracaksa kapalı bir API mi, kendi sunucusunda çalışan açık bir model mi seçmeli? İkinci sorunun tek bir doğru cevabı yok, ama cevabı belirleyen değişkenleri tek tek ölçebiliriz. Bu değişkenler veri gizliliği, maliyet, kontrol, gecikme ve kalite. Her birini önce bir örnek ve bir animasyonla göstereceğim, sonra düz bir dille anlatacağım.
+
+## 1. Bir modeli “almak” ne demek?
+
+Bir dil modeli, eğitim bittikten sonra diskte birkaç dosyadan ibaret. En büyük dosya ağırlıklar (weights), yani LL-01’de gördüğümüz parametrelerin sayısal değerleri. Hugging Face’ten indirdiğin bir modelde bunlar genellikle `.safetensors` uzantılı dosyalarda duruyor. Yanlarında modelin mimarisini anlatan küçük bir `config.json`, LL-02’deki tokenizer dosyaları ve modelin nasıl kullanılacağını anlatan bir model kartı bulunuyor. Bu dosyalar elindeyse modeli kendi bilgisayarında çalıştırabilir, LL-13’teki gibi fine-tune edebilir ya da LL-14’teki gibi küçültebilirsin.
+
+Ağırlıkların boyutunu kafadan hesaplayabilirsin, çünkü her parametre belli sayıda byte tutuyor. 16 bitlik (2 byte) sayılarla saklanan 8 milyar parametreli bir model yaklaşık 16 GB, 70 milyar parametreli bir model ise yaklaşık 140 GB yer kaplıyor:
+
+```text
+8 milyar parametre  × 2 byte = 16 GB
+70 milyar parametre × 2 byte = 140 GB
+70 milyar parametre × 0,5 byte (4 bit) ≈ 35 GB
+```
+
+Kapalı bir modelde ise bu dosyaların hiçbiri sana verilmiyor. GPT-5, Claude ya da Gemini gibi bir modeli kullandığında ağırlıklar sağlayıcının sunucularında kalıyor. Sen yalnızca bir API adresine metin gönderiyor ve cevabı alıyorsun. Bu bir restoranda yemek sipariş etmeye benziyor. Yemek gayet iyi olabilir, ama tarifi görmüyorsun, mutfağa giremiyorsun ve restoran menüyü değiştirdiğinde sen de bu değişikliğe uymak zorundasın. Açık ağırlıklı bir model ise tarifin ve malzemelerin eline verilmesi gibi. Mutfağı artık sen işletiyorsun, yani bütün kontrol de bütün bulaşık da sende.
+
+## 2. Açıklık bir yelpaze
+
+Gündelik konuşmada modeller “açık” ve “kapalı” diye ikiye ayrılıyor, ama gerçekte arada birçok durak var. Bir modelin ne kadar açık olduğunu anlamak için tek bir soru yetmiyor, birkaç soruyu birlikte sormak gerekiyor. Ağırlıkları indirebiliyor musun? Lisans ticari kullanıma izin veriyor mu? Değiştirip yeniden dağıtabiliyor musun? Modeli eğitmek için kullanılan kod yayımlandı mı? Hangi veriyle eğitildiği anlatılıyor mu ve verinin kendisi paylaşıldı mı?
+
+Aşağıdaki şekil bu soruları altı kutuya çeviriyor ve en kapalı uçtan en açık uca beş durakta ilerliyor. Her durakta hangi kutuların dolduğuna bak. Duraklara tıklayabilir ya da OYNAT’a basıp yelpazeyi baştan sona izleyebilirsin.
+
+<Ll17Spectrum
+  n={1}
+  label="Açıklık yelpazesi"
+  cols={['Ağırlıklar', 'Ticari kullanım', 'Değiştirip dağıtma', 'Eğitim kodu', 'Veri bilgisi', 'Verinin kendisi']}
+  stops={[
+    { name: 'Kapalı API', ex: 'GPT-5, Claude, Gemini', have: [0, 0, 0, 0, 0, 0],
+      caption: 'En kapalı uçta yalnızca bir API var. Modeli ücret karşılığında kullanabiliyorsun, ama ağırlıkları göremiyor, indiremiyor ve değiştiremiyorsun. Kutuların hepsi boş, çünkü elinde modelin kendisinden hiçbir parça yok. Modeli ticari bir üründe kullanabiliyorsun, ama bu hak bir lisanstan gelmiyor, sağlayıcıyla yaptığın hizmet sözleşmesinden geliyor.' },
+    { name: 'Şartlı açık ağırlık', ex: 'Llama 3.1 (Llama Community License), Gemma 2 ve 3 (Gemma Terms of Use)', have: [2, 1, 1, 0, 1, 0],
+      caption: 'İkinci durakta ağırlıkları indirebiliyorsun ve bu çok büyük bir adım. Ancak model, şirketin kendi yazdığı özel bir lisansla geliyor. Ticari kullanım ve değiştirip dağıtma serbest, ama şartlara bağlı. Örneğin Llama 3.1’in lisansında çok büyük şirketler için bir kullanıcı sınırı, isimlendirme kuralları ve bir kabul edilebilir kullanım politikası var. Eğitim verisi ise sadece genel hatlarıyla anlatılıyor.' },
+    { name: 'Serbest lisanslı açık ağırlık', ex: 'Mistral 7B, Qwen2.5-7B, gpt-oss (Apache 2.0) · DeepSeek-R1, Phi-4 (MIT)', have: [2, 2, 2, 0, 1, 0],
+      caption: 'Üçüncü durakta ağırlıklar Apache 2.0 ya da MIT gibi yazılım dünyasından tanıdığımız standart ve serbest bir lisansla geliyor. Ticari kullanım ve değiştirip dağıtma artık şartsız, sadece lisans metnini ve telif notunu korumak gerekiyor. Ancak eğitim kodu ve eğitim verisi yine paylaşılmıyor. Yani modeli kullanıp değiştirebiliyorsun, ama nasıl yapıldığını tam olarak bilemiyorsun.' },
+    { name: 'OSI tanımı (OSAID 1.0)', ex: 'Asgari şart: ağırlıklar, eğitim ve çalıştırma kodunun tamamı, sistemi yeniden kurmaya yetecek ayrıntıda veri bilgisi', have: [2, 2, 2, 2, 2, 1],
+      caption: 'Dördüncü durak, Open Source Initiative’in 2024’te yayımladığı açık kaynak AI tanımı. Bu tanıma göre ağırlıklara ek olarak eğitim ve çalıştırma kodunun tamamı da açık olmalı ve eğitim verisi, yetkin birinin benzer bir sistemi yeniden kurabileceği kadar ayrıntılı anlatılmalı. Tanım verinin kendisini her durumda şart koşmuyor, çünkü bazı veriler hukuken paylaşılamıyor. Son kutunun yarım olmasının sebebi bu.' },
+    { name: 'Tamamen açık', ex: 'OLMo (AI2), Pythia (EleutherAI)', have: [2, 2, 2, 2, 2, 2],
+      caption: 'En açık uçta ağırlıklar, kod, ara checkpoint’ler ve eğitim verisinin kendisi birlikte yayımlanıyor. AI2’nin OLMo modelleri ve EleutherAI’ın Pythia serisi bunun bilinen örnekleri. Burada modeli sıfırdan yeniden eğitmek, verinin içinde ne olduğunu incelemek ve bir davranışın hangi veriden geldiğini araştırmak mümkün. Bu yüzden araştırmacılar için en değerli durak bu.' },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', ex: 'ÖRNEKLER', legend: ['Yok', 'Kısmen ya da şartlı', 'Var'], left: '← KAPALI', right: 'AÇIK →' }}
+  note="Lisans bilgileri modellerin Hugging Face kartlarındaki lisans etiketlerinden (Aralık 2026). Aynı ailenin farklı boyutları farklı lisansla gelebiliyor, örneğin Qwen2.5’in bazı boyutları kendi Qwen lisansıyla yayımlandı. Her zaman indirdiğin modelin kendi kartına bak."
+/>
+
+Şekilde gördüğün en önemli ayrım ikinci ve üçüncü duraklar ile dördüncü durak arasında. Bugün “açık model” denince çoğu zaman ikinci ya da üçüncü duraktaki modeller kastediliyor ve bunlara daha doğru olarak *open-weight* (açık ağırlıklı) model deniyor. Ağırlıkları indirip kullanabiliyorsun, ama modeli üreten tarif, yani eğitim kodu ve verisi elinde değil. Bunu derlenmiş bir programı indirmeye benzetebilirsin. Programı çalıştırabilir ve hatta biraz değiştirebilirsin, ama kaynak kodunu görmeden onu baştan derleyemezsin.
+
+### OSI’nin tanımı ne diyor?
+
+Yazılımda “open source” kelimesinin net bir anlamı var ve bu anlamı onlarca yıldır Open Source Initiative (OSI) koruyor. OSI, Ekim 2024’te yapay zekâ sistemleri için ayrı bir tanım yayımladı. *Open Source AI Definition* (OSAID 1.0) adlı bu tanım, açık kaynak yazılımın dört özgürlüğünü yapay zekâya taşıyor. Bir sistemi izin almadan her amaçla kullanabilmen, nasıl çalıştığını inceleyebilmen, her amaçla değiştirebilmen ve değiştirilmiş ya da değiştirilmemiş haliyle paylaşabilmen gerekiyor.
+
+Tanımın asıl önemli kısmı, bu özgürlükleri gerçekten kullanabilmek için hangi parçaların açık olması gerektiğini sayması. OSI bunu “değişiklik yapmak için tercih edilen biçim” diye adlandırıyor ve üç parça istiyor.
+
+<KeyList
+  items={[
+    { k: 'VERİ', t: 'Veri bilgisi.', d: 'Eğitim verisinin kaynağı, nasıl seçildiği, etiketlendiği ve işlendiği, yetkin birinin büyük ölçüde eşdeğer bir sistem kurabileceği ayrıntıda anlatılmalı. Paylaşılabilen veriler için nereden alınabilecekleri listelenmeli. Verinin kendisinin yayımlanması her durumda şart değil.' },
+    { k: 'KOD', t: 'Kod.', d: 'Veriyi işleyen, modeli eğiten ve çalıştıran kodun tamamı açık bir lisansla yayımlanmalı.' },
+    { k: 'PARAM', t: 'Parametreler.', d: 'Ağırlıklar ve gerekirse ara checkpoint’ler ile optimizer durumu açık şartlarla paylaşılmalı.' },
+  ]}
+/>
+
+Bu tanıma göre bir modelin ağırlıklarını Apache 2.0 ile yayımlamak tek başına onu “açık kaynak AI” yapmıyor, çünkü eğitim kodu ve veri bilgisi eksik kalıyor. Tanım tartışmasız da değil. Bazı topluluk üyeleri verinin kendisinin de şart koşulması gerektiğini savunuyor, çünkü onlara göre veri olmadan bir modeli gerçek anlamda incelemek mümkün değil. Bu istasyonda bu tartışmayı çözmeye çalışmayacağız. Senin için önemli olan, bir şirket “açık kaynak modelimiz” dediğinde hangi kutuların dolu olduğunu sorabilmen.
+
+## 3. Lisanslar: ne yapabilirsin, ne yapamazsın?
+
+Ağırlıkları indirebiliyor olman, onlarla her şeyi yapabileceğin anlamına gelmiyor. Bunu belirleyen şey lisans ve Hugging Face her modelin kartında lisansı bir etiket olarak gösteriyor. Açık modellerde en sık karşılaşacağın üç lisans tipini, emin olduğumuz maddeleriyle aşağıda özetledim.
+
+<KeyList
+  items={[
+    { k: 'APACHE', t: 'Apache 2.0.', d: 'Yazılım dünyasının en yaygın serbest lisanslarından biri. Ticari kullanım, değiştirme ve dağıtma serbest. Dağıtırken lisans metnini ve telif notlarını korumak, değiştirdiğin dosyalarda bunu belirtmek gerekiyor. Katkıda bulunanların patent hakkı vermesini de içeriyor. Mistral 7B, Qwen2.5-7B, OLMo, OpenAI’ın gpt-oss modelleri ve Gemma 4 bu lisansla geliyor.' },
+    { k: 'MIT', t: 'MIT.', d: 'Çok kısa ve çok serbest bir lisans. Telif notunu ve lisans metnini korumak dışında neredeyse hiçbir şart koymuyor ve Apache 2.0’daki gibi açık bir patent maddesi içermiyor. DeepSeek-R1 ve Microsoft’un Phi-4’ü bu lisansla yayımlandı.' },
+    { k: 'LLAMA', t: 'Llama Community License.', d: 'Meta’nın kendi yazdığı lisans. Ticari kullanıma izin veriyor, ama şartları var. Llama 3.1’in yayımlandığı tarihte ürününün bir önceki ayda 700 milyondan fazla aylık aktif kullanıcısı varsa Meta’dan ayrıca lisans istemen gerekiyor. Llama ile yaptığın ürünlerde “Built with Llama” ifadesini görünür biçimde göstermen, Llama’yla ya da çıktılarıyla eğittiğin veya fine-tune ettiğin bir modeli dağıtırsan adının başına “Llama” koyman ve kabul edilebilir kullanım politikasına uyman gerekiyor.' },
+  ]}
+/>
+
+Llama lisansındaki 700 milyon kullanıcı sınırı çoğu şirketi hiç etkilemiyor, çünkü bu sayıya ancak birkaç dev platform ulaşıyor. Asıl dikkat etmen gereken maddeler isimlendirme ve kullanım politikası. Örneğin Llama 3.1’i kendi verinle fine-tune edip modeli “BankaAsistan-8B” adıyla Hugging Face’e yüklersen lisansa uymamış olursun, çünkü adın “Llama” ile başlaması gerekiyor. Lisans bu kuralı Llama’nın çıktılarıyla eğitilen modellere de uyguluyor. Yani Llama’ya sentetik veri ürettirip o veriyle başka bir model eğitir ve dağıtırsan, o model de bu maddenin kapsamına giriyor.
+
+<Callout type="uyari">
+Bu bölüm hukuki tavsiye değil. Lisanslar sürümden sürüme değişiyor. Örneğin Llama 3 ile Llama 3.1’in lisansları aynı değil, Google da Gemma 2 ve 3’ü kendi Gemma lisansıyla yayımlarken Gemma 4’e Apache 2.0 lisansı verdi. Aynı ailenin farklı boyutları farklı lisanslarla gelebiliyor. Bir modeli ürüne koymadan önce o sürümün model kartındaki lisans dosyasını baştan sona oku ve şirketinde bir hukukçuya göster. Lisans etiketlerini 10. bölümdeki kodla otomatik olarak da kontrol edebilirsin.
+</Callout>
+
+## 4. Veri nereye gidiyor?
+
+Şirketleri açık modellere yönelten en sık sebep çoğu zaman paradan çok veri. Kapalı bir API kullandığında, modele gönderdiğin her şey bir süreliğine başka bir şirketin bilgisayarlarında işleniyor. Kendi sunucunda çalışan bir açık modelde ise veri şirketinin dışına hiç çıkmayabiliyor. Bu farkı soyut anlatmak yerine tek bir e-postanın yolculuğunu iki senaryoda izleyelim.
+
+Aşağıdaki şekilde üstteki sekmelerden bir senaryo seç ve İLERİ düğmesiyle veri paketini adım adım takip et. Kesikli çerçeve şirketinin sınırını, mor zarf ise veriyi gösteriyor. Kırmızı kutular, sözleşmeni ya da kendi ayarlarını kontrol etmen gereken yerler.
+
+<Ll17DataFlow
+  n={2}
+  label="Verim nereye gidiyor?"
+  zone={{ x: 8, y: 30, w: 290, h: 302, t: 'ŞİRKETİNİN SINIRI' }}
+  nodes={[
+    { id: 'user', x: 78, y: 100, t: 'Çalışan' },
+    { id: 'app', x: 78, y: 205, t: 'Uygulaman' },
+    { id: 'own', x: 225, y: 205, t: 'Kendi|GPU sunucun' },
+    { id: 'ownlog', x: 225, y: 292, t: 'Senin|log’ların' },
+    { id: 'net', x: 372, y: 150, t: 'İnternet|(şifreli)' },
+    { id: 'prov', x: 522, y: 100, t: 'Sağlayıcının|GPU’su' },
+    { id: 'plog', x: 522, y: 205, t: 'Sağlayıcının|log’ları' },
+    { id: 'train', x: 522, y: 292, t: 'Eğitim verisi?' },
+  ]}
+  scenarios={[
+    { name: 'KAPALI API', nodes: ['user', 'app', 'net', 'prov', 'plog', 'train'], edges: [['user', 'app'], ['app', 'net'], ['net', 'prov'], ['prov', 'plog'], ['plog', 'train']],
+      frames: [
+        { at: 'user', caption: 'Bir çalışan, içinde müşterinin adı ve sipariş numarası geçen bir şikâyet e-postasını özetletmek istiyor. Veri şu anda şirketin sınırı içinde ve tamamen senin kontrolünde.' },
+        { at: 'app', caption: 'Uygulaman e-postayı prompt’un içine yerleştiriyor ve API isteğini hazırlıyor. Bu, verinin şirketin içinde bulunduğu son an.' },
+        { at: 'net', caption: 'İstek internet üzerinden yola çıkıyor. Bağlantı TLS ile şifrelendiği için yoldaki kimse içeriği okuyamıyor, ama veri artık şirketinin sınırını terk etti.' },
+        { at: 'prov', caption: 'Sağlayıcının sunucusu isteği alıyor ve metni modelden geçiriyor. Model metni okuyabilmek için onu şifresiz haliyle GPU belleğine almak zorunda, yani bu noktada müşterinin adı başka bir şirketin makinesinde açık halde duruyor.' },
+        { at: 'plog', warn: ['plog'], caption: 'İstek ve cevap, sağlayıcının politikasına göre bir süre kayıtlarda tutulabiliyor, örneğin kötüye kullanımı denetlemek için. Ne kadar süre tutulacağı ve kimin erişebileceği sözleşmene bağlı. Bazı sağlayıcılar kurumsal müşterilere hiç saklamama seçeneği sunuyor.' },
+        { at: 'train', warn: ['plog', 'train'], caption: 'Verinin modeli eğitmek için kullanılıp kullanılmayacağı da sözleşmeye bağlı. Ücretli kurumsal API’lerde bu genellikle varsayılan olarak kapalı geliyor, ama ücretsiz katmanlarda ve tüketicilere yönelik sohbet uygulamalarında koşullar farklı olabildiği için ayarlara ve şartlara bakman gerekiyor. Burada okuman gereken belge, sağlayıcının veri kullanım politikası.' },
+        { at: 'net', hl: ['prov'], caption: 'Cevap aynı şifreli yoldan geri dönüyor. Model işini bitirdi, ama verinin bir kopyası kayıtlarda bir süre daha kalabilir.' },
+        { at: 'app', hl: ['user'], caption: 'Özet çalışanın ekranına geliyor. Kısacası bu senaryoda müşterinin verisi bir süreliğine başka bir şirketin altyapısında bulundu. Bu her zaman bir sorun sayılmaz, ama KVKK ya da GDPR gibi kurallar açısından bunu bilmen ve belgelemen gerekiyor.' },
+      ] },
+    { name: 'KENDİ SUNUCUN', nodes: ['user', 'app', 'own', 'ownlog'], edges: [['user', 'app'], ['app', 'own'], ['own', 'ownlog']],
+      frames: [
+        { at: 'user', caption: 'Aynı çalışan aynı e-postayı özetletmek istiyor. Başlangıç noktası birinci senaryoyla tamamen aynı.' },
+        { at: 'app', caption: 'Uygulaman prompt’u hazırlıyor, ama bu kez isteği internete göndermiyor. İstek şirketin kendi ağındaki GPU sunucusuna gidiyor.' },
+        { at: 'own', caption: 'Açık ağırlıklı bir model, örneğin vLLM ile çalışan bir Qwen ya da Llama, metni senin makinende işliyor. Veri hiçbir anda şirketinin sınırını terk etmiyor.' },
+        { at: 'ownlog', warn: ['ownlog'], caption: 'Kayıtlar da senin diskinde duruyor. Bu bir avantaj, çünkü ne kadar tutulacaklarına sen karar veriyorsun. Aynı zamanda bir sorumluluk, çünkü bu log’ları şifrelemek, erişimi kısıtlamak ve zamanında silmek artık senin ekibinin işi.' },
+        { at: 'app', hl: ['user'], caption: 'Özet çalışana dönüyor. Bu senaryoda veri şirketten hiç çıkmadı, ama sunucunun güvenliği, güncellemesi ve 7/24 ayakta kalması da dahil her şey senin ekibinin omzunda.' },
+      ] },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  note="Basitleştirilmiş akış. Sağlayıcıların saklama süreleri ve eğitim politikaları ürüne, sözleşmeye ve bölgeye göre değişiyor; burada belirli bir sağlayıcı anlatılmıyor."
+/>
+
+Şekildeki iki senaryo arasındaki fark, verinin şirketinin sınırını geçip geçmediği. Kapalı API senaryosunda veri internet üzerinden şifreli olarak gidiyor, ama model onu okuyabilmek için sağlayıcının makinesinde şifresiz haliyle işlemek zorunda. Bu yüzden asıl merak etmen gereken, yolda birinin veriyi okuyup okuyamayacağından çok karşı tarafta ne olduğu. Karşı tarafta ne olacağını da teknik ayarlardan çok sağlayıcıyla yaptığın sözleşme belirliyor. Hangi verilerin ne kadar saklandığı, eğitimde kullanılıp kullanılmadığı ve verinin hangi ülkede işlendiği bu sözleşmenin konusu.
+
+Kendi sunucunda çalışan açık bir model bu soruları ortadan kaldırıyor, çünkü ortada bir karşı taraf kalmıyor. Bu yüzden bankalar, hastaneler, savunma şirketleri ve kamu kurumları gibi verinin dışarı çıkmasının hukuken zor olduğu kurumlarda açık modeller öne çıkıyor. Yine de bunu sihirli bir çözüm gibi görmemek lazım. Veriyi kendi içinde tutmak, onu korumanın bütün yükünü de üstlenmek demek. Kötü yapılandırılmış bir şirket içi sunucu, iyi yönetilen bir bulut hizmetinden daha az güvenli olabilir.
+
+## 5. Maliyet: token başına mı, GPU saatine mi?
+
+İki seçeneğin fiyatlandırma mantığı birbirinden tamamen farklı ve bütün maliyet tartışması bu farkı anlamaktan geçiyor. Kapalı bir API’de kullandığın kadar ödüyorsun. Fiyat genellikle milyon token başına veriliyor ve ayda 10 milyon token da işlesen, 10 milyar token da işlesen birim fiyat aşağı yukarı aynı kalıyor. Yani maliyet, kullanımla birlikte düz bir çizgi halinde artıyor.
+
+Kendi GPU sunucunda ise kullanımdan bağımsız, sabit bir fatura ödüyorsun. Bir GPU’yu ay boyunca kiraladığında, o GPU ister gece gündüz çalışsın ister boş beklesin aynı parayı ödüyorsun. Buna ek olarak sistemi kuran ve ayakta tutan mühendislerin zamanı da bu sabit maliyetin içinde. Sunucunun kapasitesi dolduğunda ikinci bir sunucu eklemen gerekiyor ve fatura bir basamak birden yükseliyor.
+
+Bunu somut bir örnekle hesaplayalım. Aşağıdaki fiyatların hepsi uydurma, o yüzden gerçek fiyatlarla karıştırma. Amacımız mekanizmayı görmek.
+
+```text
+UYDURMA FİYATLAR
+Kapalı API         : 5 $ / milyon token
+Yönetilen açık API : 1 $ / milyon token
+Kendi sunucun      : 1.825 $ GPU kirası
+                     (2,50 $/saat × 730 saat)
+                   + 1.000 $ işletme
+                     (mühendis zamanı, izleme)
+                   = 2.825 $ / ay, sunucu başına
+Sunucu kapasitesi  : saniyede 2.000 token
+                     (batching ile, LL-16)
+```
+
+İlk sorumuz, kapalı API ile kendi sunucunun hangi noktada eşit maliyete geldiği. Bu noktaya *başa baş noktası* (break-even) deniyor ve hesabı tek bir bölme işlemi.
+
+```text
+başa baş = sabit maliyet / token başı fiyat
+         = 2.825 $ / (5 $ / 1 milyon token)
+         = 565 milyon token / ay
+```
+
+Yani ayda 565 milyon token’ın altında kapalı API daha ucuz, üstünde ise kendi sunucun. Ancak hesabı burada bırakırsak önemli bir ayrıntıyı kaçırırız, çünkü bir sunucunun işleyebileceği token sayısı sınırlı. Bir ayda 730 saat × 3.600 saniye = 2.628.000 saniye var. Sunucu saniyede 2.000 token işleyebiliyor ve sürekli tam kapasiteyle çalışıyor olsaydı, ayda yaklaşık 5,3 milyar token işleyebilirdi. Gerçekte ise trafik gün içinde dalgalandığı için GPU çoğu zaman yarı boş bekliyor. Ortalama doluluk %30 ise kapasite şöyle hesaplanıyor:
+
+```text
+kapasite = 2.000 token/sn × 2.628.000 sn × 0,30
+         ≈ 1,58 milyar token / ay
+token başı maliyet = 2.825 $ / 1.577 milyon token
+                   ≈ 1,79 $ / milyon token
+```
+
+Bu sonuç bize ilginç bir şey söylüyor. %30 dolulukta kendi sunucun milyon token başına yaklaşık 1,79 $’a geliyor ve bu, kapalı API’nin 5 $’ından çok daha ucuz. Ama aynı açık modeli token başına 1 $’a satan yönetilen bir API’den hâlâ pahalı. Yönetilen sağlayıcılar binlerce müşterinin trafiğini aynı GPU’larda topladığı için GPU’larını çok daha dolu çalıştırabiliyor. Aşağıdaki şekilde iki kaydırıcıyla oyna ve özellikle doluluğu %30’dan %80’e çıkardığında turuncu çizginin nasıl değiştiğine bak.
+
+<Ll17BreakEven
+  n={3}
+  label="Başa baş noktası"
+  p={{ api: 5, open: 1, server: 2825, tps: 2000, maxTok: 4000 }}
+  text={{
+    tok: 'AYLIK TOKEN', util: 'GPU DOLULUĞU', api: 'Kapalı API', open: 'Yönetilen açık model API’si', self: 'Kendi sunucun',
+    x: 'AYLIK TOKEN →', y: 'AYLIK MALİYET', mil: 'milyon', bil: 'milyar', money: '{v} $', pct: '%{v}', even: 'kapalı API ile başa baş',
+    say: 'Ayda {tok} token işlediğinde kapalı API {api}, yönetilen açık model API’si {open}, kendi sunucun ise {servers} sunucuyla {self} tutuyor. En ucuz seçenek: {best}.',
+    why: {
+      api: 'Bu kadar düşük hacimde kullandığın kadar ödemek, boş bekleyen bir GPU’ya para vermekten daha mantıklı.',
+      open: 'Sağlayıcı GPU’larını birçok müşteriyle paylaştığı için senin tek başına ulaşamayacağın bir doluluğa ulaşıyor ve bu avantajı fiyata yansıtıyor.',
+      self: 'Hacim yüksek ve GPU’n yeterince dolu çalıştığı için sabit fatura çok sayıda token’a bölünüyor ve token başı maliyetin düşüyor.',
+    },
+  }}
+  note="Bütün fiyatlar uydurma. Kendi sunucun çizgisi basamaklı, çünkü kapasite dolduğunda yeni bir sunucu eklemen gerekiyor. Gerçek bir hesapta yedek sunucu, depolama, ağ ve güvenlik maliyetlerini de eklemen gerekir."
+/>
+
+Grafikten çıkan üç ders var ve üçü de fiyatlar değişse bile geçerli kalıyor. Birincisi, düşük hacimde API neredeyse her zaman daha ucuz, çünkü sabit bir faturayı az sayıda token’a bölüyorsun. Ayda 50 milyon token işleyen bir iç araç için GPU kiralamak, yılda bir kez kullanacağın bir araba için şoför tutmaya benziyor. İkincisi, kendi sunucunun maliyetini belirleyen en önemli değişken, GPU’nun fiyatından da çok, ne kadar dolu çalıştığı. Doluluk %30’dan %80’e çıktığında aynı sunucu yaklaşık 2,7 kat daha fazla token işliyor ve token başı maliyet aynı oranda düşüyor. LL-16’da gördüğümüz batching ve LL-14’teki quantization bu yüzden doğrudan paraya dönüşüyor. Üçüncüsü, açık model kullanmak için kendi GPU’na sahip olman gerekmiyor. Yönetilen açık model API’leri, açık modelin fiyat avantajını kurulum zahmeti olmadan sunuyor. Kendi sunucunu ancak hacmin çok yüksek ve trafiğin dengeli olduğunda ya da 4. bölümdeki veri sebepleri ağır bastığında düşünmen gerekiyor.
+
+<PullQuote>Ağırlıklar elindeyse model de elinde. Sorumluluk da.</PullQuote>
+
+## 6. Kontrol: modeli kendine göre şekillendirmek
+
+Ağırlıklar elindeyse, bu hattın önceki istasyonlarında öğrendiğin her tekniği modelin üzerinde doğrudan uygulayabiliyorsun. Bence bu, açık modellerin maliyetten bile daha önemli olabilecek avantajı.
+
+LL-13’te gördüğümüz LoRA ile modeli kendi şirketinin diline, ürün adlarına ya da cevap formatına göre fine-tune edebilirsin. Bazı kapalı API sağlayıcıları da fine-tuning hizmeti sunuyor, ama orada hangi modellerin fine-tune edilebileceğine, hangi yöntemin kullanılacağına ve sonucun nerede çalışacağına sağlayıcı karar veriyor. Açık modelde ise LoRA adaptörünün kendisi bir dosya olarak sende kalıyor.
+
+LL-14’te gördüğümüz quantization da aynı şekilde senin kararın. 1. bölümdeki hesaba dönersek, 70 milyar parametreli bir model 16 bitle yaklaşık 140 GB yer kaplıyor ve tek bir GPU’ya sığmıyor. Aynı modeli 4 bite indirdiğinde ağırlıklar yaklaşık 35 GB’a düşüyor ve KV cache ile birlikte 48 GB ya da 80 GB belleği olan tek bir GPU’ya sığabiliyor. 8 milyar parametreli bir model ise 4 bitte 4–5 GB civarına iniyor ve bir dizüstü bilgisayarda çalışabiliyor. Kaliteden ne kadar ödün vereceğini, hangi donanımı kullanacağını ve hızın ne kadar önemli olduğunu sen tartıyorsun.
+
+Kontrolün daha az konuşulan bir boyutu daha var, o da modelin altından değişmemesi. Kapalı bir API’de sağlayıcı bir modelin sürümünü güncellediğinde ya da eski bir sürümü emekliye ayırdığında aynı prompt’un davranışı değişebiliyor ve aylarca uğraşıp ayarladığın sistemi yeniden test etmen gerekiyor. İndirdiğin ağırlıklar ise sen değiştirmedikçe hiç değişmiyor. Aynı girdiye bugün ve bir yıl sonra aynı şekilde cevap veren bir model, özellikle denetime tabi sektörlerde büyük bir avantaj. LL-20’de göreceğimiz eval’ları da sabit bir modelin üzerinde çok daha güvenilir şekilde çalıştırabilirsin.
+
+## 7. Gecikme ve kalite
+
+### Gecikme
+
+LL-16’da bir isteğin gecikmesini iki parçaya ayırmıştık. Bunlar ilk token’ın gelme süresi (TTFT) ve sonraki her token’ın gelme süresi. Kapalı bir API’de bu sürelere ağ üzerindeki gidiş dönüş süresi ve sağlayıcının o anki yoğunluğu da ekleniyor ve sen bu ikisini kontrol edemiyorsun. Kendi sunucunda ise modeli kullanıcılarına fiziksel olarak yakın bir yerde çalıştırabilir, batch boyutunu ve quantization seviyesini gecikmeye göre ayarlayabilirsin. Telefonda ya da dizüstünde çalışan küçük bir model ise internet bağlantısı olmadan da cevap verebiliyor.
+
+Burada da dürüst olmak gerekiyor. Büyük sağlayıcılar kendi donanımları için yıllarca optimize edilmiş inference sistemleri kullanıyor ve küçük bir ekibin kurduğu sunucu çoğu zaman bu hıza ulaşamıyor. Yani kendi sunucun sana gecikme üzerinde *kontrol* veriyor, ama bu kontrol kendiliğinden daha düşük bir gecikmeye dönüşmüyor.
+
+### Kalite farkı zamanla
+
+Uzun süre en iyi açık modeller en iyi kapalı modellerin oldukça gerisindeydi ve bu fark son birkaç yılda belirgin şekilde kapandı. Epoch AI’ın 2024’te yayımladığı rapor, en iyi açık modellerin en iyi kapalı modellerin performansına yaklaşık bir yıl gecikmeyle ulaştığını buldu. Epoch’un daha sonraki analizleri bu gecikmeyi kullanılan ölçüye göre birkaç aya kadar indiriyor. Raporun kendisi de önemli bir uyarı yapıyor. Benchmark soruları eğitim verisine sızmış olabildiği ve modeller liderlik tablolarına göre ayarlanabildiği için skorlar şişebiliyor, bu yüzden tablolardaki farkı gerçek kullanımdaki farkla bire bir aynı saymamak gerekiyor.
+
+Açık modelleri karşılaştırmak için yıllarca Hugging Face’in Open LLM Leaderboard’u kullanıldı. Bu tablo binlerce açık modeli aynı benchmark’larla ve aynı koşullarda ölçüyordu. Bugün arşivlenmiş durumda, ama yöntemi ve sonuçları hâlâ okunabiliyor. Benchmark skorlarını nasıl okuman gerektiğini LL-20’de ayrıntılı göreceğiz. Şimdilik akılda tutman gereken pratik sonuç şu. En zor akıl yürütme görevlerinde en yeni kapalı modeller genellikle hâlâ bir adım önde, ama sınıflandırma, özetleme, bilgi çıkarma ya da RAG ile soru cevaplama gibi günlük işlerin büyük kısmında iyi bir açık model çoğu zaman yeterli oluyor. Bu yüzden “hangisi daha iyi?” sorusu yerine “benim görevim için yeterince iyi olan en ucuz ve en kontrol edilebilir model hangisi?” sorusunu sormanı öneririm. Bu sorunun cevabını da ancak kendi verinle yaptığın bir eval verebilir.
+
+## 8. Açık bir modeli nerede çalıştırırsın?
+
+Açık bir model seçtiğinde onu çalıştırmak için üç temel yol var ve bu yollar kontrol ile zahmet arasında farklı noktalarda duruyor.
+
+<KeyList
+  items={[
+    { k: 'YEREL', t: 'Kendi bilgisayarın.', d: 'Ollama, LM Studio ya da llama.cpp ile quantize edilmiş küçük bir modeli dizüstünde çalıştırabilirsin. Veri hiçbir yere gitmiyor ve ek maliyet yok, ama kapasite tek kişilik. Denemeler, kişisel araçlar ve internetsiz ortamlar için ideal.' },
+    { k: 'GPU', t: 'Bulutta ya da şirket içinde GPU sunucusu.', d: 'Bir bulut sağlayıcısından saatlik GPU kiralayıp ya da kendi sunucunu kurup modeli vLLM ya da SGLang gibi bir inference sunucusuyla çalıştırıyorsun. En fazla kontrol burada, ama kurulum, ölçekleme ve güvenlik senin işin. 5. bölümdeki turuncu çizgi bu seçenek.' },
+    { k: 'API', t: 'Yönetilen açık model API’si.', d: 'Hugging Face Inference Providers gibi hizmetler ya da büyük bulut sağlayıcılarının model katalogları, açık modelleri token başına ücretle sunuyor. Kurulum kapalı bir API kadar kolay ve istersen aynı modeli yarın kendi sunucuna taşıyabilirsin. Ancak veri yine bir sağlayıcıya gidiyor, yani 4. bölümdeki sözleşme soruları burada da geçerli.' },
+  ]}
+/>
+
+Bu üçüncü seçenek çoğu zaman gözden kaçıyor, ama bence birçok şirket için en mantıklı başlangıç noktası bu. Açık bir modelle ve yönetilen bir API üzerinden başlarsan, modelin kalitesini kendi görevinde ölçebilir ve hacmin büyüdüğünde ya da veri kuralların sıkılaştığında aynı ağırlıkları alıp kendi sunucuna geçebilirsin. Kapalı bir modelle başladığında ise böyle bir çıkış yolu yok, çünkü başka bir modele geçmek prompt’larını ve eval’larını yeniden ayarlamak demek.
+
+## 9. Bir şirket nasıl karar verir?
+
+Buraya kadar her değişkeni ayrı ayrı ölçtük. Gerçek bir kararda ise hepsini aynı anda tartman gerekiyor ve her şirket bu değişkenlere farklı ağırlık veriyor. Aşağıdaki şekilde üç seçeneği altı eksende puanladım. Önce hazır profillerden birine tıkla, sonra kaydırıcılarla kendi önceliklerini ayarla ve hangi seçeneğin öne geçtiğine bak.
+
+<Ll17Radar
+  n={4}
+  label="Takas radarı"
+  axes={['Veri gizliliği', 'Kontrol', 'Kolay kurulum', 'Kalite tavanı', 'Hacimde maliyet', 'Gecikme kontrolü']}
+  options={[
+    { name: 'Kapalı API', s: [4, 3, 10, 10, 4, 5] },
+    { name: 'Yönetilen açık model', s: [5, 6, 9, 7, 7, 6] },
+    { name: 'Kendi sunucunda açık model', s: [10, 10, 3, 7, 8, 9] },
+  ]}
+  presets={[
+    { name: 'Banka / hastane', w: [3, 2, 0, 1, 1, 1], say: 'Banka ya da hastane gibi müşteri verisinin dışarı çıkmasının hukuken zor olduğu bir kurumda veri gizliliği en ağır basan eksen, kurulum zahmeti ise neredeyse önemsiz.' },
+    { name: 'Erken aşama startup', w: [1, 0, 3, 3, 1, 0], say: 'Ürününün tutup tutmadığını henüz bilmeyen küçük bir ekip için en değerli şeyler hızlı kurulum ve mümkün olan en iyi kalite, çünkü asıl risk ürünün hiç kullanılmaması.' },
+    { name: 'Küçük ekip, büyüyen hacim', w: [1, 1, 2, 1, 2, 0], say: 'Hacmi büyümeye başlayan ama altyapı ekibi olmayan bir şirket hem maliyeti düşürmek hem de kurulumu basit tutmak istiyor. Bu durumda seçenekler birbirine çok yaklaşıyor.' },
+    { name: 'Ölçeklenmiş ürün', w: [1, 2, 1, 1, 3, 2], say: 'Ayda milyarlarca token işleyen, oturmuş bir ürün için maliyet ve gecikme öne çıkıyor. Böyle bir şirketin genellikle bir altyapı ekibi de oluyor.' },
+  ]}
+  text={{ presets: 'HAZIR PROFİL', weights: 'SENİN AĞIRLIKLARIN', score: 'AĞIRLIKLI SKOR (0–10)', w: ['önemsiz', 'biraz', 'önemli', 'kritik'],
+    say: 'Bu ağırlıklarla “{best}” 10 üzerinden {score} puanla önde. İkinci sıradaki “{second}” ile arasını en çok “{axis}” ekseni açıyor.' }}
+  note="Puanlar benim kabaca verdiğim temsili değerler; senin modeline, sağlayıcına ve ekibine göre değişir. Skor, her eksen puanının senin verdiğin ağırlıkla çarpılıp ağırlıkların toplamına bölünmesiyle hesaplanıyor."
+/>
+
+Şekildeki skor basit bir ağırlıklı ortalama ve hesabı elle de yapabilirsin. Örneğin “Banka / hastane” profilinde kendi sunucunun skoru şöyle çıkıyor:
+
+```text
+skor = Σ (ağırlık × puan) / Σ ağırlık
+     = (3·10 + 2·10 + 0·3 + 1·7 + 1·8 + 1·9)
+       / (3 + 2 + 0 + 1 + 1 + 1)
+     = 74 / 8 ≈ 9,3
+```
+
+Aynı profilde kapalı API’nin skoru 37 / 8 ≈ 4,6 çıkıyor, çünkü en yüksek ağırlığı verdiğimiz veri gizliliği ekseninde puanı düşük. “Erken aşama startup” profiline geçtiğinde ise tablo tamamen tersine dönüyor ve kapalı API öne geçiyor. Bu radarla göstermek istediğim şey, doğru seçeneğin şirketinin hangi ekseni önemsediğine göre değiştiği. Aynı üç seçenek, farklı ağırlıklarla üç farklı kazanan çıkarabiliyor.
+
+Pratikte bir şirket bu kararı genellikle aşağıdaki sırayla veriyor. İlk adım bir eleme sorusu, çünkü veri kuralların bazı seçenekleri baştan masadan kaldırabiliyor.
+
+<Steps
+  n={5}
+  caption="Bir şirket için karar sırası"
+  steps={[
+    { label: '1 · Veri', code: 'veri dışarı çıkabilir mi?', note: 'Hukuk ve güvenlik ekibine sor. Cevap “hayır” ise yalnızca kendi sunucunda ya da şirket içinde çalışan açık modeller kalıyor.' },
+    { label: '2 · Kalite', code: 'görevinde yeterli mi?', note: '50–100 gerçek örnekle küçük bir eval kur. En iyi kapalı modeli ve 2–3 açık modeli aynı örneklerde dene (LL-20).' },
+    { label: '3 · Hacim', code: 'ayda kaç token?', note: 'Bugünkü ve 12 ay sonraki tahmini hacimle 5. bölümdeki başa baş hesabını yap. Düşük hacimde API ile başla.' },
+    { label: '4 · Lisans', code: 'lisansı oku', note: 'Seçtiğin açık modelin lisansında ticari kullanım, isimlendirme ve kullanım politikası şartlarını kontrol et.' },
+    { label: '5 · Çıkış yolu', code: 'geçişi planla', note: 'Kodunu sağlayıcıdan bağımsız yaz. Yönetilen API’den kendi sunucuna ya da tersine geçiş birkaç satırlık bir değişiklik olsun.' },
+  ]}
+/>
+
+Bu sıranın son adımı bence en çok atlanan adım. Bugün verdiğin karar bir yıl sonra yanlış olabilir, çünkü fiyatlar düşüyor, açık modeller kapalı modellerle arayı kapatıyor ve şirketinin hacmi değişiyor. vLLM ve Hugging Face Inference Providers gibi sistemlerin çoğu OpenAI uyumlu bir API sunduğu için, kodunu bu standart arayüze göre yazarsan modeli değiştirmek çoğu zaman bir adres ve bir model adı değiştirmekten ibaret oluyor.
+
+<Callout type="hata">
+Sık yapılan hata, kararı tek bir eksene bakarak vermek. “Açık model bedava” diye düşünüp düşük hacimli bir iç araç için GPU sunucusu kuran ekipler, aylarca boş bekleyen bir GPU’ya para ödüyor. “En iyi model kapalı model” diye düşünüp müşteri verisini sözleşmesini okumadıkları bir API’ye gönderen ekipler ise hukuki bir risk alıyor. Açık modellerin de bir faturası var, sadece şekli farklı. Lisans ücretsiz olabilir, ama GPU, elektrik ve mühendis zamanı için yine ödeme yapıyorsun.
+</Callout>
+
+## 10. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki Hugging Face Hub’dan birkaç popüler modelin lisansını ve erişim durumunu okuyor, yani 3. bölümdeki lisans listesini kendi gözünle doğruluyorsun. İkincisi ise 5. bölümdeki başa baş hesabını kendi rakamlarınla çalıştırabileceğin küçük bir fonksiyon.
+
+```python title="lisans_kontrol.py"
+# pip install huggingface_hub
+from huggingface_hub import HfApi
+
+api = HfApi()
+modeller = [
+    "meta-llama/Llama-3.1-8B-Instruct",
+    "google/gemma-2-9b-it",
+    "mistralai/Mistral-7B-Instruct-v0.3",
+    "Qwen/Qwen2.5-7B-Instruct",
+    "openai/gpt-oss-20b",
+    "deepseek-ai/DeepSeek-R1",
+    "microsoft/phi-4",
+    "allenai/OLMo-2-1124-7B",
+]
+
+for m in modeller:
+    info = api.model_info(m)
+    lisans = [t.split(":", 1)[1] for t in info.tags if t.startswith("license:")]
+    # gated: indirmeden önce lisansı kabul etmen gerekiyor mu?
+    print(f"{m:40s} lisans={lisans}  gated={info.gated}")
+```
+
+```python title="basa_bas.py"
+import math
+
+def aylik_maliyet(milyon_token, api_fiyat=5.0, acik_api_fiyat=1.0,
+                  sunucu_aylik=2825, token_sn=2000, doluluk=0.30):
+    """Fiyatlar uydurma. Kendi rakamlarını koy."""
+    kapasite = token_sn * 730 * 3600 * doluluk / 1e6   # milyon token / ay
+    sunucu = max(1, math.ceil(milyon_token / kapasite))
+    return {
+        "kapalı API": milyon_token * api_fiyat,
+        "yönetilen açık API": milyon_token * acik_api_fiyat,
+        f"kendi sunucun ({sunucu} adet)": sunucu * sunucu_aylik,
+    }
+
+for hacim in [50, 565, 2000]:
+    print(hacim, "milyon token:", aylik_maliyet(hacim))
+print("%80 doluluk, 3.500 milyon:", aylik_maliyet(3500, doluluk=0.80))
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada Llama 3.1 ve Gemma 2’nin lisans etiketlerinin `llama3.1` ve `gemma` gibi kendi adlarını taşıdığını, diğerlerinin ise `apache-2.0` ya da `mit` gibi standart lisanslar olduğunu göreceksin. Llama ve Gemma’nın `gated` değeri de `manual` çıkıyor, yani bu modelleri indirmeden önce Hugging Face’te lisans şartlarını kabul etmen gerekiyor. Bu, 1. şekildeki ikinci durağın Hub’daki karşılığı. Listeye kendi ilgilendiğin modelleri ekleyip aynı kontrolü yapabilirsin.
+
+İkinci dosyada 565 milyon token’da kapalı API ile kendi sunucunun aynı tuttuğunu, 2 milyar token’da kendi sunucun için iki sunucu gerektiğini ve yönetilen açık API’nin hâlâ en ucuz kaldığını göreceksin. Son satırda doluluğu %80’e çıkardığında ise kendi sunucunun yönetilen API’yi geçtiğini göreceksin. Kendi şirketinin rakamlarını koyup aynı hesabı yapmanı öneririm. Sen kendi projende bu hesabı yaptığında başa baş noktası nereye düştü?
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Bir modelin “açık ağırlıklı” olması ile OSI tanımına göre “açık kaynak” olması arasındaki fark ne?', a: 'Açık ağırlıklı modelde sadece ağırlıklar ve bir lisans paylaşılıyor. OSI’nin tanımı buna ek olarak eğitim ve çalıştırma kodunun tamamını ve eğitim verisinin benzer bir sistemi yeniden kurmaya yetecek ayrıntıda anlatılmasını şart koşuyor.' },
+    { q: 'OSI’nin açık kaynak AI tanımı eğitim verisinin kendisinin yayımlanmasını şart koşuyor mu?', a: 'Her durumda koşmuyor. Ayrıntılı veri bilgisi istiyor ve paylaşılabilen veriler için nereden alınabileceklerinin listelenmesini istiyor. Bazı veriler hukuken paylaşılamadığı için verinin kendisi zorunlu değil ve tanımın en çok tartışılan noktası da bu.' },
+    { q: 'Llama 3.1’i fine-tune edip “BankaAsistan-8B” adıyla yayımlamak lisansa uygun mu?', a: 'Uygun değil. Llama 3.1 lisansı, Llama’yla ya da çıktılarıyla eğitilip dağıtılan modellerin adının başında “Llama” olmasını istiyor. Ayrıca ürünlerde “Built with Llama” ifadesinin görünür olması ve kabul edilebilir kullanım politikasına uyulması gerekiyor.' },
+    { q: 'Apache 2.0 ile MIT arasındaki en belirgin fark ne?', a: 'İkisi de ticari kullanıma ve değiştirmeye izin veren serbest lisanslar. Apache 2.0 açık bir patent hakkı maddesi içeriyor ve değiştirilen dosyalarda bunun belirtilmesini istiyor. MIT çok daha kısa ve neredeyse sadece telif notunun korunmasını istiyor.' },
+    { q: 'API bağlantısı TLS ile şifreliyse veri gizliliği sorunu neden tamamen çözülmüş sayılmıyor?', a: 'TLS veriyi sadece yolda koruyor. Model metni okuyabilmek için onu sağlayıcının sunucusunda şifresiz haliyle işliyor. Orada ne kadar saklandığı, eğitimde kullanılıp kullanılmadığı ve hangi ülkede işlendiği sözleşmeye bağlı.' },
+    { q: 'Uydurma fiyatlarla kendi sunucun ayda 2.825 $, kapalı API milyon token başına 5 $. Başa baş noktası kaç token?', a: '2.825 / 5 = 565 milyon token / ay. Bunun altında API, üstünde ise (sunucu kapasitesi yettiği sürece) kendi sunucun daha ucuz.' },
+    { q: 'Kendi GPU sunucunun token başı maliyetini en çok ne belirliyor?', a: 'GPU’nun ne kadar dolu çalıştığı. Sabit fatura işlenen token sayısına bölünüyor. Doluluk %30’dan %80’e çıkınca aynı sunucu yaklaşık 2,7 kat fazla token işliyor ve token başı maliyet aynı oranda düşüyor. Batching ve quantization bu yüzden doğrudan paraya dönüşüyor.' },
+    { q: 'Yönetilen açık model API’leri hangi boşluğu dolduruyor?', a: 'Açık modelin fiyat ve taşınabilirlik avantajını GPU kurmadan sunuyorlar. Sağlayıcı GPU’ları birçok müşteriyle paylaştığı için yüksek doluluğa ulaşıyor ve aynı ağırlıklarla daha sonra kendi sunucuna geçebiliyorsun. Veri ise yine bir sağlayıcıya gidiyor.' },
+    { q: 'Kapalı API’de “model altından değişiyor” ne demek ve açık modelde neden olmuyor?', a: 'Sağlayıcı bir model sürümünü güncellediğinde ya da emekliye ayırdığında aynı prompt farklı davranabiliyor ve sistemini yeniden test etmen gerekiyor. İndirdiğin ağırlıklar ise sen değiştirmedikçe aynı kalıyor, bu da eval’ları ve denetimi kolaylaştırıyor.' },
+  ]}
+/>

@@ -1,0 +1,174 @@
+---
+// LL-06 · Teacher forcing (eğitim) ile üretimi yan yana gösteren, iki modlu ve anlatımlı şekil.
+// EĞİTİM: gerçek cümlenin bütün token'ları aynı anda girer; her pozisyon bir sonrakini tahmin eder,
+//         doğru cevapla karşılaştırılır, loss = −ln P(doğru) hesaplanır. 4 adım (sayTrain).
+// ÜRETİM: model kendi çıktısını bir sonraki adımın girdisi yapar. outs.length + 1 adım (sayGen).
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  train: { tokens: string[]; guesses: string[]; targets: string[]; p: number[] };
+  gen: { prompt: string; outs: string[] };
+  text: { train: string; gen: string; input: string; guess: string; target: string; prob: string; loss: string; avg: string; pass: string; passes: string; prev: string; play: string; next: string };
+  sayTrain: string[];
+  sayGen: string[];
+  note?: string;
+}
+const { n, label, train, gen, text, sayTrain, sayGen, note } = Astro.props;
+const data = JSON.stringify({ train, gen, text, sayTrain, sayGen });
+---
+
+<air-ll06-tf data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l6f-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="l6f-modes" role="tablist">
+      <button type="button" role="tab" data-mode="train">{text.train}</button>
+      <button type="button" role="tab" data-mode="gen">{text.gen}</button>
+    </div>
+    <p class="l6f-pass" data-pass></p>
+    <div class="l6f-scroll"><div class="l6f-grid" data-grid></div></div>
+    <p class="l6f-avg" data-avg></p>
+    <div class="l6f-foot">
+      <span class="l6f-dots" data-dots></span>
+      <p class="l6f-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l6f-note">{note}</p>}
+  </Figure>
+</air-ll06-tf>
+
+<script>
+  type D = {
+    train: { tokens: string[]; guesses: string[]; targets: string[]; p: number[] };
+    gen: { prompt: string; outs: string[] };
+    text: Record<string, string>;
+    sayTrain: string[];
+    sayGen: string[];
+  };
+  class AirLl06Tf extends HTMLElement {
+    i = 0;
+    mode: 'train' | 'gen' = 'train';
+    timer = 0;
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const f = (v: number, k = 2) => v.toLocaleString(lang, { minimumFractionDigits: k, maximumFractionDigits: k });
+      const $ = <T extends HTMLElement>(s: string) => this.querySelector<T>(s)!;
+      const grid = $('[data-grid]'), cap = $('[data-cap]'), dotsEl = $('[data-dots]'), avg = $('[data-avg]'), pass = $('[data-pass]');
+      const play = $<HTMLButtonElement>('[data-play]');
+      const playLabel = play.textContent;
+      const modeBtns = [...this.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+      const vis = (s: string) => s.replace(/ /g, '␣');
+      const say = () => (this.mode === 'train' ? d.sayTrain : d.sayGen);
+
+      const cell = (txt: string, cls: string) => {
+        const el = document.createElement('span');
+        el.className = 'l6f-c ' + cls;
+        el.textContent = txt;
+        return el;
+      };
+      const head = (txt: string) => cell(txt, 'l6f-h');
+
+      const render = () => {
+        const i = this.i;
+        grid.innerHTML = '';
+        avg.textContent = '';
+        if (this.mode === 'train') {
+          const T = d.train;
+          const N = T.tokens.length;
+          grid.style.setProperty('--cols', String(N));
+          grid.append(head(d.text.input));
+          T.tokens.forEach((t) => grid.append(cell(vis(t), 'in on')));
+          grid.append(head(d.text.guess));
+          T.guesses.forEach((g, k) => grid.append(cell(vis(g), 'gs' + (i >= 1 ? ' on' : '') + (i >= 2 ? (g === T.targets[k] ? ' ok' : ' bad') : ''))));
+          grid.append(head(d.text.target));
+          T.targets.forEach((t) => grid.append(cell(vis(t), 'tg' + (i >= 2 ? ' on' : ''))));
+          grid.append(head(d.text.prob));
+          T.p.forEach((p) => grid.append(cell(f(p), 'nm' + (i >= 3 ? ' on' : ''))));
+          grid.append(head(d.text.loss));
+          T.p.forEach((p) => grid.append(cell(f(-Math.log(p)), 'nm ls' + (i >= 3 ? ' on' : ''))));
+          if (i >= 3) avg.textContent = d.text.avg.replace('{v}', f(T.p.reduce((a, p) => a - Math.log(p), 0) / N));
+          pass.textContent = d.text.pass;
+        } else {
+          const G = d.gen;
+          const N = G.outs.length;
+          grid.style.setProperty('--cols', String(N));
+          grid.append(head(d.text.input));
+          for (let k = 0; k < N; k++) {
+            const tok = k === 0 ? G.prompt : G.outs[k - 1];
+            grid.append(cell(vis(tok), 'in' + (k <= i ? ' on' : '') + (k > 0 ? ' fed' : '') + (k === i && k > 0 ? ' now' : '')));
+          }
+          grid.append(head(d.text.guess));
+          for (let k = 0; k < N; k++) grid.append(cell(vis(G.outs[k]), 'gs' + (k < i ? ' on' : '') + (k === i - 1 ? ' now' : '')));
+          pass.textContent = i === 0 ? '' : d.text.passes.replace('{k}', String(i));
+        }
+        cap.textContent = say()[i];
+        [...dotsEl.children].forEach((el, j) => el.classList.toggle('on', j === i));
+      };
+      const setMode = (m: 'train' | 'gen') => {
+        this.mode = m;
+        this.i = 0;
+        modeBtns.forEach((b) => { const on = b.dataset.mode === m; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+        dotsEl.innerHTML = say().map(() => '<i></i>').join('');
+        render();
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      modeBtns.forEach((b) => b.addEventListener('click', () => { stop(); setMode(b.dataset.mode as 'train' | 'gen'); }));
+      $('[data-prev]').addEventListener('click', () => { stop(); this.i = Math.max(0, this.i - 1); render(); });
+      $('[data-next]').addEventListener('click', () => { stop(); this.i = Math.min(say().length - 1, this.i + 1); render(); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        this.i = 0;
+        render();
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= say().length - 1) return stop();
+          this.i++;
+          render();
+        }, 5200);
+      });
+      setMode('train');
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll06-tf', AirLl06Tf);
+</script>
+
+<style>
+  .l6f-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l6f-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l6f-ctl .go { background: var(--ink); color: var(--cream); }
+  .l6f-modes { display: flex; gap: 0; border: 2px solid var(--ink); width: fit-content; max-width: 100%; flex-wrap: wrap; }
+  .l6f-modes button { border: 0; min-height: 38px; padding: 0 14px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .l6f-modes :global(button.on) { background: var(--ll); color: #fff; }
+  .l6f-pass { margin: 0; min-height: 1.3em; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--ll); }
+  .l6f-scroll { overflow-x: auto; }
+  .l6f-grid { display: grid; grid-template-columns: 92px repeat(var(--cols), minmax(74px, 1fr)); gap: 6px; align-items: stretch; }
+  .l6f-grid :global(.l6f-c) { font-family: var(--font-mono); font-size: 14px; padding: 8px 4px; text-align: center; border: 2px solid var(--ink); background: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.08; transition: opacity 0.5s, background 0.4s; }
+  .l6f-grid :global(.l6f-c.on) { opacity: 1; }
+  .l6f-grid :global(.l6f-h) { opacity: 1; border: 0; background: none; text-align: left; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); white-space: normal; padding: 8px 0; align-self: center; }
+  .l6f-grid :global(.in) { background: var(--lavender); color: #1a1a1a; font-weight: 700; }
+  .l6f-grid :global(.in.fed) { background: #F7D9BE; }
+  .l6f-grid :global(.now) { box-shadow: 0 0 0 3px var(--ll); }
+  .l6f-grid :global(.ok) { background: color-mix(in srgb, #2C7A51 25%, var(--paper)); }
+  .l6f-grid :global(.bad) { background: color-mix(in srgb, #B8323F 22%, var(--paper)); text-decoration: line-through; }
+  .l6f-grid :global(.tg) { font-weight: 700; }
+  .l6f-grid :global(.ls) { color: var(--ll); font-weight: 700; }
+  .l6f-avg { margin: 0; min-height: 1.4em; font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+  .l6f-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l6f-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l6f-dots :global(i) { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l6f-dots :global(i.on) { background: var(--ll); }
+  .l6f-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l6f-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .l6f-grid { grid-template-columns: 70px repeat(var(--cols), minmax(62px, 1fr)); gap: 4px; }
+    .l6f-grid :global(.l6f-c) { font-size: 12px; }
+    .l6f-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l6f-grid :global(.l6f-c) { transition: none; } }
+</style>

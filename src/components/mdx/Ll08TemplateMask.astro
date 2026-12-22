@@ -1,0 +1,173 @@
+---
+// LL-08 · Mesajlar → chat template metni → token akışı → loss maskesi.
+// Token’lar gerçek bir tokenizer’dan elle kopyalanır (t: metin, id: token id’si, sp: özel token mı).
+//   who: 'system' | 'user' | 'assistant' | '' (rol dışı, örn. <|begin_of_text|>)
+//   train: true olan token’lar loss’a girer (label = kendisi), diğerleri -100
+//   stages: 6 adımın anlatımı (mesajlar, şablon metni, token’lar, roller, maske, bitiş token’ı)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Tok { t: string; id: number; sp?: boolean; who: string; train?: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  messages: { role: string; content: string }[];
+  tokens: Tok[];
+  stages: string[];
+  text: {
+    msgs: string; tpl: string; toks: string; label: string; target: string; count: string;
+    roles: Record<string, string>; prev?: string; play?: string; next?: string;
+  };
+  note?: string;
+}
+const { n, label, messages, tokens, stages, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const vis = (s: string) => s.replace(/\n/g, '\\n').replace(/ /g, '␣');
+const trained = tokens.filter((t) => t.train).length;
+const count = text.count.replace('{a}', String(trained)).replace('{b}', String(tokens.length));
+const lastTrain = tokens.map((t) => !!t.train).lastIndexOf(true);
+const data = JSON.stringify({ stages });
+---
+
+<ll08-template-mask data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l8tm-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="l8tm-block" data-r="0">
+      <span class="l8tm-k">{text.msgs}</span>
+      <div class="l8tm-msgs">
+        {messages.map((m) => (
+          <div class={`l8tm-msg w-${m.role}`}>
+            <code class="l8tm-role">{m.role}</code>
+            <span>{m.content}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div class="l8tm-block" data-r="1">
+      <span class="l8tm-k">{text.tpl}</span>
+      <pre class="l8tm-tpl">{tokens.map((tk) => (tk.sp ? <b>{tk.t}</b> : <span class={`w-${tk.who}`}>{tk.t}</span>))}</pre>
+    </div>
+
+    <div class="l8tm-block" data-r="2">
+      <span class="l8tm-k">{text.toks}</span>
+      <div class="l8tm-legend" data-r="3">
+        {Object.entries(text.roles).map(([k, v]) => (<span class={`l8tm-lg w-${k}`}><i></i>{v}</span>))}
+      </div>
+      <ol class="l8tm-stream">
+        {tokens.map((tk, i) => (
+          <li class={`l8tm-tok w-${tk.who}${tk.sp ? ' sp' : ''}${tk.train ? ' tr' : ''}${i === lastTrain ? ' last' : ''}`} style={`--d:${Math.min(i * 0.025, 1.2)}s`}>
+            <span class="l8tm-t">{vis(tk.t)}</span>
+            <span class="l8tm-id">{tk.id}</span>
+            <span class="l8tm-lab">{tk.train ? text.target : '-100'}</span>
+          </li>
+        ))}
+      </ol>
+      <p class="l8tm-count" data-r="4">{count}</p>
+    </div>
+
+    <div class="l8tm-foot">
+      <span class="l8tm-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="l8tm-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l8tm-note">{note}</p>}
+  </Figure>
+</ll08-template-mask>
+
+<script>
+  class Ll08TemplateMask extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stages: string[] = JSON.parse(this.dataset.demo!).stages;
+      const parts = [...this.querySelectorAll<HTMLElement>('[data-r]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        parts.forEach((p) => p.classList.toggle('in', Number(p.dataset.r) <= i));
+        this.classList.toggle('s-roles', i >= 3);
+        this.classList.toggle('s-mask', i >= 4);
+        this.classList.toggle('s-stop', i >= 5);
+        cap.textContent = stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll08-template-mask', Ll08TemplateMask);
+</script>
+
+<style>
+  .l8tm-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l8tm-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l8tm-ctl .go { background: var(--ink); color: var(--cream, var(--paper)); }
+  .l8tm-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l8tm-block { display: flex; flex-direction: column; gap: 8px; transition: opacity 0.5s, transform 0.5s; }
+  :global(ll08-template-mask [data-r]:not(.in)) { opacity: 0; transform: translateY(8px); pointer-events: none; }
+  :global(ll08-template-mask .l8tm-block[data-r]:not(.in)) { display: none; }
+
+  /* rol renkleri */
+  .w-system { --c: #8a7f96; }
+  .w-user { --c: #2A5BA8; }
+  .w-assistant { --c: var(--ll); }
+
+  .l8tm-msgs { display: flex; flex-direction: column; gap: 6px; }
+  .l8tm-msg { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; align-items: baseline; border: 2px solid var(--ink); border-left: 8px solid var(--c); background: var(--paper); padding: 8px 10px; font-size: 15px; }
+  .l8tm-role { background: none; padding: 0; font-size: 12px; font-weight: 700; }
+
+  .l8tm-tpl { margin: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .l8tm-tpl b { color: #6A3FA3; background: rgba(106, 63, 163, 0.1); }
+
+  .l8tm-legend { display: flex; gap: 14px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11px; transition: opacity 0.4s; }
+  .l8tm-lg { display: inline-flex; align-items: center; gap: 6px; }
+  .l8tm-lg i { width: 12px; height: 12px; background: var(--c); border: 1.5px solid var(--ink); display: inline-block; }
+
+  .l8tm-stream { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+  .l8tm-tok { margin: 0; display: flex; flex-direction: column; align-items: center; min-width: 30px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); transition: background 0.4s, opacity 0.4s, box-shadow 0.4s, border-color 0.4s; transition-delay: var(--d); }
+  .l8tm-tok.sp { border-style: dashed; border-color: #6A3FA3; }
+  .l8tm-t { padding: 4px 6px 2px; font-size: 12.5px; white-space: pre; }
+  .l8tm-tok.sp .l8tm-t { color: #6A3FA3; font-weight: 700; font-size: 11px; }
+  .l8tm-id { font-size: 9px; color: var(--ink-2); padding: 0 4px 3px; }
+  .l8tm-lab { display: none; width: 100%; text-align: center; font-size: 9.5px; font-weight: 700; padding: 2px 3px; border-top: 1.5px solid var(--ink); }
+
+  :global(ll08-template-mask.s-roles .l8tm-tok) { box-shadow: inset 0 -5px 0 var(--c); }
+  :global(ll08-template-mask.s-mask .l8tm-lab) { display: block; }
+  :global(ll08-template-mask.s-mask .l8tm-tok:not(.tr)) { opacity: 0.45; background: transparent; }
+  :global(ll08-template-mask.s-mask .l8tm-tok:not(.tr) .l8tm-lab) { color: var(--ink-2); }
+  :global(ll08-template-mask.s-mask .l8tm-tok.tr) { background: rgba(217, 115, 31, 0.22); }
+  :global(ll08-template-mask.s-mask .l8tm-tok.tr .l8tm-lab) { background: var(--ll); color: var(--ink); }
+  :global(ll08-template-mask.s-stop .l8tm-tok.last) { box-shadow: 0 0 0 3px var(--ll); transform: scale(1.08); }
+
+  .l8tm-count { margin: 4px 0 0; font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; transition: opacity 0.4s; }
+
+  .l8tm-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l8tm-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l8tm-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l8tm-dots :global(i.on) { background: var(--ll); }
+  .l8tm-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l8tm-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l8tm-msg { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+    .l8tm-t { font-size: 11px; padding: 3px 4px 1px; }
+    .l8tm-tok.sp .l8tm-t { font-size: 9.5px; }
+  }
+  @media (max-width: 560px) { .l8tm-foot { flex-direction: column; gap: 8px; } }
+</style>

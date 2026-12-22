@@ -1,0 +1,218 @@
+---
+// LL-04 · Decoder-only transformer’ın kuş bakışı şeması, kare kare.
+// Bir “token vektörü” şeridi aktif kutuya doğru kayar; her karede altta anlatım ve verinin şekli görünür.
+//   parts id’leri: tok, emb, b1a, b1m, b2a, b2m, bNa, bNm, ln, head, soft
+//   frames: { on: id[], caption, shape? }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Props {
+  n?: number;
+  label?: string;
+  tokens: string[];
+  blocks: number;
+  text: {
+    tokens: string; emb: string; pos: string; block: string; attn: string; mlp: string; norm: string;
+    more: string; finalNorm: string; head: string; soft: string; stream: string; shape: string;
+  };
+  probs: { t: string; p: number }[];
+  frames: { on: string[]; caption: string; shape?: string }[];
+  note?: string;
+}
+const { n, label, tokens, blocks, text, probs, frames, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+const data = JSON.stringify({ frames, shapeLabel: text.shape });
+const pmax = Math.max(...probs.map((p) => p.p));
+const blk = (id: string, num: number | string) => (
+  { id, title: `${text.block} ${num}` }
+);
+const shown = [blk('b1', 1), blk('b2', 2), null, blk('bN', blocks)];
+---
+
+<air-ll04-stack data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l4s-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+
+    <div class="l4s-body" data-body>
+      <div class="l4s-row" data-id="tok">
+        <span class="l4s-k">{text.tokens}</span>
+        <span class="l4s-toks">{tokens.map((tk) => <code>{tk.replace(/ /g, '␣')}</code>)}</span>
+      </div>
+      <div class="l4s-arrow">↓</div>
+      <div class="l4s-row l4s-box" data-id="emb">
+        <span class="l4s-name">{text.emb}</span>
+        <span class="l4s-plus">+ {text.pos}</span>
+      </div>
+      <div class="l4s-arrow">↓</div>
+
+      <div class="l4s-stream">
+        <span class="l4s-streamlab">{text.stream}</span>
+        {shown.map((b) => b === null ? (
+          <div class="l4s-more">⋮ {text.more}</div>
+        ) : (
+          <div class="l4s-block">
+            <span class="l4s-bt">{b.title}</span>
+            <div class="l4s-subs">
+              <div class="l4s-row l4s-sub" data-id={`${b.id}a`}>
+                <span class="l4s-ln">{text.norm}</span><span class="l4s-name">{text.attn}</span><span class="l4s-add">⊕</span>
+              </div>
+              <div class="l4s-row l4s-sub" data-id={`${b.id}m`}>
+                <span class="l4s-ln">{text.norm}</span><span class="l4s-name">{text.mlp}</span><span class="l4s-add">⊕</span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div class="l4s-arrow">↓</div>
+      <div class="l4s-pair">
+        <div class="l4s-row l4s-box" data-id="ln"><span class="l4s-name">{text.finalNorm}</span></div>
+        <span class="l4s-arrow l4s-side">→</span>
+        <div class="l4s-row l4s-box" data-id="head"><span class="l4s-name">{text.head}</span></div>
+      </div>
+      <div class="l4s-arrow">↓</div>
+      <div class="l4s-row l4s-box l4s-softrow" data-id="soft">
+        <span class="l4s-name">{text.soft}</span>
+        <ul class="l4s-probs">
+          {probs.map((p) => (
+            <li><code>{p.t}</code><span class="l4s-bar"><i style={`--w:${(p.p / pmax) * 100}%`}></i></span><em data-p={p.p}></em></li>
+          ))}
+        </ul>
+      </div>
+
+      <span class="l4s-vec" data-vec aria-hidden="true">{Array.from({ length: 8 }, () => <i></i>)}</span>
+    </div>
+
+    <div class="l4s-foot">
+      <span class="l4s-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <div class="l4s-capbox">
+        <code class="l4s-shape" data-shape></code>
+        <p class="l4s-cap" data-cap aria-live="polite"></p>
+      </div>
+    </div>
+    {note && <p class="l4s-note">{note}</p>}
+  </Figure>
+</air-ll04-stack>
+
+<script>
+  type Fr = { on: string[]; caption: string; shape?: string };
+  class AirLl04Stack extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, shapeLabel } = JSON.parse(this.dataset.demo!) as { frames: Fr[]; shapeLabel: string };
+      const lang = document.documentElement.lang || 'tr';
+      const rows = [...this.querySelectorAll<HTMLElement>('[data-id]')];
+      const body = this.querySelector<HTMLElement>('[data-body]')!;
+      const vec = this.querySelector<HTMLElement>('[data-vec]')!;
+      const cells = [...vec.querySelectorAll<HTMLElement>('i')];
+      const cap = this.querySelector('[data-cap]')!;
+      const shape = this.querySelector<HTMLElement>('[data-shape]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      this.querySelectorAll<HTMLElement>('[data-p]').forEach((e) => {
+        e.textContent = Number(e.dataset.p).toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 });
+      });
+      const paint = (seed: number) => cells.forEach((c, j) => {
+        const v = Math.sin(seed * 7.13 + j * 2.71) * 0.9;
+        c.style.background = v >= 0 ? `rgba(217,115,31,${Math.abs(v).toFixed(2)})` : `rgba(106,63,163,${Math.abs(v).toFixed(2)})`;
+      });
+      const place = (f: Fr) => {
+        const target = rows.filter((r) => f.on.includes(r.dataset.id!)).pop();
+        if (!target || f.on.includes('soft') || f.on.includes('tok')) { vec.classList.add('off'); return; }
+        vec.classList.remove('off');
+        const b = body.getBoundingClientRect(), r = target.getBoundingClientRect();
+        vec.style.transform = `translateY(${r.top - b.top + r.height / 2 - 9}px)`;
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        rows.forEach((r) => r.classList.toggle('on', f.on.includes(r.dataset.id!)));
+        this.classList.toggle('l4s-final', f.on.includes('soft'));
+        paint(i + 1);
+        place(f);
+        cap.textContent = f.caption;
+        shape.textContent = f.shape ? `${shapeLabel} ${f.shape}` : '';
+        shape.hidden = !f.shape;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5200);
+      });
+      window.addEventListener('resize', () => place(frames[this.i]));
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll04-stack', AirLl04Stack);
+</script>
+
+<style>
+  .l4s-ctl { display: flex; gap: 6px; }
+  .l4s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l4s-ctl .go { background: var(--ink); color: var(--cream); }
+  .l4s-body { position: relative; display: flex; flex-direction: column; gap: 4px; padding-right: 104px; }
+  .l4s-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l4s-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; transition: background 0.4s, box-shadow 0.4s; }
+  .l4s-toks { display: flex; flex-wrap: wrap; gap: 4px; }
+  .l4s-toks code { font-size: 13px; padding: 3px 6px; border: 2px solid var(--ink); background: var(--lavender); }
+  .l4s-box { border: 2px solid var(--ink); background: var(--paper); padding: 6px 12px; }
+  .l4s-name { font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+  .l4s-plus { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+  .l4s-arrow { font-family: var(--font-mono); font-size: 14px; line-height: 1; padding-left: 14px; color: var(--ink-2); }
+  .l4s-stream { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 26px 10px 10px 22px; border: 2px dashed var(--ink); }
+  .l4s-stream::before { content: ''; position: absolute; left: 8px; top: 24px; bottom: 10px; width: 5px; background: var(--ll); }
+  .l4s-streamlab { position: absolute; top: 6px; left: 10px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ll); }
+  .l4s-block { border: 2px solid var(--ink); background: var(--paper); padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 4px; }
+  .l4s-bt { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l4s-sub { padding: 3px 8px; border: 1px solid var(--rule); flex-wrap: nowrap; gap: 8px; min-width: 0; }
+  .l4s-subs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .l4s-stream { container-type: inline-size; }
+  @container (min-width: 330px) { .l4s-subs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+  .l4s-pair { display: flex; align-items: center; gap: 8px; }
+  .l4s-pair .l4s-box { flex: 1 1 0; min-width: 0; }
+  .l4s-side { padding-left: 0; }
+  .l4s-ln { font-family: var(--font-mono); font-size: 10px; padding: 2px 5px; border: 1px solid var(--ink); color: var(--ink-2); }
+  .l4s-add { margin-left: auto; font-size: 18px; color: var(--ll); font-weight: 700; }
+  .l4s-more { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); padding: 2px 4px; }
+  :global(air-ll04-stack .l4s-row.on) { background: var(--lavender); box-shadow: 0 0 0 3px var(--ll); }
+  .l4s-softrow { flex-direction: column; align-items: stretch; }
+  .l4s-probs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; opacity: 0.25; transition: opacity 0.6s; }
+  :global(air-ll04-stack.l4s-final) .l4s-probs { opacity: 1; }
+  .l4s-probs li { display: grid; grid-template-columns: 90px minmax(0, 1fr) 44px; gap: 8px; align-items: center; margin: 0; }
+  .l4s-probs code { font-size: 12px; background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .l4s-bar { height: 12px; border: 1px solid var(--ink); background: var(--paper); }
+  .l4s-bar i { display: block; height: 100%; width: 0; background: var(--ll); transition: width 0.9s 0.2s; }
+  :global(air-ll04-stack.l4s-final) .l4s-bar i { width: var(--w); }
+  .l4s-probs em { font-style: normal; font-family: var(--font-mono); font-size: 11px; text-align: right; }
+  .l4s-vec { position: absolute; top: 0; right: 0; display: flex; gap: 2px; transition: transform 0.9s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.4s; }
+  .l4s-vec i { display: block; width: 10px; height: 18px; border: 1px solid var(--ink); transition: background 0.6s; }
+  :global(air-ll04-stack .l4s-vec.off) { opacity: 0; }
+  .l4s-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l4s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; flex-wrap: wrap; max-width: 90px; }
+  .l4s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l4s-dots :global(i.on) { background: var(--ll); }
+  .l4s-capbox { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .l4s-shape { align-self: flex-start; font-size: 12px; padding: 2px 6px; border: 1px solid var(--ink); background: var(--paper); }
+  .l4s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l4s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l4s-body { padding-right: 70px; }
+    .l4s-vec i { width: 7px; }
+    .l4s-name { font-size: 12px; }
+    .l4s-probs li { grid-template-columns: 70px minmax(0, 1fr) 38px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l4s-vec, .l4s-bar i { transition: none; } }
+</style>

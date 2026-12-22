@@ -5,4 +5,483 @@ line: "ll"
 order: 2
 shortName: "Diffusion"
 branch: "LL-G"
+subtitle: Bir resme adım adım gürültü ekle, sonra bir ağa o gürültüyü geri çıkarmayı öğret. Saf gürültüden resim böyle doğuyor.
+description: "Diffusion modelleri nasıl çalışıyor? İleri süreç (adım adım Gauss gürültüsü), gürültü takvimi, gürültüyü tahmin eden ağ ve MSE ile eğitim, örnekleme döngüsü, latent diffusion (VAE, U-Net/DiT, CLIP/T5 ile metin koşullama, cross-attention), classifier-free guidance, adım sayısı ile kalite ve hız dengesi. Etkileşimli örneklerle."
+why: "Stable Diffusion, Flux ve video, ses üreten modellerin çoğu bu fikre dayanıyor. Guidance scale, adım sayısı, seed ve negative prompt gibi ayarların ne işe yaradığını bilmek, onları körlemesine çevirmekten kurtarıyor."
+quip: "Resim, gürültünün içinden adım adım kazınıyor."
+readingMinutes: 45
+practiceMinutes: 30
+updated: 2026-12-22
+resources:
+  - kind: KURS
+    title: Hugging Face Diffusion Models Course
+    source: Hugging Face · ücretsiz kurs + notebook’lar
+    note: Sıfırdan küçük bir diffusion modeli eğitmekten Stable Diffusion’ın içini açmaya kadar giden, kodlu bir kurs. Bu istasyondan sonra ilk iki üniteyi yap.
+    url: https://huggingface.co/learn/diffusion-course/unit0/1
+  - kind: BLOG
+    title: The Annotated Diffusion Model
+    source: Niels Rogge, Kashif Rasul · Hugging Face blog
+    note: DDPM makalesini satır satır PyTorch koduna çeviriyor. 2–5. bölümlerin kod karşılığı burada.
+    url: https://huggingface.co/blog/annotated-diffusion
+  - kind: BLOG
+    title: What are Diffusion Models?
+    source: Lilian Weng · blog
+    note: Matematiğin tamamı, türetmeleriyle birlikte. Formüllerin nereden geldiğini merak edersen buraya bak.
+    url: https://lilianweng.github.io/posts/2021-07-11-diffusion-models/
+  - kind: BLOG
+    title: The Illustrated Stable Diffusion
+    source: Jay Alammar · blog
+    note: Latent diffusion boru hattının en iyi görsel anlatımı. 7. bölümle birlikte oku.
+    url: https://jalammar.github.io/illustrated-stable-diffusion/
+  - kind: DOCS
+    title: Diffusers dokümantasyonu
+    source: Hugging Face · docs + örnek kod
+    note: Pipeline’lar, scheduler’lar ve modeller. “Kendin dene” bölümündeki kodun kütüphanesi.
+    url: https://huggingface.co/docs/diffusers/index
+papers:
+  - title: Denoising Diffusion Probabilistic Models
+    authors: Ho, Jain, Abbeel
+    year: 2020
+    note: DDPM. Gürültüyü tahmin edip MSE ile eğitme fikrini ve 1.000 adımlık doğrusal takvimi bu makale oturttu.
+    url: https://arxiv.org/abs/2006.11239
+  - title: High-Resolution Image Synthesis with Latent Diffusion Models
+    authors: Rombach ve ark.
+    year: 2022
+    note: Latent diffusion. Stable Diffusion’ın temelindeki makale.
+    url: https://arxiv.org/abs/2112.10752
+  - title: Classifier-Free Diffusion Guidance
+    authors: Ho, Salimans
+    year: 2022
+    note: Guidance scale ayarının arkasındaki yöntem.
+    url: https://arxiv.org/abs/2207.12598
+  - title: Denoising Diffusion Implicit Models
+    authors: Song, Meng, Ermon
+    year: 2020
+    note: DDIM. Aynı modelle çok daha az adımda örnekleme.
+    url: https://arxiv.org/abs/2010.02502
+  - title: Improved Denoising Diffusion Probabilistic Models
+    authors: Nichol, Dhariwal
+    year: 2021
+    note: Kosinüs gürültü takvimi bu makaleden.
+    url: https://arxiv.org/abs/2102.09672
+  - title: Scalable Diffusion Models with Transformers
+    authors: Peebles, Xie
+    year: 2023
+    note: DiT. U-Net yerine transformer kullanan diffusion; bugünkü büyük görüntü ve video modellerinin atası.
+    url: https://arxiv.org/abs/2212.09748
+  - title: Deep Unsupervised Learning using Nonequilibrium Thermodynamics
+    authors: Sohl-Dickstein ve ark.
+    year: 2015
+    note: Diffusion fikrinin ilk ortaya atıldığı makale. Tarihsel.
+    url: https://arxiv.org/abs/1503.03585
+sideNote: Bu istasyondaki animasyonlar 48×48 piksellik, kodla çizilmiş bir resim üzerinde çalışıyor. Gürültü ekleme kısmı gerçek DDPM takvimiyle hesaplanıyor; “modelin tahmini” diye gösterilen resimler ise temsili, çünkü tarayıcıda gerçek bir ağ çalıştırmıyoruz.
+seeAlso: [LL-G1, LL-G3, LL-G4, LL-03, LL-05]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Lg2DenoiseDemo from '../../../../components/mdx/Lg2DenoiseDemo.astro';
+import Lg2Chain from '../../../../components/mdx/Lg2Chain.astro';
+import Lg2Schedule from '../../../../components/mdx/Lg2Schedule.astro';
+import Lg2TrainStep from '../../../../components/mdx/Lg2TrainStep.astro';
+import Lg2Pipeline from '../../../../components/mdx/Lg2Pipeline.astro';
+import Lg2Guidance from '../../../../components/mdx/Lg2Guidance.astro';
+
+Ana hatta bir LLM’in metni nasıl ürettiğini gördük. LL-01’de model her seferinde tek bir token tahmin ediyor, o token’ı metnin sonuna ekliyor ve aynı işi tekrar ediyordu. LL-G1’de de üretken modellerin verinin dağılımını öğrenip o dağılımdan yeni örnekler çektiğini söylemiştik. Resim üretmek için de aynı yolu deneyebilirsin, yani pikselleri soldan sağa, yukarıdan aşağıya tek tek tahmin edebilirsin. Bu yöntem çalışıyor, ama 512×512’lik bir resimde 786.432 sayı olduğu için çok yavaş kalıyor. Bu yüzden bugün Stable Diffusion, Flux ve benzeri araçların neredeyse hepsi başka bir fikri kullanıyor. Resmi parça parça yazmak yerine bütün resmi aynı anda, gürültüden başlayıp adım adım temizleyerek ortaya çıkarıyorlar.
+
+Bu istasyonda o fikri baştan sona kuracağız. Konuyu hiç bilmediğini varsayıyorum, o yüzden her fikri önce küçük bir resim ve bir animasyonla göstereceğim, sonra aynı şeyi düz bir dille anlatacağım, formülleri de en son, elle hesaplayarak açacağım. İstasyonun sonunda üç soruya cevap verebiliyor olacaksın. Bir model saf gürültüden nasıl anlamlı bir resim çıkarıyor? “Kırmızı bir ev” yazdığında modelin kırmızı bir ev çizmesini sağlayan şey ne? Ve resim üretme araçlarındaki “steps”, “guidance scale” ve “seed” ayarları aslında neyi değiştiriyor?
+
+## 1. Büyük fikir: bozmak kolay, düzeltmek öğrenilebilir
+
+Bir fotoğrafı düşün ve üzerine biraz parazit serp. Sonra biraz daha serp, sonra biraz daha. Bunu yüzlerce kez tekrarlarsan fotoğraftan geriye hiçbir şey kalmaz ve elinde eski televizyonların karlı ekranı gibi rastgele bir gürültü kalır. Bu yönde gitmek çok kolay, çünkü gürültü eklemek için hiçbir şey bilmen gerekmiyor, sadece zar atıyorsun.
+
+Ters yönde gitmek ise zor. Gürültülü bir resme bakıp “bunun ne kadarı gürültü, ne kadarı resim?” sorusunu cevaplamak için resimlerin genelde neye benzediğini bilmen gerekiyor. Örneğin gökyüzünün genellikle düz ve mavi olduğunu, evlerin kenarlarının düz çizgilerden oluştuğunu bilirsen, bu bilgilere uymayan benekleri gürültü sayıp silebilirsin. Diffusion modellerinin yaptığı tam olarak bu. Bir sinir ağına, milyonlarca resim üzerinde, gürültülü bir resimdeki gürültüyü bulmayı öğretiyoruz. Eğitim bittiğinde ağa saf gürültü veriyoruz ve gürültüyü adım adım çıkarmasını istiyoruz. Ağ her adımda “bu benekler bir resme ait olamaz” dediği şeyleri biraz temizliyor ve yüzlerce adım sonra ortaya daha önce hiç var olmamış ama gerçek resimlere benzeyen bir resim çıkıyor.
+
+Aşağıdaki şekilde bu iki yönü kendin izleyebilirsin. “GÜRÜLTÜ EKLE” düğmesi resmi 1.000 adımda bozuyor, “GÜRÜLTÜYÜ TEMİZLE” düğmesi ise saf gürültüden başlayıp resmi geri getiriyor. Kaydırıcıyla istediğin adıma da gidebilirsin. Altındaki iki çubuk, o adımda resimde ne kadar görüntü, ne kadar gürültü kaldığını gösteriyor. Her aşamada ne olduğunu en alttaki açıklama anlatıyor.
+
+<Lg2DenoiseDemo
+  n={1}
+  label="Gürültü eklemek ve gürültüyü temizlemek"
+  ui={{ fwd: 'GÜRÜLTÜ EKLE ▶', rev: '◀ GÜRÜLTÜYÜ TEMİZLE', stop: '❚❚ DURDUR', t: 'ADIM t', signal: 'GÖRÜNTÜ PAYI', noise: 'GÜRÜLTÜ PAYI', xt: 'O ANKİ RESİM', eps: 'GÜRÜLTÜ ε', x0hat: 'MODELİN TAHMİNİ' }}
+  say={[
+    { t: 0, f: 'Bu bizim temiz resmimiz, diffusion dilinde x₀. 48×48 piksellik küçük bir ev, bir tepe ve bir güneş. Ortadaki kare, ileri süreç boyunca resme karışacak gürültünün kendisi. Bir düğmeye bas ya da kaydırıcıyı sağa çek.', r: 'Vardık. Saf gürültüden yola çıkan süreç bu resimde bitti. Sağdaki tahmin ile soldaki resim artık aynı, çünkü temizlenecek gürültü kalmadı.' },
+    { t: 60, f: 'İlk adımlarda her seferinde çok az gürültü ekleniyor. İlk adımın gürültü miktarı (β) sadece 0,0001 olduğu için resim hâlâ neredeyse aynı, sadece hafif bir kumlanma başladı.', r: 'Son adımlardayız. Resmin bütün yapısı zaten yerinde, model artık sadece ince kumlanmayı temizliyor.' },
+    { t: 160, f: 'Gürültü payı büyüyor ve evin kenarları kumlanmaya başlıyor. Yine de resmi rahatça tanıyorsun, çünkü görüntü payı hâlâ gürültü payından büyük.', r: 'Ayrıntılar bu aralıkta geliyor. Pencere, kapı ve çatının keskin kenarları netleşiyor. Model kaba yapıyı daha önce kurmuştu, şimdi ince işçiliği yapıyor.' },
+    { t: 260, f: 'Yaklaşık 260. adımda iki çubuk eşitleniyor ve bundan sonra resimde görüntüden çok gürültü var. Büyük renk alanlarını, yani mavi gökyüzünü ve yeşil tepeyi hâlâ seçebiliyorsun ama ayrıntılar kayboldu.', r: 'Kaba yapı ortaya çıktı. Model gökyüzünün, tepenin ve evin nerede durduğuna karar verdi. Sağdaki tahmin bulanık ama renk alanları doğru yerde.' },
+    { t: 500, f: 'Resim neredeyse kayboldu. 500. adımda görüntü payı yalnızca 0,28 ve geri kalan her şey gürültü. Gözle artık neredeyse hiçbir şey seçemiyorsun, ama sayıların içinde resmin izi hâlâ duruyor.', r: 'Gürültünün içinden ilk ipuçları beliriyor. Model hangi bölgenin aydınlık, hangisinin koyu olacağına karar vermeye başladı. Sağdaki tahmin hâlâ bir renk lekesinden ibaret.' },
+    { t: 800, f: 'Son adımlarda resimden geriye neredeyse hiçbir şey kalmıyor. 1.000. adımda görüntü payı 0,006, yani elimizde artık ortalaması 0, varyansı 1 olan saf Gauss gürültüsü var.', r: 'Geri süreç burada, saf gürültüyle başlıyor. Model her adımda bu karedeki gürültüyü tahmin edip bir kısmını çıkarıyor. Sağda modelin “sonunda böyle bir resim çıkacak” tahminini görüyorsun ve bu noktada o tahmin sadece ortalama bir renk.' },
+  ]}
+  note="Gürültü ekleme gerçek DDPM takvimiyle hesaplanıyor (β: 0,0001 → 0,02, T = 1.000). Geri yönde, okunabilsin diye aynı gürültü yolunu tersten oynatıyorum; gerçek örneklemede her adımda yeni bir gürültü çekiliyor. Sağdaki “modelin tahmini” temsili."
+/>
+
+Şekilde olanı bir de yazıyla toparlayalım. Bir diffusion modelinde iki süreç var. Birincisi *ileri süreç* (forward process) ve resmi adım adım gürültüye çeviriyor. Bu süreç tamamen sabit, içinde öğrenilen hiçbir şey yok, sadece bir formül ve rastgele sayılar var. İkincisi *geri süreç* (reverse process) ve gürültüyü adım adım resme çeviriyor. Bu yönü bir sinir ağı yürütüyor ve diffusion modelinde eğitilen tek parça da bu ağ.
+
+Geri süreçteki sağ paneli de not etmeni isterim, çünkü diffusion’ın nasıl “düşündüğünü” çok iyi gösteriyor. Model önce kaba yapıya, yani renk alanlarına ve büyük şekillere karar veriyor, ayrıntıları ise en sona bırakıyor. Bu, bir ressamın önce eskiz yapıp sonra fırçayı inceltmesine benziyor. Resim üretme araçlarında görüntünün önce bulanık bir leke olarak belirip sonra netleşmesinin sebebi de bu.
+
+<PullQuote>Resim, gürültünün içinden adım adım kazınıyor.</PullQuote>
+
+## 2. İleri süreç: resmi adım adım bozmak
+
+Önce kolay yönü, yani gürültü eklemeyi tam olarak tanımlayalım. Bir bilgisayar için resim sadece bir sayı tablosu. Diffusion modellerinde her pikselin her renk kanalı −1 ile 1 arasında bir sayıya çevriliyor. Bizim 48×48’lik resmimizde 48 × 48 × 3 = 6.912 sayı var ve resme gürültü eklemek, bu sayıların her birine küçük bir rastgele sayı eklemek demek.
+
+Bu rastgele sayılar *standart Gauss dağılımından* (normal dağılım) çekiliyor. Bu dağılımdan çekilen sayıların ortalaması 0, çoğu −1 ile 1 arasında kalıyor ve ±2’nin dışına nadiren çıkıyor. Bu sayılara ε (epsilon) diyeceğiz. Her adımda resim şöyle güncelleniyor:
+
+```text
+x_t = √(1 − β_t) · x_(t−1)  +  √β_t · ε
+```
+
+Formülü kelimelerle okuyalım. Bir önceki resmi `√(1 − β_t)` ile çarpıp biraz söndürüyorsun ve üzerine `√β_t` ile ölçeklenmiş taze bir gürültü ekliyorsun. Buradaki `β_t` (beta), o adımda ne kadar gürültü ekleneceğini belirleyen küçük bir sayı. DDPM makalesinde T = 1.000 adım kullanılıyor ve `β` ilk adımda 0,0001’den başlayıp son adımda 0,02’ye kadar düz bir çizgide büyüyor. İlk adımda `√β = 0,01` olduğu için resme neredeyse hiçbir şey eklenmiyor, ama bu küçük adımlar 1.000 kez üst üste binince resim tamamen kayboluyor.
+
+Resmi neden her adımda biraz söndürdüğümüzü merak edebilirsin. Sebebi sayıların kontrolden çıkmasını önlemek. Sadece gürültü ekleseydik her adımda değerlerin yayılımı biraz daha büyürdü ve 1.000 adım sonra elimizde çok büyük sayılar olurdu. İki katsayı, toplam varyansı 1 civarında tutacak şekilde birlikte seçiliyor, çünkü karelerinin toplamı `(1 − β) + β = 1`. Böylece süreç sonunda, ortalaması 0 ve varyansı 1 olan saf gürültüye neredeyse birebir varıyor ve geri süreç de her seferinde bu bilinen noktadan başlayabiliyor.
+
+### Kısayol: istediğin adıma tek seferde atlamak
+
+İleri sürecin çok kullanışlı bir özelliği var. 500. adımdaki resmi elde etmek için 500 kez gürültü eklemene gerek yok, çünkü Gauss gürültülerinin toplamı da bir Gauss gürültüsü. Bu sayede bütün adımları tek bir formülde birleştirebiliyorsun:
+
+```text
+ᾱ_t = (1 − β_1) · (1 − β_2) · … · (1 − β_t)
+
+x_t = √ᾱ_t · x_0  +  √(1 − ᾱ_t) · ε
+```
+
+`ᾱ_t` (alfa bar) ilk t adımdaki söndürme katsayılarının çarpımı ve “t. adımda orijinal resimden ne kadarı kaldı?” sorusunun cevabını veriyor. Şekil 1’deki turuncu çubuk `√ᾱ_t` değerini, mor çubuk ise `√(1 − ᾱ_t)` değerini gösteriyordu. Bu formül bize x_t’nin, temiz resim ile saf gürültünün belli oranlarda bir karışımı olduğunu söylüyor. Adım ilerledikçe resmin payı azalıyor, gürültünün payı artıyor.
+
+Tek bir piksel üzerinde elle hesaplayalım. Pikselin temiz değeri `x_0 = 0,8` olsun, çekilen gürültü de `ε = −1,1` olsun. DDPM takviminde 500. adımda `ᾱ_500 ≈ 0,0786`, yani `√ᾱ ≈ 0,280` ve `√(1 − ᾱ) ≈ 0,960`:
+
+```text
+x_500 = 0,280 · 0,8  +  0,960 · (−1,1)
+      = 0,224 − 1,056
+      ≈ −0,83
+```
+
+Parlak bir piksel (0,8) koyu bir piksele (−0,83) dönüştü ve bu değerin neredeyse tamamı gürültüden geliyor. Pikselin orijinal değerinden geriye sadece 0,224’lük bir iz kaldı. Şekil 1’de 500. adımda resmin neden neredeyse görünmez olduğunu bu hesap açıklıyor.
+
+Aşağıdaki şekil iki süreci bir zincir olarak gösteriyor. Turuncu oklar ileri süreci, mor oklar geri süreci temsil ediyor. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basabilirsin.
+
+<Lg2Chain
+  n={2}
+  label="İleri ve geri süreç"
+  ui={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', fwd: 'İLERİ SÜREÇ q · sabit, öğrenme yok', rev: 'GERİ SÜREÇ p_θ · öğrenilen', jump: 'KISAYOL · x₀’dan x_t’ye tek adımda', net: 'SİNİR AĞI ε_θ(x_t, t) · “bu resimdeki gürültü ne?”' }}
+  frames={[
+    { on: ['imgs'], s: 'Aynı resmi beş farklı anda görüyorsun. x₀ temiz resim, x₁₀₀₀ ise 1.000 adım sonra geriye kalan saf gürültü. Aradaki her resim, bir öncekine biraz daha gürültü eklenmiş hali.' },
+    { on: ['imgs', 'fwd'], s: 'Turuncu oklar ileri süreç ve kaynaklarda q harfiyle gösteriliyor. Her ok resme az miktarda Gauss gürültüsü ekliyor. Bu süreçte öğrenilen hiçbir şey yok, sadece sabit bir formül ve zar atmak var.' },
+    { on: ['imgs', 'fwd', 'jump'], s: 'İleri sürecin kullanışlı bir özelliği var. 300. adımdaki resmi elde etmek için 300 kez gürültü eklemen gerekmiyor, x₀’dan x₃₀₀’e tek bir formülle atlayabiliyorsun. Eğitimi hızlı yapan kısayol bu.' },
+    { on: ['imgs', 'rev'], s: 'Mor oklar geri süreç ve p_θ ile gösteriliyor. Bu yönde gitmek zor, çünkü gürültülü bir resimden gürültüyü ayırmak için resimlerin genelde neye benzediğini bilmek gerekiyor.' },
+    { on: ['imgs', 'rev', 'net'], s: 'Bu zor işi bir sinir ağı üstleniyor. Ağ gürültülü resme ve adım numarasına bakıp içindeki gürültüyü tahmin ediyor. Tahmin edilen gürültünün bir kısmı çıkarılınca bir önceki, biraz daha temiz resme geçiliyor. θ harfi, ağın eğitimle öğrenilen parametrelerini gösteriyor.' },
+  ]}
+  note="Küçük resimler gerçek DDPM takvimiyle ve aynı gürültü örneğiyle çizildi. Aradaki yüzlerce adım tek bir okla temsil ediliyor."
+/>
+
+## 3. Gürültü takvimi: gürültüyü ne hızla ekleyeceğiz?
+
+Her adımda ne kadar gürültü ekleneceğini belirleyen `β_1, β_2, …, β_T` listesine *gürültü takvimi* (noise schedule) deniyor. DDPM’in kullandığı doğrusal takvim işe yarıyor ama bir kusuru var. Şekil 1’de fark ettiysen, resim 500. adım civarında zaten neredeyse tamamen kayboluyor. Bu da 1.000 adımın kabaca son yarısının, resimden hiç iz kalmamış saf gürültü bölgesinde geçtiği anlamına geliyor. Model eğitim sırasında bu adımlardan pek bir şey öğrenemiyor, çünkü orada öğrenilecek bir resim kalmamış.
+
+2021’de Alex Nichol ve Prafulla Dhariwal bu sorunu çözmek için *kosinüs takvimini* önerdiler. Bu takvimde `ᾱ_t` doğrudan bir kosinüs eğrisiyle tanımlanıyor ve bilgi daha dengeli bir hızla yok ediliyor. Makaleye göre fark özellikle küçük resimlerde büyük. Aşağıdaki şekilde iki takvimin her adımda resimden kalan payı (`√ᾱ_t`) nasıl değiştirdiğini görebilirsin. Kaydırıcıyla bir adım seç ve aynı adımda iki takvimin resmi ne kadar bozduğunu karşılaştır.
+
+<Lg2Schedule
+  n={3}
+  label="Doğrusal ve kosinüs takvimi"
+  ui={{ t: 'ADIM t', lin: 'DOĞRUSAL (DDPM)', cos: 'KOSİNÜS', yAxis: '↑ GÖRÜNTÜDEN KALAN PAY · √ᾱ_t', say: '{t}. adımda doğrusal takvimde resmin {lin} kadarı duruyor, kosinüs takviminde ise {cos} kadarı. Kosinüs takvimi bilgiyi daha yavaş yok ettiği için adımların daha azı resimsiz, saf gürültü bölgesinde harcanıyor.', sayEnd: '1.000. adımda iki takvim de aynı yere varıyor ve resimden geriye hiçbir şey kalmıyor. Geri süreç her iki durumda da buradan, saf gürültüden başlıyor.' }}
+  note="İki eğri de formüllerinden hesaplandı: doğrusal takvimde β 0,0001 → 0,02, kosinüs takviminde s = 0,008. Küçük resimlerde aynı gürültü örneği kullanıldı."
+/>
+
+Takvim seçimi, modelin hangi gürültü seviyelerinde ne kadar pratik yapacağını belirliyor. Bu yüzden bir modeli eğitirken kullanılan takvimin örnekleme sırasında da bilinmesi gerekiyor. Diffusers’ta bu bilgiler *scheduler* denen nesnede duruyor ve bir modeli indirdiğinde scheduler ayarları da onunla birlikte geliyor.
+
+## 4. Geri süreç ve eğitim: gürültüyü tahmin etmek
+
+Şimdi işin zor kısmına, yani gürültüyü temizlemeyi öğrenmeye geçebiliriz. İlk akla gelen fikir, ağa gürültülü resmi verip temiz resmi tahmin etmesini istemek olabilir. DDPM makalesi bunun yerine daha basit görünen bir şey önerdi ve bu tercih bugün de en yaygın yöntemlerden biri. Ağa gürültülü resmi ve adım numarasını veriyoruz, ondan da resme eklenmiş olan gürültüyü tahmin etmesini istiyoruz.
+
+Bu iki görev aslında birbirine denk. 2. bölümdeki kısayol formülü x_t’yi temiz resim ile gürültünün karışımı olarak yazıyordu. Ağ gürültüyü doğru tahmin ederse formülü tersine çevirip temiz resmi de bulabiliyoruz:
+
+```text
+x̂_0 = ( x_t − √(1 − ᾱ_t) · ε̂ ) / √ᾱ_t
+```
+
+Şekil 1’deki “modelin tahmini” paneli bu hesabı temsil ediyordu. Gürültüyü tahmin etmenin pratik bir avantajı da var. Gürültü her adımda aynı türden bir şey, yani ortalaması 0 ve varyansı 1 olan sayılar. Bu yüzden ağın çıktısı her adımda benzer büyüklükte kalıyor ve bu da eğitimi kararlı hale getiriyor.
+
+### Eğitim hedefi: ortalama kare hata
+
+Ağın tahminini nasıl puanlayacağımız da çok basit. Gürültüyü kendimiz eklediğimiz için doğru cevabı biliyoruz. Tahmin edilen gürültü (ε̂) ile gerçek gürültü (ε) arasındaki farkı her sayı için alıp karesini alıyor ve bütün sayılar üzerinden ortalamasını hesaplıyoruz. Bu ölçünün adı *ortalama kare hata* (mean squared error, MSE):
+
+```text
+loss = ortalama( (ε − ε_θ(x_t, t))² )
+
+ε        : resme eklediğimiz gerçek gürültü
+x_t      : √ᾱ_t · x_0 + √(1 − ᾱ_t) · ε   (kısayolla kurulan gürültülü resim)
+ε_θ(·)   : ağın gürültü tahmini, θ ağın parametreleri
+```
+
+LL-01’de dil modelinin cross-entropy ile eğitildiğini görmüştük. Orada model bir sonraki token için bir olasılık dağılımı üretiyordu. Burada ise ağ her piksel için bir sayı tahmin ediyor, bu yüzden kayıp fonksiyonu olarak sayılar arasındaki farkı ölçen MSE kullanılıyor. Geri kalan her şey aynı. Loss’u hesaplıyor, gradient descent ile ağın parametrelerini loss’u biraz düşürecek yönde güncelliyor ve bunu milyonlarca kez tekrarlıyoruz.
+
+Bir eğitim adımını 4 piksellik oyuncak bir resim üzerinde, sayılarla izleyelim. İLERİ düğmesiyle adım adım ilerle. Turuncu kutular pozitif, mor kutular negatif sayıları gösteriyor.
+
+<Lg2TrainStep
+  n={4}
+  label="Tek bir eğitim adımı, sayılarla"
+  ui={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  rows={[
+    { k: 'TEMİZ RESİM x₀ · 4 PİKSEL', v: [0.8, -0.6, 0.2, 1.0], at: 0 },
+    { k: 'ADIM t = 250 · KATSAYILAR', f: '√ᾱ₂₅₀ ve √(1 − ᾱ₂₅₀)', v: [0.724, 0.690], at: 1, d: 3 },
+    { k: 'GÜRÜLTÜ ε', f: 'standart Gauss’tan çekildi', v: [0.5, -1.2, 1.5, -0.3], at: 2 },
+    { k: 'GÜRÜLTÜLÜ RESİM x_t', f: '0,724 · x₀ + 0,690 · ε', v: [0.92, -1.26, 1.18, 0.52], at: 3 },
+    { k: 'AĞIN TAHMİNİ ε̂', f: 'ε_θ(x_t, t = 250)', v: [0.4, -1.0, 1.1, -0.2], at: 4 },
+    { k: 'HATANIN KARESİ', f: '(ε − ε̂)²', v: [0.01, 0.04, 0.16, 0.01], at: 5 },
+    { k: 'LOSS · ORTALAMA', f: '(0,01 + 0,04 + 0,16 + 0,01) / 4', v: [0.055], at: 6 },
+  ]}
+  stages={[
+    'Eğitim verisinden bir resim seçiyoruz. Hesabı elle takip edebilmek için resmimiz sadece 4 piksel, yani 4 sayı. Gerçek bir eğitimde bu sayı on binlerce oluyor ve her adımda tek bir resim yerine bir grup (batch) resim kullanılıyor.',
+    '1 ile 1.000 arasında rastgele bir adım seçiyoruz ve bu kez 250 çıktı. Doğrusal takvimde bu adımın katsayıları 0,724 ve 0,690, yani bu adımda resmin payı ile gürültünün payı neredeyse eşit.',
+    'Standart Gauss dağılımından her piksel için bir gürültü sayısı çekiyoruz. Bu sayıları biz ürettiğimiz için doğru cevabı biliyoruz ve ağdan tam olarak bunları bulmasını isteyeceğiz.',
+    'Kısayol formülüyle gürültülü resmi tek seferde kuruyoruz. İlk piksel için 0,724 · 0,8 + 0,690 · 0,5 = 0,92. 250 kez gürültü eklemedik, kısayol sayesinde doğrudan bu adıma atladık.',
+    'Ağa gürültülü resmi ve adım numarasını (250) veriyoruz, o da gürültü tahminini döndürüyor. Tahmin fena değil ama mükemmel de değil, örneğin üçüncü pikselde 1,5 yerine 1,1 dedi.',
+    'Her piksel için gerçek gürültü ile tahmin arasındaki farkın karesini alıyoruz. Kare almak hem negatif farkları pozitife çeviriyor hem de büyük hataları daha çok cezalandırıyor. En büyük hata 0,4’lük farkla üçüncü pikselde ve karesi 0,16.',
+    'Karelerin ortalaması bu adımın loss’u, yani 0,055. Gradient descent ağın parametrelerini bu sayıyı biraz düşürecek yönde güncelliyor. Sonra yeni bir resim, yeni bir t ve yeni bir gürültüyle aynı şey tekrar ediliyor.',
+  ]}
+  note="Ağın tahmini uydurma; geri kalan bütün sayılar gerçek DDPM takvimiyle hesaplandı. 10. bölümdeki ilk kod bu satırları diffusers ile yeniden üretiyor."
+/>
+
+Bu hesabın ilginç bir yan ürünü var. Ağın gürültü tahminini temiz resim tahminine çevirirsek ilk piksel için `(0,92 − 0,690 · 0,4) / 0,724 ≈ 0,89` buluyoruz. Gerçek değer 0,8 olduğu için ağ resmi de fena tahmin etmemiş. Yani ağ gürültüyü ne kadar iyi tahmin ederse, temiz resmi de o kadar iyi tahmin etmiş oluyor.
+
+Eğitim döngüsünün tamamı aşağıdaki dört adımdan ibaret. “The Annotated Diffusion Model” yazısında da görebileceğin gibi, bu döngünün kodu sadece birkaç satır tutuyor.
+
+<Steps
+  n={5}
+  caption="Bir diffusion modelinin eğitim döngüsü (DDPM makalesi, Algoritma 1)"
+  steps={[
+    { label: '1 · Seç', code: 'x₀, t ∈ 1…1000', note: 'Veri setinden bir resim ve rastgele bir adım seç.' },
+    { label: '2 · Boz', code: 'x_t = √ᾱ·x₀ + √(1−ᾱ)·ε', note: 'Gauss gürültüsü çek, kısayolla gürültülü resmi kur.' },
+    { label: '3 · Tahmin et', code: 'ε̂ = ε_θ(x_t, t)', note: 'Ağa gürültülü resmi ve adım numarasını ver.' },
+    { label: '4 · Güncelle', code: 'MSE(ε, ε̂) → ∇', note: 'Loss’u hesapla, gradient descent ile parametreleri güncelle.' },
+  ]}
+/>
+
+### Ağ adım numarasını nereden biliyor?
+
+Ağın hem neredeyse temiz resimlerle (t = 10) hem de neredeyse saf gürültüyle (t = 990) çalışması gerekiyor ve bu iki durumda yapması gereken iş çok farklı. Bu yüzden adım numarası t de ağa giriş olarak veriliyor. Bunu yapmanın en yaygın yolu sana tanıdık gelecek. DDPM’de adım numarası, LL-03’te gördüğümüz sinüzoidal pozisyon kodlamasının aynısıyla bir vektöre çevriliyor ve ağın katmanlarına ekleniyor. Orada “bu token kaçıncı sırada?” bilgisini taşıyan dönen saat kolları, burada “resimde ne kadar gürültü var?” bilgisini taşıyor.
+
+Ağın kendisi DDPM’de ve Stable Diffusion 1.x’te bir *U-Net*. U-Net, resmi adım adım küçülterek özetleyen, sonra tekrar büyüterek her piksel için bir çıktı üreten ve aynı boyuttaki katmanları birbirine kısa yollarla bağlayan bir ağ. Giriş ve çıkışının aynı boyutta olması bu iş için çok uygun, çünkü girişte bir resim alıyor, çıkışta da her pikseli için bir gürültü tahmini veriyor. Daha yeni büyük modellerde ise U-Net’in yerini giderek transformer alıyor ve bunu 7. bölümde göreceğiz.
+
+## 5. Örnekleme döngüsü: saf gürültüden resme
+
+Ağ eğitildikten sonra yeni bir resim üretmek için geri süreci çalıştırıyoruz. Saf gürültüyle başlıyor, her adımda ağa gürültüyü tahmin ettiriyor ve o tahmine göre resmi bir adım temizliyoruz. DDPM’in örnekleme kuralı şöyle:
+
+```text
+x_T ~ saf Gauss gürültüsü
+t = T, T−1, …, 1 için:
+    ε̂      = ε_θ(x_t, t)
+    x_(t−1) = 1/√(1 − β_t) · ( x_t − β_t / √(1 − ᾱ_t) · ε̂ )  +  σ_t · z
+çıktı: x_0
+```
+
+Formül karmaşık görünüyor ama yaptığı iş iki parçadan oluşuyor. Parantezin içindeki kısım, tahmin edilen gürültünün bu adıma düşen küçük bir payını resimden çıkarıyor. Tahmin edilen gürültünün tamamını tek seferde çıkarmıyoruz, çünkü tek bir tahmin özellikle yüksek gürültüde çok kaba ve hatalı. Küçük bir adım atıp yeni resme tekrar bakmak çok daha güvenli. Sondaki `σ_t · z` terimi ise taze bir gürültü ekliyor. İlk bakışta tuhaf görünebilir, ama bu küçük gürültü her adımda modelin önüne biraz farklı bir resim koyuyor ve böylece örnekleme rastgele ve çeşitli kalıyor. DDPM’de bu gürültünün büyüklüğü `σ_t² = β_t` olarak seçiliyor ve son adımda hiç gürültü eklenmiyor.
+
+LL-01’deki dil modeliyle bir benzetme kurabiliriz. Orada model her adımda bir token seçip metni bir adım uzatıyordu ve bu iş metin bitene kadar sürüyordu. Burada ise model her adımda resmin tamamını biraz temizliyor ve bu iş adımlar bitene kadar sürüyor. Dil modeli metni soldan sağa, diffusion modeli ise resmi kabadan inceye doğru üretiyor.
+
+Seed dediğimiz ayar da burada devreye giriyor. Başlangıçtaki saf gürültü ve her adımda eklenen gürültüler bir rastgele sayı üretecinden geliyor. Seed bu üretecin başlangıç değeri, bu yüzden aynı model, aynı prompt, aynı ayarlar ve aynı seed her seferinde aynı resmi veriyor. Seed’i değiştirdiğinde farklı bir gürültüden başladığın için farklı bir resim çıkıyor.
+
+## 6. Adım sayısı, kalite ve hız
+
+DDPM’in en büyük sorunu hızdı. Her adım ağın bir kez çalışması demek, 1.000 adım da ağın 1.000 kez çalışması demek. Bir dil modeli de 1.000 token’lık bir cevap için 1.000 kez çalışıyor, ama orada her çalışma tek bir token üretiyor ve önceki hesaplar önbelleğe alınabiliyor. Diffusion’da ise her adımda bütün resim baştan işleniyor.
+
+Bu yüzden diffusion araştırmalarının büyük bir kısmı “aynı kaliteyi daha az adımda nasıl elde ederiz?” sorusuna yöneldi. İlk büyük adım 2020’de gelen *DDIM* oldu. DDIM aynı eğitilmiş modeli kullanıyor ama örnekleme formülünü değiştirerek adımların arasından atlayabiliyor ve makaledeki deneylerde 10 ila 50 kat daha hızlı örnekleme yapabiliyor. Bugün diffusers’ta bu iş için birçok farklı *scheduler* var ve modeli yeniden eğitmeden sadece scheduler’ı değiştirerek adım sayısını düşürebiliyorsun. Daha sonra *distillation* yöntemleri geldi. Bu yöntemlerde büyük ve yavaş bir modelin birçok adımda yaptığı işi tek ya da birkaç adımda yapacak yeni bir model eğitiliyor.
+
+| Yöntem | Tipik adım sayısı | Not |
+|---|---|---|
+| DDPM (2020) | 1.000 | Her adım ağın bir çalışması. |
+| DDIM ve modern scheduler’lar | 20–50 | Aynı model, farklı örnekleme formülü. Stable Diffusion 1.x için diffusers’ın varsayılanı 50 adım. |
+| Latent Consistency Models (2023) | 2–8 | Distillation ile az adıma sıkıştırılmış model. |
+| SD-Turbo, SDXL-Turbo (2023) | 1–4 | Adversarial distillation. Guidance kullanılmıyor (scale = 0). |
+
+Adım sayısı ile kalite arasındaki ilişki doğrusal değil. Belli bir noktaya kadar adım eklemek resmi belirgin şekilde iyileştiriyor, o noktadan sonra fark gözle zor görülüyor ama süre artmaya devam ediyor. Bu noktanın nerede olduğu kullandığın scheduler’a ve modele bağlı.
+
+<Callout type="not">
+Bir sonraki bölümde göreceğimiz classifier-free guidance her adımda ağı iki kez çalıştırıyor, biri prompt’lu, biri prompt’suz. Bu yüzden 50 adımlık bir Stable Diffusion üretimi aslında 100 U-Net çalışması demek. Pratikte bu iki çalışma tek bir batch’te birlikte yapılıyor, ama hesap yükü yine de iki katına çıkıyor. Turbo modellerin guidance kullanmamasının bir avantajı da bu.
+</Callout>
+
+## 7. Latent diffusion: resmi küçültüp öyle çalışmak
+
+Şimdiye kadar diffusion’ı doğrudan pikseller üzerinde düşündük. Bizim 48×48’lik resmimiz için sorun yok, ama 512×512’lik renkli bir resimde 512 × 512 × 3 = 786.432 sayı var ve U-Net bu sayıların hepsini her adımda, 50 kez işlemek zorunda. Bu hem çok bellek hem çok zaman demek.
+
+2022’de Robin Rombach ve arkadaşlarının yayımladığı *latent diffusion* makalesi bu soruna çok pratik bir çözüm getirdi ve Stable Diffusion bu makalenin üzerine kuruldu. Fikir şu. Resimlerdeki sayıların çoğu gereksiz tekrar içeriyor. Gökyüzünün bir parçası düz maviyse oradaki yüzlerce pikselin her birini ayrı ayrı tutmaya gerek yok. O halde önce resmi çok daha küçük bir temsile sıkıştıran bir model eğitelim, diffusion’ı da bu küçük temsil üzerinde yapalım.
+
+Sıkıştırma işini bir *VAE* (variational autoencoder) yapıyor. VAE’yi LL-G3’te ayrıntılı göreceğiz, burada iki parçasını bilmek yeterli. *Encoder* resmi küçük bir tensöre sıkıştırıyor, *decoder* da o tensörü tekrar resme açıyor. Stable Diffusion 1.x’te encoder 512×512×3’lük bir resmi 64×64×4’lük bir tensöre indiriyor. Yani yükseklik ve genişlik 8 kat küçülüyor, 3 renk kanalının yerine de 4 *latent kanal* geliyor. Bu küçük tensöre *latent* deniyor ve aradaki fark çok büyük:
+
+```text
+piksel resmi : 512 × 512 × 3 = 786.432 sayı
+latent       :  64 ×  64 × 4 =  16.384 sayı
+oran         : 786.432 / 16.384 = 48 kat daha az sayı
+```
+
+Diffusion’ın kendisi değişmiyor. İleri süreç, gürültü takvimi, gürültüyü tahmin eden ağ ve MSE ile eğitim, şimdiye kadar anlattığımız her şey aynen geçerli. Tek fark, bütün bunların pikseller yerine latent üzerinde yapılması. Eğitimde resim önce encoder’dan geçirilip latent’e çevriliyor ve gürültü bu latent’e ekleniyor. Üretimde de gürültülü bir latent’ten başlanıyor, U-Net bu latent’i adım adım temizliyor ve en sonda decoder temiz latent’i bir kez çalışarak resme açıyor.
+
+### Metinle koşullama: modele ne çizeceğini söylemek
+
+Şimdiye kadar anlattığımız model rastgele bir resim üretiyor ama hangi resmi üreteceğini seçemiyoruz. “Kırmızı bir ev” yazınca kırmızı bir ev çıkması için ağın gürültüyü tahmin ederken prompt’a da bakması gerekiyor. Bu yüzden ağın girişine üçüncü bir şey ekleniyor:
+
+```text
+ε̂ = ε_θ(x_t, t, metin)
+```
+
+Metnin ağa verilmeden önce sayılara çevrilmesi gerekiyor ve bunu ayrı, önceden eğitilmiş bir *text encoder* yapıyor. Stable Diffusion 1.x, OpenAI’ın CLIP modelinin metin kısmını (ViT-L/14) kullanıyor. CLIP, internetten toplanmış resim ve açıklama çiftleriyle, hangi açıklamanın hangi resme ait olduğunu bulmak için eğitilmiş bir model ve bu yüzden ürettiği vektörler görsel anlamla güçlü şekilde bağlantılı. CLIP’i LL-G4’te daha ayrıntılı konuşacağız. Prompt önce token’lara bölünüyor (LL-02), sonra CLIP’in transformer’ından geçiyor ve her token için 768 sayılık bağlamlı bir embedding çıkıyor (LL-03). Prompt kısaysa özel bir dolgu token’ıyla 77 token’a tamamlanıyor, uzunsa 77’de kesiliyor. Sonuçta U-Net’e 77 × 768’lik bir tablo veriliyor. Text encoder eğitim boyunca donmuş kalıyor, yani sadece U-Net eğitiliyor. Daha yeni modeller daha güçlü text encoder’lar kullanıyor. Google’ın Imagen modeli metni anlamak için büyük bir T5 dil modeli kullandı, Stable Diffusion 3 ise iki CLIP modelini ve T5’i birlikte kullanıyor.
+
+U-Net’in bu tabloya nasıl baktığı LL-05’ten tanıdık gelecek. U-Net’in içine *cross-attention* katmanları yerleştiriliyor. Attention’da query, key ve value vektörleri vardı ve self-attention’da üçü de aynı cümleden geliyordu. Cross-attention’da ise query’ler latent’in her konumundan, key ve value’lar ise prompt’un token’larından geliyor. Böylece latent’in her bölgesi “ben hangi kelimeyle ilgiliyim?” diye prompt’a soruyor. Evin çatısına karşılık gelen bölge “kırmızı” ve “ev” token’larına yüksek attention verirken, gökyüzü bölgesi “güneş” token’ına bakıyor. Bu bakış her adımda ve U-Net’in birçok katmanında tekrar ediliyor.
+
+Aşağıdaki şekil bu parçaların hepsini bir arada gösteriyor. İLERİ düğmesiyle bir prompt’un resme dönüşme yolculuğunu adım adım izle.
+
+<Lg2Pipeline
+  n={6}
+  label="Latent diffusion boru hattı"
+  prompt="yeşil bir tepede kırmızı küçük bir ev, parlak güneş"
+  steps={50}
+  ui={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', step: 'adım {k} / {n}' }}
+  boxes={{
+    prompt: { t: 'PROMPT', d: 'Senin yazdığın cümle.' },
+    enc: { t: 'TEXT ENCODER · CLIP', d: 'Prompt token’lara bölünüyor ve donmuş bir CLIP metin modelinden geçiyor.' },
+    emb: { t: 'METİN EMBEDDING’LERİ · 77 × 768', d: 'Her token için 768 sayılık bir vektör. U-Net bunlara cross-attention ile bakacak.' },
+    noise: { t: 'GÜRÜLTÜ LATENT’İ · 4 × 64 × 64', d: 'Seed’den üretilen saf gürültü. Resmin sıkıştırılmış hali bu tensörde oluşacak.' },
+    unet: { t: 'U-NET · GÜRÜLTÜ TEMİZLEME DÖNGÜSÜ', d: 'Her adımda gürültüyü tahmin ediyor, scheduler o kadarını çıkarıyor. Her adımda metne yeniden bakıyor.' },
+    lat: { t: 'TEMİZ LATENT · 4 × 64 × 64', d: '16.384 sayı. Resmin bütün bilgisi bu küçük tensörde.' },
+    dec: { t: 'VAE DECODER', d: 'Latent’i 8 kat büyüterek piksellere geri açıyor. Sadece bir kez çalışıyor.' },
+    img: { t: 'RESİM · 512 × 512 × 3', d: '786.432 sayı, yani latent’ten 48 kat fazla.' },
+  }}
+  stages={[
+    { on: ['prompt'], s: 'Her şey bir cümleyle başlıyor. Örneğimizde prompt “yeşil bir tepede kırmızı küçük bir ev, parlak güneş”. Model bu cümleyi bu haliyle okuyamıyor, önce sayılara çevrilmesi gerekiyor.' },
+    { on: ['enc'], s: 'Prompt önce token’lara bölünüyor, sonra CLIP’in metin encoder’ından geçiyor. CLIP resimlerle açıklamalarını eşleştirmek için eğitildiği için ürettiği vektörler görsel anlam taşıyor. Bu encoder diffusion eğitimi boyunca hiç güncellenmiyor.' },
+    { on: ['emb'], s: 'Sonuç 77 satırlık bir tablo. Her satır bir token’ın 768 sayılık bağlamlı embedding’i ve kısa prompt’lar dolgu token’larıyla 77’ye tamamlanıyor. LL-03’teki embedding fikrinin aynısı, bu kez resim üretimine yön vermek için kullanılıyor.' },
+    { on: ['noise'], s: 'Görüntü tarafında 512×512’lik bir resim yerine 4×64×64’lük bir latent ile çalışıyoruz ve onu saf gürültüyle başlatıyoruz. Gri kareler latent’in 4 kanalı. Seed bu başlangıç gürültüsünü belirliyor, aynı seed aynı gürültüyü veriyor.' },
+    { on: ['unet', 'emb'], s: 'Asıl iş burada dönüyor. U-Net gürültülü latent’e ve adım numarasına bakıp gürültüyü tahmin ediyor, scheduler da latent’i bir adım temizliyor. U-Net’in içindeki cross-attention katmanları her adımda metin embedding’lerine bakıyor. Bu örnekte döngü 50 kez dönüyor.' },
+    { on: ['lat'], s: 'Döngü bittiğinde elimizde temiz bir latent var. Gri kareler bize pek bir şey anlatmıyor ama resmin bütün bilgisi bu 16.384 sayıda saklı. Pahalı olan 50 adımın hepsi bu küçük tensör üzerinde yapıldı.' },
+    { on: ['dec', 'img'], s: 'Son adımda VAE’nin decoder’ı latent’i 8 kat büyüterek 512×512 piksellik bir resme açıyor. Decoder bütün süreçte sadece bir kez çalışıyor. Latent diffusion’ı hızlı yapan şey bu iş bölümü.' },
+  ]}
+  note="Latent kanalları temsili, buradaki değerler kodla türetildi. Boyutlar Stable Diffusion 1.x’e ait."
+/>
+
+### U-Net’ten transformer’a: DiT
+
+Son yıllarda gürültüyü tahmin eden ağın kendisi de değişmeye başladı. 2023’te William Peebles ve Saining Xie, U-Net’in yerine doğrudan bir transformer kullanan *DiT* (Diffusion Transformer) modelini önerdiler. DiT latent’i küçük karelere (patch’lere) bölüyor, her kareyi bir token gibi ele alıyor ve LL-04’te gördüğümüz transformer bloklarından geçiriyor. Yani resim parçaları, bir cümledeki kelimeler gibi birbirine attention ile bakıyor. Makalenin ana bulgusu, transformer büyüdükçe üretilen resimlerin de iyileşmesiydi. Bu ölçeklenme davranışı LLM’lerde gördüğümüzle aynı ve bu yüzden Stable Diffusion 3, Flux ve OpenAI’ın video modeli Sora gibi yeni modeller transformer tabanlı diffusion kullanıyor.
+
+<Callout type="not">
+Stable Diffusion 3 ve Flux gibi yeni modeller teknik olarak *rectified flow* ya da *flow matching* denen yakın bir yöntemle eğitiliyor. Bu yöntemlerde gürültü ile resim arasındaki yol düz bir çizgi olarak tanımlanıyor ve ağ gürültü yerine o yoldaki hızı tahmin ediyor. Temel fikir ise aynı kalıyor. Gürültüden başlıyor, öğrenilmiş bir ağ ile adım adım resme doğru ilerliyorsun. Bu istasyonda öğrendiğin her şey o modelleri anlamak için de geçerli.
+</Callout>
+
+## 8. Classifier-free guidance: prompt’a ne kadar uyulsun?
+
+Metinle koşullanmış bir model prompt’u dikkate alıyor, ama pratikte bunu çoğu zaman yeterince güçlü yapmıyor. Çıkan resimler soluk ve kararsız oluyor, prompt’taki ayrıntıların bir kısmı kayboluyor. Bunu düzeltmek için 2022’de Jonathan Ho ve Tim Salimans’ın önerdiği *classifier-free guidance* (CFG) yöntemi kullanılıyor. Resim üretme araçlarındaki “guidance scale” ya da “CFG scale” ayarı tam olarak bu yöntemin ayarı.
+
+Yöntemin ilk parçası eğitimde. Eğitim sırasında prompt’lar belli bir oranda rastgele siliniyor ve yerine boş bir metin konuyor. Stable Diffusion 1.x’in model kartına göre bu oran %10. Böylece aynı ağ iki işi birden öğreniyor. Prompt verildiğinde ona uygun bir gürültü tahmini yapmayı, boş prompt verildiğinde ise genel bir “herhangi bir resim” tahmini yapmayı.
+
+İkinci parça örneklemede. Her adımda ağı iki kez çalıştırıyoruz, bir kez prompt’la, bir kez boş prompt’la. Bu iki tahmin arasındaki fark, prompt’un resmi hangi yöne çektiğini gösteriyor. Sonra koşulsuz tahminden başlayıp bu farkı `w` kadar büyüterek ekliyoruz:
+
+```text
+ε̂ = ε_uncond + w · (ε_cond − ε_uncond)
+
+w = 0  →  sadece koşulsuz tahmin, prompt yok sayılıyor
+w = 1  →  sade koşullu tahmin, guidance yok
+w > 1  →  prompt’un etkisi büyütülüyor
+```
+
+Bunu bir sayıyla deneyelim. Bir piksel için koşulsuz tahmin 0,20, prompt’lu tahmin 0,30 olsun. `w = 7,5` için sonuç `0,20 + 7,5 · (0,30 − 0,20) = 0,95` çıkıyor. Yani prompt’un bu pikseli itme yönü, iki tahmin arasındaki farkın 7,5 katı kadar uzatıldı. Aşağıdaki şekilde bu uzatmayı ok diyagramında görebilir ve guidance scale’in sonuca etkisini kaydırıcıyla deneyebilirsin.
+
+<Lg2Guidance
+  n={7}
+  label="Guidance scale ile oynamak"
+  ui={{ w: 'GUIDANCE SCALE w', uncond: 'koşulsuz', cond: 'prompt’lu', guided: 'rehberli', result: 'SONUÇ (TEMSİLİ)', prompt: 'yeşil bir tepede kırmızı küçük bir ev, parlak güneş' }}
+  say={[
+    { w: 0, s: 'w = 0 iken model prompt’u tamamen yok sayıyor ve sadece koşulsuz tahmini kullanıyor. Ortaya bir resim çıkıyor ama bu senin istediğin resim olmuyor, genel, bulanık ve rastgele bir şey oluyor.' },
+    { w: 1, s: 'w = 1 sade koşullu tahmin demek, yani hiç guidance uygulanmıyor. Ev ve tepe beliriyor ama resim soluk ve kararsız, çünkü model prompt’a sadece eğitimden öğrendiği kadar uyuyor.' },
+    { w: 3, s: 'Guidance büyüdükçe mor ok, koşulsuz tahminden prompt’lu tahmine giden yönde daha da uzanıyor. Model prompt’un istediği şeyleri vurgulamaya başlıyor ve resim netleşiyor.' },
+    { w: 6, s: 'Stable Diffusion 1.x için diffusers’taki varsayılan değer 7,5 ve bu civar çoğu zaman iyi bir denge. Resim net ve prompt’a sadık, renkler hâlâ doğal.' },
+    { w: 10, s: 'Çok yüksek guidance’ta model yönü fazla abartıyor. Renkler aşırı doygunlaşıyor, kontrast patlıyor ve aynı prompt’tan çıkan resimler birbirine benzemeye başlıyor. Prompt’a sadakat artık kaliteye zarar veriyor.' },
+  ]}
+  note="Temsili: sağdaki resim gerçek bir modelden gelmiyor, guidance’ın tipik etkisini taklit eden basit bir formülden geliyor. Ok diyagramındaki formül ise gerçek CFG formülü."
+/>
+
+Guidance scale’i kalite ile çeşitlilik arasında bir ayar düğmesi gibi düşünebilirsin. Düşük değerlerde model daha serbest davranıyor, sonuçlar çeşitli oluyor ama prompt’tan sapabiliyor. Yüksek değerlerde prompt’a sıkı sıkıya uyuyor, ama resimler birbirine benziyor ve belli bir noktadan sonra yapay görünmeye başlıyor. Hangi değerin iyi olduğu modele bağlı. Stable Diffusion 1.x için 7,5 iyi bir başlangıç, distillation ile eğitilmiş Turbo modellerde ise guidance 0 kullanılıyor. Bir not daha ekleyeyim. Orijinal makalede aynı formül biraz farklı yazılıyor ve oradaki `w` buradakinden 1 eksik, yani makaledeki `w = 0` buradaki `w = 1`’e denk. Diffusers’taki `guidance_scale` parametresi yukarıdaki tanımı kullanıyor.
+
+*Negative prompt* özelliği de bu formülün küçük bir varyasyonu. Diffusers’ın Stable Diffusion pipeline’ında negative prompt verdiğinde, koşulsuz tahmin için kullanılan boş metnin yerine senin negative prompt’un geçiyor. Formül aynı kaldığı için model artık boş prompt’tan uzaklaşmak yerine senin negatif prompt’undan uzaklaşacak yönde itiliyor. “bulanık, düşük kalite” gibi negative prompt’ların işe yaramasının sebebi bu.
+
+## 9. Resim, video, ses ve ötesi
+
+Diffusion’ın temel tarifi veri türüne pek bağlı değil. Bir veriyi sayı tensörü olarak yazabiliyor ve ona Gauss gürültüsü ekleyebiliyorsan, gürültüyü tahmin eden bir ağ eğitip aynı tarifi uygulayabilirsin. Bu yüzden aynı fikir bugün çok farklı alanlarda karşına çıkıyor.
+
+<KeyList
+  items={[
+    { k: 'RESİM', t: 'Metinden resim, resim düzenleme.', d: 'Stable Diffusion, SDXL, SD3, Flux, Imagen. Aynı modelle bir resmin bir kısmını silip yeniden doldurmak (inpainting) ya da bir resmi başka bir stile çevirmek (img2img) de mümkün. Bu işlerde süreç saf gürültüden başlamıyor, var olan bir resmin kısmen bozulmuş halinden başlıyor.' },
+    { k: 'VİDEO', t: 'Kareler de bir tensör.', d: 'Video, zamana yayılmış bir resim yığını. Stable Video Diffusion ve OpenAI’ın Sora modeli diffusion tabanlı. Sora’nın teknik raporu modeli, video parçalarını token gibi işleyen bir diffusion transformer olarak tanımlıyor.' },
+    { k: 'SES', t: 'Ses dalgası ya da spektrogram.', d: 'AudioLDM ve Stable Audio gibi modeller sesi bir latent’e ya da spektrograma çevirip aynı tarifle müzik ve ses efekti üretiyor.' },
+    { k: 'METİN', t: 'Yeni bir deneme alanı.', d: 'Token’ların maskelenip adım adım geri açıldığı diffusion dil modelleri (örneğin LLaDA) üzerinde çalışılıyor. Bu modeller metni soldan sağa yazmak yerine bütün token’ları birlikte, birkaç turda üretiyor. Bugün LLM’lerin büyük çoğunluğu ise hâlâ LL-06’da gördüğümüz sonraki token tahminiyle çalışıyor.' },
+  ]}
+/>
+
+## 10. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki hiçbir model indirmeden diffusers’ın DDPM scheduler’ını kullanıyor ve Şekil 4’teki sayıları yeniden üretiyor. İkincisi ise küçük ve hızlı bir metinden resim modeliyle, SD-Turbo ile gerçek bir resim üretiyor ve aynı prompt’u farklı adım sayılarıyla karşılaştırıyor.
+
+```python title="ileri_surec.py"
+# pip install diffusers torch
+import torch
+from diffusers import DDPMScheduler
+
+# DDPM'in doğrusal takvimi: β 0.0001 → 0.02, 1000 adım
+sched = DDPMScheduler(num_train_timesteps=1000, beta_start=0.0001,
+                      beta_end=0.02, beta_schedule="linear")
+ab = sched.alphas_cumprod          # ᾱ_t; indeks 0 = 1. adım
+
+for t in [1, 100, 250, 500, 1000]:
+    a = ab[t - 1]
+    print(f"t={t:4d}  görüntü payı √ᾱ={a.sqrt():.3f}  gürültü payı √(1-ᾱ)={(1 - a).sqrt():.3f}")
+
+# Şekil 4'teki oyuncak resim
+x0  = torch.tensor([[0.8, -0.6, 0.2, 1.0]])
+eps = torch.tensor([[0.5, -1.2, 1.5, -0.3]])
+xt  = sched.add_noise(x0, eps, torch.tensor([249]))   # t = 250
+print(xt)                          # beklenen: ≈ [0.92, -1.26, 1.18, 0.52]
+
+eps_hat = torch.tensor([[0.4, -1.0, 1.1, -0.2]])     # "ağın tahmini" (uydurma)
+print(torch.nn.functional.mse_loss(eps_hat, eps))    # beklenen: 0.055
+```
+
+```python title="sd_turbo.py"
+# pip install diffusers transformers accelerate torch
+import torch
+from diffusers import AutoPipelineForText2Image
+
+device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+dtype = torch.float32 if device == "cpu" else torch.float16
+pipe = AutoPipelineForText2Image.from_pretrained("stabilityai/sd-turbo", torch_dtype=dtype).to(device)
+
+prompt = "a small red house on a green hill under a bright sun"
+for steps in [1, 2, 4]:
+    image = pipe(prompt, num_inference_steps=steps, guidance_scale=0.0,
+                 generator=torch.manual_seed(42)).images[0]
+    image.save(f"ev_{steps}_adim.png")
+
+# U-Net'in gördüğü şeye bak: piksel değil, latent
+latent = pipe(prompt, num_inference_steps=1, guidance_scale=0.0, output_type="latent").images
+print(latent.shape)                # tahmin: torch.Size([1, 4, 64, 64])
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyanın çıktısında görüntü payının 250. adımda 0,724’e, 500. adımda 0,280’e, 1.000. adımda ise 0,006’ya düştüğünü göreceksin. Bunlar Şekil 1’deki çubukların ve 2. bölümdeki elle hesabın sayıları. Diffusers’ta adımların 0’dan başlayarak numaralandığına dikkat et, bu yüzden bizim 250. adımımız kodda `249` indeksine karşılık geliyor.
+
+İkinci dosya modeli ilk çalıştırmada indiriyor ve bu birkaç GB tutuyor. GPU’n yoksa CPU’da da çalışıyor ama yavaş. SD-Turbo distillation ile tek adımda resim üretecek şekilde eğitildiği için guidance’ı 0’a ayarladık, bu modelde CFG kullanılmıyor. Üç resmi yan yana koy ve adım sayısının yarattığı farkı kendi gözünle gör. Sonra aynı prompt’u Türkçe yazmayı dene. Modelin metin encoder’ı ağırlıklı olarak İngilizce açıklamalarla eğitildiği için sonucun belirgin şekilde kötüleşmesini bekleyebilirsin. Son satırdaki `output_type="latent"` ise decoder’ı atlayıp U-Net’in çalıştığı 4×64×64’lük latent’i döndürüyor, yani 7. bölümdeki 48 katlık küçülmeyi kendi gözünle görüyorsun.
+
+<Callout type="hata">
+Sık yapılan hata, kalite sorunlarını guidance scale’i ya da adım sayısını sürekli artırarak çözmeye çalışmak. Guidance belli bir noktadan sonra resmi aşırı doygun ve yapay hale getiriyor, adım sayısı da belli bir noktadan sonra sadece süreyi uzatıyor. Ayrıca bu ayarlar modele özel. Bir Turbo modelde 50 adım ve 7,5 guidance kullanmak resmi iyileştirmiyor, tam tersine bozuyor. Bir modeli kullanmaya başlamadan önce model kartında önerilen adım sayısına ve guidance değerine bak.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Diffusion modelinde ileri süreç ile geri süreç arasındaki temel fark ne?', a: 'İleri süreç resme adım adım Gauss gürültüsü ekliyor ve tamamen sabit, içinde öğrenilen bir şey yok. Geri süreç gürültüyü adım adım temizliyor ve bunu eğitilmiş bir sinir ağı yapıyor.' },
+    { q: '500. adımdaki gürültülü resmi elde etmek için 500 kez gürültü eklemek gerekiyor mu?', a: 'Hayır. Gauss gürültülerinin toplamı da Gauss olduğu için x_t = √ᾱ_t · x₀ + √(1 − ᾱ_t) · ε formülüyle tek adımda atlanabiliyor. Eğitimi hızlı yapan şey bu kısayol.' },
+    { q: 'DDPM’de ağ neyi tahmin ediyor ve hangi loss ile eğitiliyor?', a: 'Gürültülü resme eklenmiş gürültüyü (ε) tahmin ediyor. Loss, gerçek gürültü ile tahmin arasındaki ortalama kare hata (MSE).' },
+    { q: 'Gürültüyü tahmin etmek neden temiz resmi tahmin etmekle denk?', a: 'x_t, temiz resim ile gürültünün bilinen katsayılarla karışımı. Gürültüyü bilirsen x̂₀ = (x_t − √(1 − ᾱ_t) · ε̂) / √ᾱ_t ile temiz resmi de hesaplayabiliyorsun.' },
+    { q: 'Ağ hangi gürültü seviyesinde çalıştığını nereden biliyor?', a: 'Adım numarası t de girişe veriliyor. DDPM’de sinüzoidal bir embedding’e çevriliyor, yani LL-03’teki pozisyon kodlamasıyla aynı fikir kullanılıyor.' },
+    { q: 'Kosinüs takvimi doğrusal takvime göre hangi sorunu çözüyor?', a: 'Doğrusal takvimde resim yarı yolda neredeyse tamamen kayboluyor ve son adımların çoğu saf gürültü bölgesinde boşa geçiyor. Kosinüs takvimi bilgiyi daha dengeli bir hızla yok ediyor.' },
+    { q: 'Latent diffusion neden piksel uzayındaki diffusion’dan çok daha ucuz?', a: 'VAE 512×512×3’lük resmi 64×64×4’lük bir latent’e sıkıştırıyor, yani 48 kat daha az sayıya indiriyor. Bütün gürültü temizleme adımları bu küçük latent üzerinde yapılıyor, decoder ise sadece en sonda bir kez çalışıyor.' },
+    { q: 'Prompt U-Net’e nasıl ulaşıyor?', a: 'Prompt token’lara bölünüp donmuş bir text encoder’dan (SD 1.x’te CLIP) geçiyor ve 77 × 768’lik bir embedding tablosu çıkıyor. U-Net’teki cross-attention katmanlarında query’ler latent’ten, key ve value’lar bu tablodan geliyor.' },
+    { q: 'Guidance scale 1’den 15’e çıkarıldığında ne olur? CFG her adımda ağı kaç kez çalıştırır?', a: 'ε̂ = ε_uncond + w · (ε_cond − ε_uncond) formülünde prompt’un etkisi w kadar büyütülüyor. Resim önce netleşip prompt’a daha sadık hale geliyor, çok yüksek değerlerde ise aşırı doygun ve yapay görünüyor. Her adımda iki tahmin gerektiği için ağ iki kez çalışıyor.' },
+  ]}
+/>

@@ -1,0 +1,188 @@
+---
+// LL-G1 · Üretken model aileleri haritası. Bir aile kartına tıkla; altta o ailenin 8×8’lik minik bir
+// “resmi” (kalp) nasıl ürettiği kare kare oynar, her karenin anlatımı `frames[].caption` ile gelir.
+//   frame.mix: gürültü oranı (1 = saf gürültü, 0 = temiz resim)
+//   frame.reveal: 0–1, resmin soldan sağa/yukarıdan aşağı ne kadarının yazıldığı (otoregresif)
+//   frame.soft: true ise resim hafif bulanık (VAE)
+//   frame.badge: resmin yanında küçük etiket (ör. “z”, “GERÇEK Mİ?”)
+// Bütün metinler props ile gelir.
+import Figure from './Figure.astro';
+
+interface Frame { caption: string; mix?: number; reveal?: number; soft?: boolean; badge?: string }
+interface Family { key: string; name: string; tag: string; href?: string; idea: string; facts: string[]; frames: Frame[] }
+interface Props {
+  n?: number;
+  label?: string;
+  center: string;
+  families: Family[];
+  text: { prev: string; play: string; next: string; pick: string; open: string };
+  note?: string;
+}
+const { n, label, center, families, text, note } = Astro.props;
+const demo = JSON.stringify({ families });
+---
+
+<lg1-family-map data-demo={demo}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="fm-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+
+    <p class="fm-center"><span>p(x)</span>{center}</p>
+    <div class="fm-cards" role="tablist" aria-label={text.pick}>
+      {families.map((f, i) => (
+        <button type="button" role="tab" class="fm-card" data-f={i}>
+          <b>{f.name}</b>
+          <small>{f.tag}</small>
+        </button>
+      ))}
+    </div>
+
+    <div class="fm-detail">
+      <div class="fm-stage">
+        <div class="fm-grid" data-grid>{Array.from({ length: 64 }, () => <i><b></b></i>)}</div>
+        <span class="fm-badge" data-badge></span>
+      </div>
+      <div class="fm-info">
+        <p class="fm-idea" data-idea></p>
+        <ul class="fm-facts" data-facts></ul>
+        <a class="fm-link" data-link href="#">{text.open}</a>
+      </div>
+    </div>
+
+    <div class="fm-foot">
+      <span class="fm-dots" data-dots></span>
+      <p class="fm-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="fm-note">{note}</p>}
+  </Figure>
+</lg1-family-map>
+
+<script>
+  type Frame = { caption: string; mix?: number; reveal?: number; soft?: boolean; badge?: string };
+  type Family = { key: string; name: string; tag: string; href?: string; idea: string; facts: string[]; frames: Frame[] };
+  const HEART = [
+    '01100110',
+    '11111111',
+    '11111111',
+    '11111111',
+    '01111110',
+    '00111100',
+    '00011000',
+    '00000000',
+  ].join('').split('').map(Number);
+
+  class Lg1FamilyMap extends HTMLElement {
+    f = 0;
+    k = 0;
+    timer = 0;
+    connectedCallback() {
+      const { families } = JSON.parse(this.dataset.demo!) as { families: Family[] };
+      const cards = [...this.querySelectorAll<HTMLButtonElement>('[data-f]')];
+      const cells = [...this.querySelectorAll<HTMLElement>('[data-grid] i')];
+      const badge = this.querySelector<HTMLElement>('[data-badge]')!;
+      const idea = this.querySelector('[data-idea]')!;
+      const facts = this.querySelector('[data-facts]')!;
+      const link = this.querySelector<HTMLAnchorElement>('[data-link]')!;
+      const dotsBox = this.querySelector('[data-dots]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+
+      const noiseFor = (seed: number) => {
+        let s = seed;
+        return HEART.map(() => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; });
+      };
+
+      const draw = () => {
+        const fam = families[this.f];
+        const fr = fam.frames[this.k];
+        const noise = noiseFor(11 + this.f * 97);
+        const mix = fr.mix ?? 0;
+        const shown = fr.reveal === undefined ? 64 : Math.round(fr.reveal * 64);
+        cells.forEach((c, j) => {
+          let v = (1 - mix) * HEART[j] + mix * noise[j];
+          if (fr.soft) v = 0.15 + v * 0.7;
+          c.classList.toggle('empty', j >= shown);
+          c.classList.toggle('cur', fr.reveal !== undefined && fr.reveal < 1 && j === shown - 1);
+          (c.firstElementChild as HTMLElement).style.opacity = j >= shown ? '0' : v.toFixed(2);
+        });
+        badge.textContent = fr.badge ?? '';
+        badge.classList.toggle('on', !!fr.badge);
+        cap.textContent = fr.caption;
+        [...dotsBox.children].forEach((d, j) => d.classList.toggle('on', j === this.k));
+      };
+      const pick = (f: number) => {
+        this.f = f;
+        this.k = 0;
+        const fam = families[f];
+        cards.forEach((c, j) => { c.setAttribute('aria-selected', String(j === f)); });
+        idea.textContent = fam.idea;
+        facts.innerHTML = '';
+        fam.facts.forEach((t) => { const li = document.createElement('li'); li.textContent = t; facts.appendChild(li); });
+        if (fam.href) { link.href = fam.href; link.style.display = ''; } else link.style.display = 'none';
+        dotsBox.innerHTML = fam.frames.map(() => '<i></i>').join('');
+        draw();
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      cards.forEach((c, j) => c.addEventListener('click', () => { stop(); pick(j); }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); this.k = Math.max(0, this.k - 1); draw(); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); this.k = Math.min(families[this.f].frames.length - 1, this.k + 1); draw(); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        this.k = 0; draw();
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.k >= families[this.f].frames.length - 1) return stop();
+          this.k += 1; draw();
+        }, 4800);
+      });
+      pick(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('lg1-family-map', Lg1FamilyMap);
+</script>
+
+<style>
+  .fm-ctl { display: flex; gap: 6px; }
+  .fm-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .fm-ctl .go { background: var(--ink); color: var(--cream); }
+  .fm-center { margin: 0; display: flex; align-items: center; gap: 12px; font-size: 15px; line-height: 1.45; border: 2px solid var(--ink); background: var(--paper); padding: 10px 12px; }
+  .fm-center span { font-family: var(--font-mono); font-weight: 700; font-size: 16px; background: var(--ll); color: #1B1522; border: 2px solid var(--ink); padding: 4px 8px; flex-shrink: 0; }
+  .fm-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; position: relative; }
+  .fm-card { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); padding: 10px 8px; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; min-height: 64px; }
+  .fm-card b { font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; hyphens: auto; }
+  .fm-card small { font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--ink-2); letter-spacing: 0.08em; }
+  .fm-card[aria-selected='true'] { background: var(--ink); color: var(--cream); box-shadow: 0 0 0 3px var(--ll); }
+  .fm-card[aria-selected='true'] small { color: var(--lavender); }
+  .fm-detail { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 18px; align-items: start; }
+  .fm-stage { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .fm-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; width: 176px; height: 176px; border: 2px solid var(--ink); padding: 4px; background: var(--paper); }
+  .fm-grid i { display: block; position: relative; border: 1px solid transparent; }
+  .fm-grid i b { position: absolute; inset: 0; background: var(--ll); transition: opacity 0.7s; }
+  :global(lg1-family-map .fm-grid i.empty) { border: 1px dashed var(--ink-2); opacity: 0.4; }
+  :global(lg1-family-map .fm-grid i.cur) { outline: 2px solid var(--ink); }
+  .fm-badge { font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 3px 8px; border: 2px solid var(--ink); background: var(--lavender); color: var(--ink); opacity: 0; transition: opacity 0.4s; min-height: 1.6em; }
+  :global(lg1-family-map .fm-badge.on) { opacity: 1; }
+  .fm-info { display: flex; flex-direction: column; gap: 8px; }
+  .fm-idea { margin: 0; font-size: 15px; line-height: 1.55; }
+  .fm-facts { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+  .fm-facts :global(li) { margin: 2px 0; }
+  .fm-link { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .fm-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .fm-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .fm-dots :global(i) { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .fm-dots :global(i.on) { background: var(--ll); }
+  .fm-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .fm-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .fm-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .fm-detail { grid-template-columns: minmax(0, 1fr); }
+    .fm-stage { flex-direction: row; justify-content: flex-start; }
+    .fm-cap { min-height: 7em; }
+  }
+  @media (prefers-reduced-motion: reduce) { .fm-grid i b { transition: none; } }
+</style>

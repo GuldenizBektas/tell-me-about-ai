@@ -1,0 +1,191 @@
+---
+// LL-09: okur iki cevaptan birini seçer, reward model'in puanları birkaç güncelleme adımında kayar.
+//   pairs: [{ q, a, b, ra, rb }]  ra/rb: reward model'in başlangıç puanları (−3…3)
+//   text: { q, a, b, pickA, pickB, prob, loss, step, nextPair, say: { start, picked, step, after } }
+//     şablonlarda {c} seçilen, {r} reddedilen, {rc} {rr} puanlar, {p} yüzde, {loss}, {k} {K} adım
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  pairs: { q: string; a: string; b: string; ra: number; rb: number }[];
+  text: {
+    q: string; a: string; b: string; pickA: string; pickB: string; score: string;
+    prob: string; loss: string; step: string; nextPair: string;
+    say: { start: string; picked: string; step: string; after: string };
+  };
+  steps?: number;
+  lr?: number;
+  note?: string;
+}
+const { n, label, pairs, text, steps = 6, lr = 0.6, note } = Astro.props;
+const data = JSON.stringify({ pairs, text, steps, lr });
+---
+
+<ll09-pick data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l9k-ctl">
+      <button type="button" class="go" data-nextpair>{text.nextPair}</button>
+    </div>
+    <div class="l9k-q"><span class="l9k-tag">{text.q}</span><span data-q></span></div>
+    <div class="l9k-ans">
+      <button type="button" class="l9k-opt" data-opt="a">
+        <span class="l9k-tag">{text.a}</span>
+        <span class="l9k-txt" data-txt></span>
+        <span class="l9k-pick">{text.pickA}</span>
+      </button>
+      <button type="button" class="l9k-opt" data-opt="b">
+        <span class="l9k-tag">{text.b}</span>
+        <span class="l9k-txt" data-txt></span>
+        <span class="l9k-pick">{text.pickB}</span>
+      </button>
+    </div>
+    <div class="l9k-meter">
+      <div class="l9k-mh">{text.score}</div>
+      <div class="l9k-bar" data-bar="a"><span>{text.a}</span><span class="l9k-track"><i></i><em></em></span><b></b></div>
+      <div class="l9k-bar" data-bar="b"><span>{text.b}</span><span class="l9k-track"><i></i><em></em></span><b></b></div>
+      <div class="l9k-stats">
+        <span>{text.prob} <b data-prob>–</b></span>
+        <span>{text.loss} <b data-loss>–</b></span>
+        <span>{text.step} <b data-step>0</b></span>
+      </div>
+    </div>
+    <p class="l9k-cap" data-cap aria-live="polite"></p>
+    {note && <p class="l9k-note">{note}</p>}
+  </Figure>
+</ll09-pick>
+
+<script>
+  type Pair = { q: string; a: string; b: string; ra: number; rb: number };
+  type Data = { pairs: Pair[]; text: any; steps: number; lr: number };
+  const sig = (x: number) => 1 / (1 + Math.exp(-x));
+
+  class Ll09Pick extends HTMLElement {
+    timer = 0;
+    run = 0;
+    connectedCallback() {
+      const { pairs, text, steps, lr } = JSON.parse(this.dataset.demo!) as Data;
+      const lang = document.documentElement.lang || 'tr';
+      const f2 = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const pct = (v: number) => Math.round(v * 100).toLocaleString(lang);
+      const opts = { a: this.querySelector<HTMLButtonElement>('[data-opt="a"]')!, b: this.querySelector<HTMLButtonElement>('[data-opt="b"]')! };
+      const bars = { a: this.querySelector<HTMLElement>('[data-bar="a"]')!, b: this.querySelector<HTMLElement>('[data-bar="b"]')! };
+      const qEl = this.querySelector('[data-q]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const probEl = this.querySelector('[data-prob]')!, lossEl = this.querySelector('[data-loss]')!, stepEl = this.querySelector('[data-step]')!;
+      let p = 0;
+      let r = { a: 0, b: 0 };
+      let chosen: 'a' | 'b' | null = null;
+
+      const fill = (s: string, k = 0) => {
+        if (!chosen) return s;
+        const rej = chosen === 'a' ? 'b' : 'a';
+        const pw = sig(r[chosen] - r[rej]);
+        return s
+          .replaceAll('{c}', text[chosen]).replaceAll('{r}', text[rej])
+          .replaceAll('{rc}', f2(r[chosen])).replaceAll('{rr}', f2(r[rej]))
+          .replaceAll('{p}', pct(pw)).replaceAll('{loss}', f2(-Math.log(pw)))
+          .replaceAll('{k}', String(k)).replaceAll('{K}', String(steps));
+      };
+      const draw = (k: number) => {
+        (['a', 'b'] as const).forEach((x) => {
+          const v = r[x];
+          const w = Math.min(50, (Math.abs(v) / 3) * 50);
+          const i = bars[x].querySelector('i')!;
+          i.style.left = `${v >= 0 ? 50 : 50 - w}%`;
+          i.style.width = `${w}%`;
+          bars[x].querySelector('b')!.textContent = f2(v);
+          bars[x].classList.toggle('win', chosen === x);
+          bars[x].classList.toggle('lose', !!chosen && chosen !== x);
+          opts[x].classList.toggle('win', chosen === x);
+          opts[x].classList.toggle('lose', !!chosen && chosen !== x);
+        });
+        if (chosen) {
+          const rej = chosen === 'a' ? 'b' : 'a';
+          const pw = sig(r[chosen] - r[rej]);
+          probEl.textContent = `%${pct(pw)}`;
+          if (lang.startsWith('en')) probEl.textContent = `${pct(pw)}%`;
+          lossEl.textContent = f2(-Math.log(pw));
+        } else { probEl.textContent = '–'; lossEl.textContent = '–'; }
+        stepEl.textContent = `${k}/${steps}`;
+      };
+      const load = (i: number) => {
+        clearInterval(this.timer);
+        this.run++;
+        p = i;
+        const pr = pairs[p];
+        r = { a: pr.ra, b: pr.rb };
+        chosen = null;
+        qEl.textContent = pr.q;
+        opts.a.querySelector('[data-txt]')!.textContent = pr.a;
+        opts.b.querySelector('[data-txt]')!.textContent = pr.b;
+        draw(0);
+        cap.textContent = text.say.start;
+      };
+      const pick = (x: 'a' | 'b') => {
+        clearInterval(this.timer);
+        const id = ++this.run;
+        const pr = pairs[p];
+        r = { a: pr.ra, b: pr.rb };
+        chosen = x;
+        draw(0);
+        cap.textContent = fill(text.say.picked);
+        let k = 0;
+        window.setTimeout(() => {
+          if (this.run !== id) return;
+          this.timer = window.setInterval(() => {
+            k++;
+            const rej = x === 'a' ? 'b' : 'a';
+            const g = 1 - sig(r[x] - r[rej]); // −d(loss)/d(r_chosen)
+            r[x] += lr * g;
+            r[rej] -= lr * g;
+            draw(k);
+            cap.textContent = fill(k < steps ? text.say.step : text.say.after, k);
+            if (k >= steps) clearInterval(this.timer);
+          }, 900);
+        }, 2600);
+      };
+      opts.a.addEventListener('click', () => pick('a'));
+      opts.b.addEventListener('click', () => pick('b'));
+      this.querySelector('[data-nextpair]')!.addEventListener('click', () => load((p + 1) % pairs.length));
+      load(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll09-pick', Ll09Pick);
+</script>
+
+<style>
+  .l9k-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--ink); color: var(--cream); cursor: pointer; }
+  .l9k-tag { flex: none; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; padding: 2px 6px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); }
+  .l9k-q { display: flex; gap: 10px; align-items: baseline; font-size: 16px; font-weight: 700; line-height: 1.5; }
+  .l9k-q .l9k-tag { background: var(--lavender); }
+  .l9k-ans { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .l9k-opt { text-align: left; font: inherit; color: var(--ink); background: var(--paper); border: 2px solid var(--ink); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s, background 0.3s, opacity 0.3s; }
+  .l9k-opt:hover { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--ink); }
+  .l9k-opt:focus-visible { outline: 3px solid var(--ll); outline-offset: 2px; }
+  .l9k-txt { font-size: 15px; line-height: 1.55; }
+  .l9k-pick { margin-top: auto; font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--ll); }
+  .l9k-opt.win { box-shadow: 4px 4px 0 #2C7A51; border-color: #2C7A51; }
+  .l9k-opt.win .l9k-tag { background: #2C7A51; color: #fff; border-color: #2C7A51; }
+  .l9k-opt.lose { opacity: 0.6; }
+  .l9k-opt.lose .l9k-tag { background: #B8323F; color: #fff; border-color: #B8323F; }
+  .l9k-meter { border: 2px solid var(--ink); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-family: var(--font-mono); font-size: 12px; }
+  .l9k-mh { font-weight: 700; letter-spacing: 0.1em; font-size: 11px; }
+  .l9k-bar { display: grid; grid-template-columns: 70px 1fr 56px; gap: 10px; align-items: center; }
+  .l9k-bar b { text-align: right; }
+  .l9k-track { position: relative; height: 16px; border: 2px solid var(--ink); }
+  .l9k-track i { position: absolute; top: 0; bottom: 0; background: var(--ink-2); transition: left 0.6s, width 0.6s, background 0.3s; }
+  .l9k-bar.win .l9k-track i { background: #2C7A51; }
+  .l9k-bar.lose .l9k-track i { background: #B8323F; }
+  .l9k-track em { position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 2px solid var(--ink); }
+  .l9k-stats { display: flex; flex-wrap: wrap; gap: 8px 18px; border-top: 2px dashed var(--ink); padding-top: 8px; }
+  .l9k-stats b { color: var(--ll); }
+  .l9k-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l9k-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .l9k-ans { grid-template-columns: 1fr; }
+    .l9k-bar { grid-template-columns: 54px 1fr 48px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l9k-opt, .l9k-track i { transition: none; } }
+</style>

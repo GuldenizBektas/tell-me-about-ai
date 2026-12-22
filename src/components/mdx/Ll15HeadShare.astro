@@ -1,0 +1,132 @@
+---
+// LL-15 · MHA, GQA ve MQA: query head’leri key/value head’lerini nasıl paylaşıyor?
+// Üstte 8 query head, altta K/V head’leri; çizgiler hangi query’nin hangi K/V’yi okuduğunu gösteriyor.
+//   modes: { btn, kv, caption }  (kv: K/V head sayısı; 8’i tam bölmeli)
+//   text: { q, kv, cache, cacheOf } (cacheOf: '{kv} / {q}' gibi yer tutuculu)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Mode { btn: string; kv: number; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  modes: Mode[];
+  queries?: number;
+  text: { q: string; kv: string; cache: string; cacheOf: string };
+  note?: string;
+}
+const { n, label, modes, queries = 8, text, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+const data = JSON.stringify({ modes, queries, text });
+---
+
+<air-ll15-heads data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l15h-ctl">
+      <button type="button" class="pxs" data-play>{M.play}</button>
+    </div>
+    <div class="l15h-modes" role="group">
+      {modes.map((m, i) => (<button type="button" class={`pxs ${i === 0 ? 'on' : ''}`} data-mode={i}>{m.btn}</button>))}
+    </div>
+    <svg viewBox="0 0 560 250" role="img" aria-label={label} data-svg></svg>
+    <div class="l15h-meter">
+      <span>{text.cache}</span>
+      <span class="l15h-slots">{Array.from({ length: queries }, () => <i></i>)}</span>
+      <b data-of></b>
+    </div>
+    <p class="l15h-cap" data-cap aria-live="polite"></p>
+    {note && <p class="l15h-note">{note}</p>}
+  </Figure>
+</air-ll15-heads>
+
+<script>
+  type Mode = { btn: string; kv: number; caption: string };
+  const NS = 'http://www.w3.org/2000/svg';
+  const COLORS = ['#D9731F', '#6A3FA3', '#2C7A51', '#2A5BA8', '#B8323F', '#C9A227', '#8A5A2B', '#3E8E8E'];
+  class AirLl15Heads extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { modes, queries, text } = JSON.parse(this.dataset.demo!) as { modes: Mode[]; queries: number; text: Record<string, string> };
+      const svg = this.querySelector<SVGSVGElement>('[data-svg]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const of = this.querySelector('[data-of]')!;
+      const slots = [...this.querySelectorAll('.l15h-slots i')] as HTMLElement[];
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const W = 560, x0 = 40, step = (W - 2 * x0) / queries;
+      const qx = (j: number) => x0 + step * (j + 0.5);
+      const el = (tag: string, attrs: Record<string, string | number>, txt?: string) => {
+        const e = document.createElementNS(NS, tag);
+        Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, String(v)));
+        if (txt !== undefined) e.textContent = txt;
+        svg.appendChild(e);
+        return e;
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const m = modes[i];
+        const g = queries / m.kv;
+        svg.innerHTML = '';
+        el('text', { x: 8, y: 22, class: 'l15h-lab' }, text.q);
+        el('text', { x: 8, y: 242, class: 'l15h-lab' }, text.kv);
+        for (let k = 0; k < m.kv; k++) {
+          const cx = (qx(k * g) + qx((k + 1) * g - 1)) / 2;
+          for (let j = k * g; j < (k + 1) * g; j++) {
+            el('line', { x1: qx(j), y1: 70, x2: cx, y2: 168, class: 'l15h-ln', stroke: COLORS[k % 8] });
+          }
+          const w = Math.min(step * g - 10, 200);
+          el('rect', { x: cx - w / 2, y: 168, width: w, height: 48, class: 'l15h-kv', fill: COLORS[k % 8] });
+          el('text', { x: cx, y: 197, class: 'l15h-kvt', 'text-anchor': 'middle' }, `K${k + 1} V${k + 1}`);
+        }
+        for (let j = 0; j < queries; j++) {
+          const k = Math.floor(j / g);
+          el('rect', { x: qx(j) - step / 2 + 5, y: 34, width: step - 10, height: 36, class: 'l15h-q', stroke: COLORS[k % 8] });
+          el('text', { x: qx(j), y: 57, class: 'l15h-qt', 'text-anchor': 'middle' }, `Q${j + 1}`);
+        }
+        slots.forEach((s, j) => s.classList.toggle('on', j < m.kv));
+        of.textContent = text.cacheOf.replace('{kv}', String(m.kv)).replace('{q}', String(queries));
+        cap.textContent = m.caption;
+        btns.forEach((b, j) => b.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      btns.forEach((b, j) => b.addEventListener('click', () => { stop(); show(j); }));
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= modes.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll15-heads', AirLl15Heads);
+</script>
+
+<style>
+  .l15h-ctl button, .l15h-modes button { border: 0; min-height: 34px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l15h-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l15h-modes button.on { background: var(--ink); color: var(--cream); }
+  svg { width: 100%; height: auto; background: var(--paper); border: 2px solid var(--ink); }
+  :global(.l15h-lab) { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--ink); letter-spacing: 0.08em; }
+  :global(.l15h-ln) { stroke-width: 2.5; opacity: 0.75; animation: l15h-in 0.6s both; }
+  :global(.l15h-q) { fill: var(--paper); stroke-width: 3; }
+  :global(.l15h-qt) { font-family: var(--font-mono); font-size: 13px; font-weight: 700; fill: var(--ink); }
+  :global(.l15h-kv) { stroke: #1B1522; stroke-width: 2; animation: l15h-in 0.6s both; }
+  :global(.l15h-kvt) { font-family: var(--font-mono); font-size: 13px; font-weight: 700; fill: #FBF8F2; }
+  @keyframes l15h-in { from { opacity: 0; } to { opacity: 1; } }
+  .l15h-meter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; color: var(--ink); }
+  .l15h-slots { display: flex; gap: 4px; }
+  .l15h-slots i { width: 18px; height: 18px; border: 2px solid var(--ink); display: inline-block; background: transparent; transition: background 0.4s; }
+  .l15h-slots :global(i.on) { background: var(--ll); }
+  .l15h-meter b { font-size: 14px; color: var(--ll); }
+  .l15h-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l15h-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { :global(.l15h-ln), :global(.l15h-kv) { animation: none; } }
+</style>

@@ -4,5 +4,397 @@ code: "LL-06"
 line: "ll"
 order: 6
 shortName: "Sonraki token"
+subtitle: Model bir cevabı nasıl yazıyor? Tahmin et, seç, ekle ve tekrar et.
+description: "Logit’ten olasılığa (softmax), olasılıktan token’a (greedy seçim), token’dan cümleye (autoregressive döngü). Modelin ne zaman durduğu, streaming’in neden var olduğu, modelin yazdığını neden geri alamadığı ve eğitimdeki teacher forcing’in üretimden farkı. Etkileşimli örneklerle."
 why: "Üretim bir döngü: tahmin et, ekle, tekrar et. Streaming’in nereden geldiği de bu."
+quip: "Cümle yazmıyor, art arda token seçiyor."
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: "How to generate text: using different decoding methods for language generation with Transformers"
+    source: Patrick von Platen · Hugging Face
+    note: Greedy search, beam search ve örneklemeyi GPT-2 çıktılarıyla karşılaştırıyor. Bu istasyonun 3. bölümündeki ağaç örneği oradan geliyor. LL-11’e geçmeden önce de iyi bir köprü.
+    url: https://huggingface.co/blog/how-to-generate
+  - kind: KURS
+    title: Deep dive into Text Generation Inference with LLMs
+    source: Hugging Face LLM Course · bölüm 1.8
+    note: Prefill ve decode aşamalarını, token seçimini ve durma kontrolünü anlatıyor. 1., 4. ve 5. bölümlerle birlikte oku.
+    url: https://huggingface.co/learn/llm-course/chapter1/8
+  - kind: VİDEO
+    title: "Let’s build GPT: from scratch, in code, spelled out"
+    source: Andrej Karpathy · video
+    note: Eğitimde bütün pozisyonların aynı anda tahmin edildiğini ve üretimdeki generate döngüsünü sıfırdan PyTorch’la yazıyor. 7. bölümün canlı hali.
+    url: https://www.youtube.com/watch?v=kCc8FmEb1nY
+  - kind: DOCS
+    title: Generation strategies
+    source: Hugging Face Transformers · docs
+    note: generate() fonksiyonunun ayarları (max_new_tokens, eos_token_id, do_sample, num_beams) ve streaming için TextStreamer.
+    url: https://huggingface.co/docs/transformers/generation_strategies
+  - kind: REPO
+    title: nanoGPT
+    source: Andrej Karpathy · GitHub
+    note: model.py’deki generate fonksiyonu, bu istasyondaki döngünün birkaç satırlık gerçek hali.
+    url: https://github.com/karpathy/nanoGPT
+papers:
+  - title: The Curious Case of Neural Text Degeneration
+    authors: Holtzman ve ark.
+    year: 2019
+    note: Greedy ve beam search’ün neden tekrara düşen, sıkıcı metinler ürettiğini gösteriyor ve nucleus (top-p) örneklemeyi öneriyor. LL-11’in de kaynağı.
+    url: https://arxiv.org/abs/1904.09751
+  - title: Scheduled Sampling for Sequence Prediction with Recurrent Neural Networks
+    authors: Bengio ve ark.
+    year: 2015
+    note: Teacher forcing ile üretim arasındaki farkın yarattığı sorunu ve bir çözüm önerisini anlatıyor. 7. bölümden sonra oku.
+    url: https://arxiv.org/abs/1506.03099
+  - title: How Language Model Hallucinations Can Snowball
+    authors: Zhang ve ark.
+    year: 2023
+    note: Model ilk token’larda yanlış bir yola girince sonrasını o yanlışa uyduruyor. 6. bölümün deneysel karşılığı.
+    url: https://arxiv.org/abs/2305.13534
+sideNote: Bu istasyonda her adımda hep en olası token’ı seçiyoruz (greedy). Gerçek asistanlar seçime biraz rastgelelik katıyor; temperature, top-k ve top-p ayarları LL-11’in konusu. Döngüyü hızlandıran KV cache LL-15’te, gecikme ölçümleri LL-16’da.
+seeAlso: [LL-01, LL-11, LL-15]
 ---
+
+import { SpaceStory, Callout, PullQuote, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll06GenLoop from '../../../../components/mdx/Ll06GenLoop.astro';
+import Ll06Softmax from '../../../../components/mdx/Ll06Softmax.astro';
+import Ll06Stream from '../../../../components/mdx/Ll06Stream.astro';
+import Ll06TeacherForcing from '../../../../components/mdx/Ll06TeacherForcing.astro';
+
+LL-01’de bir LLM’in tek bir iş yaptığını söylemiştik. Önündeki metne bakıyor ve sıradaki token için bir olasılık listesi çıkarıyor. Sonraki istasyonlarda bu listenin nasıl hesaplandığını içeriden açtık. LL-02’de metnin token’lara, LL-03’te token’ların vektörlere dönüştüğünü, LL-04 ve LL-05’te de bu vektörlerin transformer bloklarında birbirine bakarak zenginleştiğini gördük. Bu istasyonda modelin en sonuna, yani olasılık listesinin çıktığı yere geliyoruz ve o listenin nasıl ekranda akan bir cevaba dönüştüğünü adım adım izliyoruz.
+
+Bu istasyonun sonunda dört soruya cevap verebiliyor olacaksın. Model, son katmandan çıkan sayılardan tek bir kelimeye nasıl karar veriyor? Cevap neden ekranda kelime kelime akıyor ve model ne zaman duracağını nereden biliyor? Bir model yazdığı bir şeyi neden geri alıp düzeltemiyor? Son olarak, model eğitilirken yaptığı iş ile bizimle konuşurken yaptığı iş arasında ne fark var? Her fikri önce bir animasyonla göstereceğim, sonra aynı fikri düz bir dille anlatacağım ve formüller en sona kalacak.
+
+## 1. Bir cevap nasıl yazılıyor?
+
+Bir sohbet asistanına soru sorduğunda cevabın soldan sağa doğru, parça parça yazıldığını görürsün. Bu görüntü doğrudan modelin çalışma şeklinden geliyor. Model cevabın tamamını bir anda üretmiyor. Her seferinde tek bir token üretiyor, o token’ı metnin sonuna ekliyor ve aynı işi tekrar yapıyor.
+
+Aşağıdaki animasyonda model “Kahvaltıda” kelimesinden yola çıkarak bir cümle yazıyor. İLERİ düğmesine her bastığında model bir kez çalışıyor, sıradaki token için olasılıkları çıkarıyor ve en olası token metne ekleniyor. OYNAT’a basarsan bütün süreci baştan sona izleyebilirsin. Her adımda ne olduğunu şeklin altındaki açıklama anlatıyor.
+
+<Ll06GenLoop
+  n={1}
+  label="Üretim döngüsü, adım adım"
+  prompt="Kahvaltıda"
+  promptTokens={1}
+  steps={[
+    { cands: [{ tok: ' çay', p: 0.43 }, { tok: ' peynir', p: 0.21 }, { tok: ' simit', p: 0.14 }, { tok: ' yumurta', p: 0.07 }, { tok: ' kahve', p: 0.04 }],
+      say: 'Model “Kahvaltıda” metnini okudu ve sözlüğündeki her token’a bir olasılık verdi. En olası aday %43 ile “␣çay”. Bu istasyonda hep en olası token’ı seçiyoruz, bu yüzden “␣çay” metnin sonuna ekleniyor. Listenin en altındaki gri çubuk, burada gösteremediğimiz on binlerce token’ın toplam payını gösteriyor.' },
+    { cands: [{ tok: ' ile', p: 0.38 }, { tok: ' içip', p: 0.22 }, { tok: ',', p: 0.15 }, { tok: ' ve', p: 0.12 }, { tok: ' içtim', p: 0.05 }],
+      say: 'Girdi artık iki token oldu. Model “Kahvaltıda çay” metninin tamamını baştan okuyup yeni bir liste çıkarıyor. Bu kez “␣ile” %38 ile önde, ama “␣içip” ve virgül de güçlü adaylar. Bir önceki adımda başka bir token seçilseydi bu listenin tamamı da bambaşka olurdu.' },
+    { cands: [{ tok: ' simit', p: 0.46 }, { tok: ' peynir', p: 0.18 }, { tok: ' poğaça', p: 0.12 }, { tok: ' börek', p: 0.09 }, { tok: ' yumurta', p: 0.06 }],
+      say: '“çay ile” dedikten sonra model yanına gelecek bir yiyecek bekliyor. “␣simit” %46 ile açık ara önde, çünkü eğitim verisinde “çay ile simit” çok sık geçen bir ikili. Model bu bilgiyi hazır bir cümle olarak saklamıyor, her adımda olasılıklara dönüşen ağırlıkların içinde taşıyor.' },
+    { cands: [{ tok: ' yedim', p: 0.71 }, { tok: ' vardı', p: 0.09 }, { tok: ' yiyorum', p: 0.06 }, { tok: ' yedik', p: 0.05 }, { tok: '.', p: 0.02 }],
+      say: 'Cümlenin bir fiile ihtiyacı var ve model bundan oldukça emin, “␣yedim” %71 alıyor. Dağılımın ne kadar sivrildiğine dikkat et. İlk adımdaki gibi birçok makul seçeneğin olduğu yerlerde olasılık yayılıyor, dilin tek bir doğal devamı olduğu yerlerde ise tek bir token’da toplanıyor.' },
+    { cands: [{ tok: '.', p: 0.83 }, { tok: ',', p: 0.06 }, { tok: ' ve', p: 0.04 }, { tok: ' ama', p: 0.02 }, { tok: '!', p: 0.02 }],
+      say: 'Cümle anlamca tamamlandığı için model noktayı %83 ile seçiyor. Bunu bir dil bilgisi kuralından öğrenmedi. Eğitimde milyonlarca benzer cümlenin tam bu noktada bittiğini gördüğü için biliyor.' },
+    { cands: [{ tok: '⟨son⟩', p: 0.64 }, { tok: ' Sonra', p: 0.12 }, { tok: ' Çok', p: 0.06 }, { tok: ' Ardından', p: 0.04 }, { tok: ' Öğlen', p: 0.03 }], stop: true,
+      say: 'Bu kez en olası token ⟨son⟩, yani metnin bittiğini söyleyen özel token. Model bunu seçtiğinde döngü duruyor ve metne başka bir şey eklenmiyor. Yani model ne zaman susacağına da yine bir token tahminiyle karar veriyor.' },
+  ]}
+  intro="Model elinde sadece “Kahvaltıda” kelimesiyle başlıyor. İLERİ’ye her bastığında modelin bir forward pass yapmasını, yani metnin tamamını okuyup sıradaki token için bir olasılık listesi çıkarmasını izleyeceksin."
+  outro="Toplam altı forward pass yapıldı ve her birinde model metnin tamamını yeniden okuyup yalnızca tek bir token üretti. Ekranda bir cümle gibi görünen şey, art arda yapılmış altı ayrı seçimin toplamı."
+  text={{ context: 'ŞU ANKİ METİN', dist: 'SIRADAKİ TOKEN İÇİN OLASILIKLAR', rest: 'diğer ~50 bin token', pass: 'FORWARD PASS {k}', inLen: 'GİRDİ: {n} TOKEN', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', stopped: 'Model ⟨son⟩ token’ını seçti, döngü durdu.' }}
+  note="Olasılıklar temsili. Okunabilsin diye her kelimeyi tek bir token gibi gösterdim; gerçek tokenizer’lar Türkçe kelimeleri çoğu zaman birkaç parçaya bölüyor (LL-02)."
+/>
+
+Animasyonda gördüğün şeyi bir de yazıyla anlatalım. Model her adımda aynı üç işi yapıyor. Önce elindeki metnin tamamını okuyup sözlükteki her token için bir olasılık hesaplıyor. Sonra bu olasılıklardan birini seçiyor. Son olarak seçtiği token’ı metnin sonuna ekliyor ve bir token uzamış yeni metinle başa dönüyor. Bu döngü ya model özel bir durma token’ı seçene ya da önceden belirlenmiş bir uzunluk sınırına ulaşılana kadar sürüyor. Döngünün iskeleti birkaç satırlık bir koddan ibaret:
+
+```text
+metin = prompt
+tekrar et:
+    olasılıklar = model(metin)      # bir forward pass, sözlükteki her token için bir olasılık
+    token = seç(olasılıklar)         # bu istasyonda: en olası token
+    eğer token == ⟨son⟩: dur
+    metin = metin + token            # ekle ve başa dön
+```
+
+Modelin kendi çıktısını bir sonraki adımda girdi olarak kullanmasına *autoregressive* üretim deniyor. LL-01’deki formülü hatırlarsan, bir metnin olasılığını her token’ın “kendinden öncekiler verildiğinde” olasılıklarının çarpımı olarak yazmıştık. Üretim döngüsü bu formülün soldan sağa doğru, terim terim uygulanması. İstasyonun geri kalanında döngünün her parçasını tek tek açacağız. Önce olasılıkların nereden geldiğine, sonra seçimin nasıl yapıldığına, ardından döngünün nasıl durduğuna bakacağız.
+
+## 2. Logit’ten olasılığa: softmax’ı elle hesaplamak
+
+Şekil 1’deki olasılık çubukları modelin son katmanından doğrudan çıkmıyor. Son transformer bloğundan çıkan vektörü LL-01’de gördüğümüz *LM head* alıyor ve sözlükteki her token için bir skor üretiyor. GPT-2’de bu, 768 sayılık son vektörün 768 × 50.257 boyutlu bir matrisle çarpılması anlamına geliyor ve sonuçta sözlükteki her token için bir tane olmak üzere 50.257 sayı çıkıyor. Bu ham skorlara *logit* deniyor. GPT-2’de bu matris aslında LL-03’te gördüğümüz embedding tablosunun kendisi, yani model aynı tabloyu hem girişte token’ı vektöre çevirmek hem de çıkışta vektörü token skorlarına çevirmek için kullanıyor. Buna *weight tying* deniyor.
+
+Logit’ler negatif olabiliyor ve toplamları 1 etmiyor, bu yüzden onlara doğrudan olasılık diyemiyoruz. Onları olasılığa çeviren fonksiyon *softmax*. LL-01’de softmax’ın formülünü ve küçük bir örneğini görmüştük. Bu kez Şekil 1’in ilk adımındaki beş adayı alıp hesabı bir bilgisayarın gerçekte yaptığı sırayla, sütun sütun yapalım.
+
+<Ll06Softmax
+  n={2}
+  label="Logit’ten olasılığa, sütun sütun"
+  tokens={[{ tok: ' çay', z: 3.2 }, { tok: ' peynir', z: 2.5 }, { tok: ' simit', z: 2.1 }, { tok: ' yumurta', z: 1.4 }, { tok: ' kahve', z: 0.9 }]}
+  text={{ tok: 'TOKEN', logit: 'LOGIT', shifted: 'z − max', exp: 'e^(z − max)', prob: 'OLASILIK', sum: 'TOPLAM', pick: 'Greedy seçim: “{tok}” · {p}', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  stages={[
+    'Bunlar Şekil 1’in ilk adımındaki beş adayın logit’leri, yani modelin son katmanından çıkan ham skorlar. “␣çay” 3,2 ile en yüksek skoru almış. Bu sayılar henüz olasılık değil ve toplamları da 1 etmiyor.',
+    'İlk iş, bütün logit’lerden en büyüğünü, yani 3,2’yi çıkarmak. Böylece en büyük skor 0 oluyor ve diğerleri negatife iniyor. Bu adım sonucu hiç değiştirmiyor, sadece bir sonraki adımda bilgisayarın çok büyük sayılarla boğuşmasını engelliyor.',
+    'Şimdi her sayının üstelini alıyoruz, yani e ≈ 2,718 sayısını o sayının kuvvetine yükseltiyoruz. 0’ın üsteli 1, negatif sayılarınki ise 0 ile 1 arasında küçük pozitif sayılar. Beş sonucun toplamı 2,095 çıkıyor.',
+    'Her üstel değeri bu toplama, yani 2,095’e bölüyoruz. Sonuçlar artık 0 ile 1 arasında ve toplamları tam olarak 1. “␣çay” %47,7 alırken logit’i sadece 0,7 düşük olan “␣peynir” onun yarısı kadar, %23,7 alıyor.',
+    'Greedy seçimde olasılığı en yüksek token alınıyor, yani “␣çay”. En yüksek olasılık her zaman en yüksek logit’e ait olduğu için greedy seçim aslında softmax’a ihtiyaç duymuyor. Softmax’a, olasılıklardan örnekleme yaparken (LL-11) ve eğitimde loss hesaplarken ihtiyaç var.',
+  ]}
+  note="Temsili: sözlüğün sadece bu beş token’dan oluştuğunu varsaydım. Gerçek modelde toplam 50 binden fazla token üzerinden alındığı için Şekil 1’deki yüzdeler biraz daha düşük."
+/>
+
+Şekildeki hesabı adım adım yazalım. Beş logit’imiz 3,2, 2,5, 2,1, 1,4 ve 0,9. Her birinden en büyüğü olan 3,2’yi çıkarıp üstelini alıyor, sonra hepsini toplamlarına bölüyoruz:
+
+```text
+token      z     z − 3,2    e^(z − 3,2)    olasılık
+␣çay      3,2     0,0         1,000        1,000 / 2,095 ≈ 0,477
+␣peynir   2,5    −0,7         0,497        0,497 / 2,095 ≈ 0,237
+␣simit    2,1    −1,1         0,333        0,333 / 2,095 ≈ 0,159
+␣yumurta  1,4    −1,8         0,165        0,165 / 2,095 ≈ 0,079
+␣kahve    0,9    −2,3         0,100        0,100 / 2,095 ≈ 0,048
+                    toplam:   2,095        toplam:          1,000
+```
+
+En büyük logit’i çıkarma adımı ilk bakışta gereksiz görünebilir, çünkü formülde böyle bir şey yok. Bu adımın sonucu değiştirmediğini kolayca görebilirsin. Bütün logit’lerden aynı sayıyı çıkardığında her üstel değer aynı oranda küçülüyor, yani hem pay hem payda `e^3,2` ile bölünmüş oluyor ve bu çarpan sadeleşip gidiyor. Bu bize softmax hakkında önemli bir şey de söylüyor. Softmax’ın sonucu yalnızca logit’ler arasındaki farklara bağlı. “␣çay” ile “␣peynir” arasındaki 0,7’lik fark, olasılıklar arasında `e^0,7 ≈ 2` katlık bir orana dönüşüyor ve bu oran logit’ler 3,2 ile 2,5 de olsa, 103,2 ile 102,5 de olsa aynı kalıyor.
+
+Peki neden bu zahmete giriliyor? Çünkü gerçek modellerde logit’ler küçük sayılar olmak zorunda değil ve üstel fonksiyon çok hızlı büyüyor. Modeller hız için sık sık 16 bitlik sayılarla (float16) çalışıyor ve float16’nın gösterebileceği en büyük sayı 65.504. `e^12` bile yaklaşık 162.755 ettiği için, 12’lik bir logit’in üstelini almaya kalkan bir program sonsuz sonucuna ulaşıyor ve bütün olasılıklar bozuluyor. En büyük logit’i çıkardığında en büyük üstel değer her zaman tam olarak 1 oluyor ve bu taşma hiç yaşanmıyor. PyTorch’un `torch.softmax` fonksiyonu da bu hileyi senin yerine kendisi yapıyor.
+
+Son bir ayrıntı daha var. Şekil 1’deki çubuklarda sadece en olası beş aday görünüyordu, ama model her adımda 50 binden fazla token’ın hepsi için bir olasılık hesaplıyor. Çoğu token’ın olasılığı sıfıra çok yakın, ama tam olarak sıfır değil. Şekil 1’in ilk adımındaki gri çubuğun %11 tutmasının sebebi bu. Tek tek bakınca önemsiz görünen binlerce token’ın payı toplanınca hiç de küçük kalmıyor. LL-11’de göreceğin top-k ve top-p ayarları tam olarak bu uzun kuyrukla ne yapılacağına karar veriyor.
+
+## 3. Bir token seçmek: greedy ve sınırları
+
+Olasılık listesi elimizde olduğuna göre sırada bir token seçmek var. En basit yol, her adımda en olası token’ı almak. Buna *greedy* (açgözlü) seçim deniyor, çünkü yöntem sadece o anki adıma bakıyor ve ileride ne olacağını hiç hesaba katmıyor. Teknik olarak bu, logit’ler arasında en büyüğünün sırasını bulmak demek ve kodda `argmax` olarak yazılıyor.
+
+Greedy seçim basit ve her çalıştırmada aynı sonucu veriyor, ama bir zayıflığı var. Her adımda en iyi görünen token’ı seçmek, sonunda en olası cümleyi bulmayı garanti etmiyor. Hugging Face’in metin üretme yöntemlerini anlatan blog yazısındaki ağaç örneği bunu çok iyi gösteriyor. Aşağıda aynı fikri Türkçe kelimelerle kurdum.
+
+<SpaceStory
+  n={3}
+  label="Greedy her zaman en olası cümleyi bulmuyor"
+  groups={['Greedy’nin yolu', 'Daha olası yol', 'Diğer adaylar', 'Prompt']}
+  points={[
+    { w: 'Bugün', g: 3 },
+    { w: 'hava', g: 0 }, { w: 'ben', g: 1 }, { w: 'de', g: 2 },
+    { w: 'çok', g: 0 }, { w: 'güzel', g: 2 }, { w: 'bozuk', g: 2 },
+    { w: 'evdeyim', g: 1 }, { w: 'yine', g: 2 }, { w: 'hasta', g: 2 },
+  ]}
+  frames={[
+    { caption: 'Model “Bugün” kelimesini okuyor ve sıradaki token için üç aday çıkarıyor. “␣hava” 0,5 ile en olası aday, “␣ben” 0,4 ile onu yakından takip ediyor, “␣de” ise 0,1 alıyor.', x: 'ADIM 1 → ADIM 2', yAxis: false,
+      pts: { Bugün: [0.3, 5], hava: [3.4, 8.4], ben: [3.4, 4.8], de: [3.4, 1.4] },
+      labels: { hava: 'hava · 0,5', ben: 'ben · 0,4', de: 'de · 0,1' }, lines: [['Bugün', 'hava'], ['Bugün', 'ben'], ['Bugün', 'de']] },
+    { caption: 'Greedy seçim en yüksek olasılığa bakıyor ve “␣hava”yı alıyor. Bu noktada “␣ben” dalı tamamen bırakılıyor ve bir daha hiç açılmıyor.', x: 'ADIM 1 → ADIM 2', yAxis: false,
+      pts: { Bugün: [0.3, 5], hava: [3.4, 8.4], ben: [3.4, 4.8], de: [3.4, 1.4] },
+      labels: { hava: 'hava · 0,5', ben: 'ben · 0,4', de: 'de · 0,1' }, lines: [['Bugün', 'hava']], hl: ['Bugün', 'hava'] },
+    { caption: '“Bugün hava” metninden sonra olasılık üç adaya oldukça eşit dağılıyor. Greedy yine en yükseğini, 0,4 ile “␣çok”u seçiyor. Bu iki adımlık devamın toplam olasılığı iki olasılığın çarpımı, yani 0,5 × 0,4 = 0,20.', x: 'ADIM 1 → ADIM 2', yAxis: false,
+      pts: { Bugün: [0.3, 5], hava: [3.4, 8.4], ben: [3.4, 4.8], de: [3.4, 1.4], çok: [6.8, 9.8], güzel: [6.8, 8.4], bozuk: [6.8, 7.0] },
+      labels: { hava: 'hava · 0,5', ben: 'ben · 0,4', de: 'de · 0,1', çok: 'çok · 0,4', güzel: 'güzel · 0,3', bozuk: 'bozuk · 0,3' },
+      lines: [['Bugün', 'hava'], ['hava', 'çok'], ['hava', 'güzel'], ['hava', 'bozuk']], hl: ['Bugün', 'hava', 'çok'],
+      notes: [{ x: 0.2, y: 9.6, t: 'greedy: 0,5 × 0,4 = 0,20' }] },
+    { caption: 'Şimdi greedy’nin hiç bakmadığı dalı açalım. “Bugün ben” metninden sonra model çok emin ve “␣evdeyim”e 0,9 veriyor. Bu yolun toplam olasılığı 0,4 × 0,9 = 0,36 ve greedy’nin bulduğu 0,20’den neredeyse iki kat yüksek.', x: 'ADIM 1 → ADIM 2', yAxis: false,
+      pts: { Bugün: [0.3, 5], hava: [3.4, 8.4], ben: [3.4, 4.8], de: [3.4, 1.4], çok: [6.8, 9.8], güzel: [6.8, 8.4], bozuk: [6.8, 7.0], evdeyim: [6.8, 5.6], yine: [6.8, 4.2], hasta: [6.8, 2.8] },
+      labels: { hava: 'hava · 0,5', ben: 'ben · 0,4', de: 'de · 0,1', çok: 'çok · 0,4', güzel: 'güzel · 0,3', bozuk: 'bozuk · 0,3', evdeyim: 'evdeyim · 0,9', yine: 'yine · 0,05', hasta: 'hasta · 0,05' },
+      lines: [['Bugün', 'ben'], ['ben', 'evdeyim'], ['ben', 'yine'], ['ben', 'hasta']], hl: ['Bugün', 'ben', 'evdeyim'],
+      notes: [{ x: 0.2, y: 9.6, t: 'greedy: 0,5 × 0,4 = 0,20' }, { x: 0.2, y: 8.6, t: 'öteki yol: 0,4 × 0,9 = 0,36' }] },
+    { caption: 'Greedy ilk adımda biraz daha olası görünen kelimeyi seçtiği için, arkasında çok daha olası bir devam saklayan dalı kaçırdı. Beam search adı verilen yöntem bu sorunu azaltmak için her adımda tek bir yol yerine en iyi birkaç yolu birlikte taşıyor ve sonunda toplam olasılığı en yüksek olanı seçiyor.', x: 'ADIM 1 → ADIM 2', yAxis: false,
+      pts: { Bugün: [0.3, 5], hava: [3.4, 8.4], ben: [3.4, 4.8], de: [3.4, 1.4], çok: [6.8, 9.8], güzel: [6.8, 8.4], bozuk: [6.8, 7.0], evdeyim: [6.8, 5.6], yine: [6.8, 4.2], hasta: [6.8, 2.8] },
+      labels: { hava: 'hava · 0,5', ben: 'ben · 0,4', de: 'de · 0,1', çok: 'çok · 0,4', güzel: 'güzel · 0,3', bozuk: 'bozuk · 0,3', evdeyim: 'evdeyim · 0,9', yine: 'yine · 0,05', hasta: 'hasta · 0,05' },
+      lines: [['Bugün', 'hava'], ['hava', 'çok'], ['Bugün', 'ben'], ['ben', 'evdeyim']], hl: ['Bugün', 'hava', 'çok', 'ben', 'evdeyim'],
+      notes: [{ x: 0.2, y: 9.6, t: 'greedy: 0,20' }, { x: 0.2, y: 8.6, t: 'en olası: 0,36' }] },
+  ]}
+  note="Olasılıklar temsili. Örneğin yapısı ve sayıları Hugging Face’in “How to generate text” yazısındaki ağaçtan (The → nice → woman ile The → dog → has) uyarlandı."
+/>
+
+Bu örnekten çıkan ders, her adımda yerel olarak en iyi seçimi yapmanın bütün cümle için en iyi sonucu garanti etmemesi. Bir cümlenin olasılığı adımların olasılıklarının çarpımı olduğu için, ilk adımda biraz düşük görünen bir token, arkasından çok yüksek olasılıklı bir devam getirebilir. *Beam search* bu yüzden her adımda en iyi birkaç yolu (örneğin 5 tanesini) aynı anda canlı tutuyor ve sonunda toplam olasılığı en yüksek diziyi seçiyor. Çeviri ve özetleme gibi doğru cevabın oldukça belirli olduğu işlerde uzun süre bu yöntem kullanıldı.
+
+Greedy seçimin ikinci ve daha görünür sorunu tekrar. Aynı Hugging Face yazısında GPT-2’ye “I enjoy walking with my cute dog” diye başlayan bir metin verilip greedy ile devam ettirildiğinde model kısa sürede “I’m not sure if I’ll ever be able to walk with my dog” cümlesini tekrar tekrar yazmaya başlıyor. Bunun sebebi döngünün kendisi. Model bir cümleyi bir kez yazdığında o cümle artık girdinin bir parçası oluyor ve benzer bir bağlam benzer bir en olası devamı tekrar üretiyor. Model kendi yazdığı tekrarı gördükçe onu sürdürmekten daha da emin hale geliyor ve greedy seçim bu kısır döngüden kendiliğinden çıkamıyor. Holtzman ve arkadaşlarının 2019 tarihli makalesi, en olası token’ları kovalayan yöntemlerin genel olarak tekrara düşen ve insan metnine benzemeyen, fazlasıyla tahmin edilebilir metinler ürettiğini gösteriyor. İnsanlar konuşurken her zaman en olası kelimeyi seçmiyor.
+
+<Callout type="not">
+Bu yüzden sohbet asistanları greedy ya da beam search yerine olasılık listesinden *örnekleme* yaparak çalışıyor. Örneklemede “␣çay” %43 ihtimalle, “␣peynir” %21 ihtimalle seçiliyor ve aynı soruya her seferinde biraz farklı bir cevap gelmesinin sebebi bu. Temperature, top-k ve top-p ayarları bu örneklemenin ne kadar cesur ya da ne kadar temkinli olacağını belirliyor. Bunların hepsini LL-11’de ayrıntılı göreceğiz. Bu istasyonda greedy ile devam ediyoruz, çünkü döngünün mekaniği seçim yöntemi ne olursa olsun aynı.
+</Callout>
+
+## 4. Model ne zaman duruyor?
+
+Şekil 1’in son adımında modelin ⟨son⟩ adlı özel bir token seçtiğini ve döngünün orada durduğunu gördün. Bu token’a *end-of-sequence* (EOS) token deniyor ve model açısından sözlükteki diğer token’lardan hiçbir farkı yok. Model onu da “␣çay” ya da “.” gibi bir olasılıkla tahmin ediyor. Fark sadece döngüyü çalıştıran kodda. Kod bu token’ı gördüğünde onu metne eklemiyor ve döngüyü bitiriyor.
+
+Model bu token’ı ne zaman seçeceğini eğitimden öğreniyor. GPT-2’nin eğitiminde farklı dokümanlar art arda eklenirken aralarına `<|endoftext|>` token’ı konuyor. Bu token GPT-2’nin sözlüğündeki son token ve numarası 50256. Model milyonlarca kez bir metnin bittiği yerde bu token’ın geldiğini gördüğü için, kendi yazdığı metin bir sona ulaştığında bu token’a yüksek olasılık vermeyi öğreniyor. Sohbet modellerinde ise genellikle ayrıca bir “sıra bitti” token’ı var. Örneğin Llama 3 bir dokümanın sonunu `<|end_of_text|>` ile, sohbetteki bir konuşma sırasının sonunu `<|eot_id|>` ile işaretliyor. Model cevabını bitirdiğinde bu token’ı üretiyor ve böylece sözü kullanıcıya bırakıyor. Bu token’ların sohbet şablonuna nasıl yerleştirildiğini LL-08’de, instruction tuning’de göreceğiz.
+
+Döngüyü durduran tek şey EOS token’ı değil. Pratikte genellikle üç durdurma koşulu birlikte kullanılıyor:
+
+<KeyList
+  items={[
+    { k: 'EOS', t: 'Durma token’ı.', d: 'Model metnin ya da konuşma sırasının bittiğini söyleyen özel token’ı seçiyor. Doğal bitiş bu.' },
+    { k: 'MAX', t: 'Uzunluk sınırı.', d: 'Üretilen token sayısı önceden belirlenen sınıra ulaşıyor (Hugging Face’te max_new_tokens, API’lerde max_tokens). Cevap cümlenin ortasında kesilebilir.' },
+    { k: 'STOP', t: 'Durdurma dizisi.', d: 'Kod, üretilen metinde önceden belirlenmiş bir karakter dizisini (örneğin yeni bir “Kullanıcı:” satırını) gördüğünde döngüyü kesiyor. Model bundan habersiz; kontrolü döngüyü çalıştıran program yapıyor.' },
+  ]}
+/>
+
+Bir API ile çalışıyorsan, cevabın hangi sebeple bittiğini sana ayrıca bildiriyorlar. Anthropic’in API’si bunu `stop_reason` alanında `end_turn`, `max_tokens` ya da `stop_sequence` gibi değerlerle, OpenAI’ın API’si ise `finish_reason` alanında `stop` ya da `length` gibi değerlerle söylüyor. Bu alana bakmayı kodunda alışkanlık haline getirmeni öneririm.
+
+<Callout type="uyari">
+Uzunluk sınırına takılan bir cevap hata vermiyor, sadece yarıda kalıyor. Model cümlenin ortasında kaldığını bilmiyor, çünkü döngüyü model değil onu çalıştıran kod kesti. Bir JSON çıktısı bekliyorsan ve sınır düşükse, kapanmamış bir parantezle biten bozuk bir JSON alabilirsin. O yüzden `stop_reason` ya da `finish_reason` değerinin uzunluk sınırını gösterdiği cevapları ayrıca ele almalısın.
+</Callout>
+
+Bu arada, durma token’ını üretmeyi öğrenmemiş bir model kolay kolay susmuyor. İnternetten toplanmış ham metinle eğitilmiş bir base model, sorunun cevabını yazdıktan sonra çoğu zaman yeni bir soru uydurup ona da cevap vermeye devam ediyor, çünkü eğitim verisindeki forum sayfalarında bir sorunun arkasından genellikle başka bir soru geliyor. Asistan modellerin cevabı bitirince susmayı bilmesi, sonradan yapılan eğitimin bir sonucu.
+
+## 5. Streaming neden var?
+
+Döngünün bir sonucu da cevabın parça parça ortaya çıkması. Model ilk token’ı ürettiği anda o token kesinleşmiş oluyor ve ondan sonra gelen hiçbir adım onu değiştirmiyor. O halde onu kullanıcıya göstermek için cevabın tamamını beklemeye gerek yok. Sunucunun her token’ı üretildiği anda kullanıcıya göndermesine *streaming* deniyor. Aşağıdaki şekilde aynı soru, aynı hızda çalışan iki ekrana soruluyor. Soldakinde streaming kapalı, sağdakinde açık. OYNAT’a basıp iki ekranı karşılaştır.
+
+<Ll06Stream
+  n={4}
+  label="Streaming zaman çizelgesi"
+  question="Gökyüzü neden mavi?"
+  tokens={'Güneş ışığı atmosfere girdiğinde havadaki moleküllere çarpıp her yöne saçılıyor. Mavi ışığın dalga boyu kısa olduğu için kırmızı ışıktan çok daha fazla saçılıyor. Bu yüzden gökyüzünün hangi noktasına bakarsan bak, gözüne en çok mavi ışık geliyor.'.split(/(?= )/)}
+  ttft={500}
+  perToken={40}
+  slow={3}
+  text={{ off: 'STREAMING KAPALI', on: 'STREAMING AÇIK', waiting: 'cevap hazırlanıyor', clock: 'GEÇEN SÜRE', prefill: 'PREFILL', decode: 'DECODE · TOKEN TOKEN', play: 'OYNAT ▶', reset: 'BAŞTAN', user: 'KULLANICI' }}
+  say={{
+    idle: 'OYNAT’a bastığında iki ekran aynı soruyu aynı anda soruyor. Model iki tarafta da aynı hızda çalışıyor ve tek fark, üretilen token’ların kullanıcıya ne zaman gönderildiği.',
+    prefill: 'Model önce prompt’un tamamını tek bir forward pass’te okuyor. Bu aşamaya prefill deniyor ve bu sırada henüz hiçbir token üretilmediği için iki ekran da boş.',
+    decode: 'İlk token {ttft} saniyede geldi ve model bundan sonra saniyede yaklaşık {tps} token üretiyor. Streaming açık olan ekranda her token üretildiği anda görünüyor. Kapalı olan ekranda ise kullanıcı hâlâ bekliyor, çünkü sunucu cevabın tamamını biriktiriyor.',
+    done: '{n} token’ın hepsi {total} saniyede üretildi ve soldaki ekran cevabı ancak şimdi gösterebildi. Toplam süre iki tarafta da aynı kaldı. Streaming’in kazandırdığı şey, kullanıcının ilk kelimeyi {total} saniye yerine {ttft} saniyede görmesi.',
+  }}
+  note="Temsili: ilk token 0,5 saniyede, sonrası saniyede 25 token. Animasyon 3 kat yavaşlatıldı. Okunabilsin diye her kelimeyi bir token saydım. Gerçek hızlar modele, donanıma ve prompt’un uzunluğuna göre değişiyor."
+/>
+
+Zaman çizelgesindeki iki bölgenin adı, inference konuşulurken sürekli karşına çıkacak. İlk bölge *prefill*. Model bu aşamada prompt’un bütün token’larını tek bir forward pass’te okuyor. Bu iş paralel yapılabiliyor, çünkü prompt’un bütün token’ları zaten elimizde ve GPU binlerce token’ı aynı anda işleyebiliyor. Prefill’in sonunda ilk token çıkıyor ve buraya kadar geçen süreye *time to first token* (TTFT) deniyor. İkinci bölge *decode*. Bu aşamada model her forward pass’te yalnızca bir token üretebiliyor, çünkü bir sonraki adımın girdisi bir önceki adımın çıktısı ve o çıktı bilinmeden sıradaki adım başlayamıyor. Decode hızı genellikle saniyedeki token sayısıyla ölçülüyor.
+
+Streaming bu yapının doğal bir sonucu. Kullanıcı açısından en can sıkıcı şey boş bir ekrana bakmak, bu yüzden ilk kelimeyi hemen görmek, cevabın tamamını aynı sürede almaktan çok daha iyi hissettiriyor. İnsanlar okurken saniyede birkaç kelime ilerliyor, yani saniyede onlarca token üreten bir modelin cevabını okuyan biri çoğu zaman metnin üretilmesini hiç beklemiyor. Teknik tarafta API’ler bunu genellikle *server-sent events* (SSE) adlı basit bir protokolle yapıyor. Sunucu bağlantıyı açık tutuyor ve her yeni token parçasını küçük bir olay olarak gönderiyor.
+
+Şekil 1’de modelin her adımda metnin tamamını baştan okuduğunu söylemiştim. Bu anlatım fikri doğru veriyor, ama gerçekte her adımda bütün metni sıfırdan hesaplamak çok verimsiz olurdu ve uzun cevaplar giderek yavaşlardı. Modeller bu yüzden önceki token’lar için hesapladıkları ara sonuçları saklıyor ve yeni adımda sadece yeni token’ın hesabını yapıyor. Bu saklama işinin adı *KV cache* ve LL-15’in konusu. TTFT ile saniyedeki token sayısının nasıl ölçüldüğünü ve neye bağlı olduğunu ise LL-16’da göreceğiz.
+
+## 6. Model neden geri dönüp düzeltemiyor?
+
+Döngüye bir kez daha bak. Model bir token’ı seçip metne ekledikten sonra o token girdinin kalıcı bir parçası oluyor. Döngüde “son yazdığını sil” diye bir adım yok. Model her adımda sadece bir şey yapabiliyor, o da metnin sonuna yeni bir token eklemek. Bir LLM bu açıdan kalemle yazan ama silgisi olmayan birine benziyor. Yanlış bir kelime yazdığında onu silemiyor, en fazla arkasından “yani, demek istediğim” diye devam edebiliyor.
+
+Bunun pratikte önemli bir sonucu var. Diyelim ki “Avustralya’nın başkenti hangi şehir?” sorusuna model, örnekleme sırasında düşük olasılıklı bir token çekip “Avustralya’nın başkenti Sidney” diye başladı. Bu noktadan sonra model her adımda mevcut metne en tutarlı devamı arıyor ve en tutarlı devam, az önce yazılan cümleyle uyumlu olan devam. Bu yüzden model Sidney’in neden başkent olduğuna dair kulağa makul gelen gerekçeler sıralamaya başlayabiliyor. Zhang ve arkadaşlarının 2023 tarihli çalışması bu davranışı ölçtü. Model ilk cümlede yanlış bir cevaba bağlandığında o yanlışı desteklemek için ayrıca yanlış iddialar üretiyordu, oysa aynı iddialar ona tek başına sorulduğunda çoğunun yanlış olduğunu fark edebiliyordu. Yazarlar buna halüsinasyonun kartopu gibi büyümesi diyor. Halüsinasyonun diğer sebeplerini LL-12’de konuşacağız.
+
+<PullQuote>Model bir token’ı yazdıktan sonra onu geri alamıyor. Sadece arkasından yeni token’lar ekleyebiliyor.</PullQuote>
+
+Bu kısıtın iki ilginç yan etkisi var. Birincisi, cevabın başındaki birkaç token çok önemli. Model ilk cümlede bir yöne girdiğinde geri kalan cevap büyük ölçüde o yöne bağlı kalıyor. Prompt yazarken modelden önce gerekçesini, sonra cevabını yazmasını istemenin işe yaramasının bir sebebi de bu. Cevaptan önce yazılan her gerekçe token’ı, cevabı üretecek adımın girdisinde duruyor. İkincisi, LL-19’da göreceğin reasoning modeller bu kısıtın etrafından dolaşıyor. Bu modeller cevaptan önce uzun bir düşünme metni yazıyor ve o metinde “bekle, burada bir hata yaptım” gibi cümlelerle kendi yazdıklarını düzeltebiliyor. Ama bu düzeltme de yine metnin sonuna eklenen yeni token’larla yapılıyor ve eski token’lar olduğu yerde duruyor.
+
+## 7. Eğitimde ne oluyor: teacher forcing
+
+Buraya kadar eğitilmiş bir modelin metni nasıl ürettiğini konuştuk. LL-01’de modelin nasıl eğitildiğini de görmüştük. Model metindeki her pozisyon için sıradaki token’ı tahmin ediyor ve doğru token’a verdiği olasılık *cross-entropy* loss’una, yani `−ln P(doğru token)` değerine çevriliyor. LL-01’in Şekil 4’ünde bu eğriyi kaydırıcıyla denemiştin. Bu bölümde eğitimin üretimden çok önemli bir noktada ayrıldığını göreceğiz. Aşağıdaki şekilde iki mod var. Önce EĞİTİM modunu baştan sona izle, sonra ÜRETİM’e geçip aradaki farka bak.
+
+<Ll06TeacherForcing
+  n={5}
+  label="Teacher forcing ve üretim"
+  train={{ tokens: ['Kedi', ' süt', ' içti', '.'], guesses: [' bütün', ' içti', '.', '⟨son⟩'], targets: [' süt', ' içti', '.', '⟨son⟩'], p: [0.05, 0.48, 0.61, 0.35] }}
+  gen={{ prompt: 'Kedi', outs: [' bütün', ' gün', ' uyudu', '.'] }}
+  text={{ train: 'EĞİTİM · TEACHER FORCING', gen: 'ÜRETİM', input: 'GİRDİ', guess: 'MODELİN TAHMİNİ', target: 'DOĞRU CEVAP', prob: 'P(DOĞRU)', loss: 'LOSS = −ln P', avg: 'ORTALAMA LOSS = {v}', pass: 'TEK FORWARD PASS · BÜTÜN POZİSYONLAR AYNI ANDA', passes: 'FORWARD PASS {k} · SIRAYLA', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  sayTrain={[
+    'Eğitimde modele “Kedi süt içti.” gibi gerçek bir cümle veriliyor ve dört token’ın hepsi aynı anda giriyor. Causal mask sayesinde her pozisyon sadece kendisini ve öncesini görebiliyor, yani hiçbir pozisyon kendi cevabını kopya çekemiyor.',
+    'Tek bir forward pass’te dört pozisyonun her biri bir sonraki token için tahmin yapıyor ve burada her pozisyonun en olası tahminini görüyorsun. İlk pozisyon “Kedi”den sonra “␣bütün” bekliyor, çünkü “Kedi bütün gün uyudu” gibi cümleleri çok görmüş.',
+    'Şimdi her tahmin, cümlede gerçekten gelen token’la karşılaştırılıyor. İlk pozisyon yanıldı, çünkü gerçek cümlede “Kedi”den sonra “␣süt” geliyor. Asıl önemli ayrıntı, ikinci pozisyonun girdisinin yine de gerçek token olan “␣süt” olması. Modelin yanlış tahmini bir sonraki pozisyona hiç taşınmıyor.',
+    'Her pozisyonun loss’u, modelin doğru token’a verdiği olasılığın eksi logaritması. “␣süt”e sadece 0,05 olasılık verildiği için o pozisyonun loss’u 3,00 çıkıyor, diğerleri ise 1 civarında ya da altında. Dördünün ortalaması 1,32 ve gradient descent parametreleri bu ortalamayı küçültecek yönde biraz değiştiriyor.',
+  ]}
+  sayGen={[
+    'Üretimde elimizde sadece “Kedi” var. Bu kez doğru devamı söyleyecek gerçek bir cümle yok, bu yüzden model ne üretirse onunla devam etmek zorunda.',
+    'Birinci forward pass en olası token olarak “␣bütün”ü veriyor. Eğitimde bu tahmin yanlış sayılmıştı, ama burada doğrudan metne ekleniyor ve bir sonraki adımın girdisi oluyor.',
+    'İkinci adımda model “Kedi bütün” metnine bakıyor ve “␣gün” diyor. Cümle eğitimdeki cümleden tamamen ayrıldı ve artık modelin kendi seçtiği yoldan ilerliyor.',
+    'Üçüncü adımda “␣uyudu” geliyor. Her adım bir öncekinin çıktısına dayandığı için bu adımlar ancak sırayla yapılabiliyor ve eğitimdeki gibi dört pozisyonu aynı anda hesaplamak mümkün olmuyor.',
+    'Dördüncü adımda nokta geliyor ve “Kedi bütün gün uyudu.” cümlesi bitiyor. Bu cümlede bir yanlış yok, sadece eğitimdeki cümleden farklı. Ama ilk adımda gerçekten kötü bir token seçilseydi, model sonraki her adımı o kötü başlangıcın üzerine kurmak zorunda kalırdı.',
+  ]}
+  note="Olasılıklar temsili. Loss değerleri tarayıcıda −ln P ile hesaplanıyor. Eğitimde aslında olasılık dağılımının tamamı kullanılıyor; “modelin tahmini” satırı sadece en olası token’ı gösteriyor."
+/>
+
+EĞİTİM modunda gördüğün yönteme *teacher forcing* deniyor ve adı yaptığı işi anlatıyor. Model her pozisyonda kendi tahminini değil, öğretmenin elindeki gerçek metni girdi olarak alıyor. İlk pozisyonda “␣bütün” diye yanılmış olsa bile ikinci pozisyon “Kedi süt” metnini görüyor ve doğru cümle üzerinden tahmin yapmaya devam ediyor. Bu yaklaşımın iki büyük avantajı var. Birincisi, bir pozisyondaki hata diğer pozisyonları bozmuyor ve her pozisyon temiz bir öğrenme sinyali üretiyor. İkincisi, bütün girdiler baştan belli olduğu için bütün pozisyonlar tek bir forward pass’te, aynı anda hesaplanabiliyor. Bin token’lık bir metin, tek geçişte bin tahmin ve bin loss değeri demek. Karpathy “Let’s build GPT” videosunda modeli eğitirken tam olarak bunu yapıyor ve girdiyle, onun bir token kaydırılmış hali olan hedefi aynı anda modele veriyor.
+
+Şekildeki loss değerlerini elle de hesaplayabilirsin. Her pozisyonda modelin doğru token’a verdiği olasılığın doğal logaritmasını alıp eksiyle çarpıyorsun, sonra dört değerin ortalamasını alıyorsun:
+
+```text
+pozisyon   girdi          doğru cevap   P(doğru)   loss = −ln P
+1          Kedi           ␣süt          0,05       3,00
+2          Kedi süt       ␣içti         0,48       0,73
+3          … içti         .             0,61       0,49
+4          … içti.        ⟨son⟩         0,35       1,05
+                         ortalama:  (3,00 + 0,73 + 0,49 + 1,05) / 4 ≈ 1,32
+```
+
+ÜRETİM modunda ise iki şey değişiyor. Elimizde doğruyu söyleyecek bir öğretmen olmadığı için model kendi çıktısını girdi olarak kullanıyor ve her adım bir öncekinin sonucunu beklemek zorunda olduğu için adımlar sırayla yapılıyor. Bu ikinci nokta, 5. bölümde gördüğümüz prefill ile decode arasındaki farkın da sebebi. Prefill, eğitimdeki gibi bütün pozisyonları aynı anda işleyebiliyor, decode ise üretimdeki gibi token token ilerlemek zorunda.
+
+Birinci nokta daha ince bir soruna yol açıyor. Model eğitim boyunca hep kusursuz bir geçmiş gördü, çünkü her pozisyonun girdisi gerçek metindi. Üretimde ise geçmiş modelin kendi seçimlerinden oluşuyor ve bu seçimlerden biri kötü olduğunda model eğitimde hiç görmediği türden bir girdiyle karşı karşıya kalıyor. Bu uyumsuzluğa *exposure bias* deniyor ve 6. bölümdeki kartopu etkisinin kaynaklarından biri de bu. Bengio ve arkadaşları 2015’te eğitim sırasında girdinin bir kısmını modelin kendi tahminleriyle değiştirmeyi önerdi ve bu yönteme *scheduled sampling* adını verdi. Bugünkü büyük dil modelleri ise ön eğitimde hâlâ düz teacher forcing kullanıyor, çünkü paralel hesaplamanın getirdiği hız, devasa veriyle eğitim yapabilmenin ön koşulu. Exposure bias’ın etkileri ölçek büyüdükçe ve sonradan yapılan eğitimlerle (LL-08, LL-09) büyük ölçüde hafifliyor.
+
+<Callout type="hata">
+Sık yapılan hata, eğitimde düşen loss’u modelin uzun ve tutarlı metin üretebildiğinin kanıtı saymak. Loss, modelin gerçek bir geçmiş verildiğinde tek bir sonraki token’ı ne kadar iyi tahmin ettiğini ölçüyor. Modelin kendi ürettiği geçmişin üzerinde yüzlerce token boyunca tutarlı kalıp kalamadığını ise ölçmüyor. Bu yüzden bir modeli değerlendirirken loss ya da perplexity’nin yanında üretilen metnin kendisine de bakmak gerekiyor. Bu konuya LL-20’de, eval’larda döneceğiz.
+</Callout>
+
+## 8. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki Şekil 1’deki döngüyü GPT-2 ile elle yazıyor ve her adımda en olası beş adayı olasılıklarıyla birlikte yazdırıyor. Ardından aynı işi Hugging Face’in `generate` fonksiyonuyla yapıp sonucu karşılaştırıyor ve son olarak cevabı `TextStreamer` ile token token ekrana akıtıyor. GPT-2 Türkçe bilmediği için prompt İngilizce.
+
+```python title="uretim_dongusu.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM, TextStreamer
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+model.eval()
+
+prompt = "For breakfast I had a cup of"
+ids = tok(prompt, return_tensors="pt").input_ids          # [1, 7]
+
+# 1) Döngüyü elle yaz: tahmin et, seç, ekle, tekrar et
+for adim in range(12):
+    with torch.no_grad():
+        logits = model(ids).logits[0, -1]                  # son pozisyonun logit'leri: [50257]
+    olasiliklar = torch.softmax(logits, dim=-1)
+    top = torch.topk(olasiliklar, 5)
+    adaylar = "  ".join(f"{tok.decode(int(i))!r} {p:.2f}" for p, i in zip(top.values, top.indices))
+    secilen = top.indices[0].view(1, 1)                     # greedy: en olası token
+    print(f"{adim + 1:2d}. {tok.decode(int(secilen))!r:12} ← {adaylar}")
+    if secilen.item() == tok.eos_token_id:                  # <|endoftext|>, id 50256
+        break
+    ids = torch.cat([ids, secilen], dim=1)                  # ekle ve başa dön
+
+print("\nELLE:     ", tok.decode(ids[0]))
+
+# 2) Aynı işi generate ile yap (do_sample=False → greedy)
+start = tok(prompt, return_tensors="pt")
+out = model.generate(**start, max_new_tokens=12, do_sample=False, pad_token_id=tok.eos_token_id)
+print("GENERATE: ", tok.decode(out[0]))
+
+# 3) Streaming: token'lar üretildikçe ekrana yazılsın
+print()
+model.generate(**start, max_new_tokens=40, do_sample=False, pad_token_id=tok.eos_token_id,
+               streamer=TextStreamer(tok))
+```
+
+İkinci deney teacher forcing’i gösteriyor. Hugging Face’te modele `labels` verdiğinde model hedefleri içeride bir token kaydırıyor ve bütün pozisyonların ortalama cross-entropy’sini tek bir forward pass’te hesaplıyor. Aynı değeri pozisyon pozisyon elle de hesaplayıp ikisinin tuttuğunu görebilirsin.
+
+```python title="teacher_forcing.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+
+enc = tok("The cat sat on the mat.", return_tensors="pt")
+with torch.no_grad():
+    out = model(**enc, labels=enc.input_ids)               # tek forward pass, bütün pozisyonlar
+print("Hugging Face loss:", round(out.loss.item(), 3))
+
+# Elle: pozisyon t'deki logit'ler, t+1'deki gerçek token'ı tahmin ediyor
+logits = out.logits[0, :-1]                                # son pozisyonun hedefi yok
+hedef = enc.input_ids[0, 1:]                               # bir token kaydırılmış metin
+log_p = torch.log_softmax(logits, dim=-1)
+loss_poz = -log_p[torch.arange(len(hedef)), hedef]         # her pozisyon için −ln P(doğru)
+
+for t, l in zip(hedef, loss_poz):
+    print(f"{tok.decode(int(t))!r:8} loss = {l.item():.2f}")
+print("Elle ortalama:   ", round(loss_poz.mean().item(), 3))
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada elle yazdığın döngüyle `generate` fonksiyonunun aynı metni üretmesini bekleyebilirsin, çünkü ikisi de greedy seçim yapıyor. Adım adım yazdırılan listelerde dağılımın bazı adımlarda tek bir token’da toplandığını, bazılarında ise birkaç adaya yayıldığını göreceksin. 40 token’lık streaming çıktısında GPT-2’nin bir süre sonra kendini tekrar etmeye başladığını da büyük ihtimalle fark edeceksin. Bu, 3. bölümde anlattığımız tekrar sorununun canlı hali.
+
+İkinci dosyada “The” token’ının bir loss değeri olmadığına dikkat et. İlk token’ı tahmin edecek bir geçmiş olmadığı için liste ikinci token’dan başlıyor. “␣cat” gibi önceden kestirilmesi zor token’ların loss’u yüksek, “␣on” ya da “␣the” gibi bağlamdan kolayca tahmin edilen token’larınki ise düşük çıkacaktır. İki satırdaki ortalamanın aynı çıkması da Hugging Face’in içeride tam olarak bu kaydırma ve ortalama alma işlemini yaptığını gösteriyor.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Model 50 kelimelik bir cevabı kaç forward pass’te üretiyor?', a: 'Kabaca cevaptaki token sayısı kadar, artı durma token’ı için bir tane daha, çünkü her forward pass yalnızca bir token üretiyor. 50 kelime, özellikle Türkçede, genellikle 50’den çok daha fazla token tutuyor.' },
+    { q: 'Logit ile olasılık arasındaki fark ne?', a: 'Logit, LM head’in her token için verdiği ham skor. Negatif olabilir ve toplamları 1 etmez. Softmax bu skorları 0 ile 1 arasında, toplamı 1 olan olasılıklara çeviriyor.' },
+    { q: 'Softmax hesaplanırken neden önce en büyük logit çıkarılıyor? Bu sonucu değiştirir mi?', a: 'Üstel fonksiyon çok hızlı büyüdüğü için büyük logit’lerde sayılar taşabilir (float16’da en büyük sayı 65.504). Bütün logit’lerden aynı sayıyı çıkarmak pay ve paydayı aynı çarpanla küçülttüğü için sonuç değişmiyor; softmax sadece farklara bakıyor.' },
+    { q: 'Greedy seçim neden her zaman en olası cümleyi bulmuyor?', a: 'Her adımda yerel olarak en olası token’ı seçiyor. Cümlenin olasılığı adımların çarpımı olduğu için, ilk adımda biraz daha düşük olan bir token (0,4) arkasından çok yüksek olasılıklı bir devam (0,9) getirip greedy’nin 0,5 × 0,4 = 0,20’lik yolunu geçebilir (0,36).' },
+    { q: 'Model ne zaman susacağını nereden biliyor?', a: 'Durma token’ını (EOS) da diğer token’lar gibi tahmin ediyor. Eğitimde metinlerin sonunda bu token’ı gördüğü için, metin bir sona geldiğinde ona yüksek olasılık veriyor. Ayrıca kod, uzunluk sınırı ya da durdurma dizisiyle döngüyü kendisi de kesebiliyor.' },
+    { q: 'Streaming açıldığında cevabın tamamı daha mı hızlı üretiliyor?', a: 'Hayır. Model aynı hızda çalışıyor ve toplam süre aynı kalıyor. Değişen şey kullanıcının ilk kelimeyi görme süresi. Kullanıcı cevabın tamamı yerine sadece ilk token’ın gelmesini (TTFT) bekliyor.' },
+    { q: 'Prefill neden paralel yapılabiliyor da decode yapılamıyor?', a: 'Prefill’de prompt’un bütün token’ları baştan belli, bu yüzden hepsi tek bir forward pass’te işlenebiliyor. Decode’da her adımın girdisi bir önceki adımın çıktısı ve o çıktı bilinmeden sıradaki adım başlayamıyor.' },
+    { q: 'Model yanlış bir başlangıç yaptığında neden çoğu zaman o yanlışı sürdürüyor?', a: 'Yazdığı token’lar girdinin kalıcı parçası oluyor ve döngüde silme adımı yok. Her adımda mevcut metne en tutarlı devamı aradığı için yanlış başlangıçla uyumlu devamlar üretiyor. Buna halüsinasyonun kartopu etkisi deniyor.' },
+    { q: 'Teacher forcing nedir ve eğitimi neden hızlandırır?', a: 'Eğitimde her pozisyonun girdisi modelin kendi tahmini yerine gerçek metin oluyor. Bütün girdiler baştan belli olduğu için bütün pozisyonların tahmini ve loss’u tek forward pass’te, aynı anda hesaplanabiliyor. Bedeli, modelin kendi hatalarıyla dolu bir geçmişi eğitimde hiç görmemesi (exposure bias).' },
+  ]}
+/>

@@ -1,0 +1,147 @@
+---
+// LL-07 · Pre-training veri hunisi. Ham tarama → filtreler → dedup → token.
+// Üstte huni çubukları (her aşama bir çubuk, genişlik w: 0–100), altta küçük “doküman” kareleri:
+// her aşamada drop listesindeki türler düşüyor. Kare kare ilerler, her karede anlatım (caption) var.
+//   kinds:  doküman türleri { k: kod, name: ad, c: renk }  (lejant)
+//   docs:   kare dizisi, her biri bir tür kodu (temsili dağılım)
+//   stages: { name, amount, w, drop?: string[], caption }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Stage { name: string; amount?: string; w: number; drop?: string[]; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  kinds: { k: string; name: string; c: string }[];
+  docs: string[];
+  stages: Stage[];
+  text: { docs: string; kept: string };
+  note?: string;
+}
+const { n, label, kinds, docs, stages, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const color = Object.fromEntries(kinds.map((k) => [k.k, k.c]));
+// Her doküman hangi aşamada düşüyor? (−1: hiç düşmüyor)
+const dropAt = docs.map((d) => stages.findIndex((s) => s.drop?.includes(d)));
+const data = JSON.stringify({ stages: stages.map((s) => s.caption), dropAt, kept: text.kept, total: docs.length });
+---
+
+<air-ll07-funnel data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l7f-ctl">
+      <button type="button" data-prev>{M.prev}</button>
+      <button type="button" data-play>{M.play}</button>
+      <button type="button" class="go" data-next>{M.next}</button>
+    </div>
+
+    <ol class="l7f-bars">
+      {stages.map((s, i) => (
+        <li class="l7f-st" data-st={i}>
+          <span class="l7f-name">{String(i + 1).padStart(2, '0')} · {s.name}</span>
+          <span class="l7f-track"><span class="l7f-bar" style={`--w:${s.w}%`}></span></span>
+          <span class="l7f-amt">{s.amount ?? ''}</span>
+        </li>
+      ))}
+    </ol>
+
+    <div class="l7f-docs-wrap">
+      <div class="l7f-docs-head"><span>{text.docs}</span><span class="l7f-count" data-count></span></div>
+      <div class="l7f-docs">
+        {docs.map((d, i) => (<i class="l7f-doc" data-i={i} style={`--c:${color[d]}`}></i>))}
+      </div>
+      <div class="l7f-legend">
+        {kinds.map((k) => (<span><i style={`background:${k.c}`}></i>{k.name}</span>))}
+      </div>
+    </div>
+
+    <div class="l7f-foot">
+      <span class="l7f-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="l7f-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l7f-note">{note}</p>}
+  </Figure>
+</air-ll07-funnel>
+
+<script>
+  class AirLl07Funnel extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const D = JSON.parse(this.dataset.demo!) as { stages: string[]; dropAt: number[]; kept: string; total: number };
+      const lang = document.documentElement.lang || 'tr';
+      const sts = [...this.querySelectorAll<HTMLElement>('.l7f-st')];
+      const docs = [...this.querySelectorAll<HTMLElement>('.l7f-doc')];
+      const cap = this.querySelector('[data-cap]')!;
+      const count = this.querySelector('[data-count]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        sts.forEach((s, j) => { s.classList.toggle('on', j <= i); s.classList.toggle('cur', j === i); });
+        let kept = 0;
+        docs.forEach((d, j) => {
+          const at = D.dropAt[j];
+          const gone = at !== -1 && at < i;
+          const falling = at === i;
+          d.classList.toggle('gone', gone);
+          d.classList.toggle('fall', falling);
+          if (!gone && !falling) kept++;
+        });
+        count.textContent = D.kept.replace('{k}', kept.toLocaleString(lang)).replace('{n}', D.total.toLocaleString(lang));
+        cap.textContent = D.stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(D.stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => { if (this.i >= D.stages.length - 1) return stop(); show(this.i + 1); }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll07-funnel', AirLl07Funnel);
+</script>
+
+<style>
+  .l7f-ctl { display: flex; gap: 6px; }
+  .l7f-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l7f-ctl .go { background: var(--ink); color: var(--cream); }
+  .l7f-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .l7f-bars > li + li { margin-top: 0; }
+  .l7f-st { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: end; margin: 0; opacity: 0.25; transition: opacity 0.5s; }
+  .l7f-st:global(.on) { opacity: 1; }
+  .l7f-name { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.35; }
+  .l7f-track { grid-column: 1 / -1; grid-row: 2; display: flex; justify-content: center; height: 20px; width: 100%; min-width: 0; }
+  .l7f-bar { display: block; height: 100%; width: 0; background: var(--lavender); border: 2px solid var(--ink); transition: width 1s cubic-bezier(0.45, 0, 0.2, 1), background 0.4s; }
+  .l7f-st:global(.on) .l7f-bar { width: max(var(--w), 6px); }
+  .l7f-st:global(.cur) .l7f-bar { background: var(--ll); }
+  .l7f-amt { font-family: var(--font-mono); font-size: 12px; font-weight: 700; text-align: right; }
+  .l7f-docs-wrap { border: 2px solid var(--ink); background: var(--paper); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .l7f-docs-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
+  .l7f-count { color: var(--ll); }
+  .l7f-docs { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 4px; }
+  .l7f-doc { aspect-ratio: 3 / 4; background: var(--c); border: 1.5px solid var(--ink); transition: opacity 0.6s, transform 0.8s; }
+  .l7f-doc:global(.fall) { animation: l7f-shake 0.9s 0.2s both; outline: 2px solid #B8323F; outline-offset: 1px; }
+  .l7f-doc:global(.gone) { opacity: 0.08; transform: scale(0.7); }
+  @keyframes l7f-shake { 0%, 100% { transform: none; } 30% { transform: translateY(-3px) rotate(-6deg); } 60% { transform: translateY(2px) rotate(5deg); } }
+  .l7f-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-family: var(--font-mono); font-size: 11px; }
+  .l7f-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l7f-legend i { width: 10px; height: 12px; border: 1.5px solid var(--ink); display: inline-block; }
+  .l7f-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l7f-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l7f-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l7f-dots :global(i.on) { background: var(--ll); }
+  .l7f-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l7f-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l7f-docs { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+    .l7f-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l7f-bar, .l7f-doc { transition: none; animation: none; } }
+</style>

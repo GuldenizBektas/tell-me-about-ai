@@ -1,0 +1,168 @@
+---
+// LL-04 · Residual stream bir otoyol gibi: her alt katman akıştaki vektörü okur, küçük bir düzenleme (Δ) hesaplar
+// ve onu akışa EKLER. Son karede akıştaki vektörün bütün katkıların toplamı olduğu gösterilir.
+//   x0: girişteki vektör (embedding + pozisyon)
+//   steps: { station, delta?, caption, ledger? }  (ilk adım delta’sız: giriş; ledger: true → döküm karesi)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Step { station: string; delta?: number[]; caption: string; ledger?: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  x0: number[];
+  steps: Step[];
+  text: { before: string; edit: string; after: string; ledger: string; total: string; input: string };
+  note?: string;
+}
+const { n, label, x0, steps, text, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+
+const round = (v: number) => Math.round(v * 100) / 100;
+const states: { before: number[]; delta: number[] | null; after: number[] }[] = [];
+let cur = x0.slice();
+for (const s of steps) {
+  if (s.delta) {
+    const after = cur.map((v, j) => round(v + s.delta![j]));
+    states.push({ before: cur, delta: s.delta, after });
+    cur = after;
+  } else {
+    states.push({ before: cur, delta: null, after: cur });
+  }
+}
+const ledger = [{ name: text.input, v: x0 }, ...steps.filter((s) => s.delta).map((s) => ({ name: s.station, v: s.delta! }))];
+const stations = steps.filter((s) => !s.ledger).map((s) => s.station);
+const data = JSON.stringify({ steps: steps.map((s, i) => ({ caption: s.caption, ledger: !!s.ledger, station: stations.indexOf(s.station), ...states[i] })), total: cur });
+const D = x0.length;
+---
+
+<air-ll04-res data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l4r-ctl">
+      <button type="button" class="pxs" data-prev>{M.prev}</button>
+      <button type="button" class="pxs" data-play>{M.play}</button>
+      <button type="button" class="pxs go" data-next>{M.next}</button>
+    </div>
+
+    <ol class="l4r-road" data-road>
+      {stations.map((s) => <li>{s}</li>)}
+    </ol>
+
+    <div class="l4r-main" data-main>
+      <div class="l4r-vrow" data-row="before"><span class="l4r-k">{text.before}</span><span class="l4r-cells" style={`--d:${D}`}>{x0.map(() => <b></b>)}</span></div>
+      <div class="l4r-vrow" data-row="delta"><span class="l4r-k">{text.edit}</span><span class="l4r-cells" style={`--d:${D}`}>{x0.map(() => <b></b>)}</span></div>
+      <div class="l4r-vrow" data-row="after"><span class="l4r-k">{text.after}</span><span class="l4r-cells" style={`--d:${D}`}>{x0.map(() => <b></b>)}</span></div>
+    </div>
+
+    <div class="l4r-ledger" data-ledger hidden>
+      <span class="l4r-k">{text.ledger}</span>
+      {ledger.map((r) => (
+        <div class="l4r-vrow"><span class="l4r-lk">{r.name}</span><span class="l4r-cells" style={`--d:${D}`}>{r.v.map((v) => <b data-v={v}></b>)}</span></div>
+      ))}
+      <div class="l4r-vrow l4r-tot"><span class="l4r-lk">= {text.total}</span><span class="l4r-cells" style={`--d:${D}`}>{cur.map((v) => <b data-v={v}></b>)}</span></div>
+    </div>
+
+    <div class="l4r-foot">
+      <span class="l4r-dots" data-dots>{steps.map(() => <i></i>)}</span>
+      <p class="l4r-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l4r-note">{note}</p>}
+  </Figure>
+</air-ll04-res>
+
+<script>
+  type S = { caption: string; ledger: boolean; station: number; before: number[]; delta: number[] | null; after: number[] };
+  class AirLl04Res extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { steps } = JSON.parse(this.dataset.demo!) as { steps: S[] };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => (v > 0 ? '+' : '') + v.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }).replace('-', '−');
+      const color = (v: number) => {
+        const a = Math.min(1, Math.abs(v) / 2).toFixed(2);
+        return v >= 0 ? `rgba(217,115,31,${a})` : `rgba(106,63,163,${a})`;
+      };
+      const fill = (el: HTMLElement, v: number) => { el.textContent = fmt(v); el.style.background = color(v); };
+      this.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => fill(b, Number(b.dataset.v)));
+      const road = [...this.querySelectorAll('[data-road] li')];
+      const rows = Object.fromEntries([...this.querySelectorAll<HTMLElement>('[data-row]')].map((r) => [r.dataset.row, r])) as Record<string, HTMLElement>;
+      const main = this.querySelector<HTMLElement>('[data-main]')!;
+      const ledger = this.querySelector<HTMLElement>('[data-ledger]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const put = (row: string, v: number[] | null) => {
+        const r = rows[row];
+        r.classList.toggle('off', !v);
+        r.classList.remove('pop'); void r.offsetWidth; r.classList.add('pop');
+        if (v) r.querySelectorAll<HTMLElement>('b').forEach((b, j) => fill(b, v[j]));
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const s = steps[i];
+        road.forEach((li, j) => { li.classList.toggle('on', j === s.station); li.classList.toggle('done', s.ledger || j < s.station); });
+        main.hidden = s.ledger;
+        ledger.hidden = !s.ledger;
+        if (!s.ledger) {
+          put('before', s.before);
+          put('delta', s.delta);
+          put('after', s.delta ? s.after : null);
+        }
+        cap.textContent = s.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(steps.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= steps.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-ll04-res', AirLl04Res);
+</script>
+
+<style>
+  .l4r-ctl { display: flex; gap: 6px; }
+  .l4r-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l4r-ctl .go { background: var(--ink); color: var(--cream); }
+  .l4r-road { list-style: none; margin: 0; padding: 10px 0 0; display: flex; flex-wrap: wrap; gap: 14px 6px; position: relative; }
+  .l4r-road::before { content: ''; position: absolute; left: 0; right: 0; top: 24px; height: 5px; background: var(--ll); opacity: 0.35; }
+  .l4r-road li { position: relative; margin: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 6px 8px; border: 2px solid var(--ink); background: var(--paper); transition: background 0.4s, box-shadow 0.4s; }
+  .l4r-road :global(li.done) { background: var(--lavender); }
+  .l4r-road :global(li.on) { background: var(--ll); color: var(--ink); box-shadow: 0 0 0 3px var(--ink); }
+  .l4r-main, .l4r-ledger { display: flex; flex-direction: column; gap: 8px; }
+  .l4r-main[hidden], .l4r-ledger[hidden] { display: none; }
+  .l4r-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .l4r-vrow { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; align-items: center; }
+  .l4r-cells { display: grid; grid-template-columns: repeat(var(--d), minmax(0, 1fr)); gap: 3px; }
+  .l4r-cells b { font-family: var(--font-mono); font-size: 12px; font-weight: 600; text-align: center; padding: 7px 0; border: 1px solid var(--ink); transition: background 0.5s; }
+  :global(air-ll04-res .l4r-vrow.off) { opacity: 0.15; }
+  :global(air-ll04-res .l4r-vrow.off) b { color: transparent; background: transparent !important; }
+  :global(air-ll04-res .l4r-vrow.pop) .l4r-cells { animation: l4r-in 0.6s both; }
+  :global(air-ll04-res [data-row='delta'].pop) .l4r-cells { animation-delay: 0.25s; }
+  :global(air-ll04-res [data-row='after'].pop) .l4r-cells { animation-delay: 0.6s; }
+  @keyframes l4r-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+  .l4r-lk { font-family: var(--font-mono); font-size: 11px; }
+  .l4r-tot { border-top: 2px solid var(--ink); padding-top: 8px; }
+  .l4r-tot .l4r-lk { font-weight: 700; }
+  .l4r-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l4r-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; flex-wrap: wrap; max-width: 90px; }
+  .l4r-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l4r-dots :global(i.on) { background: var(--ll); }
+  .l4r-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .l4r-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l4r-vrow { grid-template-columns: 1fr; gap: 4px; }
+    .l4r-cells b { font-size: 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(air-ll04-res .l4r-vrow.pop) .l4r-cells { animation: none; } }
+</style>

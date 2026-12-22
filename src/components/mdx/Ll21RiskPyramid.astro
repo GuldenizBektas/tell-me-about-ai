@@ -1,0 +1,111 @@
+---
+// LL-21 · AB Yapay Zekâ Yasası’nın risk piramidi. Bir kata tıkla ya da TUR ▶ ile hepsini sırayla gez.
+//   tiers: tepeden tabana { t: katın kısa adı, rule: ne gerekiyor, ex: örnekler, when: ne zaman uygulanıyor, say: anlatım }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  tiers: { t: string; rule: string; ex: string; when: string; say: string }[];
+  text: { tour: string; rule: string; ex: string; when: string };
+  note?: string;
+}
+const { n, label, tiers, text, note } = Astro.props;
+const COLORS = ['#B8323F', '#D9731F', '#C9A227', '#2C7A51'];
+const TOP = 12, BASE = 272, HALF = 190, CX = 200;
+const h = (BASE - TOP) / tiers.length;
+const half = (y: number) => ((y - TOP) / (BASE - TOP)) * HALF;
+const shapes = tiers.map((_, i) => {
+  const y0 = TOP + i * h, y1 = y0 + h;
+  const a = half(y0), b = half(y1);
+  return { pts: `${CX - a},${y0} ${CX + a},${y0} ${CX + b},${y1} ${CX - b},${y1}`, ty: i === 0 ? y1 - 7 : (y0 + y1) / 2 + 6 };
+});
+const data = JSON.stringify({ tiers });
+---
+
+<ll21-risk-pyramid data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l21p-ctl">
+      <button type="button" class="go" data-tour>{text.tour}</button>
+    </div>
+    <div class="l21p-grid">
+      <svg class="l21p-svg" viewBox="0 0 400 284" role="group" aria-label={label}>
+        {shapes.map((s, i) => (
+          <g class="l21p-tier" data-t={i} tabindex="0" role="button" aria-label={tiers[i].t} style={`--c:${COLORS[i]}`}>
+            <polygon points={s.pts} />
+            <text x={CX} y={s.ty} class={i === 0 ? 'top' : undefined}>{tiers[i].t}</text>
+          </g>
+        ))}
+      </svg>
+      <div class="l21p-info">
+        <h4 data-name></h4>
+        <span class="l21p-k">{text.rule}</span>
+        <p data-rule></p>
+        <span class="l21p-k">{text.ex}</span>
+        <p data-ex></p>
+        <span class="l21p-k">{text.when}</span>
+        <p data-when></p>
+      </div>
+    </div>
+    <p class="l21p-say" data-say aria-live="polite"></p>
+    {note && <p class="l21p-note">{note}</p>}
+  </Figure>
+</ll21-risk-pyramid>
+
+<script>
+  type T = { t: string; rule: string; ex: string; when: string; say: string };
+  class Ll21RiskPyramid extends HTMLElement {
+    timer = 0;
+    connectedCallback() {
+      const { tiers } = JSON.parse(this.dataset.demo!) as { tiers: T[] };
+      const gs = [...this.querySelectorAll<SVGGElement>('[data-t]')];
+      const $ = (s: string) => this.querySelector<HTMLElement>(s)!;
+      const tour = this.querySelector<HTMLButtonElement>('[data-tour]')!;
+      const tourLabel = tour.textContent;
+      let cur = 0;
+      const pick = (i: number) => {
+        cur = i;
+        const t = tiers[i];
+        gs.forEach((g, k) => { g.classList.toggle('on', k === i); g.setAttribute('aria-pressed', String(k === i)); });
+        $('[data-name]').textContent = t.t;
+        $('[data-rule]').textContent = t.rule;
+        $('[data-ex]').textContent = t.ex;
+        $('[data-when]').textContent = t.when;
+        $('[data-say]').textContent = t.say;
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; tour.textContent = tourLabel; };
+      gs.forEach((g, i) => {
+        g.addEventListener('click', () => { stop(); pick(i); });
+        g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stop(); pick(i); } });
+      });
+      tour.addEventListener('click', () => {
+        if (this.timer) return stop();
+        pick(0);
+        tour.textContent = '❚❚';
+        this.timer = window.setInterval(() => (cur >= tiers.length - 1 ? stop() : pick(cur + 1)), 6500);
+      });
+      pick(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll21-risk-pyramid', Ll21RiskPyramid);
+</script>
+
+<style>
+  .l21p-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--ink); color: var(--cream); cursor: pointer; }
+  .l21p-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: center; }
+  .l21p-svg { width: 100%; height: auto; display: block; }
+  .l21p-tier { cursor: pointer; outline: none; }
+  .l21p-tier polygon { fill: var(--c); fill-opacity: 0.35; stroke: var(--ink); stroke-width: 2; transition: fill-opacity 0.3s; }
+  .l21p-tier:hover polygon, .l21p-tier:focus-visible polygon { fill-opacity: 0.6; }
+  :global(.l21p-tier.on) polygon { fill-opacity: 0.9; stroke-width: 3; }
+  .l21p-tier text { font-family: var(--font-mono); font-size: 17px; font-weight: 700; text-anchor: middle; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 3px; pointer-events: none; }
+  .l21p-tier text.top { font-size: 14px; }
+  .l21p-info { display: flex; flex-direction: column; gap: 4px; }
+  .l21p-info h4 { margin: 0 0 8px; font-size: 20px; }
+  .l21p-info p { margin: 0 0 10px; font-size: 15px; line-height: 1.5; }
+  .l21p-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l21p-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l21p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l21p-grid { grid-template-columns: 1fr; } }
+</style>

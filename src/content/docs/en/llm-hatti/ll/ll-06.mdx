@@ -4,5 +4,397 @@ code: "LL-06"
 line: "ll"
 order: 6
 shortName: "Next token"
+subtitle: How does a model write an answer? Predict, pick, append, repeat.
+description: "From logits to probabilities (softmax), from probabilities to a token (greedy choice), from tokens to a sentence (the autoregressive loop). When the model stops, why streaming exists, why a model can’t take back what it wrote, and how teacher forcing in training differs from generation. With interactive examples."
 why: "Generation is a loop: predict, append, repeat. That’s also where streaming comes from."
+quip: "It doesn’t write sentences. It picks one token after another."
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: "How to generate text: using different decoding methods for language generation with Transformers"
+    source: Patrick von Platen · Hugging Face
+    note: Compares greedy search, beam search and sampling using real GPT-2 outputs. The tree example in section 3 of this station comes from here. A good bridge to LL-11 as well.
+    url: https://huggingface.co/blog/how-to-generate
+  - kind: COURSE
+    title: Deep dive into Text Generation Inference with LLMs
+    source: Hugging Face LLM Course · chapter 1.8
+    note: Covers the prefill and decode phases, token selection and the stopping check. Read it alongside sections 1, 4 and 5.
+    url: https://huggingface.co/learn/llm-course/chapter1/8
+  - kind: VIDEO
+    title: "Let’s build GPT: from scratch, in code, spelled out"
+    source: Andrej Karpathy · video
+    note: Writes both the all-positions-at-once training step and the generate loop from scratch in PyTorch. Section 7 of this station, live.
+    url: https://www.youtube.com/watch?v=kCc8FmEb1nY
+  - kind: DOCS
+    title: Generation strategies
+    source: Hugging Face Transformers · docs
+    note: The knobs of generate() (max_new_tokens, eos_token_id, do_sample, num_beams) and TextStreamer for streaming.
+    url: https://huggingface.co/docs/transformers/generation_strategies
+  - kind: REPO
+    title: nanoGPT
+    source: Andrej Karpathy · GitHub
+    note: The generate function in model.py is the real, few-line version of the loop in this station.
+    url: https://github.com/karpathy/nanoGPT
+papers:
+  - title: The Curious Case of Neural Text Degeneration
+    authors: Holtzman et al.
+    year: 2019
+    note: Shows why greedy and beam search produce repetitive, bland text and proposes nucleus (top-p) sampling. Also a source for LL-11.
+    url: https://arxiv.org/abs/1904.09751
+  - title: Scheduled Sampling for Sequence Prediction with Recurrent Neural Networks
+    authors: Bengio et al.
+    year: 2015
+    note: Describes the problem caused by the gap between teacher forcing and generation, and proposes a fix. Read it after section 7.
+    url: https://arxiv.org/abs/1506.03099
+  - title: How Language Model Hallucinations Can Snowball
+    authors: Zhang et al.
+    year: 2023
+    note: Once a model commits to a wrong path in its first tokens, it bends the rest of the answer to fit. The experimental side of section 6.
+    url: https://arxiv.org/abs/2305.13534
+sideNote: In this station we always pick the most likely token at every step (greedy). Real assistants add some randomness to the choice; temperature, top-k and top-p are the subject of LL-11. The KV cache that speeds up the loop is in LL-15, and latency measurements are in LL-16.
+seeAlso: [LL-01, LL-11, LL-15]
 ---
+
+import { SpaceStory, Callout, PullQuote, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll06GenLoop from '../../../../../components/mdx/Ll06GenLoop.astro';
+import Ll06Softmax from '../../../../../components/mdx/Ll06Softmax.astro';
+import Ll06Stream from '../../../../../components/mdx/Ll06Stream.astro';
+import Ll06TeacherForcing from '../../../../../components/mdx/Ll06TeacherForcing.astro';
+
+In LL-01 we said an LLM does a single job. It looks at the text in front of it and produces a list of probabilities for the next token. In the stations since then we opened up how that list is computed. In LL-02 we saw text turn into tokens, in LL-03 tokens turn into vectors, and in LL-04 and LL-05 those vectors get richer as they look at each other inside the transformer blocks. In this station we reach the very end of the model, the place where the probability list comes out, and we follow step by step how that list becomes an answer that streams across your screen.
+
+By the end of this station you’ll be able to answer four questions. How does the model go from the numbers coming out of its last layer to a single word? Why does the answer appear word by word, and how does the model know when to stop? Why can’t a model go back and fix something it has already written? And finally, what’s the difference between what a model does while it’s being trained and what it does while it’s talking to us? As in the earlier stations, I’ll show each idea with an animation first, then explain it in plain words, and the formulas come last.
+
+## 1. How does an answer get written?
+
+When you ask a chat assistant something, you see the answer appear from left to right, piece by piece. That comes straight from the way the model works. It doesn’t produce the whole answer at once. It produces a single token, appends it to the end of the text, and then does the same thing again.
+
+In the animation below the model starts from “For breakfast I had a cup of” and writes the rest of the sentence. Each time you press NEXT the model runs once, produces probabilities for the next token, and the most likely token is appended to the text. Press PLAY to watch the whole thing from start to finish. The text under the figure explains what happens at each step.
+
+<Ll06GenLoop
+  n={1}
+  label="The generation loop, step by step"
+  prompt="For breakfast I had a cup of"
+  promptTokens={7}
+  steps={[
+    { cands: [{ tok: ' coffee', p: 0.43 }, { tok: ' tea', p: 0.21 }, { tok: ' hot', p: 0.14 }, { tok: ' black', p: 0.07 }, { tok: ' green', p: 0.04 }],
+      say: 'The model read the prompt and gave every token in its vocabulary a probability. The most likely candidate is “␣coffee” at 43%. In this station we always pick the most likely token, so “␣coffee” gets appended to the text. The grey bar at the bottom is the combined share of the tens of thousands of tokens we can’t show here.' },
+    { cands: [{ tok: ' and', p: 0.38 }, { tok: '.', p: 0.22 }, { tok: ',', p: 0.15 }, { tok: ' with', p: 0.12 }, { tok: ' before', p: 0.05 }],
+      say: 'The input is now one token longer. The model reads the whole text again from the start and produces a fresh list. This time “␣and” leads with 38%, but the full stop and the comma are strong candidates too. If a different token had been picked in the previous step, this entire list would look different.' },
+    { cands: [{ tok: ' a', p: 0.46 }, { tok: ' toast', p: 0.18 }, { tok: ' some', p: 0.12 }, { tok: ' two', p: 0.09 }, { tok: ' an', p: 0.06 }],
+      say: 'After “coffee and” the model expects something to eat. “␣a” comes first with 46%, because in the training data “coffee and a …” is a very common way to continue. The model doesn’t store this as a ready-made sentence; it carries it inside the weights that turn into probabilities at every step.' },
+    { cands: [{ tok: ' croissant', p: 0.71 }, { tok: ' bagel', p: 0.09 }, { tok: ' muffin', p: 0.06 }, { tok: ' banana', p: 0.05 }, { tok: ' slice', p: 0.02 }],
+      say: 'Now the model is quite sure, giving “␣croissant” 71%. Notice how much sharper the distribution has become. Where there are many reasonable options, as in the first step, the probability spreads out; where language has one natural continuation, it piles up on a single token.' },
+    { cands: [{ tok: '.', p: 0.83 }, { tok: ',', p: 0.06 }, { tok: ' and', p: 0.04 }, { tok: ' with', p: 0.02 }, { tok: '!', p: 0.02 }],
+      say: 'The sentence is complete in meaning, so the model picks the full stop with 83%. It didn’t learn this from a grammar rule. It knows because during training it saw millions of similar sentences end at exactly this point.' },
+    { cands: [{ tok: '⟨end⟩', p: 0.64 }, { tok: ' Then', p: 0.12 }, { tok: ' It', p: 0.06 }, { tok: ' After', p: 0.04 }, { tok: ' I', p: 0.03 }], stop: true,
+      say: 'This time the most likely token is ⟨end⟩, a special token that says the text is over. When the model picks it the loop stops and nothing more gets appended. So the model decides when to stop talking with yet another token prediction.' },
+  ]}
+  intro="The model starts with nothing but the prompt. Each time you press NEXT you’ll watch it do one forward pass, which means reading the whole text and producing a probability list for the next token."
+  outro="Six forward passes in total, and in each of them the model reread the whole text and produced just one token. What looks like a sentence on the screen is the sum of six separate choices made one after another."
+  text={{ context: 'CURRENT TEXT', dist: 'PROBABILITIES FOR THE NEXT TOKEN', rest: 'other ~50k tokens', pass: 'FORWARD PASS {k}', inLen: 'INPUT: {n} TOKENS', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', stopped: 'The model picked the ⟨end⟩ token, the loop stopped.' }}
+  note="Probabilities are illustrative. Common English words are usually a single token, as shown here; for other languages, words are often split into several pieces (LL-02)."
+/>
+
+Let’s go over what you just saw in words. At every step the model does the same three things. First it reads the whole text it has so far and computes a probability for every token in its vocabulary. Then it picks one of them. Finally it appends the chosen token to the end of the text and goes back to the start with a text that is one token longer. The loop keeps going until the model picks a special stop token or a preset length limit is reached. The skeleton of the loop is just a few lines:
+
+```text
+text = prompt
+repeat:
+    probs = model(text)          # one forward pass, a probability for every token in the vocabulary
+    token = pick(probs)          # in this station: the most likely token
+    if token == ⟨end⟩: stop
+    text = text + token          # append and go again
+```
+
+When a model uses its own output as the input for the next step, we call it *autoregressive* generation. If you remember the formula from LL-01, we wrote the probability of a text as the product of each token’s probability “given everything before it”. The generation loop is that formula applied from left to right, one term at a time. In the rest of the station we’ll open up each part of the loop. First where the probabilities come from, then how the choice is made, and then how the loop stops.
+
+## 2. From logits to probabilities: softmax by hand
+
+The probability bars in Figure 1 don’t come straight out of the model’s last layer. The vector leaving the last transformer block goes into the *LM head* we met in LL-01, which produces a score for every token in the vocabulary. In GPT-2 that means multiplying the final 768-number vector by a 768 × 50,257 matrix, which gives 50,257 numbers, one for each token in the vocabulary. These raw scores are called *logits*. In GPT-2 that matrix is actually the same embedding table we saw in LL-03, so the model uses one table both to turn tokens into vectors at the input and to turn a vector back into token scores at the output. This is called *weight tying*.
+
+Logits can be negative and don’t add up to 1, so we can’t call them probabilities. The function that turns them into probabilities is *softmax*. We saw its formula and a small example in LL-01. This time let’s take the five candidates from the first step of Figure 1 and do the calculation column by column, in the order a computer actually does it.
+
+<Ll06Softmax
+  n={2}
+  label="From logits to probabilities, column by column"
+  tokens={[{ tok: ' coffee', z: 3.2 }, { tok: ' tea', z: 2.5 }, { tok: ' hot', z: 2.1 }, { tok: ' black', z: 1.4 }, { tok: ' green', z: 0.9 }]}
+  text={{ tok: 'TOKEN', logit: 'LOGIT', shifted: 'z − max', exp: 'e^(z − max)', prob: 'PROBABILITY', sum: 'SUM', pick: 'Greedy pick: “{tok}” · {p}', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  stages={[
+    'These are the logits of the five candidates from the first step of Figure 1, the raw scores coming out of the model’s last layer. “␣coffee” has the highest score at 3.2. These numbers aren’t probabilities yet, and they don’t add up to 1.',
+    'The first move is to subtract the largest logit, 3.2, from all of them. The top score becomes 0 and the others go negative. This step doesn’t change the result at all; it only stops the computer from having to deal with huge numbers in the next step.',
+    'Now we take the exponential of each number, which means raising e ≈ 2.718 to that power. The exponential of 0 is 1, and the exponentials of negative numbers are small positive numbers between 0 and 1. The five results add up to 2.095.',
+    'We divide each exponential by that sum, 2.095. The results are now between 0 and 1 and add up to exactly 1. “␣coffee” gets 47.7%, while “␣tea”, whose logit is only 0.7 lower, gets about half of that, 23.7%.',
+    'A greedy choice takes the token with the highest probability, which is “␣coffee”. Since the highest probability always belongs to the highest logit, greedy picking doesn’t actually need softmax. Softmax is needed when we sample from the probabilities (LL-11) and when we compute the loss in training.',
+  ]}
+  note="Illustrative: I assumed the vocabulary contains only these five tokens. In a real model the sum runs over more than 50,000 tokens, which is why the percentages in Figure 1 are a bit lower."
+/>
+
+Let’s write the calculation out. Our five logits are 3.2, 2.5, 2.1, 1.4 and 0.9. We subtract the largest, 3.2, from each one, take the exponential, then divide everything by the total:
+
+```text
+token      z     z − 3.2    e^(z − 3.2)    probability
+␣coffee   3.2     0.0         1.000        1.000 / 2.095 ≈ 0.477
+␣tea      2.5    −0.7         0.497        0.497 / 2.095 ≈ 0.237
+␣hot      2.1    −1.1         0.333        0.333 / 2.095 ≈ 0.159
+␣black    1.4    −1.8         0.165        0.165 / 2.095 ≈ 0.079
+␣green    0.9    −2.3         0.100        0.100 / 2.095 ≈ 0.048
+                      sum:    2.095        sum:             1.000
+```
+
+Subtracting the largest logit may look unnecessary at first, since the formula says nothing about it. It’s easy to see that it doesn’t change the result. When you subtract the same number from every logit, every exponential shrinks by the same factor, so both the numerator and the denominator get divided by `e^3.2` and that factor cancels out. This also tells us something important about softmax. Its result depends only on the differences between the logits. The 0.7 gap between “␣coffee” and “␣tea” becomes a ratio of `e^0.7 ≈ 2` between their probabilities, and that ratio stays the same whether the logits are 3.2 and 2.5 or 103.2 and 102.5.
+
+So why bother? Because in real models logits aren’t necessarily small, and the exponential grows very fast. Models often run in 16-bit numbers (float16) for speed, and the largest number float16 can represent is 65,504. Since `e^12` alone is about 162,755, a program that tries to take the exponential of a logit of 12 ends up with infinity, and all the probabilities break. When you subtract the largest logit first, the largest exponential is always exactly 1 and the overflow never happens. PyTorch’s `torch.softmax` does this trick for you.
+
+One more detail. Figure 1 only showed the top five candidates, but at every step the model computes a probability for each of its more than 50,000 tokens. Most of those probabilities are very close to zero, but not exactly zero. That’s why the grey bar in the first step of Figure 1 holds 11%. Thousands of tokens that look negligible one by one add up to a share that isn’t small at all. The top-k and top-p settings you’ll see in LL-11 decide exactly what to do with this long tail.
+
+## 3. Picking a token: greedy and its limits
+
+Now that we have the probability list, it’s time to pick a token. The simplest way is to take the most likely token at every step. This is called *greedy* decoding, because it only looks at the current step and never thinks about what comes later. Technically it means finding the position of the largest logit, written as `argmax` in code.
+
+Greedy decoding is simple and gives the same result every time you run it, but it has a weakness. Picking the best-looking token at each step doesn’t guarantee that you end up with the most likely sentence. The tree example in the Hugging Face blog post on text generation shows this nicely, and the figure below walks through it.
+
+<SpaceStory
+  n={3}
+  label="Greedy doesn’t always find the most likely sentence"
+  groups={['Greedy path', 'More likely path', 'Other candidates', 'Prompt']}
+  points={[
+    { w: 'The', g: 3 },
+    { w: 'nice', g: 0 }, { w: 'dog', g: 1 }, { w: 'car', g: 2 },
+    { w: 'woman', g: 0 }, { w: 'house', g: 2 }, { w: 'guy', g: 2 },
+    { w: 'has', g: 1 }, { w: 'runs', g: 2 }, { w: 'and', g: 2 },
+  ]}
+  frames={[
+    { caption: 'The model reads “The” and produces three candidates for the next token. “␣nice” is the most likely at 0.5, “␣dog” follows closely at 0.4, and “␣car” gets 0.1.', x: 'STEP 1 → STEP 2', yAxis: false,
+      pts: { The: [0.3, 5], nice: [3.4, 8.4], dog: [3.4, 4.8], car: [3.4, 1.4] },
+      labels: { nice: 'nice · 0.5', dog: 'dog · 0.4', car: 'car · 0.1' }, lines: [['The', 'nice'], ['The', 'dog'], ['The', 'car']] },
+    { caption: 'Greedy decoding looks at the highest probability and takes “␣nice”. At this point the “␣dog” branch is dropped completely and never opened again.', x: 'STEP 1 → STEP 2', yAxis: false,
+      pts: { The: [0.3, 5], nice: [3.4, 8.4], dog: [3.4, 4.8], car: [3.4, 1.4] },
+      labels: { nice: 'nice · 0.5', dog: 'dog · 0.4', car: 'car · 0.1' }, lines: [['The', 'nice']], hl: ['The', 'nice'] },
+    { caption: 'After “The nice” the probability is spread fairly evenly over three candidates. Greedy again takes the top one, “␣woman” at 0.4. The probability of this two-step continuation is the product of the two, 0.5 × 0.4 = 0.20.', x: 'STEP 1 → STEP 2', yAxis: false,
+      pts: { The: [0.3, 5], nice: [3.4, 8.4], dog: [3.4, 4.8], car: [3.4, 1.4], woman: [6.8, 9.8], house: [6.8, 8.4], guy: [6.8, 7.0] },
+      labels: { nice: 'nice · 0.5', dog: 'dog · 0.4', car: 'car · 0.1', woman: 'woman · 0.4', house: 'house · 0.3', guy: 'guy · 0.3' },
+      lines: [['The', 'nice'], ['nice', 'woman'], ['nice', 'house'], ['nice', 'guy']], hl: ['The', 'nice', 'woman'],
+      notes: [{ x: 0.2, y: 9.6, t: 'greedy: 0.5 × 0.4 = 0.20' }] },
+    { caption: 'Now let’s open the branch greedy never looked at. After “The dog” the model is very sure and gives “␣has” 0.9. The probability of this path is 0.4 × 0.9 = 0.36, almost twice the 0.20 greedy found.', x: 'STEP 1 → STEP 2', yAxis: false,
+      pts: { The: [0.3, 5], nice: [3.4, 8.4], dog: [3.4, 4.8], car: [3.4, 1.4], woman: [6.8, 9.8], house: [6.8, 8.4], guy: [6.8, 7.0], has: [6.8, 5.6], runs: [6.8, 4.2], and: [6.8, 2.8] },
+      labels: { nice: 'nice · 0.5', dog: 'dog · 0.4', car: 'car · 0.1', woman: 'woman · 0.4', house: 'house · 0.3', guy: 'guy · 0.3', has: 'has · 0.9', runs: 'runs · 0.05', and: 'and · 0.05' },
+      lines: [['The', 'dog'], ['dog', 'has'], ['dog', 'runs'], ['dog', 'and']], hl: ['The', 'dog', 'has'],
+      notes: [{ x: 0.2, y: 9.6, t: 'greedy: 0.5 × 0.4 = 0.20' }, { x: 0.2, y: 8.6, t: 'other path: 0.4 × 0.9 = 0.36' }] },
+    { caption: 'Because greedy picked the word that looked slightly better in the first step, it missed the branch hiding a much more likely continuation. A method called beam search softens this problem by carrying the best few paths at each step instead of just one, and picking the one with the highest total probability at the end.', x: 'STEP 1 → STEP 2', yAxis: false,
+      pts: { The: [0.3, 5], nice: [3.4, 8.4], dog: [3.4, 4.8], car: [3.4, 1.4], woman: [6.8, 9.8], house: [6.8, 8.4], guy: [6.8, 7.0], has: [6.8, 5.6], runs: [6.8, 4.2], and: [6.8, 2.8] },
+      labels: { nice: 'nice · 0.5', dog: 'dog · 0.4', car: 'car · 0.1', woman: 'woman · 0.4', house: 'house · 0.3', guy: 'guy · 0.3', has: 'has · 0.9', runs: 'runs · 0.05', and: 'and · 0.05' },
+      lines: [['The', 'nice'], ['nice', 'woman'], ['The', 'dog'], ['dog', 'has']], hl: ['The', 'nice', 'woman', 'dog', 'has'],
+      notes: [{ x: 0.2, y: 9.6, t: 'greedy: 0.20' }, { x: 0.2, y: 8.6, t: 'most likely: 0.36' }] },
+  ]}
+  note="The tree and its numbers come from the Hugging Face post “How to generate text”. The probabilities are illustrative there as well."
+/>
+
+What this example teaches is that making the locally best choice at every step doesn’t guarantee the best result for the whole sentence. The probability of a sentence is the product of the step probabilities, so a token that looks slightly worse at the first step can lead to a very likely continuation. *Beam search* therefore keeps the best few paths (say 5) alive at once and picks the sequence with the highest total probability at the end. For a long time it was the method of choice for tasks like translation and summarisation, where the right answer is fairly well defined.
+
+The second, more visible problem with greedy decoding is repetition. In the same Hugging Face post, GPT-2 is given a text starting with “I enjoy walking with my cute dog” and continued greedily, and it soon starts writing “I’m not sure if I’ll ever be able to walk with my dog” over and over. The cause is the loop itself. Once the model writes a sentence, that sentence becomes part of the input, and a similar context produces a similar most likely continuation. The more the model sees its own repetition, the more confident it becomes about continuing it, and greedy decoding has no way out of that cycle on its own. A 2019 paper by Holtzman and colleagues shows that methods chasing the most likely tokens generally produce repetitive, overly predictable text that doesn’t look like human writing. People don’t always pick the most likely word when they talk.
+
+<Callout type="not">
+That’s why chat assistants don’t use greedy or beam search. They *sample* from the probability list instead. With sampling, “␣coffee” is chosen with a 43% chance and “␣tea” with a 21% chance, which is why the same question gets a slightly different answer each time. Temperature, top-k and top-p decide how bold or how cautious that sampling is. We’ll cover all of them in detail in LL-11. In this station we stick with greedy, because the mechanics of the loop are the same whatever the picking method.
+</Callout>
+
+## 4. When does the model stop?
+
+In the last step of Figure 1 you saw the model pick a special token called ⟨end⟩ and the loop stop there. This is called an *end-of-sequence* (EOS) token, and from the model’s point of view it’s no different from any other token in the vocabulary. The model predicts it with a probability, just like “␣coffee” or “.”. The only difference is in the code running the loop. When that code sees this token, it doesn’t append it, and it ends the loop.
+
+The model learns when to pick this token from its training. When GPT-2’s training documents are joined one after another, an `<|endoftext|>` token is placed between them. It’s the last token in GPT-2’s vocabulary, number 50256. Because the model has seen this token arrive millions of times where a text ends, it learns to give it a high probability when its own text reaches an ending. Chat models usually have a separate “end of turn” token as well. Llama 3, for example, marks the end of a document with `<|end_of_text|>` and the end of one turn in a conversation with `<|eot_id|>`. When the model finishes its answer it produces this token and hands the conversation back to the user. We’ll see how these tokens are placed in the chat template in LL-08, on instruction tuning.
+
+The EOS token isn’t the only thing that stops the loop. In practice three stopping conditions are usually used together:
+
+<KeyList
+  items={[
+    { k: 'EOS', t: 'Stop token.', d: 'The model picks the special token that says the text or the conversation turn is over. This is the natural ending.' },
+    { k: 'MAX', t: 'Length limit.', d: 'The number of generated tokens hits a preset limit (max_new_tokens in Hugging Face, max_tokens in APIs). The answer can be cut off mid-sentence.' },
+    { k: 'STOP', t: 'Stop sequence.', d: 'The code cuts the loop when it sees a preset string in the generated text (for example a new “User:” line). The model knows nothing about it; the program running the loop does the check.' },
+  ]}
+/>
+
+If you’re working with an API, it tells you separately why an answer ended. Anthropic’s API reports it in the `stop_reason` field with values like `end_turn`, `max_tokens` or `stop_sequence`, and OpenAI’s API reports it in `finish_reason` with values like `stop` or `length`. I’d recommend making a habit of checking this field in your code.
+
+<Callout type="uyari">
+An answer that hits the length limit doesn’t raise an error, it just stops halfway. The model doesn’t know it was cut off mid-sentence, because the loop was cut by the code running it, not by the model. If you expect JSON output and the limit is low, you can get broken JSON that ends with an unclosed bracket. So handle answers whose `stop_reason` or `finish_reason` points to the length limit separately.
+</Callout>
+
+By the way, a model that never learned to produce a stop token doesn’t stop easily. A base model trained on raw text from the internet will often write the answer to a question and then make up a new question and answer that too, because on the forum pages in its training data one question is usually followed by another. Assistant models knowing to stop when they’ve finished is a result of the training that comes later.
+
+## 5. Why does streaming exist?
+
+One consequence of the loop is that the answer appears piece by piece. The moment the model produces its first token, that token is final, and no later step will change it. So there’s no need to wait for the whole answer before showing it to the user. When the server sends each token to the user as soon as it’s produced, we call it *streaming*. In the figure below the same question goes to two screens running at the same speed. The left one has streaming off, the right one has it on. Press PLAY and compare them.
+
+<Ll06Stream
+  n={4}
+  label="A streaming timeline"
+  question="Why is the sky blue?"
+  tokens={'Sunlight entering the atmosphere hits the molecules in the air and scatters in every direction. Blue light has a short wavelength, so it scatters much more than red light. That is why, wherever you look in the sky, most of the light reaching your eyes is blue.'.split(/(?= )/)}
+  ttft={500}
+  perToken={40}
+  slow={3}
+  text={{ off: 'STREAMING OFF', on: 'STREAMING ON', waiting: 'preparing answer', clock: 'ELAPSED', prefill: 'PREFILL', decode: 'DECODE · TOKEN BY TOKEN', play: 'PLAY ▶', reset: 'RESET', user: 'USER' }}
+  say={{
+    idle: 'When you press PLAY, both screens ask the same question at the same moment. The model runs at the same speed on both sides; the only difference is when the generated tokens are sent to the user.',
+    prefill: 'First the model reads the whole prompt in a single forward pass. This phase is called prefill, and since no token has been produced yet, both screens are empty.',
+    decode: 'The first token arrived after {ttft} seconds, and from now on the model produces about {tps} tokens per second. On the streaming screen every token appears the moment it’s produced. On the other screen the user is still waiting, because the server is holding back the answer until it’s complete.',
+    done: 'All {n} tokens were produced in {total} seconds, and only now can the left screen show the answer. The total time is the same on both sides. What streaming buys you is that the user sees the first word after {ttft} seconds instead of {total}.',
+  }}
+  note="Illustrative: first token after 0.5 s, then 25 tokens per second. The animation is slowed down 3×. For readability I counted each word as one token. Real speeds depend on the model, the hardware and the length of the prompt."
+/>
+
+You’ll keep running into the names of the two regions on this timeline whenever people talk about inference. The first one is *prefill*. In this phase the model reads all the tokens of the prompt in a single forward pass. That work can be done in parallel, because all the prompt tokens are already known and a GPU can process thousands of tokens at once. Prefill ends with the first token, and the time up to that point is called *time to first token* (TTFT). The second region is *decode*. Here the model can produce only one token per forward pass, because the input to each step is the output of the previous one, and the next step can’t start until that output exists. Decode speed is usually measured in tokens per second.
+
+Streaming follows naturally from this structure. For a user, the most frustrating thing is staring at an empty screen, so seeing the first word right away feels much better than getting the whole answer in the same total time. People read a few words per second, so someone reading the answer of a model that produces dozens of tokens per second usually never waits for the text at all. On the technical side, APIs typically do this with a simple protocol called *server-sent events* (SSE). The server keeps the connection open and sends each new piece of text as a small event.
+
+In Figure 1 I said the model rereads the whole text at every step. That captures the idea correctly, but in practice recomputing the whole text from scratch at every step would be very wasteful, and long answers would get slower and slower. So models store the intermediate results they’ve already computed for earlier tokens and only do the work for the new token at each step. This storage is called the *KV cache*, and it’s the subject of LL-15. How TTFT and tokens per second are measured and what they depend on comes in LL-16.
+
+## 6. Why can’t the model go back and fix things?
+
+Look at the loop once more. Once the model picks a token and appends it, that token becomes a permanent part of the input. There’s no “delete what you just wrote” step in the loop. At each step the model can do only one thing, which is add a new token to the end of the text. In that sense an LLM is like someone writing in pen with no eraser. When it writes a wrong word it can’t erase it; at best it can carry on with “or rather, what I mean is”.
+
+This has an important consequence in practice. Say the model is asked “What is the capital of Australia?” and, while sampling, draws a low-probability token and starts with “The capital of Australia is Sydney”. From then on, at every step the model looks for the most consistent continuation of the existing text, and the most consistent continuation is one that agrees with the sentence it just wrote. So the model may start listing plausible-sounding reasons why Sydney is the capital. A 2023 study by Zhang and colleagues measured exactly this behaviour. When a model committed to a wrong answer in its first sentence, it went on to produce further false claims to support it, even though, when asked about those claims on their own, it could recognise most of them as false. The authors call this hallucination snowballing. We’ll look at the other causes of hallucination in LL-12.
+
+<PullQuote>Once a model writes a token, it can’t take it back. It can only add new tokens after it.</PullQuote>
+
+This constraint has two interesting side effects. First, the first few tokens of an answer matter a lot. Once the model heads in a direction in its first sentence, the rest of the answer largely stays tied to it. That’s one reason why asking a model to write its reasoning first and its answer second tends to work, because every reasoning token written before the answer sits in the input of the step that produces the answer. Second, the reasoning models you’ll meet in LL-19 work around this constraint. They write a long thinking text before answering, and in that text they can correct themselves with sentences like “wait, I made a mistake here”. But that correction, too, is made of new tokens appended to the end, and the old tokens stay right where they were.
+
+## 7. What happens in training: teacher forcing
+
+So far we’ve talked about how a trained model generates text. In LL-01 we also saw how a model is trained. It predicts the next token at every position in a text, and the probability it gives to the correct token is turned into the *cross-entropy* loss, `−ln P(correct token)`. You played with that curve using the slider in Figure 4 of LL-01. In this section we’ll see that training differs from generation at one very important point. The figure below has two modes. Watch the TRAINING mode from start to finish first, then switch to GENERATION and look at the difference.
+
+<Ll06TeacherForcing
+  n={5}
+  label="Teacher forcing vs generation"
+  train={{ tokens: ['The', ' cat', ' sat', ' on'], guesses: [' first', ' sat', ' on', ' the'], targets: [' cat', ' sat', ' on', ' the'], p: [0.05, 0.48, 0.61, 0.35] }}
+  gen={{ prompt: 'The', outs: [' first', ' thing', ' I', ' noticed'] }}
+  text={{ train: 'TRAINING · TEACHER FORCING', gen: 'GENERATION', input: 'INPUT', guess: 'MODEL’S GUESS', target: 'CORRECT ANSWER', prob: 'P(CORRECT)', loss: 'LOSS = −ln P', avg: 'AVERAGE LOSS = {v}', pass: 'ONE FORWARD PASS · ALL POSITIONS AT ONCE', passes: 'FORWARD PASS {k} · ONE AFTER ANOTHER', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  sayTrain={[
+    'In training the model is given a real sentence like “The cat sat on the mat.”, and all of its tokens go in at once. Here we look at the first four positions. Thanks to the causal mask, each position can only see itself and what comes before it, so no position can peek at its own answer.',
+    'In a single forward pass, every one of the four positions makes a prediction for the next token, and here you see each position’s most likely guess. The first position expects “␣first” after “The”, because it has seen phrases like “The first time” countless times.',
+    'Now each guess is compared with the token that actually comes next in the sentence. The first position got it wrong, because in the real sentence “The” is followed by “␣cat”. The really important detail is that the input to the second position is still the real token, “␣cat”. The model’s wrong guess is never passed on to the next position.',
+    'The loss at each position is the negative logarithm of the probability the model gave to the correct token. Since “␣cat” got a probability of only 0.05, the loss at that position is 3.00, while the others are around 1 or below. The average of the four is 1.32, and gradient descent nudges the parameters in the direction that makes this average smaller.',
+  ]}
+  sayGen={[
+    'In generation all we have is “The”. This time there’s no real sentence to tell us the right continuation, so the model has to carry on with whatever it produces.',
+    'The first forward pass gives “␣first” as the most likely token. In training this guess was counted as wrong, but here it goes straight into the text and becomes the input of the next step.',
+    'In the second step the model looks at “The first” and says “␣thing”. The sentence has completely left the training sentence behind and is now following the path the model chose for itself.',
+    'In the third step comes “␣I”. Because each step depends on the output of the one before, these steps can only be done one after another, and computing all four positions at once, as in training, isn’t possible.',
+    'In the fourth step comes “␣noticed”, giving “The first thing I noticed”. There’s nothing wrong with this text; it’s just different from the training sentence. But if a truly bad token had been picked at the first step, the model would have had to build every later step on top of that bad start.',
+  ]}
+  note="Probabilities are illustrative. The loss values are computed in your browser as −ln P. Training actually uses the whole probability distribution; the “model’s guess” row only shows the most likely token."
+/>
+
+The method you saw in TRAINING mode is called *teacher forcing*, and the name describes what it does. At every position the model gets the real text held by the teacher as its input, rather than its own guess. Even though it wrongly guessed “␣first” at the first position, the second position sees “The cat” and keeps predicting on top of the correct sentence. This approach has two big advantages. First, a mistake at one position doesn’t spoil the others, and every position produces a clean learning signal. Second, since all the inputs are known in advance, all the positions can be computed at once in a single forward pass. A text of a thousand tokens means a thousand predictions and a thousand loss values in one go. That’s exactly what Karpathy does when he trains the model in “Let’s build GPT”, feeding in the input and its one-token-shifted copy, the targets, at the same time.
+
+You can compute the loss values in the figure by hand too. At every position you take the natural log of the probability the model gave to the correct token, flip its sign, and then average the four values:
+
+```text
+position   input            correct     P(correct)   loss = −ln P
+1          The              ␣cat        0.05         3.00
+2          The cat          ␣sat        0.48         0.73
+3          The cat sat      ␣on         0.61         0.49
+4          … sat on         ␣the        0.35         1.05
+                             average:  (3.00 + 0.73 + 0.49 + 1.05) / 4 ≈ 1.32
+```
+
+In GENERATION mode two things change. With no teacher around to supply the truth, the model uses its own output as input, and since each step has to wait for the result of the previous one, the steps happen one after another. This second point is also the reason behind the difference between prefill and decode we saw in section 5. Prefill can process all positions at once, like training, while decode has to move token by token, like generation.
+
+The first point leads to a subtler problem. Throughout training the model only ever saw a perfect history, because the input at every position was real text. In generation, though, the history is made of the model’s own choices, and when one of them is bad the model faces a kind of input it never saw in training. This mismatch is called *exposure bias*, and it’s one of the sources of the snowball effect from section 6. In 2015 Bengio and colleagues proposed replacing part of the input during training with the model’s own predictions, and called it *scheduled sampling*. Today’s large language models still use plain teacher forcing in pre-training, because the speed of parallel computation is what makes training on enormous amounts of data possible in the first place. The effects of exposure bias are largely softened as models get bigger and through the training that comes afterwards (LL-08, LL-09).
+
+<Callout type="hata">
+A common mistake is to treat a falling training loss as proof that a model can generate long, coherent text. Loss measures how well the model predicts a single next token when given a real history. It doesn’t measure whether the model can stay coherent for hundreds of tokens on top of a history it produced itself. So when you evaluate a model, look at the generated text as well as the loss or perplexity. We’ll come back to this in LL-20, on evals.
+</Callout>
+
+## 8. Try it yourself
+
+There are two small experiments in this section. The first writes the loop from Figure 1 by hand with GPT-2 and prints the five most likely candidates with their probabilities at every step. Then it does the same thing with Hugging Face’s `generate` function to compare the results, and finally streams the answer to the screen token by token with `TextStreamer`.
+
+```python title="generation_loop.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM, TextStreamer
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+model.eval()
+
+prompt = "For breakfast I had a cup of"
+ids = tok(prompt, return_tensors="pt").input_ids          # [1, 7]
+
+# 1) Write the loop by hand: predict, pick, append, repeat
+for step in range(12):
+    with torch.no_grad():
+        logits = model(ids).logits[0, -1]                  # logits of the last position: [50257]
+    probs = torch.softmax(logits, dim=-1)
+    top = torch.topk(probs, 5)
+    cands = "  ".join(f"{tok.decode(int(i))!r} {p:.2f}" for p, i in zip(top.values, top.indices))
+    chosen = top.indices[0].view(1, 1)                      # greedy: the most likely token
+    print(f"{step + 1:2d}. {tok.decode(int(chosen))!r:12} ← {cands}")
+    if chosen.item() == tok.eos_token_id:                   # <|endoftext|>, id 50256
+        break
+    ids = torch.cat([ids, chosen], dim=1)                   # append and go again
+
+print("\nBY HAND:  ", tok.decode(ids[0]))
+
+# 2) Do the same with generate (do_sample=False → greedy)
+start = tok(prompt, return_tensors="pt")
+out = model.generate(**start, max_new_tokens=12, do_sample=False, pad_token_id=tok.eos_token_id)
+print("GENERATE: ", tok.decode(out[0]))
+
+# 3) Streaming: print tokens as they are produced
+print()
+model.generate(**start, max_new_tokens=40, do_sample=False, pad_token_id=tok.eos_token_id,
+               streamer=TextStreamer(tok))
+```
+
+The second experiment shows teacher forcing. When you pass `labels` to a Hugging Face model, it shifts the targets by one token internally and computes the average cross-entropy over all positions in a single forward pass. You can compute the same value position by position by hand and check that the two match.
+
+```python title="teacher_forcing.py"
+# pip install transformers torch
+import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2")
+
+enc = tok("The cat sat on the mat.", return_tensors="pt")
+with torch.no_grad():
+    out = model(**enc, labels=enc.input_ids)               # one forward pass, all positions
+print("Hugging Face loss:", round(out.loss.item(), 3))
+
+# By hand: the logits at position t predict the real token at t+1
+logits = out.logits[0, :-1]                                # the last position has no target
+target = enc.input_ids[0, 1:]                              # the text shifted by one token
+log_p = torch.log_softmax(logits, dim=-1)
+loss_pos = -log_p[torch.arange(len(target)), target]       # −ln P(correct) at each position
+
+for t, l in zip(target, loss_pos):
+    print(f"{tok.decode(int(t))!r:8} loss = {l.item():.2f}")
+print("Average by hand: ", round(loss_pos.mean().item(), 3))
+```
+
+A few things to look out for when you run the code.
+
+In the first file you can expect your hand-written loop and the `generate` function to produce the same text, since both use greedy decoding. In the step-by-step lists you’ll see that at some steps the distribution piles up on one token, while at others it spreads over several candidates. In the 40-token streaming output you’ll most likely also notice GPT-2 starting to repeat itself after a while. That’s the repetition problem from section 3, live.
+
+In the second file, notice that the token “The” has no loss value. There’s no history to predict the first token from, so the list starts at the second token. Hard-to-guess tokens like “␣cat” will have a high loss, while tokens that are easy to predict from context, like “␣on” or “␣the”, will have a low one. And the two averages matching shows that Hugging Face does exactly this shift-and-average internally.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'How many forward passes does a model need to produce a 50-word answer?', a: 'Roughly as many as there are tokens in the answer, plus one more for the stop token, because each forward pass produces only one token. 50 words are usually somewhat more than 50 tokens in English, and many more in languages like Turkish.' },
+    { q: 'What’s the difference between a logit and a probability?', a: 'A logit is the raw score the LM head gives each token. It can be negative and the logits don’t add up to 1. Softmax turns them into probabilities between 0 and 1 that add up to 1.' },
+    { q: 'Why is the largest logit subtracted first when computing softmax? Does it change the result?', a: 'The exponential grows so fast that large logits can overflow (the largest float16 number is 65,504). Subtracting the same number from every logit shrinks the numerator and denominator by the same factor, so the result doesn’t change; softmax only cares about the differences.' },
+    { q: 'Why doesn’t greedy decoding always find the most likely sentence?', a: 'It picks the locally most likely token at each step. Since a sentence’s probability is the product of its steps, a token that’s slightly less likely at first (0.4) can lead to a very likely continuation (0.9) and beat greedy’s 0.5 × 0.4 = 0.20 path with 0.36.' },
+    { q: 'How does the model know when to stop?', a: 'It predicts the stop token (EOS) like any other token. Because it saw this token at the end of texts during training, it gives it a high probability when the text reaches an ending. The code can also cut the loop on its own with a length limit or a stop sequence.' },
+    { q: 'Does turning on streaming make the whole answer get generated faster?', a: 'No. The model runs at the same speed and the total time stays the same. What changes is how long the user waits to see the first word. Instead of waiting for the whole answer, they only wait for the first token (TTFT).' },
+    { q: 'Why can prefill run in parallel but decode can’t?', a: 'In prefill all the prompt tokens are known in advance, so they can all be processed in one forward pass. In decode the input to each step is the output of the previous step, and the next step can’t start until that output exists.' },
+    { q: 'Why does a model that starts off wrong often keep going in the wrong direction?', a: 'The tokens it writes become a permanent part of the input, and the loop has no delete step. Since it looks for the most consistent continuation of the existing text at every step, it produces continuations that agree with the wrong start. This is called hallucination snowballing.' },
+    { q: 'What is teacher forcing, and why does it speed up training?', a: 'In training, the input at every position is the real text rather than the model’s own guess. Since all inputs are known in advance, the predictions and losses for all positions can be computed at once in a single forward pass. The cost is that the model never sees a history full of its own mistakes during training (exposure bias).' },
+  ]}
+/>

@@ -1,0 +1,166 @@
+---
+// LL-19 · Aynı soruya iki cevap yan yana: doğrudan cevap ve adım adım cevap.
+// Metinler "¦" ile parçalara ayrılır; her aşama (stage) iki tarafta kaç parçanın görüneceğini söyler.
+// Kelimeler token gibi tek tek akar; sayaç kaç token üretildiğini (= kaç ileri geçiş yapıldığını) gösterir.
+//   sides: [{ title, text, verdict, ok }]  (iki taraf: sol, sağ)
+//   stages: [{ caption, l, r, verdict? }]  l/r: görünen parça sayısı
+//   text: { question, counter: '{n} token · {n} ileri geçiş' }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Side { title: string; text: string; verdict: string; ok: boolean }
+interface Stage { caption: string; l: number; r: number; verdict?: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  question: string;
+  sides: [Side, Side];
+  stages: Stage[];
+  text: { question: string; counter: string };
+  note?: string;
+}
+const { n, label, question, sides, stages, text, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+
+// Her tarafı parçalara, parçaları kelimelere böl. Her kelime bir "token" kutusu.
+const split = (s: string) =>
+  s.split('¦').map((seg) => seg.trim().split(/\s+/).filter(Boolean));
+const segs = sides.map((s) => split(s.text));
+const maxTokens = Math.max(...segs.map((sg) => sg.flat().length));
+const data = JSON.stringify({ stages, counter: text.counter, maxTokens });
+---
+
+<l19-dual-answer data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l19d-ctl">
+      <button type="button" data-prev>{M.prev}</button>
+      <button type="button" data-play>{M.play}</button>
+      <button type="button" class="go" data-next>{M.next}</button>
+    </div>
+
+    <div class="l19d-q">
+      <span class="l19d-k">{text.question}</span>
+      <p>{question}</p>
+    </div>
+
+    <div class="l19d-cols">
+      {sides.map((s, si) => (
+        <div class="l19d-col" data-side={si} data-ok={s.ok ? '1' : '0'}>
+          <div class="l19d-head">
+            <span class="l19d-k">{s.title}</span>
+            <span class="l19d-verdict" data-verdict>{s.verdict}</span>
+          </div>
+          <div class="l19d-stream">
+            {segs[si].map((seg, gi) => seg.map((w) => (<span class="l19d-tok" data-seg={gi}>{w}</span>)))}
+            <span class="l19d-caret" aria-hidden="true"></span>
+          </div>
+          <div class="l19d-meter">
+            <span class="l19d-bar"><i data-bar></i></span>
+            <span class="l19d-count" data-count></span>
+          </div>
+        </div>
+      ))}
+    </div>
+
+    <div class="l19d-foot">
+      <span class="l19d-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="l19d-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l19d-note">{note}</p>}
+  </Figure>
+</l19-dual-answer>
+
+<script>
+  type Stage = { caption: string; l: number; r: number; verdict?: boolean };
+  class L19DualAnswer extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { stages, counter, maxTokens } = JSON.parse(this.dataset.demo!) as { stages: Stage[]; counter: string; maxTokens: number };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => v.toLocaleString(lang);
+      const cols = [...this.querySelectorAll<HTMLElement>('.l19d-col')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const shown = [0, 0];
+
+      const show = (i: number) => {
+        this.i = i;
+        const st = stages[i];
+        [st.l, st.r].forEach((segCount, si) => {
+          const col = cols[si];
+          const toks = [...col.querySelectorAll<HTMLElement>('.l19d-tok')];
+          let visible = 0;
+          let k = 0;
+          toks.forEach((tk) => {
+            const on = Number(tk.dataset.seg) < segCount;
+            if (on) visible++;
+            const wasOn = tk.classList.contains('on');
+            // Yeni görünen kelimeler sırayla, token token akıyor.
+            tk.style.setProperty('--dl', on && !wasOn ? `${(k++) * 70}ms` : '0ms');
+            tk.classList.toggle('on', on);
+          });
+          shown[si] = visible;
+          col.querySelector<HTMLElement>('[data-bar]')!.style.width = `${(visible / maxTokens) * 100}%`;
+          col.querySelector('[data-count]')!.textContent = counter.replaceAll('{n}', fmt(visible));
+          col.classList.toggle('judged', !!st.verdict);
+        });
+        cap.textContent = st.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('l19-dual-answer', L19DualAnswer);
+</script>
+
+<style>
+  .l19d-ctl { display: flex; gap: 6px; }
+  .l19d-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l19d-ctl .go { background: var(--ink); color: var(--cream); }
+  .l19d-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l19d-q { display: flex; flex-direction: column; gap: 6px; }
+  .l19d-q p { margin: 0; font-size: 17px; line-height: 1.5; font-weight: 600; }
+  .l19d-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 14px; }
+  .l19d-col { border: 2px solid var(--ink); background: var(--paper); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .l19d-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .l19d-verdict { font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 3px 8px; border: 2px solid var(--ink); opacity: 0; transform: scale(0.8); transition: opacity 0.4s, transform 0.4s; }
+  :global(.l19d-col.judged) .l19d-verdict { opacity: 1; transform: none; }
+  :global(.l19d-col[data-ok='1']) .l19d-verdict { background: #2C7A51; color: #fff; }
+  :global(.l19d-col[data-ok='0']) .l19d-verdict { background: #B8323F; color: #fff; }
+  .l19d-stream { display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; min-height: 150px; }
+  .l19d-tok { font-family: var(--font-mono); font-size: 13px; padding: 3px 6px; background: var(--lavender); border: 1px solid var(--ink); display: none; }
+  :global(.l19d-tok.on) { display: inline-block; animation: l19d-in 0.3s var(--dl, 0ms) both; }
+  @keyframes l19d-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .l19d-caret { width: 8px; height: 20px; background: var(--ll); align-self: center; animation: l19d-blink 1s steps(2) infinite; }
+  @keyframes l19d-blink { 50% { opacity: 0; } }
+  .l19d-meter { display: flex; flex-direction: column; gap: 6px; border-top: 2px dashed var(--ink); padding-top: 10px; }
+  .l19d-bar { height: 10px; border: 2px solid var(--ink); background: var(--cream); display: block; }
+  .l19d-bar i { display: block; height: 100%; width: 0; background: var(--ll); transition: width 0.8s; }
+  .l19d-count { font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .l19d-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l19d-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l19d-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l19d-dots :global(i.on) { background: var(--ll); }
+  .l19d-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l19d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l19d-cols { grid-template-columns: minmax(0, 1fr); }
+    .l19d-stream { min-height: 0; }
+    .l19d-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(.l19d-tok.on) { animation: none; } .l19d-bar i { transition: none; } .l19d-caret { animation: none; } }
+</style>

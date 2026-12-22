@@ -1,0 +1,237 @@
+---
+// LL-19 · Aynı soruya birden fazla deneme. İki kipte çalışır:
+//   mode="vote": self-consistency. Denemeler gelir, cevaplar sayılır, en çok oyu alan cevap seçilir.
+//   mode="grpo": GRPO. Denemeler gelir, her birine ödül verilir, grup ortalaması ve standart sapması
+//                hesaplanır, avantaj = (ödül − ortalama) / std, sonra model güncellenir.
+//   attempts: [{ trace, ans, r? }]  r: ödül (grpo kipinde 0 ya da 1)
+//   stages:   [{ caption, show, step }]
+//     show: kaç deneme görünüyor; step: 0 sadece akıl yürütme, 1 cevaplar vurgulu,
+//           2 oylar (vote) / ödüller (grpo), 3 avantaj (grpo), 4 güncelleme (grpo)
+//   text: tüm etiketler (TR/EN MDX'te)
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Attempt { trace: string; ans: string; r?: number }
+interface Stage { caption: string; show: number; step: number }
+interface Props {
+  n?: number;
+  label?: string;
+  mode: 'vote' | 'grpo';
+  question: string;
+  attempts: Attempt[];
+  stages: Stage[];
+  text: {
+    question: string; attempt: string; answer: string;
+    tally?: string; winner?: string;
+    reward?: string; adv?: string; stats?: string; statsTpl?: string; up?: string; down?: string;
+  };
+  note?: string;
+}
+const { n, label, mode, question, attempts, stages, text, note } = Astro.props;
+const { t } = i18n(Astro.url);
+const M = t.mdx;
+const answers = [...new Set(attempts.map((a) => a.ans))];
+const data = JSON.stringify({ mode, stages, attempts, text, answers });
+---
+
+<l19-samples data-demo={data} data-mode={mode}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l19s-ctl">
+      <button type="button" data-prev>{M.prev}</button>
+      <button type="button" data-play>{M.play}</button>
+      <button type="button" class="go" data-next>{M.next}</button>
+    </div>
+
+    <div class="l19s-q">
+      <span class="l19s-k">{text.question}</span>
+      <p>{question}</p>
+    </div>
+
+    <ol class="l19s-list">
+      {attempts.map((a, i) => (
+        <li class="l19s-row" data-i={i}>
+          <span class="l19s-num">{text.attempt} {i + 1}</span>
+          <span class="l19s-trace">{a.trace}</span>
+          <span class="l19s-ans"><em class="l19s-k">{text.answer}</em><b>{a.ans}</b></span>
+          {mode === 'grpo' && (
+            <span class="l19s-extra">
+              <span class="l19s-reward" data-reward><em class="l19s-k">{text.reward}</em><b>{a.r ?? 0}</b></span>
+              <span class="l19s-adv" data-adv>
+                <em class="l19s-k">{text.adv}</em>
+                <span class="l19s-advbar"><i data-advbar></i></span>
+                <b data-advval></b>
+              </span>
+              <span class="l19s-upd" data-upd></span>
+            </span>
+          )}
+        </li>
+      ))}
+    </ol>
+
+    {mode === 'vote' && (
+      <div class="l19s-panel" data-panel>
+        <span class="l19s-k">{text.tally}</span>
+        {answers.map((ans) => (
+          <div class="l19s-tally" data-ans={ans}>
+            <b>{ans}</b>
+            <span class="l19s-tbar"><i data-tbar></i></span>
+            <span data-tcount>0</span>
+            <span class="l19s-win">{text.winner}</span>
+          </div>
+        ))}
+      </div>
+    )}
+    {mode === 'grpo' && (
+      <div class="l19s-panel" data-panel>
+        <span class="l19s-k">{text.stats}</span>
+        <code class="l19s-stats" data-stats></code>
+      </div>
+    )}
+
+    <div class="l19s-foot">
+      <span class="l19s-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="l19s-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l19s-note">{note}</p>}
+  </Figure>
+</l19-samples>
+
+<script>
+  type A = { trace: string; ans: string; r?: number };
+  type S = { caption: string; show: number; step: number };
+  class L19Samples extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { mode, stages, attempts, text } = JSON.parse(this.dataset.demo!) as { mode: string; stages: S[]; attempts: A[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const f2 = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+      const f2u = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const rows = [...this.querySelectorAll<HTMLElement>('.l19s-row')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const panel = this.querySelector<HTMLElement>('[data-panel]')!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+
+      // GRPO: grup ortalaması, standart sapma (popülasyon), avantajlar.
+      const rs = attempts.map((a) => a.r ?? 0);
+      const mean = rs.reduce((s, v) => s + v, 0) / rs.length;
+      const std = Math.sqrt(rs.reduce((s, v) => s + (v - mean) ** 2, 0) / rs.length);
+      const adv = rs.map((r) => (std > 0 ? (r - mean) / std : 0));
+      const maxAdv = Math.max(...adv.map(Math.abs), 1e-9);
+
+      const show = (i: number) => {
+        this.i = i;
+        const st = stages[i];
+        rows.forEach((row, j) => {
+          row.classList.toggle('in', j < st.show);
+          row.classList.toggle('ans-on', st.step >= 1);
+          if (mode === 'grpo') {
+            const ok = (attempts[j].r ?? 0) > 0;
+            row.classList.toggle('good', st.step >= 2 && ok);
+            row.classList.toggle('bad', st.step >= 2 && !ok);
+            row.classList.toggle('r-on', st.step >= 2);
+            row.classList.toggle('a-on', st.step >= 3);
+            row.classList.toggle('u-on', st.step >= 4);
+            const bar = row.querySelector<HTMLElement>('[data-advbar]')!;
+            const w = (Math.abs(adv[j]) / maxAdv) * 50;
+            bar.style.width = st.step >= 3 ? `${w}%` : '0%';
+            bar.style.left = adv[j] >= 0 ? '50%' : `${50 - w}%`;
+            bar.classList.toggle('neg', adv[j] < 0);
+            row.querySelector('[data-advval]')!.textContent = f2(adv[j]);
+            row.querySelector('[data-upd]')!.textContent = adv[j] > 0 ? text.up : adv[j] < 0 ? text.down : '';
+          }
+        });
+        if (mode === 'vote') {
+          const visible = attempts.slice(0, st.show);
+          const counts: Record<string, number> = {};
+          visible.forEach((a) => { counts[a.ans] = (counts[a.ans] ?? 0) + 1; });
+          const top = Math.max(0, ...Object.values(counts));
+          panel.classList.toggle('in', st.step >= 2);
+          panel.querySelectorAll<HTMLElement>('.l19s-tally').forEach((el) => {
+            const c = st.step >= 2 ? counts[el.dataset.ans!] ?? 0 : 0;
+            el.querySelector<HTMLElement>('[data-tbar]')!.style.width = `${(c / attempts.length) * 100}%`;
+            el.querySelector('[data-tcount]')!.textContent = c.toLocaleString(lang);
+            el.classList.toggle('win', st.step >= 2 && c === top && c > 0);
+          });
+        } else {
+          panel.classList.toggle('in', st.step >= 3);
+          const tpl = text.statsTpl ?? '';
+          this.querySelector('[data-stats]')!.textContent = tpl.replaceAll('{mean}', f2u(mean)).replaceAll('{std}', f2u(std));
+        }
+        cap.textContent = st.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('l19-samples', L19Samples);
+</script>
+
+<style>
+  .l19s-ctl { display: flex; gap: 6px; }
+  .l19s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l19s-ctl .go { background: var(--ink); color: var(--cream); }
+  .l19s-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); font-style: normal; }
+  .l19s-q { display: flex; flex-direction: column; gap: 6px; }
+  .l19s-q p { margin: 0; font-size: 17px; line-height: 1.5; font-weight: 600; }
+  .l19s-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .l19s-row { margin: 0; display: grid; grid-template-columns: 84px minmax(0, 1fr) 84px; gap: 10px; align-items: center; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); transition: opacity 0.5s, transform 0.5s, background 0.4s; }
+  :global(l19-samples[data-mode='grpo']) .l19s-row { grid-template-columns: 84px minmax(0, 1fr) 70px minmax(170px, 0.8fr); }
+  :global(.l19s-row:not(.in)) { opacity: 0; transform: translateX(-14px); }
+  .l19s-num { font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .l19s-trace { font-family: var(--font-mono); font-size: 12px; line-height: 1.5; color: var(--ink-2); }
+  .l19s-ans { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border: 2px solid transparent; transition: border-color 0.4s, background 0.4s; }
+  .l19s-ans b { font-family: var(--font-mono); font-size: 18px; }
+  :global(.l19s-row.ans-on) .l19s-ans { border-color: var(--ink); background: var(--lavender); }
+  :global(.l19s-row.good) { background: rgba(44, 122, 81, 0.12); }
+  :global(.l19s-row.bad) { background: rgba(184, 50, 63, 0.08); }
+  .l19s-extra { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 8px; align-items: center; }
+  .l19s-reward, .l19s-adv { display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity 0.4s; }
+  .l19s-reward b, .l19s-adv b { font-family: var(--font-mono); font-size: 14px; }
+  :global(.l19s-row.r-on) .l19s-reward { opacity: 1; }
+  :global(.l19s-row.a-on) .l19s-adv { opacity: 1; }
+  .l19s-advbar { position: relative; height: 10px; border: 1px solid var(--ink); background: var(--cream); display: block; }
+  .l19s-advbar::after { content: ''; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+  .l19s-advbar i { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; background: #2C7A51; transition: width 0.7s, left 0.7s; }
+  .l19s-advbar :global(i.neg) { background: #B8323F; }
+  .l19s-upd { grid-column: 1 / -1; font-family: var(--font-mono); font-size: 11px; font-weight: 700; opacity: 0; transition: opacity 0.4s; }
+  :global(.l19s-row.u-on) .l19s-upd { opacity: 1; }
+  :global(.l19s-row.good.u-on) .l19s-upd { color: #2C7A51; }
+  :global(.l19s-row.bad.u-on) .l19s-upd { color: #B8323F; }
+  .l19s-panel { display: flex; flex-direction: column; gap: 8px; border: 2px dashed var(--ink); padding: 12px; opacity: 0.25; transition: opacity 0.5s; }
+  :global(.l19s-panel.in) { opacity: 1; }
+  .l19s-tally { display: grid; grid-template-columns: 48px minmax(0, 1fr) 28px auto; gap: 10px; align-items: center; font-family: var(--font-mono); font-size: 13px; }
+  .l19s-tbar { height: 14px; border: 2px solid var(--ink); background: var(--cream); display: block; }
+  .l19s-tbar i { display: block; height: 100%; width: 0; background: #6A3FA3; transition: width 0.7s; }
+  :global(.l19s-tally.win) .l19s-tbar i { background: var(--ll); }
+  .l19s-win { font-size: 11px; font-weight: 700; color: var(--ll); opacity: 0; }
+  :global(.l19s-tally.win) .l19s-win { opacity: 1; }
+  .l19s-stats { font-family: var(--font-mono); font-size: 13px; background: none; padding: 0; white-space: pre-wrap; }
+  .l19s-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .l19s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l19s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l19s-dots :global(i.on) { background: var(--ll); }
+  .l19s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l19s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .l19s-row, :global(l19-samples[data-mode='grpo']) .l19s-row { grid-template-columns: minmax(0, 1fr) 70px; }
+    .l19s-num { grid-column: 1 / -1; }
+    .l19s-extra { grid-column: 1 / -1; }
+    .l19s-tally { grid-template-columns: 40px minmax(0, 1fr) 24px; }
+    .l19s-win { grid-column: 1 / -1; }
+    .l19s-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .l19s-row, .l19s-advbar i, .l19s-tbar i { transition: none; } }
+</style>

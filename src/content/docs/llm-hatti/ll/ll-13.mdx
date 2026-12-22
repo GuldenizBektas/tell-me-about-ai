@@ -4,5 +4,498 @@ code: "LL-13"
 line: "ll"
 order: 13
 shortName: "Fine-tuning, LoRA"
+subtitle: Hazır bir modeli kendi işine uydurmak. Ne zaman değer, ne kadar belleğe mal oluyor ve LoRA bu bedeli nasıl küçültüyor?
+description: "Fine-tuning ne zaman gerçekten gerekli, ne zaman prompt ve RAG yeter; tam fine-tuning’in bellek hesabı (7B model için elle), PEFT, LoRA’nın W + BA matematiği, rank ve alpha, parametre sayısının elle hesabı, QLoRA, adapter birleştirme, veri kalitesi, overfitting, catastrophic forgetting ve değerlendirme. Etkileşimli şekillerle."
 why: "Ne zaman gerçekten gerekli, ne zaman prompt + RAG yeter. Çoğu ekip gerekmediği halde fine-tune ediyor."
+quip: "Bilgi için RAG, davranış için fine-tuning."
+readingMinutes: 45
+practiceMinutes: 45
+updated: 2026-12-22
+resources:
+  - kind: KURS
+    title: "LLM Course · Bölüm 11: Fine-tune Large Language Models"
+    source: Hugging Face · kurs
+    note: Chat template, SFT ve LoRA’yı TRL ile adım adım anlatıyor. Bu istasyonun 5–9. bölümleriyle birlikte oku; 11.4 doğrudan LoRA’ya ayrılmış.
+    url: https://huggingface.co/learn/llm-course/chapter11/1
+  - kind: DOCS
+    title: "PEFT · LoRA kavramsal rehberi"
+    source: Hugging Face · docs
+    note: LoRA’nın fikrini, LoraConfig parametrelerini (r, lora_alpha, target_modules) ve adapter birleştirmeyi anlatıyor.
+    url: https://huggingface.co/docs/peft/conceptual_guides/lora
+  - kind: DOCS
+    title: "TRL · SFT Trainer"
+    source: Hugging Face · docs + örnek kod
+    note: 13. bölümdeki kodun dayandığı sayfa. SFTTrainer’a peft_config vererek LoRA ile eğitmeyi gösteriyor.
+    url: https://huggingface.co/docs/trl/sft_trainer
+  - kind: BLOG
+    title: "Making LLMs even more accessible with bitsandbytes, 4-bit quantization and QLoRA"
+    source: Hugging Face · blog
+    note: NF4 ve 4-bit eğitimi kodla gösteriyor. 8. bölümden sonra oku.
+    url: https://huggingface.co/blog/4bit-transformers-bitsandbytes
+  - kind: BLOG
+    title: "Practical Tips for Finetuning LLMs Using LoRA"
+    source: Sebastian Raschka · blog
+    note: Çok sayıda deneyden çıkan pratik notlar. Rank, alpha, epoch sayısı ve hangi katmanlara LoRA ekleneceği üzerine.
+    url: https://magazine.sebastianraschka.com/p/practical-tips-for-finetuning-llms
+papers:
+  - title: "LoRA: Low-Rank Adaptation of Large Language Models"
+    authors: Hu ve ark.
+    year: 2021
+    note: LoRA’yı tanıtan makale. 4. bölümdeki yöntem tanımı kısa ve okunaklı.
+    url: https://arxiv.org/abs/2106.09685
+  - title: "QLoRA: Efficient Finetuning of Quantized LLMs"
+    authors: Dettmers ve ark.
+    year: 2023
+    note: 4-bit taban model + LoRA. NF4, double quantization ve paged optimizer burada tanıtılıyor.
+    url: https://arxiv.org/abs/2305.14314
+  - title: "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models"
+    authors: Rajbhandari ve ark.
+    year: 2019
+    note: 3. bölümdeki “parametre başına 16 bayt” hesabının kaynağı.
+    url: https://arxiv.org/abs/1910.02054
+  - title: "LIMA: Less Is More for Alignment"
+    authors: Zhou ve ark.
+    year: 2023
+    note: Özenle seçilmiş 1.000 örnekle yapılan fine-tuning. Veri kalitesinin miktardan önemli olduğunun en çok alıntılanan kanıtı.
+    url: https://arxiv.org/abs/2305.11206
+  - title: "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?"
+    authors: Gekhman ve ark.
+    year: 2024
+    note: Fine-tuning ile yeni bilgi öğretmenin neden zor olduğunu ve halüsinasyonu nasıl artırabildiğini gösteriyor.
+    url: https://arxiv.org/abs/2405.05904
+  - title: "LoRA Learns Less and Forgets Less"
+    authors: Biderman ve ark.
+    year: 2024
+    note: LoRA ile tam fine-tuning’i öğrenme ve unutma açısından karşılaştırıyor. 11. bölümle birlikte oku.
+    url: https://arxiv.org/abs/2405.09673
+sideNote: Bu istasyondaki bellek rakamları elle yapılmış kaba hesaplar ve activation belleğini içermiyor. Activation’lar batch boyutuna ve dizi uzunluğuna göre değişiyor, bu yüzden gerçek kullanım her zaman biraz daha yüksek çıkar.
+seeAlso: [LL-08, LL-14, LL-20, RG-01]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Ll13Decision from '../../../../components/mdx/Ll13Decision.astro';
+import Ll13LoraMatrix from '../../../../components/mdx/Ll13LoraMatrix.astro';
+import Ll13TrainLoop from '../../../../components/mdx/Ll13TrainLoop.astro';
+import Ll13MemoryBars from '../../../../components/mdx/Ll13MemoryBars.astro';
+import Ll13Curves from '../../../../components/mdx/Ll13Curves.astro';
+
+LL-07’de bir modelin internetin büyük bir kısmını okuyarak nasıl ön eğitimden geçtiğini, LL-08’de bu ham modelin talimat dinleyen bir asistana nasıl çevrildiğini gördük. Aslında LL-08’deki instruction tuning de bir fine-tuning’di, yani hazır bir modeli alıp daha küçük ve özel bir veri setiyle eğitmeye devam etmekti. Bu istasyonda aynı işi senin açından ele alacağız. Elinde hazır bir model var ve onu kendi işine uydurmak istiyorsun. Bunu ne zaman yapmalısın, ne zaman hiç yapmamalısın ve yapacaksan bunu tek bir ekran kartıyla nasıl yapabilirsin?
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, şirketinin dokümanlarını bilen bir asistan istediğinde neden fine-tuning’e değil RAG’e gitmelisin? İkincisi, 7 milyar parametreli bir modeli olduğu gibi eğitmek neden 100 GB’ın üstünde bellek istiyor? Üçüncüsü, LoRA aynı işi eğitilen parametre sayısını yüzde birin altına indirerek nasıl yapıyor? Her fikri yine önce bir örnek ve bir şekille göstereceğim, hesapları ise fikir oturduktan sonra elle yapacağız.
+
+## 1. Fine-tuning ne demek?
+
+Somut bir örnekle başlayalım. Bir e-ticaret şirketinde çalıştığını ve müşteri mesajlarını okuyup her birini sabit bir JSON şemasına çeviren bir sistem kurduğunu düşün. Şemada `kategori`, `aciliyet` ve `ozet` alanları var ve kategoriler şirketin kendi iç etiketleri. Hazır bir modele bunu prompt ile anlattığında çoğu zaman doğru çalışıyor, ama yüz mesajdan birkaçında alan adlarını değiştiriyor, bazen kendi uydurduğu bir kategoriyi yazıyor, bazen de JSON’un başına “Tabii, işte cevabın” gibi bir cümle ekliyor. Sen ise binlerce mesajı aynı formatta ve hiç şaşmadan işleyen bir model istiyorsun.
+
+Fine-tuning bu noktada devreye giriyor. Elindeki mesajlardan birkaç yüz tanesini alıp her biri için doğru JSON’u elle yazıyorsun ve modeli bu örnek çiftleriyle eğitmeye devam ediyorsun. Eğitim, LL-01’de gördüğümüz eğitimle aynı. Model her örnekte sıradaki token’ı tahmin ediyor, tahmini senin yazdığın doğru cevapla karşılaştırılıyor ve gradient descent ağırlıkları bu hatayı azaltacak yönde biraz kaydırıyor. Tek fark, sıfırdan başlamaman. Model dili, dünyayı ve talimat dinlemeyi zaten biliyor, sen sadece onun davranışını kendi işine doğru biraz itiyorsun. Bu yüzden ön eğitimin gerektirdiği trilyonlarca token yerine birkaç yüz ya da birkaç bin örnek yetebiliyor.
+
+Bu tür eğitime *supervised fine-tuning* (SFT) deniyor, çünkü her girdinin doğru çıktısını sen veriyorsun. Hugging Face’in LLM kursu da fine-tuning’i bu şekilde tanımlıyor ve en sık kullanılan yöntem olarak SFT’yi anlatıyor. Bu istasyonda fine-tuning dediğimizde hep bunu kastedeceğiz. LL-09’da gördüğümüz RLHF ve DPO gibi tercih tabanlı yöntemler de bir tür fine-tuning, ama onlar ayrı bir konu.
+
+## 2. Önce şu soruyu sor: gerçekten gerekiyor mu?
+
+Fine-tuning heyecan verici göründüğü için ekiplerin çoğu ona gereğinden erken başvuruyor. En sık duyduğum gerekçe “model bizim şirketin dokümanlarını bilmiyor, o yüzden onu kendi dokümanlarımızla fine-tune edelim” cümlesi. Bence bu alandaki en yaygın hata bu ve sebebini anlamak için iki tür eksikliği birbirinden ayırmak gerekiyor.
+
+Birinci tür eksiklik **bilgi** eksikliği. Model şirketinin iade politikasını, ürün kataloğunu ya da geçen ay değişen fiyatları bilmiyor. İkinci tür eksiklik ise **davranış** eksikliği. Model bilgiyi biliyor ya da bilgi ona prompt içinde veriliyor, ama cevabı senin istediğin formatta, tonda ya da uzunlukta vermiyor. Fine-tuning ikinci tür sorunu çözmekte iyi, birinci türde ise kötü bir araç.
+
+Bunun birkaç sebebi var. Birincisi, bilgi değişiyor. Fiyatlar her ay değiştiğinde modeli her ay yeniden eğitmen gerekir, oysa RAG’de sadece doküman indeksini güncellersin. İkincisi, RAG ile gelen cevap hangi dokümandan geldiğini gösterebiliyor, fine-tune edilmiş bir modelin ağırlıklarına gömülen bilgi ise kaynak gösteremiyor. Üçüncüsü ve bence en ilginci, modele fine-tuning ile yeni bilgi öğretmek sandığından zor. Gekhman ve arkadaşlarının 2024’te yayımladığı bir çalışma, modelin ön eğitimde görmediği bilgileri içeren örnekleri fine-tuning sırasında çok daha yavaş öğrendiğini ve bu örnekleri öğrendikçe halüsinasyon eğiliminin arttığını gösteriyor. Yani model yeni bilgiyi tam öğrenemeden, bilmediği şeyler hakkında da emin bir tonla konuşmayı öğrenebiliyor ve LL-12’de gördüğümüz halüsinasyon sorunu daha da kötüleşebiliyor.
+
+Aşağıdaki karar ağacı bu ayrımı adım adım uyguluyor. Her soruda kendi projeni düşünerek EVET ya da HAYIR’a bas ve nereye vardığına bak. Altındaki açıklama her adımda o sorunun neden sorulduğunu, vardığın sonuçta da o kararın gerekçesini anlatıyor.
+
+<Ll13Decision
+  n={1}
+  label="Fine-tune etmeli miyim?"
+  text={{ yes: 'EVET', no: 'HAYIR', reset: 'BAŞTAN', start: 'Birinci sorudan başla ve kendi projeni düşünerek cevap ver. Her cevaptan sonra ya bir sonraki soruya geçeceksin ya da kesikli çerçeveyle gösterilen sonuçlardan birine varacaksın.' }}
+  rows={[
+    {
+      q: 'Modelin bilmediği ya da sık değişen bir bilgiyi kullanmasını mı istiyorsun? Örneğin şirket dokümanları, fiyat listesi ya da güncel mevzuat.',
+      why: 'İlk soru en önemlisi, çünkü ekiplerin çoğu fine-tuning’e “model bizim dokümanlarımızı bilmiyor” diye başlıyor. Sorunun bilgi eksikliği mi yoksa davranış eksikliği mi olduğunu ayırmak, kararın yarısını veriyor.',
+      exit: 'yes',
+      leaf: { kind: 'rag', t: 'RAG kur (RG hattı)', say: 'Bilgi sorununu RAG ile çöz. Doküman değiştiğinde sadece indeksi güncellersin, cevaplar kaynak gösterebilir ve modeli yeniden eğitmen gerekmez. Fine-tuning ile bilgi eklemeye çalışmak hem pahalı hem güvenilmez, çünkü model yeni bilgiyi yavaş öğreniyor ve bu sırada bilmediği konularda da emin konuşmaya başlayabiliyor.' },
+    },
+    {
+      q: 'İyi yazılmış bir prompt ve birkaç örnekle (few-shot) istediğin çıktıyı tutarlı şekilde alabiliyor musun?',
+      why: 'Bilgi sorunu yok, yani mesele modelin nasıl davrandığı. Fine-tuning’e geçmeden önce en ucuz yolu, yani prompt’u gerçekten denemiş olman gerekiyor.',
+      exit: 'yes',
+      leaf: { kind: 'prompt', t: 'Prompt yeter, fine-tune etme', say: 'Prompt ile çözülen bir işi fine-tune etmek, bakımını yapman gereken bir model, bir veri seti ve bir eğitim hattı demek. Prompt’u sürümleyip eval’larla izlemek çok daha ucuz ve model sağlayıcın yeni bir model çıkardığında hiçbir şey kaybetmeden geçebiliyorsun. PR hattı tam olarak bunun için var.' },
+    },
+    {
+      q: 'Sorun stil, format ya da dar ve tekrar eden bir görev mi? Örneğin her seferinde aynı JSON şeması, sabit bir marka dili ya da belirli etiketlerle sınıflandırma.',
+      why: 'Prompt yetmiyorsa sorunun türüne bakıyoruz. Fine-tuning en çok tanımı net ve sürekli tekrar eden davranışları öğretmekte işe yarıyor.',
+      exit: 'no',
+      leaf: { kind: 'model', t: 'Daha güçlü bir model dene', say: 'Sorun modelin genel akıl yürütme gücündeyse, bunu birkaç bin örnekle düzeltmek çok zor. Daha büyük ya da reasoning odaklı bir model denemek (LL-19) genellikle hem daha hızlı hem daha ucuz sonuç veriyor.' },
+    },
+    {
+      q: 'Elinde bu davranışı gösteren, temiz ve tutarlı en az birkaç yüz örnek var mı?',
+      why: 'Fine-tuning’e uygun bir problemin var. Şimdi sıra yakıtta, yani veride, çünkü model ancak gösterdiğin örnekler kadar iyi olabilir.',
+      exit: 'no',
+      leaf: { kind: 'data', t: 'Önce veri topla', say: 'Veri yoksa fine-tuning de yok. Bu arada prompt ve few-shot ile çalışmaya devam et, gerçek kullanımdan iyi örnekleri biriktir ve kötü olanları elle düzelt. Birkaç yüz temiz örnek, binlerce özensiz örnekten daha değerli.' },
+    },
+  ]}
+  end={{ kind: 'ft', t: 'Fine-tune et: LoRA ya da QLoRA ile başla', say: 'Doğru türde bir problemin ve yeterli verin var, yani fine-tuning burada gerçekten mantıklı. Tam fine-tuning yerine LoRA ya da QLoRA ile başla, prompt’lu temel modeli baseline olarak sakla ve iki modeli ayrı bir test setinde karşılaştır. Fine-tuning’i RAG ile birlikte de kullanabilirsin, çünkü biri davranışı, diğeri bilgiyi taşıyor.' }}
+  note="“Birkaç yüz örnek” kaba bir başlangıç ölçüsü. Gereken miktar görevin zorluğuna göre çok değişiyor; 10. bölümde veri kalitesine ayrıca bakacağız."
+/>
+
+Ağacın sonunda iki şeye dikkat etmeni istiyorum. Birincisi, fine-tuning’e varan tek bir yol var ve o yol ancak dört sorudan geçtikten sonra açılıyor. İkincisi, yolların hiçbiri birbirini dışlamıyor. Gerçek sistemlerin çoğunda RAG bilgiyi getiriyor, iyi bir prompt görevi tarif ediyor ve gerekiyorsa küçük bir fine-tuning modelin formatı her seferinde tutturmasını sağlıyor. Aşağıdaki tablo üç yolu yan yana koyuyor.
+
+| | Prompt | RAG | Fine-tuning |
+|---|---|---|---|
+| Neyi değiştiriyor? | Modele verilen talimatı | Modele verilen bilgiyi | Modelin ağırlıklarını |
+| En iyi olduğu iş | Görevi tarif etmek | Güncel ve özel bilgi | Format, ton, dar ve tekrar eden görev |
+| Güncellemesi | Prompt’u değiştir | İndeksi güncelle | Yeniden eğit |
+| Başlangıç maliyeti | Çok düşük | Orta | Yüksek (veri + eğitim + eval) |
+| Kaynak gösterebilir mi? | Hayır | Evet | Hayır |
+
+Fine-tuning’in gerçekten parladığı birkaç durum daha var. Büyük bir modelin prompt ile yaptığı dar bir işi, fine-tune edilmiş çok daha küçük bir modele devretmek bunlardan biri ve böyle bir durumda her istekte ödediğin maliyet ile gecikme ciddi şekilde düşebiliyor. Bir diğeri, her istekte binlerce token’lık uzun bir talimat göndermen gereken durumlar. Talimatı ağırlıklara gömdüğünde prompt kısalıyor ve LL-10’da konuştuğumuz context window’u daha verimli kullanıyorsun.
+
+<PullQuote>Bilgi için RAG, davranış için fine-tuning.</PullQuote>
+
+## 3. Tam fine-tuning’in bedeli: belleği elle hesaplayalım
+
+Diyelim ki karar ağacı seni fine-tuning’e götürdü. En doğrudan yol modelin bütün ağırlıklarını eğitmek ve buna *tam fine-tuning* (full fine-tuning) deniyor. Bu yolun neden çoğu zaman pratik olmadığını görmek için 7 milyar parametreli bir modelin eğitim sırasında ne kadar bellek istediğini elle hesaplayalım.
+
+Bir modeli sadece çalıştırmak (inference) için ağırlıkların bellekte durması yetiyor. Bugün modeller genellikle bf16 formatında tutuluyor ve bu formatta her parametre 2 bayt kaplıyor. Yani 7 milyar parametre için 7 × 10⁹ × 2 = 14 GB gerekiyor ve 24 GB’lık bir ekran kartı bu işi rahatça kaldırıyor.
+
+Eğitimde ise ağırlıkların yanında üç şey daha tutman gerekiyor. Birincisi *gradient*’ler. LL-01’de gördüğümüz gibi her ağırlık için “bu ağırlığı hangi yöne ne kadar değiştirirsem loss düşer?” sorusunun cevabı hesaplanıyor ve bu cevap da her parametre için bir sayı demek. İkincisi *optimizer durumları*. LLM eğitiminde en yaygın optimizer olan Adam, her parametre için gradient’lerin geçmişini özetleyen iki ek sayı tutuyor. Birincisi gradient’in hareketli ortalaması (`m`), ikincisi karesinin hareketli ortalaması (`v`) ve ikisi de 4 baytlık fp32 formatında tutuluyor. Üçüncüsü ağırlıkların fp32 *ana kopyası*. Karışık hassasiyetli (mixed precision) eğitimde hesaplar bf16 ile yapılıyor, ama her adımdaki küçük güncellemeler bf16’da yuvarlanıp kaybolmasın diye ağırlıkların 4 baytlık bir kopyası daha tutuluyor. ZeRO makalesindeki standart hesap bunları şöyle topluyor:
+
+```text
+parametre başına:
+  ağırlık (bf16)            2 bayt
+  gradient (bf16)           2 bayt
+  Adam m ve v (fp32)        4 + 4 = 8 bayt
+  ana kopya (fp32)          4 bayt
+  ─────────────────────────────────
+  toplam                    16 bayt
+
+7 milyar parametre × 16 bayt = 112 GB
+  ağırlık 14 + gradient 14 + Adam 56 + ana kopya 28 = 112 GB
+```
+
+Bu 112 GB’a henüz *activation*’lar dahil değil. Activation’lar ileri geçişte her katmanda üretilen ve geri yayılımda tekrar lazım olan ara sonuçlar ve miktarları batch boyutuna ve dizi uzunluğuna göre değişiyor. Yani 7B’lik bir modeli tam fine-tune etmek, A100 ya da H100 gibi 80 GB’lık bir veri merkezi kartına bile sığmıyor ve birden fazla kart ile durumu bu kartlara bölüştüren yöntemler gerektiriyor. Hugging Face’in eğitim belgeleri kullanılan ayara göre bu sayıyı parametre başına 18 bayta kadar çıkarıyor, ama hangisini alırsan al sonuç değişmiyor. Tam fine-tuning, modeli çalıştırmanın yaklaşık 8 katı bellek istiyor.
+
+Bir de depolama tarafı var. Tam fine-tuning sonunda elinde 14 GB’lık yepyeni bir model oluyor. Müşteri mesajları için bir tane, e-posta özetleri için bir tane, satış notları için bir tane daha eğittiğinde her biri için ayrı 14 GB saklaman ve sunman gerekiyor. Bir sonraki bölümde bu iki sorunu birden çözen fikre geçiyoruz.
+
+## 4. PEFT: modelin çoğunu dondurmak
+
+Bu sorunlara karşı geliştirilen yöntemlerin ortak adı *PEFT*, yani parameter-efficient fine-tuning. Hepsinin arkasında aynı gözlem var. Model zaten çok şey biliyor ve senin istediğin değişiklik, modelin bildiklerinin yanında çok küçük bir ayar. O küçük ayarı yapmak için milyarlarca parametrenin hepsini oynatmana gerek olmamalı.
+
+Bu yüzden PEFT yöntemleri modelin orijinal ağırlıklarını donduruyor, yani eğitim boyunca hiç değiştirmiyor ve onların yanına az sayıda yeni, eğitilebilir parametre ekliyor. Donmuş ağırlıklar için gradient ve optimizer durumu tutulmadığından bellek hesabındaki 16 baytın 14’ü bir anda ortadan kalkıyor ve geriye sadece ağırlıkların kendisi kalıyor. Eğitilen yeni parametreler ise o kadar az ki, onlar için 16 bayt ödemek neredeyse hiçbir şey tutmuyor.
+
+Yeni parametrelerin nereye ekleneceği konusunda farklı fikirler var. *Adapter* yöntemleri katmanların arasına küçük yeni katmanlar ekliyor, *prompt tuning* ve *prefix tuning* ise girdinin başına eğitilebilir sanal token’lar koyuyor. Hugging Face’in PEFT kütüphanesi bunların hepsini destekliyor, ama bugün açık ara en çok kullanılanı LoRA ve bu istasyonun geri kalanı onun üzerine.
+
+## 5. LoRA: değişikliği iki küçük matrisle yazmak
+
+LoRA’yı anlamak için önce bir modelin içindeki tipik bir ağırlık matrisine bakalım. LL-05’te gördüğümüz attention katmanında, her token vektörünü query’ye çeviren bir matris var. Llama 2 7B’de vektörler 4.096 sayı uzunluğunda olduğu için bu matris 4.096 × 4.096 boyutunda ve tek başına 16.777.216 parametre içeriyor. Fine-tuning bu matrisi `W`’dan `W + ΔW`’ya çeviriyor. Buradaki `ΔW` (delta W), eğitimin matrise eklediği değişiklik ve o da aynı boyutta, yani 16,7 milyon sayılık bir matris.
+
+LoRA makalesinin fikri şu gözleme dayanıyor. Bir modeli belirli bir göreve uydururken yapılan değişikliğin, yani `ΔW`’nun, aslında çok az sayıda “yön” içerdiği görülüyor. Bunu bir fotoğraf düzenleme uygulamasındaki filtreye benzetebilirsin. Filtre fotoğrafın her pikselini değiştiriyor, ama arkasındaki ayar “biraz daha sıcak, biraz daha kontrastlı” gibi birkaç kaydırıcıdan ibaret. Milyonlarca pikselin değişimini milyonlarca ayrı sayıyla tarif etmek yerine birkaç kaydırıcıyla tarif edebiliyorsun. Matematikte bu şekilde az sayıda yönle tarif edilebilen matrislere *düşük rank’li* (low-rank) matris deniyor.
+
+Düşük rank’li bir matris, iki ince matrisin çarpımı olarak yazılabiliyor. LoRA da `ΔW`’yu doğrudan öğrenmek yerine onu `B · A` çarpımı olarak yazıyor ve sadece `B` ile `A`’yı eğitiyor:
+
+```text
+W  : d × k   (donmuş, hiç değişmiyor)
+B  : d × r   (eğitiliyor)
+A  : r × k   (eğitiliyor)
+
+ΔW = B · A   →   d × k, yani W ile aynı boyutta
+h  = W·x + B·A·x
+```
+
+Buradaki `r` LoRA’nın *rank*’i ve `d` ile `k`’den çok çok küçük seçiliyor, genellikle 4 ile 64 arasında. `A` matrisi girdiyi önce `r` boyuta sıkıştırıyor, `B` matrisi de onu tekrar `d` boyuta açıyor. Böylece büyük bir matrisin yapacağı değişiklik dar bir boğazdan geçirilerek yapılıyor.
+
+Aşağıdaki şekilde kaydırıcıyla `r`’yi değiştir ve iki ince matrisin ne kadar parametre tuttuğunu tam matrisle karşılaştırarak izle. Alttaki 1.000 karelik ızgaranın tamamı `W`’nun parametrelerini, turuncu kareler ise LoRA’nın eğittiği parametreleri gösteriyor. Üstteki menüden MLP katmanındaki daha geniş bir matrisi de seçebilirsin.
+
+<Ll13LoraMatrix
+  n={2}
+  label="LoRA: W + B·A"
+  shapes={[
+    { name: 'Attention q_proj · 4.096 × 4.096', d: 4096, k: 4096 },
+    { name: 'MLP up_proj · 11.008 × 4.096', d: 11008, k: 4096 },
+  ]}
+  ranks={[1, 2, 4, 8, 16, 32, 64, 128, 256]}
+  start={3}
+  text={{
+    rank: 'RANK', shape: 'MATRİS (LLAMA 2 7B)', full: 'TAM FINE-TUNING', lora: 'LORA (B + A)', ratio: 'ORAN',
+    frozen: 'DONMUŞ', trainable: 'EĞİTİLİYOR', grid: 'HER KARE = W’NUN BİNDE BİRİ',
+    say: 'r = {r} iken B matrisi {d} × {r}, A matrisi {r} × {k} boyutunda. İkisi birlikte {lora} parametre ediyor, yani tam matrisin {pct} kadarı. Başka bir deyişle LoRA bu katmanda tam fine-tuning’den yaklaşık {times} kat daha az parametre eğitiyor.',
+  }}
+  note="Boyutlar Llama 2 7B’den. B ve A gerçek oranlarla çiziliyor, ama küçük rank’lerde görünür kalsın diye en az 3 piksel kalınlık veriliyor. Gerçek oranı ızgaradaki karelerden okuyabilirsin."
+/>
+
+Şekildeki varsayılan değerle hesabı bir de elle yapalım. 4.096 × 4.096’lık bir matrise rank’i 8 olan bir LoRA eklediğimizde iki ince matrisin boyutları ve parametre sayıları şöyle çıkıyor:
+
+```text
+tam matris:  4.096 × 4.096          = 16.777.216 parametre
+B:           4.096 × 8              =     32.768
+A:               8 × 4.096          =     32.768
+LoRA toplam: 8 × (4.096 + 4.096)    =     65.536 parametre
+
+oran: 65.536 / 16.777.216 ≈ %0,39  →  256 kat daha az
+```
+
+Genel formül `r × (d + k)` ve bunun neden bu kadar küçük çıktığı formülün kendisinde görünüyor. Tam matrisin parametre sayısı iki boyutun çarpımıyla, LoRA’nınki ise toplamıyla büyüyor. 4.096 ile 4.096’yı çarpınca 16 milyon, toplayınca sadece 8 bin buluyorsun ve LoRA bu 8 bini `r` ile çarpıyor.
+
+Şimdi bütün modele çıkalım. Llama 2 7B’de 32 transformer bloğu var ve her blokta dört attention matrisi (q, k, v, o) ile üç MLP matrisi (gate, up, down) bulunuyor. Rank’i 16 olan bir LoRA’yı bu yedi matrisin hepsine eklediğimizde hesap şöyle oluyor:
+
+```text
+attention: 4 × 16 × (4.096 + 4.096)   = 524.288
+MLP:       3 × 16 × (4.096 + 11.008)  = 724.992
+blok başına: 524.288 + 724.992         = 1.249.280
+32 blok:     1.249.280 × 32            = 39.976.960 ≈ 40 milyon
+```
+
+Yaklaşık 6,7 milyar parametrelik bir modelde 40 milyon eğitilebilir parametre, toplamın yaklaşık %0,6’sı ediyor. LoRA makalesi de 175 milyar parametreli GPT-3 üzerinde eğitilen parametre sayısının 10.000 kat, GPU bellek ihtiyacının ise 3 kat azaldığını raporluyor.
+
+Peki bu kadar az parametre gerçekten yetiyor mu? Makaledeki deneylerde GPT-3 için `r = 1` ya da `2` gibi çok küçük rank’ler bile bazı görevlerde iyi sonuç verdi. Bunun sebebi baştaki gözlem, yani bir göreve uyum sağlarken gereken değişikliğin zaten az sayıda yönde olması. Yine de görev modelin bildiklerinden ne kadar uzaksa, örneğin yeni bir programlama dili ya da çok farklı bir alan, o kadar büyük bir rank gerekebiliyor. 11. bölümde buna tekrar döneceğiz.
+
+## 6. Eğitim döngüsünde neler oluyor?
+
+LoRA’nın bellek kazancının nereden geldiğini görmek için eğitim döngüsünü tek bir katman üzerinden adım adım izleyelim. Aşağıdaki animasyonda mor kutu donmuş `W` matrisini, turuncu kutular ise eğitilen `A` ve `B` matrislerini gösteriyor. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp bütün döngüyü izleyebilirsin.
+
+<Ll13TrainLoop
+  n={3}
+  label="Bir LoRA katmanında eğitim döngüsü"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', frozen: 'DONMUŞ', trainable: 'EĞİTİLİYOR', target: 'doğru token', file: 'adapter: A + B', merge: 'W′ = W + (α/r)·B·A', noGrad: 'gradient yok' }}
+  frames={[
+    { on: ['W', 'A', 'B'], bZero: true, readouts: [['ADIM', '0'], ['B·A', '0'], ['W DEĞİŞTİ Mİ?', 'HAYIR']],
+      caption: 'Eğitim başlamadan önceki durum. W, ön eğitimden gelen 4.096 × 4.096’lık matris ve donduruldu, yani eğitim boyunca tek bir sayısı bile değişmeyecek. Yanına iki küçük matris ekleniyor. A rastgele küçük sayılarla, B ise tamamen sıfırla başlatılıyor. B sıfır olduğu için B·A çarpımı da sıfır ve model bu anda orijinal modelle birebir aynı cevapları veriyor.' },
+    { on: ['x', 'W', 'A', 'B', 'plus', 'h'], flow: 'fwd', bZero: true, readouts: [['ADIM', '1'], ['B·A', '0'], ['W DEĞİŞTİ Mİ?', 'HAYIR']],
+      caption: 'İleri geçiş. Girdi vektörü x iki yola birden giriyor. Üstteki yolda her zamanki gibi W ile çarpılıyor. Alttaki yolda önce A ile çarpılıp r = 8 sayıya sıkıştırılıyor, sonra B ile tekrar 4.096 sayıya açılıyor. İki sonuç toplanınca katmanın çıktısı h oluyor.' },
+    { on: ['h', 'loss'], flow: 'fwd', bZero: true, readouts: [['ADIM', '1'], ['LOSS', '2,31']],
+      caption: 'Model bu çıktılarla sıradaki token’ı tahmin ediyor ve tahmin, eğitim örneğindeki doğru token’la karşılaştırılıyor. LL-01’de gördüğümüz cross-entropy loss burada da aynı, yani modelin ne kadar yanıldığını söyleyen tek bir sayı çıkıyor.' },
+    { on: ['loss', 'h', 'plus', 'A', 'B'], flow: 'bwd', wHit: true, bZero: true, readouts: [['ADIM', '1'], ['GRADIENT TUTULAN', 'A ve B'], ['W İÇİN GRADIENT', 'YOK']],
+      caption: 'Geri yayılım. Loss’tan geriye doğru gradient’ler hesaplanıyor ama sadece A ve B için saklanıyor. W donmuş olduğu için onun gradient’i hiç tutulmuyor. Sinyal W’nun içinden geçerek önceki katmanlara ulaşmaya devam ediyor, sadece W’nun kendisi için bir güncelleme hesaplanmıyor. 16,7 milyon sayılık bir gradient matrisi yerine iki ince matrisin gradient’i tutuluyor ve bellek kazancının büyük kısmı buradan geliyor.' },
+    { on: ['A', 'B'], readouts: [['ADIM', '1'], ['GÜNCELLENEN', '65.536 sayı'], ['W DEĞİŞTİ Mİ?', 'HAYIR']],
+      caption: 'Optimizer adımı. Adam yalnızca A ve B’deki 65.536 sayıyı biraz değiştiriyor ve her parametre için tuttuğu iki ek sayıyı da sadece bu parametreler için tutuyor. B artık sıfır olmadığından B·A da sıfırdan farklı, yani model orijinalinden ilk kez çok az da olsa ayrıldı.' },
+    { on: ['x', 'W', 'A', 'B', 'plus', 'h', 'loss'], flow: 'fwd', readouts: [['ADIM', '500'], ['LOSS', '0,82'], ['W DEĞİŞTİ Mİ?', 'HAYIR']],
+      caption: 'Aynı döngü yüzlerce kez tekrarlanıyor: ileri geçiş, loss, geri yayılım ve güncelleme. Her adımda loss biraz düşüyor ve B·A çarpımı, W’ya eklendiğinde modeli senin verine uyduran faydalı bir düzeltmeye dönüşüyor. W ise bütün bu süre boyunca ilk günkü haliyle duruyor.' },
+    { on: ['A', 'B', 'file'], readouts: [['KAYDEDİLEN', 'sadece A ve B'], ['7B, r = 16', '≈ 80 MB']],
+      caption: 'Eğitim bitti. Kaydettiğin şey sadece A ve B matrisleri ve bu küçük pakete adapter deniyor. 7B’lik bir modelin bütün doğrusal katmanlarına r = 16 ile eklenen bir adapter yaklaşık 40 milyon parametre ediyor ve bf16 olarak 80 MB civarında yer tutuyor. Aynı taban modelin üstüne farklı işler için farklı adapter’lar takabiliyorsun.' },
+    { on: ['W', 'merge'], readouts: [['BİRLEŞMİŞ MATRİS', '4.096 × 4.096'], ['EK GECİKME', 'YOK']],
+      caption: 'İstersen adapter’ı tabana gömebilirsin. W′ = W + (α/r)·B·A hesabı bir kez yapılıyor ve sonuç yine 4.096 × 4.096’lık tek bir matris oluyor. Böylece çalışma anında ek bir çarpım kalmıyor ve LoRA makalesinin vurguladığı gibi birleşmiş model orijinal modelden daha yavaş çalışmıyor.' },
+  ]}
+  note="Temsili: loss değerleri uydurma, boyutlar Llama 2 7B’nin bir attention matrisinden. α/r ölçeğini bir sonraki bölümde açıklıyoruz."
+/>
+
+Animasyonda iki ayrıntı özellikle önemli. Birincisi `B`’nin sıfırla başlatılması. Bu sayede eğitimin ilk adımında model orijinal modelle tamamen aynı davranıyor ve eğitim, modelin bildiklerinin üstüne küçük bir düzeltme ekleyerek başlıyor. `A` ise rastgele başlatılıyor, çünkü iki matris de sıfır olsaydı gradient’ler de sıfır çıkar ve eğitim hiç başlayamazdı.
+
+İkincisi, gradient’in `W`’dan *geçmesi* ile `W` *için* hesaplanması arasındaki fark. Geri yayılımda sinyalin donmuş katmanlardan geçip daha önceki katmanlardaki LoRA matrislerine ulaşması gerekiyor, bu yüzden hesap hâlâ `W`’nun içinden akıyor. Ancak `W`’nun kendi gradient’i, yani 16,7 milyon sayılık güncelleme matrisi hiç saklanmıyor ve Adam onun için hiçbir durum tutmuyor. 3. bölümdeki 16 baytın 14’ünün ortadan kalkması tam olarak bu demek.
+
+## 7. Alpha: değişikliğin sesini ayarlamak
+
+Animasyonun son karesinde formülde bir de `α/r` çarpanı gördün. LoRA’nın gerçek formülü şöyle:
+
+```text
+h = W·x + (α / r) · B·A·x
+```
+
+Buradaki `α` (alpha), PEFT’te `lora_alpha` adıyla geçen bir ayar ve LoRA’nın eklediği değişikliğin ne kadar güçlü duyulacağını belirleyen bir ses düğmesi gibi çalışıyor. Böyle bir düğmeye neden ihtiyaç var? Çünkü `r`’yi büyüttüğünde `B·A` çarpımında toplanan terim sayısı da artıyor ve değişikliğin büyüklüğü kendiliğinden değişiyor. Her `r` denemesinde learning rate’i baştan ayarlamak zorunda kalmamak için çarpım `r`’ye bölünüyor. LoRA makalesinin yazarları da `α`’yı denedikleri ilk `r` değerine eşitleyip sonra hiç değiştirmediklerini ve bu ölçeklemenin, `r` değiştiğinde hiperparametreleri yeniden ayarlama ihtiyacını azalttığını yazıyor.
+
+Bir örnekle bakalım. `r = 8` ve `α = 16` seçtiğinde ölçek 16 / 8 = 2 oluyor, yani `B·A`’nın katkısı iki katına çıkarılıyor. `r`’yi 16’ya çıkarıp `α`’yı 16’da bıraktığında ise ölçek 1’e düşüyor. Pratikte sık kullanılan iki başlangıç noktası var: `α = r` ya da `α = 2r`. Büyük rank’lerde bu ölçeğin değişikliği fazla küçülttüğünü gösteren çalışmalar da var ve PEFT bunun için `use_rslora=True` seçeneğiyle ölçeği `α / √r` olarak hesaplayan *rsLoRA*’yı sunuyor. Başlangıçta varsayılanlarla kalman yeterli.
+
+Alpha dışında bilmen gereken bir ayar daha var: LoRA’nın hangi matrislere ekleneceği. PEFT’te bu ayarın adı `target_modules`. LoRA makalesi deneylerinin çoğunda sadece attention’daki query ve value matrislerine LoRA ekliyordu. QLoRA makalesi ise tam fine-tuning ile aynı kaliteye ulaşmak için LoRA’yı bütün doğrusal katmanlara, yani MLP matrisleri dahil hepsine eklemenin gerektiğini buldu. Bugün PEFT’te `target_modules="all-linear"` yazarak bunu tek satırda yapabiliyorsun.
+
+<KeyList
+  items={[
+    { k: 'r', t: 'Rank.', d: 'B ve A’nın ortak boyutu, yani değişikliğin kaç “yönden” oluşabileceği. 8 ya da 16 iyi bir başlangıç; görev modelin bildiklerinden uzaklaştıkça artırılabilir.' },
+    { k: 'α', t: 'lora_alpha.', d: 'Değişikliğin ölçeği (α / r). Sık kullanılan başlangıç α = r ya da α = 2r.' },
+    { k: 'TGT', t: 'target_modules.', d: 'LoRA’nın eklendiği matrisler. Sadece q ve v en ucuzu, "all-linear" ise genellikle daha iyi sonuç veriyor.' },
+    { k: 'DROP', t: 'lora_dropout.', d: 'LoRA yolunda dropout. Küçük veri setlerinde overfitting’e karşı 0,05 gibi bir değer kullanılabiliyor.' },
+    { k: 'LR', t: 'Learning rate.', d: 'LoRA’da tam fine-tuning’den daha yüksek seçiliyor; TRL belgeleri adapter eğitimi için 1e-4 civarını öneriyor.' },
+  ]}
+/>
+
+## 8. QLoRA: taban modeli de küçültmek
+
+LoRA ile 7B’lik bir modelde eğitim belleği 112 GB’tan yaklaşık 15 GB’a iniyor. Peki bu 15 GB’ın neredeyse tamamı nereden geliyor? Donmuş taban modelin bf16 ağırlıklarından, yani 14 GB’tan. LoRA eğitilen kısmı küçülttü, ama taban model olduğu gibi duruyor. 70B’lik bir modelde bu taban tek başına 140 GB ediyor ve yaygın 24, 48 ya da 80 GB’lık kartların hiçbirine sığmıyor.
+
+Dettmers ve arkadaşlarının 2023’te yayımladığı QLoRA bu son engeli de kaldırıyor. Fikir basit. Taban model zaten donmuş olduğuna göre onu 4 bitle, yani parametre başına yarım baytla saklayabiliriz. LL-14’te ayrıntısıyla göreceğimiz *quantization* tam olarak bu, yani sayıları daha az bitle, biraz hassasiyet kaybı pahasına saklamak. QLoRA’da hesap yapılırken 4 bitlik ağırlıklar o an bf16’ya açılıyor, işlem bf16 ile yapılıyor ve gradient’ler bf16’daki LoRA matrislerine akıyor. Böylece taban model 4 bitte donmuş kalırken LoRA matrisleri 16 bit hassasiyetle eğitiliyor.
+
+QLoRA makalesi bunu mümkün kılan üç teknik tanıtıyor. Birincisi *NF4* (4-bit NormalFloat), yani normal dağılıma uyan model ağırlıkları için özel olarak tasarlanmış 4 bitlik bir sayı formatı. İkincisi *double quantization*. 4 bitlik sayılar küçük bloklar halinde saklanıyor ve her bloğun bir ölçek sabiti var. Bu sabitlerin kendisi de quantize edilerek parametre başına ek yük yaklaşık 0,5 bitten 0,127 bite indiriliyor. Üçüncüsü *paged optimizer*, yani bellek bir anda dolduğunda optimizer durumlarını geçici olarak CPU belleğine taşıyan bir mekanizma. Makalenin en çok bilinen sonucu, bu sayede 65 milyar parametreli bir modeli tek bir 48 GB’lık GPU’da fine-tune edebilmeleri.
+
+Şimdi üç yöntemi yan yana koyalım. Aşağıdaki şekilde üstten 7B ya da 70B modelini seç, sonra bir çubuğa tıklayarak o yöntemin bellek hesabının açıklamasını oku. Kırmızı kesikli çizgiler yaygın GPU bellek boyutlarını gösteriyor.
+
+<Ll13MemoryBars
+  n={4}
+  label="Eğitim belleği: tam, LoRA, QLoRA"
+  text={{ model: 'MODEL', total: 'TOPLAM', hint: 'Bir çubuğa tıkla. O yöntemin belleğinin hangi parçalardan oluştuğunu burada cümleyle anlatacağım.' }}
+  parts={[
+    { key: 'w', label: 'ağırlıklar (bf16)', color: '#DCD3EE' },
+    { key: 'q', label: 'ağırlıklar (4-bit NF4)', color: '#6A3FA3' },
+    { key: 'g', label: 'gradient’ler', color: '#2A5BA8' },
+    { key: 'opt', label: 'Adam m, v', color: '#B8323F' },
+    { key: 'master', label: 'fp32 ana kopya', color: '#C9A227' },
+    { key: 'lora', label: 'LoRA (ağırlık + gradient + Adam)', color: '#D9731F' },
+  ]}
+  gpus={[{ gb: 24, label: '24 GB' }, { gb: 48, label: '48 GB' }, { gb: 80, label: '80 GB' }]}
+  models={[
+    { name: '7B', methods: [
+      { name: 'TAM', segs: [['w', 14], ['g', 14], ['opt', 56], ['master', 28]], say: 'Tam fine-tuning’de 7 milyar parametrenin her biri için 16 bayt ödüyorsun. Ağırlıklar 14 GB, gradient’ler 14 GB, Adam’ın iki durumu 56 GB, fp32 ana kopya 28 GB tutuyor ve toplam 112 GB ediyor. Bu, 80 GB’lık bir kartı bile aşıyor ve activation’lar henüz eklenmedi.' },
+      { name: 'LORA', segs: [['w', 14], ['lora', 0.64]], say: 'LoRA’da taban model donmuş olduğu için sadece bf16 ağırlıkları, yani 14 GB kalıyor. Bütün doğrusal katmanlara r = 16 ile eklenen yaklaşık 40 milyon LoRA parametresi için 16 bayt ödesen bile bu sadece 0,64 GB ediyor. Toplam yaklaşık 14,6 GB ve activation’lar için yer kaldığı sürece 24 GB’lık bir karta sığabiliyor.' },
+      { name: 'QLORA', segs: [['q', 3.61], ['lora', 0.64]], say: 'QLoRA’da taban model 4 bitle saklanıyor. 7 milyar × 0,5 bayt = 3,5 GB ediyor ve buna double quantization sonrası yaklaşık 0,11 GB’lık ölçek sabitleri ekleniyor. LoRA kısmı LoRA’dakiyle aynı, 0,64 GB. Toplam 4,3 GB civarında, yani tam fine-tuning’in yaklaşık 26’da biri.' },
+    ] },
+    { name: '70B', methods: [
+      { name: 'TAM', segs: [['w', 140], ['g', 140], ['opt', 560], ['master', 280]], say: '70 milyar parametre × 16 bayt = 1.120 GB. Bu, en az 14 tane 80 GB’lık kart demek ve durumu bu kartlar arasında bölüştüren yöntemler olmadan hiç çalışmıyor.' },
+      { name: 'LORA', segs: [['w', 140], ['lora', 3.31]], say: 'LoRA eğitilen kısmı küçültüyor. Llama 2 70B’nin bütün doğrusal katmanlarına r = 16 ile yaklaşık 207 milyon parametre ekleniyor ve bunlar 3,3 GB tutuyor. Ama 140 GB’lık bf16 taban model olduğu gibi duruyor ve hâlâ tek bir 80 GB’lık karta sığmıyor.' },
+      { name: 'QLORA', segs: [['q', 36.1], ['lora', 3.31]], say: 'Taban model 4 bitte yaklaşık 35 GB’a, sabitlerle birlikte 36 GB civarına iniyor. LoRA ile toplam 39,4 GB ediyor ve 48 GB’lık tek bir karta sığıyor. QLoRA makalesindeki “65B model, tek 48 GB GPU” sonucu da bu hesapla tutarlı.' },
+    ] },
+  ]}
+  note="Kaba hesap: GB = 10⁹ bayt; activation’lar ve framework yükü dahil değil. 4-bit hesabında embedding ve çıkış katmanı gibi bazı parçaların daha yüksek hassasiyette kaldığı ayrıntılar göz ardı edildi."
+/>
+
+QLoRA’nın bir bedeli var ve onu bilmek gerekiyor. Her ileri ve geri geçişte 4 bitlik ağırlıkların bf16’ya açılması ek hesap demek, bu yüzden QLoRA eğitimi aynı donanımda LoRA’dan daha yavaş çalışıyor. Ayrıca taban model biraz hassasiyet kaybettiği için LoRA matrisleri bu kaybı da telafi etmeyi öğreniyor. Makale NF4 ile bu kaybın pratikte çok küçük kaldığını gösteriyor, ama belleğin yettiği durumlarda düz LoRA hâlâ daha basit ve daha hızlı bir seçenek. Kabaca şöyle düşünebilirsin: bellek yetiyorsa LoRA, yetmiyorsa QLoRA.
+
+## 9. Adapter’ı kaydetmek, değiştirmek ve birleştirmek
+
+LoRA’nın en pratik avantajlarından biri, eğitimin sonunda elinde küçük bir dosya kalması. 7B’lik bir model için bf16 olarak 80 MB civarında olan bu adapter dosyası (PEFT adapter ağırlıklarını varsayılan olarak fp32’de tuttuğu için pratikte 160 MB kadar da görebilirsin), sadece `A` ve `B` matrislerini ve hangi katmanlara takıldıklarını söyleyen küçük bir ayar dosyasını içeriyor. Taban model ise hiç değişmediği için onu bir kez indirip saklaman yetiyor.
+
+Bunun iki güzel sonucu var. Birincisi, aynı taban modelin üstüne farklı işler için farklı adapter’lar eğitip bunları gerektiğinde değiştirebiliyorsun. Müşteri mesajları için bir adapter, e-posta özetleri için başka bir adapter takıyorsun ve 14 GB’lık taban model bellekte tek kopya olarak kalıyor. Bazı sunucu yazılımları aynı anda birden fazla adapter’ı aynı taban model üzerinden sunabiliyor. İkincisi, adapter’ları paylaşmak kolay. Hugging Face Hub’da birçok model, tam bir model kopyası yerine bir taban model adı ve bir adapter olarak yayımlanıyor.
+
+Adapter’ı ayrı tutmak istemediğinde onu taban modele *birleştirebiliyorsun* (merge). 6. bölümdeki animasyonun son karesinde gördüğün gibi `W′ = W + (α/r)·B·A` hesabı her katman için bir kez yapılıyor ve sonuç, orijinal modelle aynı boyutta sıradan bir model oluyor. PEFT’te bunu `merge_and_unload()` yapıyor. Birleşmiş modelde ek bir çarpım kalmadığı için çalışma anında hiçbir gecikme eklenmiyor.
+
+<Callout type="uyari">
+QLoRA ile eğittiğin bir adapter’ı birleştirirken dikkatli ol. Adapter 4 bitlik bir taban model üzerinde eğitildi, ama birleştirmeyi 4 bitlik ağırlıklara doğrudan yapmak iyi sonuç vermiyor. Yaygın yol, taban modeli bf16 olarak yeniden yükleyip adapter’ı ona birleştirmek ve ardından gerekiyorsa sonucu tekrar quantize etmek. Birleşik modeli kullanmadan önce mutlaka adapter’lı haliyle aynı test setinde karşılaştır.
+</Callout>
+
+## 10. Veri: asıl iş burada
+
+Buraya kadar konuştuğumuz her şey, yani rank, alpha ve 4 bit, işin teknik kısmıydı. Bir fine-tuning projesinin başarılı olup olmayacağını ise çoğu zaman veri belirliyor. Model gösterdiğin örneklerin iyi yanlarını da kötü yanlarını da aynı özenle öğreniyor. Örneklerinin dörtte birinde JSON’un sonunda fazladan bir virgül varsa, model o virgülü de öğreniyor.
+
+Bunun en çok alıntılanan kanıtı 2023 tarihli LIMA çalışması. Araştırmacılar 65 milyar parametreli bir LLaMA modelini sadece özenle seçilmiş 1.000 örnekle fine-tune etti ve insan değerlendirmesinde çok daha büyük veri setleriyle eğitilmiş modellerle yarışabilen sonuçlar aldı. Buradan çıkan ders, binlerce özensiz örnek yerine birkaç yüz temiz ve tutarlı örnekle başlamanın çoğu zaman daha iyi olduğu. Aşağıdaki adımlar iyi bir veri setinin nasıl hazırlandığını özetliyor.
+
+<Steps
+  n={5}
+  caption="Bir fine-tuning veri setinin hazırlanışı"
+  steps={[
+    { label: '1 · Topla', code: 'gerçek girdiler', note: 'Örnekleri modelin canlıda göreceği girdilerden seç; uydurma ve fazla temiz örnekler gerçek dünyanın dağınıklığını öğretmiyor.' },
+    { label: '2 · Düzelt', code: 'doğru çıktılar', note: 'Her çıktıyı tek bir standarda göre elle kontrol et. Birbiriyle çelişen iki örnek, modele iki farklı davranış öğretiyor.' },
+    { label: '3 · Biçimle', code: 'chat template', note: 'Örnekleri modelin chat template’ine uygun mesajlara çevir (LL-08) ve loss’u sadece asistan cevabı üzerinden hesapla.' },
+    { label: '4 · Ayır', code: 'train / val / test', note: 'Tekrarları temizle, sonra veriyi üçe böl. Test setine eğitim boyunca hiç dokunma.' },
+  ]}
+/>
+
+Üçüncü adımdaki “loss’u sadece asistan cevabı üzerinden hesapla” notu önemli bir ayrıntı. Bir eğitim örneği hem kullanıcının mesajını hem de modelin cevabını içeriyor, ama senin öğretmek istediğin şey cevap. Loss kullanıcının mesajı üzerinden de hesaplanırsa model, kullanıcının yazdıklarını tahmin etmeye de çalışıyor ve bu genellikle istediğin bir şey değil. TRL’de `assistant_only_loss=True` ayarı ya da prompt ve completion alanları ayrı tutulan bir veri seti bu işi yapıyor.
+
+## 11. Overfitting ve catastrophic forgetting
+
+Fine-tuning’de iki tür bozulma birbirine karıştırılıyor ve ikisini ayırmak gerekiyor. Birincisi *overfitting*, yani modelin eğitim örneklerini genellemek yerine ezberlemesi. Küçük veri setlerinde ve çok sayıda epoch’ta bu çok hızlı oluyor. İkincisi *catastrophic forgetting*, yani modelin yeni görevi öğrenirken eskiden bildiği genel yetenekleri kaybetmesi. Müşteri mesajlarını JSON’a çeviren modelin artık düz bir soruya da JSON ile cevap vermeye başlaması buna küçük bir örnek.
+
+İkisini de eğitim sırasında izlediğin eğrilerden yakalayabiliyorsun. Aşağıdaki animasyonda üç eğri var. Turuncu eğri eğitim setindeki loss’u, mor eğri modelin hiç görmediği validation setindeki loss’u, yeşil kesikli eğri ise modelin genel yeteneklerini ölçen ayrı bir testteki skoru gösteriyor. Adım adım ilerleyerek eğrilerin ne zaman ayrıştığını izle.
+
+<Ll13Curves
+  n={6}
+  label="Overfitting ve unutma"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  xLabel="EĞİTİM ADIMI →"
+  yLabel="DEĞER (TEMSİLİ)"
+  series={[
+    { name: 'train loss', color: '#D9731F', v: [0.9, 0.72, 0.58, 0.48, 0.4, 0.34, 0.29, 0.25, 0.21, 0.18, 0.15, 0.12, 0.1, 0.08, 0.06, 0.05] },
+    { name: 'validation loss', color: '#6A3FA3', v: [0.92, 0.75, 0.62, 0.53, 0.47, 0.43, 0.41, 0.4, 0.41, 0.43, 0.46, 0.5, 0.54, 0.58, 0.62, 0.66] },
+    { name: 'genel yetenek skoru (yüksek iyi)', color: '#2C7A51', dash: true, v: [0.85, 0.85, 0.84, 0.84, 0.83, 0.82, 0.81, 0.8, 0.78, 0.75, 0.72, 0.68, 0.64, 0.6, 0.56, 0.52] },
+  ]}
+  frames={[
+    { upto: 1, caption: 'Eğitimin başı. İki loss da yüksek, çünkü model senin formatını henüz bilmiyor. Genel yetenek skoru ise yüksek, çünkü model ön eğitimden gelen bilgilerinin hepsini koruyor.' },
+    { upto: 5, caption: 'İlk adımlarda iki loss birlikte düşüyor. Bu iyi bir işaret, çünkü model eğitim örneklerinden genellenebilir bir şey öğreniyor ve bu bilgi hiç görmediği validation örneklerinde de işe yarıyor. Genel yetenekler ise neredeyse hiç kıpırdamadı.' },
+    { upto: 7, mark: 7, markLabel: 'en iyi nokta', caption: 'Validation loss burada en düşük değerine ulaşıyor. Eğitimi durdurmak ya da bu adımdaki checkpoint’i saklamak için en iyi an bu ve bu yönteme early stopping deniyor.' },
+    { upto: 11, mark: 7, markLabel: 'en iyi nokta', caption: 'Eğitim devam ettikçe train loss düşmeye devam ediyor ama validation loss yükselmeye başladı. Eğriler ayrıştı, yani model artık genel kurallar öğrenmek yerine eğitim örneklerinin kendisini ezberliyor. Overfitting tam olarak bu.' },
+    { upto: 15, mark: 7, markLabel: 'en iyi nokta', caption: 'Uzun eğitimin bir bedeli daha var. Yeşil eğri belirgin şekilde düştü, yani model senin dar görevine o kadar uyum sağladı ki eskiden bildiği genel yetenekleri kaybetmeye başladı. Buna catastrophic forgetting deniyor ve validation setin sadece senin görevini ölçtüğü için onu ayrıca izlemen gerekiyor.' },
+  ]}
+  note="Eğriler temsili, gerçek bir eğitimden alınmadı. Gerçek eğriler daha gürültülü ve ayrışmanın ne zaman başladığı veri setine göre çok değişiyor."
+/>
+
+Her iki sorunun ilk ilacı da aynı, yani daha az eğitim. Fine-tuning’de genellikle 1 ila 3 epoch yetiyor ve validation loss’u izleyip en iyi checkpoint’i saklamak çoğu sorunu baştan önlüyor. Overfitting’e karşı daha fazla ve daha çeşitli veri, daha düşük bir learning rate ya da `lora_dropout` da yardımcı oluyor. Unutmaya karşı ise eğitim verisine az miktarda genel amaçlı örnek karıştırmak sık kullanılan bir yöntem.
+
+LoRA burada ilginç bir konumda duruyor. 2024 tarihli “LoRA Learns Less and Forgets Less” çalışması, kod ve matematik gibi alanlarda LoRA’nın tam fine-tuning kadar iyi öğrenmediğini, ama taban modelin genel yeteneklerini de daha iyi koruduğunu gösteriyor. Değişikliği düşük rank’li bir matrisle sınırlamak, modelin ne kadar değişebileceğini de sınırlıyor. Bu çoğu zaman bir avantaj, ama çok büyük bir alan değişikliği istiyorsan rank’i artırman ya da tam fine-tuning’i düşünmen gerekebiliyor.
+
+## 12. Değerlendirme: işe yaradığını nereden bileceksin?
+
+Fine-tuning’in en sık atlanan adımı değerlendirme ve bence en önemlisi de bu. Eğitim loss’unun düşmesi sadece modelin eğitim verisine uyduğunu söylüyor, işini daha iyi yaptığını söylemiyor. İyi bir değerlendirme planı eğitime başlamadan önce kurulmalı ve en az üç parça içermeli.
+
+Birincisi bir **baseline**. Fine-tune edilmiş modeli, aynı görevde en iyi prompt’unla çalışan temel modelle karşılaştırmazsan bir kazanç olup olmadığını bilemezsin ve şaşırtıcı derecede sık olarak iyi bir prompt, özensiz bir fine-tuning’i geçiyor. İkincisi göreve özel bir **test seti** ve ölçüt. JSON örneğimizde bu, çıktıların yüzde kaçının geçerli JSON olduğu, şemaya uyduğu ve doğru kategoriyi seçtiği olabilir. Ölçülebilir bir ölçüt bulamadığın durumlarda bir LLM’i hakem olarak kullanmak ya da örneklerin bir kısmını elle okumak gerekiyor. Üçüncüsü bir **gerileme kontrolü**. 11. bölümdeki yeşil eğriyi hatırla. Modelin genel yeteneklerinin bozulmadığını görmek için eğitimden önce ve sonra aynı küçük genel testi çalıştırmak, unutmayı yakalamanın en kolay yolu. Değerlendirmenin genel yöntemlerini LL-20’de ayrıntılı göreceğiz.
+
+<Callout type="hata">
+Sık yapılan hata, eğitimde kullanılan örneklere benzeyen birkaç soru sorup cevaplar iyi görünüyor diye modeli başarılı saymak. Model eğitim örneklerini ezberlemiş olabilir ve bu tür bir kontrol bunu yakalayamaz. Test setini eğitimden önce ayır, eğitim boyunca ona hiç bakma ve sonuçları her zaman prompt’lu temel modelle yan yana raporla.
+</Callout>
+
+## 13. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki küçük bir modele LoRA ekleyip eğitilen parametre sayısını 5. bölümdeki formülle elle hesapladığımız sayıyla karşılaştırıyor ve GPU gerektirmiyor. İkincisi TRL’nin `SFTTrainer`’ı ile gerçek bir LoRA eğitimi yapıyor. İkincisi CPU’da da çalışır ama orada bir saatten uzun sürebilir, bu yüzden Google Colab gibi GPU’lu bir ortam öneririm.
+
+Deneyde Qwen2.5-0.5B-Instruct kullanıyoruz. Modelin ayar dosyasına göre vektörleri 896 sayı uzunluğunda, 24 bloğu var ve grouped-query attention kullandığı için value matrisi 896 sayıyı 128 sayıya indiriyor. PEFT, Qwen modellerinde `target_modules` verilmezse LoRA’yı varsayılan olarak query ve value matrislerine ekliyor. Kodu çalıştırmadan önce sonucu elle tahmin edelim:
+
+```text
+q_proj: 896 → 896   →  8 × (896 + 896) = 14.336
+v_proj: 896 → 128   →  8 × (896 + 128) =  8.192
+blok başına                            = 22.528
+24 blok: 22.528 × 24                   = 540.672
+```
+
+```python title="lora_sayim.py"
+# pip install transformers peft torch
+from transformers import AutoModelForCausalLM
+from peft import LoraConfig, get_peft_model
+
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+print(model.model.layers[0].self_attn.q_proj)   # 896 → 896
+print(model.model.layers[0].self_attn.v_proj)   # 896 → 128
+
+config = LoraConfig(r=8, lora_alpha=16, task_type="CAUSAL_LM")
+peft_model = get_peft_model(model, config)
+peft_model.print_trainable_parameters()
+# tahmin: trainable params: 540,672 (toplamın yaklaşık %0,11'i)
+
+# Aynı modelde bütün doğrusal katmanlara LoRA eklesek?
+model2 = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+get_peft_model(model2, LoraConfig(r=8, lora_alpha=16, target_modules="all-linear",
+                                  task_type="CAUSAL_LM")).print_trainable_parameters()
+```
+
+```python title="lora_egitim.py"
+# pip install transformers peft trl datasets torch
+from datasets import load_dataset
+from peft import LoraConfig
+from trl import SFTConfig, SFTTrainer
+
+dataset = load_dataset("trl-lib/Capybara", split="train[:300]")   # küçük bir dilim
+
+trainer = SFTTrainer(
+    model="Qwen/Qwen2.5-0.5B-Instruct",
+    train_dataset=dataset,
+    args=SFTConfig(
+        output_dir="qwen-lora-deneme",
+        max_steps=60,                    # kısa bir deneme; gerçek işte epoch ile ayarla
+        per_device_train_batch_size=2,
+        learning_rate=1e-4,              # adapter eğitiminde tam FT'den yüksek
+        logging_steps=10,
+    ),
+    peft_config=LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05,
+                           target_modules="all-linear", task_type="CAUSAL_LM"),
+)
+trainer.model.print_trainable_parameters()
+trainer.train()
+trainer.save_model("qwen-lora-adapter")   # sadece adapter kaydediliyor
+
+# Adapter'ı tabana birleştirmek istersen:
+merged = trainer.model.merge_and_unload()
+merged.save_pretrained("qwen-lora-merged")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada `print_trainable_parameters()` çıktısındaki sayının elle bulduğumuz 540.672 ile birebir aynı çıkmasını bekleyebilirsin. İkinci çağrıda k, o ve üç MLP matrisi de eklendiği için sayı yaklaşık 4,4 milyona çıkacak. Bu sayıyı da aynı formülle, MLP matrislerinin 896 ve 4.864 boyutlarını kullanarak elle doğrulamayı dene.
+
+İkinci dosyada eğitim sırasında her 10 adımda bir loss yazdırılacak ve bu değerin düştüğünü göreceksin. Ardından `qwen-lora-adapter` klasörüne bak. İçindeki `adapter_model.safetensors` dosyası 35 MB civarında, `qwen-lora-merged` klasöründeki birleşik model ise yaklaşık 2 GB tutuyor (SFTTrainer modeli varsayılan olarak fp32 yüklediği için birleşik model de fp32 kaydediliyor). Aradaki fark, LoRA’nın neden bu kadar pratik olduğunu tek bakışta gösteriyor. 60 adımlık bir eğitimin modeli gözle görülür şekilde değiştirmesini bekleme, çünkü bu deneyin amacı hattı uçtan uca çalıştırmak. Gerçek bir iş için 10. bölümdeki gibi hazırlanmış kendi veri setin ve 12. bölümdeki gibi bir değerlendirme planın gerekiyor.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Şirketinin iade politikasını bilen bir asistan istiyorsun. Fine-tuning mi, RAG mi?', a: 'RAG. Bu bir bilgi sorunu ve bilgi değişiyor. RAG’de sadece indeksi güncellersin ve cevap kaynak gösterebilir. Fine-tuning ile yeni bilgi öğretmek yavaş ve güvenilmez; halüsinasyonu da artırabiliyor.' },
+    { q: 'Fine-tuning hangi tür sorunlarda gerçekten işe yarıyor?', a: 'Davranış sorunlarında: sabit bir format ya da şema, tutarlı bir ton, dar ve tekrar eden bir görev ya da büyük bir modelin prompt’la yaptığı işi daha küçük ve ucuz bir modele devretmek. Önce prompt’un gerçekten denenmiş olması gerekiyor.' },
+    { q: '7B’lik bir modeli tam fine-tune etmek neden yaklaşık 112 GB istiyor?', a: 'Parametre başına 16 bayt: bf16 ağırlık 2, bf16 gradient 2, Adam’ın m ve v durumları fp32 olarak 8, fp32 ana kopya 4. 7 milyar × 16 bayt = 112 GB, activation’lar hariç.' },
+    { q: '4.096 × 4.096’lık bir matrise r = 8 ile LoRA eklenirse kaç parametre eğitilir?', a: 'r × (d + k) = 8 × (4.096 + 4.096) = 65.536. Tam matris 16.777.216 parametre, yani LoRA bunun yaklaşık %0,39’u ve 256 kat daha az.' },
+    { q: 'LoRA’da B neden sıfırla, A neden rastgele başlatılıyor?', a: 'B sıfır olunca B·A da sıfır ve eğitimin başında model orijinal modelle birebir aynı davranıyor. A rastgele, çünkü ikisi birden sıfır olsaydı gradient’ler de sıfır çıkar ve eğitim başlayamazdı.' },
+    { q: 'LoRA’da gradient donmuş W’dan geçiyor mu? Bellek kazancı nereden geliyor?', a: 'Geçiyor, çünkü sinyalin önceki katmanlardaki LoRA matrislerine ulaşması gerekiyor. Ama W’nun kendi gradient’i saklanmıyor ve Adam W için durum tutmuyor. 16 baytın 14’ü bu yüzden ortadan kalkıyor.' },
+    { q: 'lora_alpha ne işe yarıyor? r = 8, α = 16 iken ölçek kaç?', a: 'B·A’nın katkısını α / r ile ölçekliyor; böylece r değiştiğinde learning rate’i baştan ayarlamak gerekmiyor. 16 / 8 = 2.' },
+    { q: 'QLoRA, LoRA’dan neyi farklı yapıyor ve bedeli ne?', a: 'Donmuş taban modeli 4 bitle (NF4) saklıyor, LoRA matrisleri ise bf16’da eğitiliyor. 7B için bellek yaklaşık 15 GB’tan 4 GB civarına iniyor, ama ağırlıkları her geçişte açmak gerektiği için eğitim daha yavaş.' },
+    { q: 'Train loss düşerken validation loss yükselmeye başladı. Ne oluyor, ne yaparsın?', a: 'Overfitting: model eğitim örneklerini ezberliyor. Validation loss’un en düşük olduğu checkpoint’i al ve epoch sayısını azalt; daha fazla ve çeşitli veri, daha düşük learning rate ya da dropout da yardımcı olur.' },
+  ]}
+/>

@@ -1,0 +1,128 @@
+---
+// LL-10 · Sliding window attention. Satırlar soru soran token'lar (query), sütunlar bakılan token'lar (key).
+// Üç mod: tam (causal) attention, kayan pencere (W), iki katman üst üste kayan pencere (dolaylı erişim).
+// Kaydırıcı bir token seçer; o satır ve tokenların şeridi vurgulanır, altta açıklama yazılır.
+//   tokens: cümlenin token'ları   w: pencere boyutu
+//   text: etiketler + şablonlar ({tok}, {n}, {w}, {cells}, {total}, {reach}, {pct})
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  tokens: string[];
+  w: number;
+  text: { full: string; slide: string; stack: string; row: string; keys: string; queries: string; sayFull: string; saySlide: string; sayStack: string; count: string };
+  note?: string;
+}
+const { n, label, tokens, w, text, note } = Astro.props;
+const data = JSON.stringify({ tokens, w, text });
+const N = tokens.length;
+---
+
+<ll10-sw data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="l10s-modes">
+      <button type="button" class="pxs on" data-mode="full">{text.full}</button>
+      <button type="button" class="pxs" data-mode="slide">{text.slide}</button>
+      <button type="button" class="pxs" data-mode="stack">{text.stack}</button>
+    </div>
+    <div class="l10s-strip">
+      {tokens.map((t, i) => (<span data-t={i}>{t}</span>))}
+    </div>
+    <div class="l10s-grid">
+      <div class="l10s-mwrap">
+        <span class="l10s-k">{text.keys} →</span>
+        <div class="l10s-m" style={`grid-template-columns:repeat(${N},1fr)`}>
+          {tokens.map((_, r) => tokens.map((_, c) => (<i data-r={r} data-c={c}></i>)))}
+        </div>
+        <span class="l10s-k">↑ {text.queries}</span>
+      </div>
+      <div class="l10s-side">
+        <label>
+          <span class="l10s-k">{text.row} <b data-rowname></b></span>
+          <input type="range" min="0" max={N - 1} step="1" value={N - 1} data-row />
+        </label>
+        <p class="l10s-count" data-count></p>
+      </div>
+    </div>
+    <p class="l10s-say" data-say aria-live="polite"></p>
+    {note && <p class="l10s-note">{note}</p>}
+  </Figure>
+</ll10-sw>
+
+<script>
+  class Ll10Sw extends HTMLElement {
+    connectedCallback() {
+      const d: { tokens: string[]; w: number; text: Record<string, string> } = JSON.parse(this.dataset.demo!);
+      const N = d.tokens.length, W = d.w;
+      const lang = document.documentElement.lang || 'tr';
+      const fill = (s: string, m: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(m[k] ?? ''));
+      let mode = 'full';
+      const cells = [...this.querySelectorAll<HTMLElement>('[data-r]')];
+      const toks = [...this.querySelectorAll<HTMLElement>('[data-t]')];
+      const row = this.querySelector<HTMLInputElement>('[data-row]')!;
+      // c sütunu r satırı tarafından doğrudan görülüyor mu? (dolaylı = iki katmanla erişilebilen)
+      const direct = (r: number, c: number) => c <= r && (mode === 'full' || r - c < W);
+      const indirect = (r: number, c: number) => mode === 'stack' && c <= r && r - c >= W && r - c < 2 * W - 1;
+      const render = () => {
+        const r = Number(row.value);
+        let total = 0;
+        cells.forEach((el) => {
+          const rr = Number(el.dataset.r), cc = Number(el.dataset.c);
+          const on = direct(rr, cc), ind = indirect(rr, cc);
+          if (on) total++;
+          el.className = on ? 'on' : ind ? 'ind' : '';
+          el.classList.toggle('row', rr === r);
+        });
+        let seen = 0, reach = 0;
+        toks.forEach((el, c) => {
+          const on = direct(r, c), ind = indirect(r, c);
+          if (on) seen++;
+          if (on || ind) reach++;
+          el.className = c === r ? 'me' : on ? 'on' : ind ? 'ind' : '';
+        });
+        this.querySelector('[data-rowname]')!.textContent = `“${d.tokens[r].trim()}” (${r + 1})`;
+        const full = (N * (N + 1)) / 2;
+        const m = { tok: d.tokens[r].trim(), n: seen, w: W, cells: total, total: full, reach, pct: Math.round((total / full) * 100).toLocaleString(lang) };
+        this.querySelector('[data-count]')!.textContent = fill(d.text.count, m);
+        const say = mode === 'full' ? d.text.sayFull : mode === 'slide' ? d.text.saySlide : d.text.sayStack;
+        this.querySelector('[data-say]')!.textContent = fill(say, m);
+      };
+      this.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+        mode = b.dataset.mode!;
+        this.querySelectorAll('[data-mode]').forEach((x) => x.classList.toggle('on', x === b));
+        render();
+      }));
+      row.addEventListener('input', render);
+      render();
+    }
+  }
+  customElements.define('ll10-sw', Ll10Sw);
+</script>
+
+<style>
+  .l10s-modes { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l10s-modes button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l10s-modes button.on { background: var(--ink); color: var(--cream); }
+  .l10s-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .l10s-k b { color: var(--ink); font-size: 12px; margin-left: 4px; letter-spacing: 0.02em; }
+  .l10s-strip { display: flex; flex-wrap: wrap; gap: 4px; }
+  .l10s-strip span { font-family: var(--font-mono); font-size: 12px; padding: 4px 7px; border: 2px solid var(--ink); background: var(--paper); opacity: 0.35; white-space: pre; transition: background 0.3s, opacity 0.3s; }
+  .l10s-strip :global(span.on) { background: var(--ll); opacity: 1; }
+  .l10s-strip :global(span.ind) { background: #F2C79E; opacity: 1; border-style: dashed; }
+  .l10s-strip :global(span.me) { background: var(--ink); color: var(--cream); opacity: 1; }
+  .l10s-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: center; }
+  .l10s-mwrap { display: flex; flex-direction: column; gap: 6px; max-width: 320px; }
+  .l10s-m { display: grid; gap: 2px; aspect-ratio: 1; background: var(--paper); border: 2px solid var(--ink); padding: 3px; }
+  .l10s-m i { background: rgba(27, 21, 34, 0.06); transition: background 0.3s; }
+  .l10s-m :global(i.on) { background: var(--ll); }
+  .l10s-m :global(i.ind) { background: #F2C79E; }
+  .l10s-m :global(i.row) { outline: 2px solid var(--ink); outline-offset: -1px; }
+  .l10s-side { display: flex; flex-direction: column; gap: 14px; }
+  .l10s-side label { display: flex; flex-direction: column; gap: 4px; }
+  .l10s-side input[type='range'] { width: 100%; accent-color: var(--ll); min-height: 32px; }
+  .l10s-count { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; padding: 10px 12px; background: var(--lavender); }
+  .l10s-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l10s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .l10s-grid { grid-template-columns: 1fr; } }
+</style>

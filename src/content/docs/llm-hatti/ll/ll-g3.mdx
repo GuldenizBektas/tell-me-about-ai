@@ -5,4 +5,475 @@ line: "ll"
 order: 3
 shortName: "GAN ve VAE"
 branch: "LL-G"
+subtitle: Biri veriyi sıkıştırıp bulutlara yerleştiriyor, diğeri bir sahteciyle bir dedektifi yarıştırıyor. Diffusion’dan önce görsel üretimini bu iki fikir taşıdı.
+description: "Autoencoder’dan VAE’ye (encoder’ın μ ve σ vermesi, reparameterization trick, yeniden kurma + KL kaybı, düzgün latent uzay ve interpolasyon), GAN’e (generator ile discriminator oyunu, minimax hedefi, eğitim dinamiği, mode collapse, StyleGAN) ve GAN, VAE, diffusion karşılaştırmasına. Etkileşimli örneklerle."
+why: "Bugün kullandığın görsel üretim araçlarının içinde hâlâ bir VAE (latent diffusion’ın sıkıştırıcısı) ve çoğu zaman bir GAN (upscaler’lar, birkaç adımda üreten hızlı modeller) çalışıyor. Bu ikisini bilmeden diffusion’ın hikâyesinin yarısı eksik kalıyor."
+quip: "Sahteci ne kadar iyiyse dedektif o kadar keskinleşiyor."
+readingMinutes: 35
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: BLOG
+    title: From Autoencoder to Beta-VAE
+    source: Lilian Weng · Lil’Log
+    note: Autoencoder’dan VAE’ye ve sonrasına giden yolun matematiğiyle birlikte en derli toplu anlatımı. Bu istasyonun 1–4. bölümlerinden sonra oku.
+    url: https://lilianweng.github.io/posts/2018-08-12-vae/
+  - kind: BLOG
+    title: From GAN to WGAN
+    source: Lilian Weng · Lil’Log
+    note: GAN’in neden zor eğitildiğini ve Wasserstein GAN’in bunu nasıl iyileştirdiğini adım adım açıyor. 5–7. bölümlerle birlikte oku.
+    url: https://lilianweng.github.io/posts/2017-08-20-gan/
+  - kind: DEMO
+    title: "GAN Lab: Play with Generative Adversarial Networks in Your Browser"
+    source: Kahng ve ark. · Georgia Tech + Google PAIR
+    note: Şekil 4’teki oyunun gerçekten eğitilen hali. 2 boyutlu veride generator’ın ve discriminator’ın adım adım nasıl değiştiğini tarayıcında izleyebiliyorsun.
+    url: https://poloclub.github.io/ganlab/
+  - kind: KURS
+    title: Variational Autoencoders
+    source: Hugging Face · Computer Vision Course
+    note: VAE’nin kısa ve görsel bir anlatımı, HF kursunun üretken modeller ünitesinden.
+    url: https://huggingface.co/learn/computer-vision-course/unit5/generative-models/variational_autoencoders
+  - kind: KURS
+    title: Generative Adversarial Networks
+    source: Hugging Face · Computer Vision Course
+    note: Aynı ünitenin GAN bölümü. Generator’ı, discriminator’ı ve eğitim hedefini anlatıyor.
+    url: https://huggingface.co/learn/computer-vision-course/unit5/generative-models/gans
+  - kind: KURS
+    title: "GAN: Common Problems"
+    source: Google · Machine Learning kursu
+    note: Mode collapse, kaybolan gradient ve yakınsamama sorunlarını kısa kısa anlatan sayfa.
+    url: https://developers.google.com/machine-learning/gan/problems
+papers:
+  - title: Auto-Encoding Variational Bayes
+    authors: Kingma ve Welling
+    year: 2013
+    note: VAE makalesi. Reparameterization trick 2.4. bölümde.
+    url: https://arxiv.org/abs/1312.6114
+  - title: Generative Adversarial Nets
+    authors: Goodfellow ve ark.
+    year: 2014
+    note: GAN makalesi. Sahteci ve polis benzetmesi, minimax hedefi ve optimal discriminator formülü burada.
+    url: https://arxiv.org/abs/1406.2661
+  - title: A Style-Based Generator Architecture for Generative Adversarial Networks
+    authors: Karras, Laine ve Aila
+    year: 2018
+    note: StyleGAN. Mapping network, katman katman stil ve FFHQ yüz veri seti.
+    url: https://arxiv.org/abs/1812.04948
+  - title: High-Resolution Image Synthesis with Latent Diffusion Models
+    authors: Rombach ve ark.
+    year: 2022
+    note: Stable Diffusion’ın temeli. Diffusion’ı bir autoencoder’ın latent uzayında çalıştırıyor ve o autoencoder bir adversarial kayıpla eğitiliyor.
+    url: https://arxiv.org/abs/2112.10752
+  - title: Tackling the Generative Learning Trilemma with Denoising Diffusion GANs
+    authors: Xiao, Kreis ve Vahdat
+    year: 2021
+    note: Kalite, çeşitlilik ve hız üçlemesini adlandıran makale. 9. bölümdeki tablo bu çerçeveye dayanıyor.
+    url: https://arxiv.org/abs/2112.07804
+sideNote: Bu istasyonda “latent” kelimesi çok geçecek. Latent, modelin bir görseli sıkıştırıp tuttuğu kısa sayı listesi, yani LL-03’teki embedding’in görsel dünyadaki kuzeni. Şekillerde bu listeyi çizebilmek için hep 2 sayıyla çalışıyoruz.
+seeAlso: [LL-G1, LL-G2, LL-G4, LL-03]
 ---
+
+import { SpaceStory, Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Lg3VaeDemo from '../../../../components/mdx/Lg3VaeDemo.astro';
+import Lg3LatentSlider from '../../../../components/mdx/Lg3LatentSlider.astro';
+import Lg3GanGame from '../../../../components/mdx/Lg3GanGame.astro';
+import Lg3Compare from '../../../../components/mdx/Lg3Compare.astro';
+
+LL-G1’de üretken bir modelin işinin, verinin dağılımını öğrenip o dağılımdan yeni örnekler çekmek olduğunu söylemiştik. LL-G2’de bunu bugün en iyi yapan aileyi, yani gürültüyü adım adım temizleyen diffusion modellerini gördük. Bu istasyonda biraz geriye gidip diffusion’dan önce görsel üretimini taşıyan iki fikri açacağız. Birincisi 2013’te çıkan VAE (variational autoencoder), ikincisi 2014’te çıkan GAN (generative adversarial network). İkisi de tarih kitabına girmiş modeller gibi görünebilir, ama ikisi de bugün kullandığın araçların içinde hâlâ çalışıyor ve bunu 10. bölümde göreceğiz.
+
+LL-03’te olduğu gibi her fikri önce bir animasyonla göstereceğim, sonra düz bir dille anlatacağım ve formülleri en sona bırakacağım. Bu istasyonun sonunda şu sorulara cevap verebiliyor olacaksın. Bir autoencoder neden yeni görsel üretemiyor ve VAE bunu nasıl düzeltiyor? Birbiriyle yarışan iki ağ nasıl olup da gerçekçi yüzler çizmeyi öğreniyor? Bir GAN neden bazen hep aynı şeyi üretmeye başlıyor? Ve bugün diffusion varken GAN ile VAE neden hâlâ ortalıkta?
+
+## 1. Önce sıkıştır, sonra geri aç: autoencoder
+
+VAE’yi anlamanın en kolay yolu, onun atası olan sıradan *autoencoder*’dan başlamak. Autoencoder iki parçalı bir ağ. İlk parça olan *encoder* bir görseli alıp onu çok kısa bir sayı listesine sıkıştırıyor. İkinci parça olan *decoder* ise bu kısa listeden yola çıkıp görseli yeniden çizmeye çalışıyor. Ortadaki kısa listeye *latent* (gizli temsil) ya da *latent vektör* deniyor ve bu listenin uzunluğu bilerek küçük tutuluyor. Örneğin 28×28 pikselden, yani 784 sayıdan oluşan bir el yazısı rakamı 2 ya da 16 sayıya sıkıştırmak sık yapılan bir deney.
+
+Bu ağın eğitimi çok basit, çünkü doğru cevabı kendisi taşıyor. Ağa bir görsel veriyorsun, ağ onu sıkıştırıp geri açıyor ve çıkan görselin girdiye ne kadar benzediğine bakıyorsun. Aradaki farka *yeniden kurma hatası* (reconstruction loss) deniyor ve en yaygın hali piksel piksel farkların karelerinin ortalaması. Eğitim bu hatayı küçültmeye çalıştıkça encoder, görseli geri çizebilmek için en önemli bilgiyi o birkaç sayıya sığdırmayı öğreniyor. Yani latent, görselin bir tür özeti haline geliyor.
+
+Bu özetler LL-03’teki embedding’lere çok benziyor. Benzer görseller latent uzayda birbirine yakın noktalara düşüyor, farklı görseller uzak noktalara. Buraya kadar her şey güzel, ama bizim istediğimiz şey üretmek. Yeni bir görsel üretmek için akla gelen ilk fikir, encoder’ı bir kenara bırakıp latent uzaydan rastgele bir nokta seçmek ve onu decoder’a vermek. Bir sonraki bölümde bunun neden işe yaramadığını göreceğiz.
+
+## 2. Autoencoder’ın haritasındaki delikler
+
+Aşağıdaki animasyonda latent uzayı 2 boyutlu tuttuk, yani encoder her şekli sadece 2 sayıya sıkıştırıyor. Eğitim verisinde dairelerin, yıldızların ve elipslerin resimleri var. Kareleri sırayla izle ve özellikle sonlara doğru çıkan soru işaretine dikkat et.
+
+<SpaceStory
+  n={1}
+  label="Autoencoder’ın latent uzayı"
+  groups={['Daireler', 'Yıldızlar', 'Elipsler', 'Rastgele nokta']}
+  points={[
+    { w: 'daire 1', g: 0 }, { w: 'daire 2', g: 0 }, { w: 'daire 3', g: 0 },
+    { w: 'yıldız 1', g: 1 }, { w: 'yıldız 2', g: 1 }, { w: 'yıldız 3', g: 1 },
+    { w: 'elips 1', g: 2 }, { w: 'elips 2', g: 2 }, { w: 'elips 3', g: 2 },
+    { w: '?', g: 3 },
+  ]}
+  frames={[
+    { caption: 'Encoder her eğitim görselini 2 sayıya sıkıştırıyor ve bu iki sayı, görselin bu düzlemdeki adresi oluyor. Benzer şekiller yan yana düştü, yani encoder işe yarar bir özet çıkarmayı öğrenmiş. Yalnız noktaların düzlemin birkaç küçük köşesine toplandığına ve aralarında büyük boşluklar kaldığına dikkat et.', x: 'LATENT 1', y: 'LATENT 2',
+      pts: { 'daire 1': [1.2, 1.4], 'daire 2': [1.8, 1.0], 'daire 3': [1.5, 2.0], 'yıldız 1': [8.4, 8.6], 'yıldız 2': [8.9, 8.0], 'yıldız 3': [8.0, 8.1], 'elips 1': [1.4, 8.3], 'elips 2': [2.0, 8.9], 'elips 3': [1.0, 7.7] } },
+    { caption: 'Decoder’a “daire 1”in adresini verdiğimizde daireyi neredeyse aynen geri çiziyor. Eğitim boyunca sadece bu noktaları gördüğü için bu noktalarda çok başarılı. Autoencoder’ın tek görevi buydu ve bu görevi iyi yapıyor.', x: 'LATENT 1', y: 'LATENT 2', hl: ['daire 1'],
+      pts: { 'daire 1': [1.2, 1.4], 'daire 2': [1.8, 1.0], 'daire 3': [1.5, 2.0], 'yıldız 1': [8.4, 8.6], 'yıldız 2': [8.9, 8.0], 'yıldız 3': [8.0, 8.1], 'elips 1': [1.4, 8.3], 'elips 2': [2.0, 8.9], 'elips 3': [1.0, 7.7] },
+      labels: { 'daire 1': 'daire 1 → decoder → daire' } },
+    { caption: 'Şimdi yeni bir şey üretmek için boşluktan rastgele bir nokta seçelim. Decoder bu bölgeden hiçbir zaman bir örnek görmediği için oradan ne çizeceğini bilmiyor. Sonuç genellikle ne daireye ne yıldıza benzeyen, lekeli ve anlamsız bir görüntü oluyor.', x: 'LATENT 1', y: 'LATENT 2', hl: ['?'],
+      pts: { 'daire 1': [1.2, 1.4], 'daire 2': [1.8, 1.0], 'daire 3': [1.5, 2.0], 'yıldız 1': [8.4, 8.6], 'yıldız 2': [8.9, 8.0], 'yıldız 3': [8.0, 8.1], 'elips 1': [1.4, 8.3], 'elips 2': [2.0, 8.9], 'elips 3': [1.0, 7.7], '?': [5.2, 4.6] },
+      labels: { '?': '? → decoder → anlamsız leke' }, lines: [['daire 1', '?'], ['?', 'yıldız 3']],
+      notes: [{ x: 4.6, y: 6.6, t: 'kimsenin uğramadığı boşluk' }] },
+    { caption: 'Sorunun kökü, autoencoder’ın kaybının sadece “girdiyi geri çiz” demesi. Kayıp latent uzayın nasıl dolması gerektiği hakkında hiçbir şey söylemediği için encoder noktaları istediği yere, istediği aralıklarla koyabiliyor. Rastgele seçtiğimiz bir nokta da büyük ihtimalle böyle bir boşluğa düşüyor. VAE tam bu boşlukları doldurmak için icat edildi.', x: 'LATENT 1', y: 'LATENT 2',
+      pts: { 'daire 1': [1.2, 1.4], 'daire 2': [1.8, 1.0], 'daire 3': [1.5, 2.0], 'yıldız 1': [8.4, 8.6], 'yıldız 2': [8.9, 8.0], 'yıldız 3': [8.0, 8.1], 'elips 1': [1.4, 8.3], 'elips 2': [2.0, 8.9], 'elips 3': [1.0, 7.7], '?': [5.2, 4.6] },
+      notes: [{ x: 3.4, y: 5.6, t: 'rastgele nokta çoğu zaman buraya düşer' }] },
+  ]}
+  note="Temsili: konumları ben seçtim. Gerçek bir autoencoder’da da kümeler arası boşluklar ve düzensiz yayılmış noktalar görülüyor, ama şekli veriye ve eğitime göre değişiyor."
+/>
+
+Animasyondaki sorunu bir de şöyle düşünebilirsin. Autoencoder, kütüphanedeki her kitabı bir rafa koyan ama raflar arasına hiçbir düzen getirmeyen bir kütüphaneciye benziyor. Bir kitabın yerini sorduğunda sana tam rafını söyleyebiliyor, ama iki rafın arasındaki boş duvarı gösterip “burada ne olmalı?” diye sorduğunda bir cevabı yok. Üretmek için tam olarak bu soruya cevap verebilen bir modele ihtiyacımız var. Yani latent uzayın her yerinin bir anlamı olmalı ve rastgele seçtiğimiz bir nokta bile makul bir görsele karşılık gelmeli.
+
+## 3. VAE: nokta yerine bulut
+
+Kingma ve Welling’in 2013’te yayımladığı VAE makalesi bu soruna iki küçük değişiklikle çözüm getiriyor. Birinci değişiklik encoder’ın çıktısında. VAE’de encoder her görsel için bir bulut tarif ediyor ve bu bulut iki sayı listesiyle tanımlanıyor. İlki bulutun merkezini gösteren *μ* (mü, ortalama), ikincisi bulutun her yöne ne kadar yayıldığını gösteren *σ* (sigma, standart sapma). Decoder’a giden latent ise bu buluttan rastgele çekilen bir nokta oluyor.
+
+İkinci değişiklik kayıpta ve onu birazdan göreceğiz. Önce aşağıdaki şekilde tek bir görselin VAE’nin içinden geçişini adım adım izle. Son adımda “YENİ ε ÇEK” düğmesine birkaç kez basıp aynı girdiden her seferinde biraz farklı bir çıktı çıktığını görebilirsin.
+
+<Lg3VaeDemo
+  n={2}
+  label="Bir görselin VAE’den geçişi"
+  input={[1.0, -0.5]}
+  mu={[0.9, -0.4]}
+  sigma={[0.3, 0.5]}
+  eps={[-1.2, 0.6]}
+  text={{
+    prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', resample: 'YENİ ε ÇEK',
+    input: 'GİRDİ', encoder: 'ENCODER', latent: 'LATENT UZAY', decoder: 'DECODER', output: 'ÇIKTI',
+    recon: 'yeniden kurma hatası', kl: 'KL', prior: 'N(0, 1)',
+  }}
+  stages={[
+    'Elimizde eğitim verisinden bir görsel var. Bu, beş köşesi hafifçe sivrilmiş, kiremit rengi bir şekil. VAE’nin görevi bu şekli 2 sayılık bir latent’e sıkıştırıp sonra geri çizmek.',
+    'Encoder görsele bakıp tek bir nokta yerine iki liste veriyor. μ = (0,90; −0,40) bulutun merkezini, σ = (0,30; 0,50) ise bulutun yatayda ve dikeyde ne kadar yayıldığını gösteriyor. Koyu turuncu elips merkezden bir σ, açık elips iki σ uzaklığı çiziyor. Encoder bu şekilde “bu görsel büyük ihtimalle bu bölgede bir yerde” demiş oluyor.',
+    'Şimdi buluttan bir nokta çekmemiz gerekiyor. Bunu doğrudan yapmak yerine önce standart normal dağılımdan, yani merkezi 0 ve yayılması 1 olan bir dağılımdan ε = (−1,20; 0,60) diye iki rastgele sayı çekiyoruz. Gri nokta bu ε. Bu sayıların görselle hiçbir ilgisi yok, sadece zar atıyoruz.',
+    'Latent noktayı z = μ + σ·ε formülüyle buluyoruz. Yatayda 0,90 + 0,30 × (−1,20) = 0,54, dikeyde −0,40 + 0,50 × 0,60 = −0,10 çıkıyor. Yani ε’u σ kadar ölçekleyip μ’nün üzerine ekledik ve turuncu nokta bulutun içinde bir yere düştü. Bu küçük hilenin adı reparameterization trick ve neden gerekli olduğunu metinde anlatıyorum.',
+    'Decoder z noktasını alıp şekli yeniden çiziyor. Kesikli çizgi girdinin şekli. Çıktı girdiye çok benziyor ama birebir aynı sayılmaz, çünkü z bulutun tam merkezinden değil, merkezin biraz yanından çekildi.',
+    'Eğitimde iki şey ölçülüyor. Yeniden kurma hatası çıktının girdiden ne kadar farklı olduğunu söylüyor. KL ise turuncu bulutun, mor kesikli çemberlerle gösterilen standart normal dağılımdan ne kadar saptığını ölçüyor ve bu örnekte 1,55 çıkıyor. Şimdi YENİ ε ÇEK düğmesine birkaç kez bas. Her seferinde z bulutun içinde başka bir yere düşüyor ve çıktı biraz değişiyor, ama hepsi girdiye benzer şekiller oluyor.',
+  ]}
+  note="Şekiller prosedürel: latent’in 1. sayısı şeklin ne kadar sivri olduğunu, 2. sayısı ne kadar yassı ve hangi renkte olduğunu belirliyor. Gerçek bir decoder bir sinir ağı ve latent boyutu genellikle 2’den çok daha büyük. KL değeri gerçek formülle hesaplanıyor; hata değeri ise iki şeklin farkının temsili bir ölçüsü."
+/>
+
+Şekilde olanı bir de yazıyla toparlayalım. Sıradan autoencoder her görseli tek bir noktaya koyuyordu. VAE ise her görsele bir bulut veriyor ve decoder’ı o bulutun içinden rastgele seçilmiş noktalarla eğitiyor. Bu yüzden decoder sadece tam noktalarda değil, noktanın çevresindeki küçük bir bölgede de doğru şekli çizmeyi öğrenmek zorunda kalıyor. Bulutlar latent uzayda yer kapladığı için de uzayda boş kalan alan küçülüyor.
+
+### Reparameterization trick neden gerekli?
+
+Şekildeki üçüncü ve dördüncü adımda buluttan doğrudan nokta çekmek yerine dolambaçlı bir yol izledik. Bunun sebebi eğitimin nasıl çalıştığıyla ilgili. LL-01’de gördüğümüz gibi bir sinir ağı, kaybın her parametreye göre türevini hesaplayıp parametreleri bu türevin tersi yönünde biraz kaydırarak öğreniyor. Bu hesaba backpropagation deniyor ve kayıptan geriye doğru, işlem işlem ilerliyor. Ancak “bu buluttan rastgele bir nokta çek” işleminin bir türevi yok, çünkü sonucu bir zar atışı belirliyor. Ağın μ ve σ’yı nasıl değiştirmesi gerektiğini bulmak için gradient’in bu zar atışının içinden geçmesi gerekiyor ve geçemiyor.
+
+Kingma ve Welling’in çözümü, rastgeleliği hesabın dışına taşımak. Zarı μ ve σ’dan bağımsız olarak, standart normal dağılımdan atıyoruz ve sonucu ε olarak bir kenara koyuyoruz. Ardından latent’i sıradan bir formülle hesaplıyoruz:
+
+```text
+ε ~ N(0, 1)          (μ ve σ’dan bağımsız bir zar atışı)
+z = μ + σ · ε        (sıradan bir çarpma ve toplama)
+
+örnek:  μ = 0,9   σ = 0,3   ε = −1,2
+        z = 0,9 + 0,3 × (−1,2) = 0,9 − 0,36 = 0,54
+```
+
+Bu formülde z, μ ve σ’ya sıradan bir çarpma ve toplamayla bağlı. Bu yüzden gradient z’den μ’ye ve σ’ya rahatça akabiliyor. ε ise eğitilecek bir şey olmadığı için türevine ihtiyacımız yok. Sonuç olarak aynı buluttan aynı dağılımla nokta çekmiş oluyoruz ve bu kez ağ eğitilebiliyor. Pratikte encoder σ yerine genellikle log σ² değerini veriyor, çünkü σ’nın pozitif olması gerekiyor ve logaritma bu kısıtı ortadan kaldırıyor.
+
+### VAE’nin kaybı: yeniden kurma + KL
+
+Buraya kadar anlattıklarım tek başına yetmiyor ve bunun sebebi biraz sinsi. Encoder, yeniden kurma hatasını küçültmek için σ’yı sıfıra çok yakın seçebilir ve bulutları tekrar küçücük noktalara çevirebilir. Ayrıca bulutları birbirinden çok uzağa da koyabilir. İkisini de yaparsa yine animasyondaki delikli haritaya geri döneriz. VAE’nin ikinci değişikliği bu kaçış yolunu kapatıyor ve kayba ikinci bir terim ekliyor:
+
+```text
+kayıp = yeniden kurma hatası  +  KL( encoder’ın bulutu ‖ N(0, 1) )
+```
+
+İkinci terim *KL divergence* (Kullback–Leibler ıraksaması), yani iki dağılımın birbirinden ne kadar farklı olduğunu ölçen bir sayı. Burada karşılaştırılan iki dağılımdan biri encoder’ın o görsel için verdiği bulut, diğeri ise merkezi 0 ve yayılması 1 olan standart normal dağılım. Şekil 2’nin son adımındaki mor kesikli çemberler bu standart dağılımı gösteriyordu. KL terimi her bulutu bu çembere benzemeye, yani merkeze yakın durmaya ve fazla küçülmemeye zorluyor.
+
+Dağılımlar normal (Gaussian) olduğu için bu terimin kapalı bir formülü var ve her latent boyutu için ayrı ayrı hesaplanıp toplanıyor:
+
+```text
+KL = ½ · Σ ( μ² + σ² − ln σ² − 1 )
+
+Şekil 2’deki bulut, μ = (0,9; −0,4)   σ = (0,3; 0,5):
+  1. boyut: ½ · (0,81 + 0,09 − ln 0,09 − 1) = ½ · (0,81 + 0,09 + 2,41 − 1) ≈ 1,15
+  2. boyut: ½ · (0,16 + 0,25 − ln 0,25 − 1) = ½ · (0,16 + 0,25 + 1,39 − 1) ≈ 0,40
+  toplam ≈ 1,55
+
+Tam standart normal bir bulut,  μ = 0   σ = 1:   ½ · (0 + 1 − 0 − 1) = 0
+Uzakta ve küçücük bir bulut,    μ = 2   σ = 0,1: ½ · (4 + 0,01 + 4,61 − 1) ≈ 3,81
+```
+
+Hesaplara bakınca formülün iki şeyi cezalandırdığını görebilirsin. μ² terimi merkezden uzaklaşmayı cezalandırıyor, `− ln σ²` terimi ise σ küçüldükçe hızla büyüyerek bulutun noktaya dönüşmesini engelliyor. Son satırdaki uzakta duran küçücük bulut 3,81 ceza alırken, tam standart bulut hiç ceza almıyor.
+
+İki terim birbirine karşı çekiyor ve VAE’nin güzelliği bu dengede. Yeniden kurma hatası “her görselin bulutu ayırt edilebilir olsun ki doğru şekli çizebileyim” diyor. KL ise “bütün bulutlar merkeze toplansın ve yeterince geniş olsun” diyor. Sonuçta bulutlar merkezin etrafında, birbirine dokunacak kadar sıkı ama birbirine karışmayacak kadar ayrık bir şekilde yerleşiyor.
+
+<Callout type="not">
+VAE makalesinde bu kaybın eksi işaretlisine *ELBO* (evidence lower bound) deniyor. Adı, verinin olasılığına (log p(x)) alttan bir sınır olmasından geliyor. Yani VAE’yi eğitirken aslında modelin eğitim verisini üretme olasılığını dolaylı yoldan büyütüyoruz. LL-G1’de üretken modellerin verinin olasılığını öğrenmeye çalıştığını söylemiştik ve VAE bunu bu alt sınır üzerinden yapıyor.
+</Callout>
+
+## 4. Düzgün latent uzay ve interpolasyon
+
+KL teriminin ödülü, üretimi mümkün kılan düzgün bir latent uzay. Bulutlar merkezin etrafında üst üste bindiği için uzayda boşluk kalmıyor ve decoder uzayın her yerinde makul bir şey çizmeyi öğreniyor. Bu yüzden yeni bir görsel üretmek artık çok kolay. Standart normal dağılımdan bir z çekiyor, onu decoder’a veriyor ve çıkan görseli alıyorsun. Üretim sırasında encoder’a hiç ihtiyaç yok.
+
+Düzgün uzayın bir sonucu daha var. İki görselin latent noktaları arasında düz bir çizgi çizip bu çizgi boyunca yürüdüğünde, çıktı bir görselden diğerine yumuşak bir şekilde dönüşüyor. Bu işleme *interpolasyon* deniyor. Aşağıdaki şekilde kaydırıcıyı A’dan B’ye sürükle. Önce VAE’de dene, sonra AUTOENCODER düğmesine basıp aynı yürüyüşün sıradan bir autoencoder’da nasıl göründüğüne bak.
+
+<Lg3LatentSlider
+  n={3}
+  label="Latent uzayda A’dan B’ye yürümek"
+  a={[-2.2, -1.6]}
+  b={[2.2, 1.8]}
+  train={[[-2.2, -1.6], [-1.8, -2.3], [-2.6, -0.9], [2.2, 1.8], [1.7, 2.4], [2.6, 1.1], [-1.6, 2.1], [1.9, -2.1], [-0.9, 0.9], [0.9, -0.9]]}
+  text={{
+    ae: 'AUTOENCODER', vae: 'VAE', slider: 'A’DAN B’YE', a: 'A', b: 'B', latent: 'LATENT UZAY', out: 'DECODER’IN ÇİZDİĞİ', strip: 'YOL BOYUNCA 7 DURAK',
+    sayAe: [
+      'A noktası eğitim verisindeki bir görsel olduğu için autoencoder onu temiz çiziyor. Mor noktalar eğitim örneklerinin latent adresleri. Şimdi kaydırıcıyı sağa sürükle.',
+      'Ortaya geldik ve decoder bozuk, lekeli, gri bir şekil çiziyor. Autoencoder’ın kaybı bu bölge hakkında hiçbir şey söylemediği için decoder buraya hiç uğramadı ve ne çizeceğini bilmiyor. Alttaki şeritte ortadaki durakların hepsi bozuk.',
+      'B’ye yaklaştık ve yine eğitim verisinin yanına geldiğimiz için şekil temizlendi. Yani autoencoder sadece gördüğü noktaların çevresinde güvenilir, aradaki yol ise karanlık.',
+    ],
+    sayVae: [
+      'A noktası turuncu ve neredeyse yuvarlak bir şekil. Mor halkalar VAE’nin eğitim örnekleri için öğrendiği bulutlar ve birbirlerine değecek kadar genişler. Kaydırıcıyı sağa sürükle.',
+      'Ortadayız ve decoder hâlâ düzgün bir şekil çiziyor. Şekil, A’nın yuvarlaklığı ile B’nin sivriliği arasında bir yerde ve rengi de turuncudan mora doğru kaymış. Bulutlar bu bölgeyi de kapladığı için decoder burada da çizmeyi öğrendi.',
+      'B’ye vardık. Alttaki şeritte yedi durağın hepsinin düzgün bir şekil olduğuna ve her durağın bir öncekinden biraz farklı olduğuna bak. Düzgün bir latent uzayda yürümek, görselde de düzgün bir dönüşüme karşılık geliyor.',
+    ],
+  }}
+  note="Temsili. Autoencoder’daki bozulmayı, eğitim noktalarından uzaklaştıkça artan bir gürültüyle canlandırdım. Gerçek bir autoencoder’ın boşluklarda ne çizeceği eğitime göre değişiyor, ama güvenilir olmadığı kesin."
+/>
+
+Bu özelliğin pratikte bir karşılığı var. Bir yüz veri setiyle eğitilmiş bir VAE’de gülümseyen ve gülümsemeyen yüzlerin latent ortalamalarının farkını alıp bu farkı başka bir yüzün latent’ine eklediğinde, o yüzü gülümsetebiliyorsun. LL-03’teki `kral − adam + kadın ≈ kraliçe` hesabını hatırlıyorsan fikir tamamen aynı, çünkü düzgün bir uzayda yönler de anlam taşıyor.
+
+<Callout type="uyari">
+VAE’nin meşhur bir zayıflığı, ürettiği görsellerin bulanık olmaya meyilli olması. Bunun sebebi yeniden kurma hatasının çoğu zaman piksel farklarının karesi olarak ölçülmesi. Decoder bir saç telinin tam olarak nerede duracağından emin olmadığında, bütün olası konumların ortalamasını çizmek bu kaybı en aza indiriyor ve birçok keskin seçeneğin ortalaması da bulanık bir leke oluyor. GAN’lerin sahneye çıkma sebeplerinden biri de bu bulanıklık.
+</Callout>
+
+## 5. GAN: sahteci ile dedektif
+
+VAE’nin bulanıklığından kurtulmanın bir yolu, “çıktı girdiye piksel piksel ne kadar benziyor?” sorusunu tamamen bırakmak. Ian Goodfellow ve arkadaşlarının 2014’te yayımladığı GAN makalesi bunun yerine “çıktı gerçek bir görsel gibi mi görünüyor?” diye soruyor ve bu soruyu sormak için ikinci bir sinir ağı eğitiyor.
+
+Makalenin kendi benzetmesi çok yerinde. Bir tarafta sahte para basan bir ekip var ve amacı fark edilmeyecek kadar iyi sahte para basmak. Diğer tarafta polis var ve amacı sahte parayı gerçeğinden ayırt etmek. İkisi birbirine karşı yarıştıkça sahteci daha iyi para basmayı, polis de daha iyi ayırt etmeyi öğreniyor. Sonunda sahteler o kadar iyileşiyor ki polis yazı tura atmaktan daha iyi bir tahmin yapamıyor.
+
+GAN’de sahtecinin adı *generator* (G). Girdi olarak rastgele bir gürültü vektörü z alıyor ve onu bir görsele çeviriyor. Polisin adı *discriminator* (D). Bir görsel alıyor ve o görselin gerçek olma olasılığını 0 ile 1 arasında bir puan olarak veriyor. Generator gerçek veriyi hiç görmüyor ve gerçek veriyle ilgili bütün bilgisi discriminator’ın gradient’lerinden geliyor.
+
+Aşağıdaki şekilde bu oyunu tek boyutlu veriyle izleyeceğiz, yani her “görsel” burada tek bir sayı. Mor tepe gerçek verinin dağılımı, turuncu eğri ve noktalar generator’ın ürettikleri, kesikli siyah çizgi ise discriminator’ın her x değeri için verdiği “gerçek” puanı. Alttaki gri noktalar generator’a giren gürültü değerleri ve ince turuncu çizgiler generator’ın her gürültü değerini nereye taşıdığını gösteriyor.
+
+<Lg3GanGame
+  n={4}
+  label="Generator ile discriminator’ın oyunu"
+  real={[{ m: 6.5, s: 0.8, w: 1 }]}
+  frames={[
+    { caption: 'Eğitim başlıyor. Generator rastgele başlatıldığı için gürültüyü x ekseninin solunda bir bölgeye taşıyor, gerçek veri ise sağda, 6,5 civarında toplanmış. Discriminator henüz eğitilmediği için çizgisi görünmüyor.', gen: [{ m: 2.2, s: 1.4, w: 1 }], showD: false },
+    { caption: 'Discriminator birkaç adım eğitildi. Gerçek verinin olduğu sağ tarafa 1’e yakın, sahtelerin olduğu sol tarafa 0’a yakın puan veriyor. Alttaki ortalamalara da bak, gerçeklere verdiği puan 1’e, sahtelere verdiği puan 0’a çok yakın. Polis şu an işini çok kolay yapıyor.', gen: [{ m: 2.2, s: 1.4, w: 1 }] },
+    { caption: 'Sıra generator’da. Discriminator’ın çizgisi sağa doğru yükseldiği için generator, ürettiği sayıları sağa kaydırırsa puanının artacağını gradient’ten öğreniyor ve noktalarını o yöne itiyor. Discriminator’ın çizgisi hâlâ eski generator’a göre çizili, çünkü bu adımda sadece generator güncellendi.', gen: [{ m: 4.0, s: 1.2, w: 1 }], dFor: [{ m: 2.2, s: 1.4, w: 1 }] },
+    { caption: 'Şimdi discriminator yeni sahteleri görüp kendini güncelliyor. Sahteler gerçeklere yaklaştığı için sınır da sağa kaydı ve ortalama puanlar birbirine biraz yaklaştı. Eğitim bu iki adımın sırayla, binlerce kez tekrarlanmasından oluşuyor.', gen: [{ m: 4.0, s: 1.2, w: 1 }] },
+    { caption: 'Generator yine discriminator’ın eğimini takip edip sağa ilerledi ve yayılmasını da biraz daralttı. Sahtelerin bir kısmı artık gerçek verinin içine düşüyor.', gen: [{ m: 5.4, s: 1.0, w: 1 }], dFor: [{ m: 4.0, s: 1.2, w: 1 }] },
+    { caption: 'Discriminator tekrar güncellendi ama işi zorlaşıyor. Çizgisi eskisi kadar dik durmuyor, çünkü gerçeklerle sahteler artık aynı bölgede ve ikisini ayırmak için tutunacak bir yer kalmıyor.', gen: [{ m: 5.4, s: 1.0, w: 1 }] },
+    { caption: 'Oyunun teorik sonu. Generator’ın dağılımı gerçek dağılımla birebir örtüşüyor. Discriminator her yerde 0,5 diyor, yani yazı tura atmaktan iyi bir şey yapamıyor ve iki ortalama da 0,5’e indi. Goodfellow ve arkadaşları oyunun dengesinin tam olarak bu nokta olduğunu makalede kanıtlıyor.', gen: [{ m: 6.5, s: 0.8, w: 1 }] },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', real: 'gerçek veri', gen: 'generator’ın ürettikleri', d: 'D(x): “gerçek” puanı', noise: 'gürültü z', dReal: 'D’nin gerçeklere ortalama puanı:', dFake: 'sahtelere ortalama puanı:' }}
+  note="Discriminator çizgisi, makaledeki optimal discriminator formülüyle hesaplanıyor: D(x) = p_gerçek(x) / (p_gerçek(x) + p_üretilen(x)). Gerçek eğitimde D bu ideale sadece yaklaşabiliyor ve generator’ın yolu bu kadar düz olmuyor. Bunun gerçekten eğitilen halini GAN Lab’de izleyebilirsin."
+/>
+
+Şekildeki en önemli ayrıntı, generator’ın gerçek veriyi hiç görmemesi. Generator sadece “discriminator benim ürettiğim sayıya ne puan verdi ve bu sayıyı biraz değiştirsem puan nasıl değişirdi?” sorusunun cevabını, yani gradient’i alıyor. Discriminator’ın kesikli çizgisinin eğimi generator için bir pusula gibi çalışıyor ve generator her adımda o eğimin yukarı baktığı yöne doğru ilerliyor. Discriminator da her adımda yeni sahteleri görüp pusulayı güncelliyor.
+
+En alttaki gri noktalara da dikkat et. Generator’ın asıl öğrendiği şey bir dönüşüm, yani basit bir gürültü dağılımını gerçek verinin dağılımına taşıyan bir fonksiyon. Eğitim bittiğinde yeni bir örnek üretmek için tek yapman gereken yeni bir gürültü çekip onu generator’dan bir kez geçirmek. Diffusion’daki onlarca adımla karşılaştırınca GAN’lerin neden bu kadar hızlı olduğu buradan anlaşılıyor.
+
+## 6. Minimax hedefi
+
+Şimdi oyunu formülle yazabiliriz. Makaledeki hedef şöyle:
+
+```text
+min  max  V(D, G) = E_x[ log D(x) ]  +  E_z[ log(1 − D(G(z))) ]
+ G    D
+```
+
+Formülü parça parça okuyalım. İlk terim, discriminator’ın gerçek görsellere verdiği puanın logaritmasının ortalaması. Discriminator gerçeklere 1’e yakın puan verdikçe bu terim 0’a yaklaşıyor, yani büyüyor. İkinci terim, discriminator’ın sahtelere verdiği puanın 1’den farkının logaritması. Discriminator sahtelere 0’a yakın puan verdikçe bu terim de 0’a yaklaşıp büyüyor. Discriminator bu iki terimin toplamını büyütmeye (max), generator ise küçültmeye (min) çalışıyor. Generator sadece ikinci terimi etkileyebiliyor ve bunu discriminator’ın sahtelere verdiği puanı yükselterek yapıyor. Oyunun adı da buradan geliyor, çünkü bir taraf maksimize ederken diğer taraf minimize ediyor.
+
+Sayılarla bakarsak, discriminator’ın bir gerçeğe 0,9 ve bir sahteye 0,2 puan verdiği bir anda değer şöyle hesaplanıyor:
+
+```text
+V = ln 0,9 + ln(1 − 0,2) = −0,105 + (−0,223) = −0,33     (D işini iyi yapıyor)
+
+denge noktası, D her şeye 0,5 diyor:
+V = ln 0,5 + ln 0,5 = −1,386 = −ln 4
+```
+
+Denge noktasındaki −ln 4 değerini aklında tut. Kodda discriminator’ın kaybını genellikle bu değerin eksi işaretlisi olarak, yani iki binary cross-entropy kaybının toplamı olarak yazıyoruz. Bu yüzden iyi giden bir GAN eğitiminde discriminator’ın kaybı 2 × ln 2 ≈ 1,386 civarında dolaşıyor. 11. bölümdeki kodda bunu kendin göreceksin.
+
+<Callout type="not">
+Makalenin kendisi de pratik bir düzeltme öneriyor. Eğitimin başında discriminator sahteleri kolayca yakaladığı için `log(1 − D(G(z)))` terimi düzleşiyor ve generator’a neredeyse hiç gradient gitmiyor. Bu yüzden generator bu terimi küçültmek yerine `log D(G(z))` terimini büyütecek şekilde eğitiliyor. Hedef aynı kalıyor, yani “discriminator sahteye gerçek desin”, ama gradient’ler eğitimin başında çok daha güçlü oluyor. Bu kayba *non-saturating* kayıp deniyor ve bugün neredeyse bütün GAN kodları bunu kullanıyor.
+</Callout>
+
+## 7. Eğitim neden zor: mode collapse
+
+Şekil 4’te her şey düzgün gitti, ama gerçek GAN eğitimi huysuzluğuyla meşhur. Bunun temel sebebi, ortada küçültülecek tek bir kayıp olmaması. İki ağ birbirine karşı oynuyor ve birinin iyileşmesi diğerinin kaybını kötüleştiriyor. Bu yüzden eğitim, birbirini kovalayan iki oyuncu gibi davranıyor ve bir dengeye oturmak yerine bir noktanın etrafında dönüp durabiliyor.
+
+Bu huysuzluğun en bilinen hali *mode collapse*. Gerçek verinin birden fazla tepesi (mode’u) olduğunda, örneğin veri setinde hem kedi hem köpek fotoğrafları olduğunda, generator bunlardan sadece birini üretmeyi öğrenip diğerlerini tamamen atlayabiliyor. Aşağıdaki şekilde gerçek verinin iki tepesi var.
+
+<Lg3GanGame
+  n={5}
+  label="Mode collapse: iki tepeli veride kovalamaca"
+  real={[{ m: 3, s: 0.6, w: 0.5 }, { m: 7.5, s: 0.6, w: 0.5 }]}
+  frames={[
+    { caption: 'Gerçek verinin iki tepesi var, biri 3 civarında, diğeri 7,5 civarında. Generator bütün gürültüyü soldaki tepeye taşımayı öğrenmiş ve orada gerçekten iyi sahteler üretiyor, ama sağdaki tepeyi hiç üretmiyor. Discriminator sağ tepeye “kesin gerçek” diyor, çünkü orada hiç sahte görmedi.', gen: [{ m: 2.95, s: 0.35, w: 0.5 }, { m: 3.05, s: 0.35, w: 0.5 }] },
+    { caption: 'Generator discriminator’ın sağ tepede 1 puan verdiğini görüyor ve en kolay yolu seçip bütün noktalarını oraya taşıyor. Generator’ın kaybı açısından bu çok mantıklı, çünkü tek bir iyi cevap bulmak iki cevabı birden dengelemekten daha kolay.', gen: [{ m: 7.45, s: 0.35, w: 0.5 }, { m: 7.55, s: 0.35, w: 0.5 }], dFor: [{ m: 2.95, s: 0.35, w: 0.5 }, { m: 3.05, s: 0.35, w: 0.5 }] },
+    { caption: 'Discriminator güncellendi ve artık sağ tepede sahte olduğunu biliyor. Bu kez sol tepeye “kesin gerçek” diyor, çünkü generator orayı terk etti.', gen: [{ m: 7.45, s: 0.35, w: 0.5 }, { m: 7.55, s: 0.35, w: 0.5 }] },
+    { caption: 'Generator yeniden sola kaçıyor ve oyun başa dönüyor. İki ağ bir tepeden diğerine birbirini kovalıyor ve generator hiçbir zaman ikisini aynı anda üretmeyi öğrenmiyor. Google’ın GAN kursu bu durumu, generator’ın küçük bir çıktı kümesi arasında dönüp durması olarak tarif ediyor.', gen: [{ m: 2.95, s: 0.35, w: 0.5 }, { m: 3.05, s: 0.35, w: 0.5 }], dFor: [{ m: 7.45, s: 0.35, w: 0.5 }, { m: 7.55, s: 0.35, w: 0.5 }] },
+    { caption: 'Sağlıklı bir generator gürültünün yarısını bir tepeye, yarısını diğerine taşıyor. O zaman discriminator yine her yerde 0,5 diyor. Kayıp açısından en iyi çözüm bu, ama eğitimin buraya kendiliğinden varacağının bir garantisi yok.', gen: [{ m: 3, s: 0.6, w: 0.5 }, { m: 7.5, s: 0.6, w: 0.5 }] },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', real: 'gerçek veri', gen: 'generator’ın ürettikleri', d: 'D(x): “gerçek” puanı', noise: 'gürültü z', dReal: 'D’nin gerçeklere ortalama puanı:', dFake: 'sahtelere ortalama puanı:' }}
+  note="Temsili: generator’ın bir tepeden diğerine sıçraması gerçek eğitimde birçok adıma yayılıyor ve her zaman bu kadar temiz bir döngü olmuyor. Bazen generator tek bir tepede kalıp hiç kıpırdamıyor."
+/>
+
+Mode collapse görsellerde de aynı şekilde görünüyor. Rakam üreten bir GAN sadece 1’leri çizmeye başlıyor ya da yüz üreten bir GAN farklı gürültülerden neredeyse aynı yüzü çıkarıyor. Bu yüzden bir GAN’i değerlendirirken tek tek görsellerin kalitesinin yanında, onları yan yana koyduğunda ne kadar çeşitli olduklarına da bakmak gerekiyor.
+
+Mode collapse’ın yanında iki dert daha var. Discriminator generator’dan çok daha hızlı öğrenirse sahteleri o kadar kolay yakalıyor ki generator’a anlamlı bir gradient gitmiyor ve generator öğrenmeyi bırakıyor. İki ağın dengesi bozulduğunda da kayıplar inip çıkmaya devam ediyor ve eğitim hiç yakınsamıyor. 2014’ten sonraki birkaç yıl bu sorunlara çözüm arayan yüzlerce makaleyle geçti. Aşağıdaki liste en çok kullanılanlarını özetliyor.
+
+<KeyList
+  items={[
+    { k: 'WGAN', t: 'Wasserstein GAN (2017).', d: 'Discriminator’a 0 ile 1 arasında bir olasılık yerine sınırsız bir puan verdirip iki dağılım arasındaki “toprak taşıma mesafesini” ölçüyor. Dağılımlar hiç örtüşmediğinde bile generator’a anlamlı bir gradient gidiyor ve eğitim daha kararlı oluyor.' },
+    { k: 'SN', t: 'Spectral normalization (2018).', d: 'Discriminator’ın ağırlıklarını her katmanda ölçekleyip çok sert kararlar vermesini engelliyor. Uygulaması kolay olduğu için çok yaygınlaştı.' },
+    { k: 'MB', t: 'Minibatch discrimination (2016).', d: 'Discriminator’a tek tek örneklerin yanında bir grup örneğin ne kadar çeşitli olduğunu da gösteriyor. Hepsi birbirine benzeyen bir grup sahte olduğunu ele veriyor ve bu da mode collapse’ı cezalandırıyor.' },
+  ]}
+/>
+
+<PullQuote>Sahteci ne kadar iyiyse dedektif o kadar keskinleşiyor.</PullQuote>
+
+## 8. StyleGAN: GAN’in zirvesi
+
+GAN’lerin en çok ses getiren başarısı, NVIDIA’dan Tero Karras ve arkadaşlarının 2018 sonunda yayımladığı StyleGAN oldu. 2019’da açılan thispersondoesnotexist.com sitesi her yenilemede StyleGAN’in ürettiği, gerçekte var olmayan bir insanın yüzünü gösteriyordu ve birçok insan yapay zekânın bu kadar gerçekçi yüz çizebildiğini ilk kez orada gördü. Model, yine aynı ekibin hazırladığı ve 1024×1024 çözünürlükte 70.000 yüz fotoğrafından oluşan FFHQ veri setiyle eğitilmişti.
+
+StyleGAN’in asıl yeniliği, gürültünün generator’a veriliş biçiminde. Klasik bir GAN’de z vektörü doğrudan ağın ilk katmanına giriyor. StyleGAN’de ise z önce 8 katmanlı bir *mapping network*’ten geçip w adında yeni bir 512 boyutlu vektöre dönüşüyor ve bu w vektörü ağın her katmanına ayrı ayrı bir “stil” olarak veriliyor. İlk katmanlar düşük çözünürlükte çalıştığı için yüzün duruşu ve genel şekli gibi kaba özellikleri, son katmanlar ise renk ve doku gibi ince özellikleri belirliyor. Bunun güzel bir sonucu var. İki farklı yüzün w vektörlerini karıştırıp ilk katmanlara birinin, son katmanlara diğerinin stilini verdiğinde, birinin yüz şekline diğerinin ten ve saç rengini giydirebiliyorsun. Makalede buna *style mixing* deniyor. Bunun yanında her katmana eklenen küçük bir gürültü de saç tellerinin ve çillerin tam yeri gibi rastgele ayrıntıları üstleniyor.
+
+StyleGAN’i StyleGAN2 (2019) ve StyleGAN3 (2021) izledi. Bu modeller yüz, araba ya da yatak odası gibi tek bir dar kategoride bugün bile etkileyici sonuçlar veriyor. Ancak “ata binen bir astronot” gibi bir cümleden sıfırdan görsel üretmek gibi geniş ve çeşitli görevlerde 2021’den sonra diffusion modellerinin gerisinde kaldılar. Dhariwal ve Nichol’ın 2021 tarihli makalesinin adı bu dönüşümü tek cümlede özetliyor: *Diffusion Models Beat GANs on Image Synthesis*.
+
+## 9. GAN, VAE ve diffusion yan yana
+
+Üç ailenin hepsini gördükten sonra onları yan yana koyabiliriz. 2021’de Xiao ve arkadaşları bu karşılaştırmayı bir üçleme (trilemma) olarak adlandırdı. Üretken bir modelden yüksek kaliteli örnekler, verinin tamamını kapsayan çeşitlilik ve hızlı üretim istiyoruz. O tarihte üç ailenin her biri bunların sadece ikisini iyi yapabiliyordu. Aşağıdaki tabloda bir modelin adına tıklayıp o sütunu vurgulayabilir ve altta o ailenin özetini okuyabilirsin.
+
+<Lg3Compare
+  n={6}
+  label="Üç ailenin karşılaştırması"
+  models={[
+    { name: 'GAN', say: 'GAN tek bir ileri geçişte keskin ve gerçekçi görseller üretiyor, yani kalitede ve hızda çok güçlü. Zayıf noktaları çeşitlilik ve eğitim kararlılığı. Mode collapse yüzünden verinin bir kısmını hiç üretmeyebiliyor ve iki ağın dengesini kurmak ince ayar istiyor. Ayrıca bir görseli latent’e geri çevirecek bir encoder’ı yok.' },
+    { name: 'VAE', say: 'VAE kararlı eğitiliyor, tek bir ileri geçişte üretiyor ve her eğitim örneğini geri kurmak zorunda olduğu için verinin tamamını kapsıyor. Üstelik düzgün bir latent uzayı ve bir encoder’ı var. Bedelini kalitede ödüyor, çünkü piksel farkına dayanan kaybı ortalamayı ödüllendirdiği için görseller bulanık çıkıyor.' },
+    { name: 'Diffusion', say: 'Diffusion kalitede de çeşitlilikte de en iyisi ve basit bir gürültü tahmin kaybıyla kararlı eğitiliyor. Bedelini hızda ödüyor, çünkü bir görsel üretmek için ağı onlarca kez çalıştırmak gerekiyor. 10. bölümde göreceğin gibi bu yavaşlığın bir kısmı VAE’ler ve GAN’ler sayesinde azaltılıyor.' },
+  ]}
+  rows={[
+    { k: 'KALİTE', v: [3, 1, 3], cells: ['Keskin ve gerçekçi', 'Bulanık olmaya meyilli', 'Bugün en iyisi'] },
+    { k: 'ÇEŞİTLİLİK', v: [1, 3, 3], cells: ['Mode collapse riski', 'Verinin tamamını kapsıyor', 'Verinin tamamını kapsıyor'] },
+    { k: 'ÜRETİM HIZI', v: [3, 3, 1], cells: ['Tek ileri geçiş', 'Tek ileri geçiş', 'Onlarca adım'] },
+    { k: 'EĞİTİM KARARLILIĞI', v: [1, 3, 3], cells: ['İki ağın hassas dengesi', 'Tek kayıp, düzgün iner', 'Basit kayıp, kararlı'] },
+    { k: 'ENCODER / LATENT', v: [1, 3, 2], cells: ['Encoder yok', 'Encoder ve düzgün latent', 'Latent görselle aynı boyutta'] },
+  ]}
+  text={{ hint: 'Bir modelin adına tıkla, o ailenin tablodaki yerini burada bir paragrafla anlatayım.' }}
+  note="1–3 arası kaba puanlar, ailelerin tipik davranışını gösteriyor. Her ailede bu tabloyu zorlayan modeller var: VQ-VAE ve NVAE gibi VAE’ler çok daha keskin, distillation uygulanmış diffusion modelleri ise 1–4 adımda üretiyor."
+/>
+
+Tabloyu okurken üç ailenin zayıf noktalarının birbirini tamamladığına dikkat et. VAE’nin bulanıklığı GAN’in keskinliğiyle, diffusion’ın yavaşlığı da VAE’nin sıkıştırmasıyla ve GAN’in tek adımlık hızıyla dengelenebiliyor. Bugünün sistemleri tam olarak bunu yapıyor ve bir sonraki bölüm bununla ilgili.
+
+## 10. Bugün nerede yaşıyorlar?
+
+### VAE, latent diffusion’ın sıkıştırıcısı
+
+Stable Diffusion’ın dayandığı latent diffusion makalesi (Rombach ve ark.) diffusion’ın yavaşlığına zekice bir çözüm getirdi. Diffusion’ı doğrudan pikseller üzerinde çalıştırmak yerine, önce bir autoencoder ile görseli çok daha küçük bir latent’e sıkıştırıyor ve bütün gürültü ekleme ve temizleme işini bu küçük latent üzerinde yapıyor. Stable Diffusion 1.x’te 512×512 piksellik renkli bir görsel 512 × 512 × 3 = 786.432 sayıdan oluşuyor. Encoder bunu 64 × 64 × 4 = 16.384 sayılık bir latent’e indiriyor, yani diffusion modeli 48 kat daha az sayıyla uğraşıyor.
+
+Bu autoencoder, VAE’deki KL terimini hafif bir ağırlıkla kullanıyor. diffusers kütüphanesinde sınıfının adı da bu yüzden `AutoencoderKL` ve araçlarda bu parçaya kısaca “VAE” deniyor. İşin ilginç yanı, makale bu autoencoder’ı eğitirken bulanıklığı önlemek için piksel farkının yanına bir de *adversarial* kayıp ekliyor. Yani küçük bir discriminator, decoder’ın çıktılarının gerçek görsel parçaları gibi görünüp görünmediğini denetliyor. Kısacası bugün bir görsel üretim aracını her kullandığında, hem VAE fikriyle hem de bir GAN discriminator’ıyla eğitilmiş bir decoder çalışıyor.
+
+<Steps
+  n={7}
+  caption="Latent diffusion’da VAE’nin yeri (Stable Diffusion 1.x ölçüleri)"
+  steps={[
+    { label: '1 · Sıkıştır', code: '512×512×3 → 64×64×4', note: 'VAE encoder görseli 48 kat daha küçük bir latent’e indiriyor. Eğitimde ve görselden görsele işlerde kullanılıyor.' },
+    { label: '2 · Üret', code: 'gürültü → latent', note: 'Diffusion modeli LL-G2’deki adımları bu küçük latent üzerinde yapıyor. Metinden üretimde iş saf gürültüden başlıyor.' },
+    { label: '3 · Aç', code: '64×64×4 → 512×512×3', note: 'VAE decoder temizlenmiş latent’i piksellere geri çeviriyor. Gördüğün her görsel en son bu adımdan geçiyor.' },
+  ]}
+/>
+
+### GAN, hızın ve keskinliğin gerektiği yerde
+
+GAN’ler de iki yerde canlı. Birincisi süper çözünürlük, yani küçük bir görseli büyütürken eksik ayrıntıları tamamlamak. ESRGAN (2018) ve Real-ESRGAN (2021) gibi GAN tabanlı modeller, fotoğraf düzenleme araçlarında ve diffusion arayüzlerindeki “upscale” seçeneklerinin arkasında hâlâ çok yaygın. Bu işte tek adımda üretmek büyük bir avantaj ve istenen şey de tam olarak keskinlik.
+
+İkincisi hızlı diffusion modelleri. Stability AI’ın 2023 sonunda yayımladığı SDXL Turbo, *adversarial diffusion distillation* adlı bir yöntemle eğitildi. Bu yöntemde yavaş bir diffusion modeli öğretmen oluyor, öğrenci model ise birkaç adımda üretmeyi öğrenirken bir discriminator tarafından da denetleniyor. Sonuçta 1 ile 4 arası adımda görsel üreten bir model ortaya çıkıyor. Yani GAN’in fikri, diffusion’ı hızlandırmak için yeniden kullanılıyor.
+
+VAE fikri LL-G4’te göreceğin multimodal modellerde de karşına çıkacak. Görselleri token’lara çeviren bazı yöntemler, örneğin VQ-VAE (2017), latent’i sürekli sayılar yerine bir sözlükten seçilen kodlarla temsil ediyor. Bu sayede bir görsel, LL-02’deki metin token’larına benzeyen parçalara bölünebiliyor.
+
+## 11. Kendin dene
+
+Bu bölümde iki deney var. İlki Şekil 4’teki oyunun gerçeğini oynuyor ve 1 boyutlu bir GAN’i birkaç saniyede CPU’da eğitiyor. İkincisi Stable Diffusion 1.x ile kullanılan gerçek bir VAE’yi indirip bir fotoğrafını latent’e sıkıştırıyor ve geri açıyor.
+
+```python title="gan_1d.py"
+# pip install torch
+import torch
+import torch.nn as nn
+
+torch.manual_seed(0)
+
+def gercek(n):   # gerçek veri: ortalaması 4, standart sapması 1,25 olan sayılar
+    return 4 + 1.25 * torch.randn(n, 1)
+
+def gurultu(n):  # generator’ın girdisi: z ~ N(0, 1)
+    return torch.randn(n, 1)
+
+G = nn.Sequential(nn.Linear(1, 32), nn.ReLU(), nn.Linear(32, 1))
+D = nn.Sequential(nn.Linear(1, 32), nn.ReLU(), nn.Linear(32, 1))  # logit verir, sigmoid kaybın içinde
+optG = torch.optim.Adam(G.parameters(), lr=1e-3)
+optD = torch.optim.Adam(D.parameters(), lr=1e-3)
+bce = nn.BCEWithLogitsLoss()
+bir, sifir = torch.ones(256, 1), torch.zeros(256, 1)
+
+for adim in range(4001):
+    # 1) Discriminator: gerçeğe 1, sahteye 0 desin
+    x, sahte = gercek(256), G(gurultu(256)).detach()
+    lossD = bce(D(x), bir) + bce(D(sahte), sifir)
+    optD.zero_grad(); lossD.backward(); optD.step()
+
+    # 2) Generator: discriminator sahteye 1 desin (non-saturating kayıp)
+    lossG = bce(D(G(gurultu(256))), bir)
+    optG.zero_grad(); lossG.backward(); optG.step()
+
+    if adim % 500 == 0:
+        with torch.no_grad():
+            s = G(gurultu(10000))
+        print(f"adım {adim:4d} | ortalama {s.mean():5.2f} | std {s.std():4.2f} | lossD {lossD.item():.3f} | lossG {lossG.item():.3f}")
+```
+
+```python title="sd_vae.py"
+# pip install diffusers torch pillow numpy
+import numpy as np
+import torch
+from PIL import Image
+from diffusers import AutoencoderKL
+
+vae = AutoencoderKL.from_pretrained("stabilityai/sd-vae-ft-mse")  # Stable Diffusion 1.x için ince ayarlanmış VAE
+
+img = Image.open("foto.jpg").convert("RGB").resize((512, 512))     # kendi fotoğrafın
+x = torch.from_numpy(np.array(img)).float().permute(2, 0, 1)[None] / 127.5 - 1  # [-1, 1] aralığı
+
+with torch.no_grad():
+    bulut = vae.encode(x).latent_dist           # encoder’ın bulutu: μ ve σ
+    print("girdi :", tuple(x.shape), "=", x.numel(), "sayı")
+    print("latent:", tuple(bulut.mean.shape), "=", bulut.mean.numel(), "sayı")
+    print("ortalama σ:", bulut.std.mean().item())
+    z = bulut.sample()                          # z = μ + σ·ε
+    y = vae.decode(z).sample
+
+out = ((y[0].permute(1, 2, 0).clamp(-1, 1) + 1) * 127.5).byte().numpy()
+Image.fromarray(out).save("geri_acilan.png")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyada generator’ın ürettiği sayıların ortalaması birkaç yüz adımda 4’e yaklaşıyor, çünkü gerçek verinin yerini bulmak oyunun kolay kısmı. Standart sapmaya ise dikkatle bak. Benim çalıştırmamda ortalama 4 civarına oturduğu halde standart sapma 0,5 ile 2,2 arasında gidip geldi, yani generator verinin ne kadar yayıldığını bir türlü sabitleyemedi. Bu, 7. bölümde anlattığım kovalamacanın küçük bir örneği. lossD değerinin de 6. bölümde hesapladığımız 1,386’nın etrafında dolaştığını göreceksin. Sayılar bilgisayarına ve PyTorch sürümüne göre biraz değişebilir. Öğrenme oranını 1e-4’e indirip farkı gözlemlemeni öneririm.
+
+İkinci dosya ilk çalıştırmada birkaç yüz MB’lık bir model indiriyor. Çıktıda 786.432 sayılık girdinin 16.384 sayılık bir latent’e indiğini, yani 10. bölümdeki 48 katlık sıkıştırmayı göreceksin. `geri_acilan.png` dosyasını orijinal fotoğrafla yan yana açıp küçük yazılara ve yüz ayrıntılarına bak. Genel görüntü neredeyse aynı kalırken en ince ayrıntılarda küçük kayıplar fark edeceksin. Stable Diffusion’ın küçük yazıları ve uzaktaki yüzleri zor çizmesinin sebeplerinden biri de bu sıkıştırma.
+
+<Callout type="hata">
+Sık yapılan hata, GAN eğitimini kayıp eğrisine bakarak değerlendirmek. Sıradan bir modelde kaybın düşmesi iyiye işaret, ama GAN’de iki ağ birbirine karşı oynadığı için iki kayıp da inip çıkmaya devam ediyor ve “kayıp düştü, model iyileşti” diyemiyorsun. Discriminator’ın kaybı sıfıra yaklaşıyorsa bu kötü bir işaret, çünkü generator’a artık gradient gitmiyor demek. Bu yüzden GAN eğitiminde ara ara örnek üretip gözle bakmak ve FID gibi örneklerin kalitesini ve çeşitliliğini ölçen metrikleri kullanmak gerekiyor.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Sıradan bir autoencoder’ın latent uzayından rastgele nokta seçip decoder’a verince neden anlamsız görseller çıkıyor?', a: 'Kaybı sadece girdiyi geri çizmeyi istediği için encoder noktaları uzayın birkaç köşesine, arada büyük boşluklar bırakarak yerleştiriyor. Decoder bu boşluklardan hiç örnek görmediği için oralarda ne çizeceğini bilmiyor.' },
+    { q: 'VAE’de encoder ne veriyor ve decoder’a giden z nasıl bulunuyor?', a: 'Encoder tek bir nokta yerine bir bulut veriyor ve bu bulutu, merkezini gösteren μ ile yayılmasını gösteren σ tarif ediyor. Decoder’a giden z’yi bulmak için standart normal dağılımdan bir ε çekiliyor ve z = μ + σ·ε hesaplanıyor.' },
+    { q: 'Reparameterization trick hangi sorunu çözüyor?', a: 'Buluttan doğrudan örnek çekmenin türevi yok, bu yüzden gradient μ ve σ’ya ulaşamıyor. Rastgeleliği ε’a taşıyınca z, μ ve σ’nın sıradan bir fonksiyonu oluyor ve backpropagation çalışıyor.' },
+    { q: 'VAE kaybındaki KL terimi olmasaydı ne olurdu?', a: 'Encoder σ’yı sıfıra yaklaştırıp bulutları noktalara çevirir ve onları birbirinden uzağa koyardı. Sıradan autoencoder’ın delikli latent uzayına geri dönerdik. KL bulutları merkeze yakın ve yeterince geniş tutuyor.' },
+    { q: 'μ = 0, σ = 1 olan bir bulutun KL değeri kaç ve neden?', a: 'KL değeri 0 çıkıyor. Formül ½ · (μ² + σ² − ln σ² − 1) = ½ · (0 + 1 − 0 − 1) = 0 veriyor, çünkü bu bulut zaten standart normal dağılımın kendisi ve ondan hiç sapmıyor.' },
+    { q: 'GAN’de generator gerçek veriyi hiç görmüyorsa neyi taklit edeceğini nereden öğreniyor?', a: 'Bunu discriminator’ın gradient’lerinden öğreniyor. Discriminator’ın puanının hangi yönde arttığı, generator’a ürettiği örnekleri nereye kaydırması gerektiğini söylüyor.' },
+    { q: 'GAN eğitimi teorik dengeye ulaştığında discriminator ne yapıyor ve kaybı kaç oluyor?', a: 'Her örneğe 0,5 puan veriyor, yani gerçekle sahteyi ayıramıyor. İki binary cross-entropy’nin toplamı olarak yazılan kaybı 2 × ln 2 ≈ 1,386 oluyor.' },
+    { q: 'Mode collapse nedir, neden olur?', a: 'Mode collapse, generator’ın verinin birden fazla tepesinden sadece birini ya da birkaçını üretip geri kalanını atlaması demek. Bu oluyor, çünkü generator’ın kaybı açısından tek bir iyi cevap bulmak bütün tepeleri dengelemekten daha kolay. Discriminator onu oradan kovaladığında da generator başka bir tepeye kaçıyor.' },
+    { q: 'Stable Diffusion’da VAE ne iş yapıyor?', a: 'Encoder 512×512×3 görseli 64×64×4 latent’e (48 kat daha az sayı) sıkıştırıyor, diffusion bu latent üzerinde çalışıyor ve en sonda decoder latent’i piksellere geri çeviriyor.' },
+  ]}
+/>

@@ -4,5 +4,490 @@ code: "LL-19"
 line: "ll"
 order: 19
 shortName: "Reasoning"
+subtitle: Why does writing out the steps before the answer give a model more compute, and who pays for it?
+description: "Chain-of-thought prompting, why intermediate tokens help, self-consistency, test-time compute, reasoning models trained with RL (o1, DeepSeek-R1, GRPO), thinking tokens and budgets, the latency and cost math, and how honest reasoning traces really are. With interactive examples."
 why: "When are models that think before answering worth it, and when are they just slow?"
+quip: "Every token is a forward pass. Thinking longer means computing more."
+readingMinutes: 40
+practiceMinutes: 25
+updated: 2026-12-22
+resources:
+  - kind: COURSE
+    title: "LLM Course · Chapter 12: Build Reasoning Models"
+    source: Hugging Face · course
+    note: Reads the DeepSeek-R1 paper in plain language, works through GRPO step by step and has you train a small model with GRPO in TRL. Read it alongside section 6 of this station.
+    url: https://huggingface.co/learn/llm-course/chapter12/1
+  - kind: BLOG
+    title: "Open-R1: a fully open reproduction of DeepSeek-R1"
+    source: Hugging Face · blog
+    note: What is open and what is missing in the R1 recipe, and the plan to reproduce it in the open.
+    url: https://huggingface.co/blog/open-r1
+  - kind: BLOG
+    title: Learning to reason with LLMs
+    source: OpenAI · blog
+    note: The o1 announcement. This is where the chart showing accuracy rising with both train-time RL compute and test-time thinking lives.
+    url: https://openai.com/index/learning-to-reason-with-llms/
+  - kind: DOCS
+    title: Extended thinking
+    source: Anthropic · docs
+    note: Turning thinking on in Claude, the effort setting, how thinking blocks come back and how they are billed.
+    url: https://platform.claude.com/docs/en/build-with-claude/extended-thinking
+  - kind: REPO
+    title: huggingface/open-r1
+    source: GitHub · code
+    note: The open-source reproduction of the R1 recipe, with GRPO training scripts and datasets.
+    url: https://github.com/huggingface/open-r1
+papers:
+  - title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
+    authors: Wei et al.
+    year: 2022
+    note: Shows how putting step-by-step worked examples in the prompt makes large models much better at math.
+    url: https://arxiv.org/abs/2201.11903
+  - title: Large Language Models are Zero-Shot Reasoners
+    authors: Kojima et al.
+    year: 2022
+    note: What “Let’s think step by step” does on its own.
+    url: https://arxiv.org/abs/2205.11916
+  - title: Self-Consistency Improves Chain of Thought Reasoning in Language Models
+    authors: Wang et al.
+    year: 2022
+    note: Sample several reasoning paths and pick the answer by majority vote.
+    url: https://arxiv.org/abs/2203.11171
+  - title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models"
+    authors: Shao et al.
+    year: 2024
+    note: The paper that introduced GRPO.
+    url: https://arxiv.org/abs/2402.03300
+  - title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning"
+    authors: DeepSeek-AI
+    year: 2025
+    note: An open-weights model and recipe showing that reasoning can emerge from pure RL with verifiable rewards.
+    url: https://arxiv.org/abs/2501.12948
+  - title: Reasoning Models Don’t Always Say What They Think
+    authors: Chen et al. (Anthropic)
+    year: 2025
+    note: Measures how well reasoning traces reflect what the model actually relied on.
+    url: https://arxiv.org/abs/2505.05410
+sideNote: I use the word “thinking” in this station because it’s convenient. Technically, what happens is that the model generates extra tokens before the answer. How much those tokens resemble human thought is a separate debate, and we come back to it in section 9.
+seeAlso: [LL-06, LL-09, LL-16, LL-20]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Ll19DualAnswer from '../../../../../components/mdx/Ll19DualAnswer.astro';
+import Ll19Samples from '../../../../../components/mdx/Ll19Samples.astro';
+import Ll19BudgetChart from '../../../../../components/mdx/Ll19BudgetChart.astro';
+import Ll19DecisionFlow from '../../../../../components/mdx/Ll19DecisionFlow.astro';
+
+In LL-06 we saw that a language model only ever picks the next token. In LL-09 we saw how RLHF nudges a model toward answers people like, and in LL-16 we saw that every new token costs some time and some money. This station is where those three ideas meet, because what we call a “reasoning model” is a language model that deliberately generates a lot of intermediate tokens before it writes the answer, and that was trained with RL to do so.
+
+If you’ve never looked into this before, don’t worry. I’ll show every idea first with a real example and an animation, then explain the same idea in plain words, and the formulas come last. By the end of this station you’ll be able to answer three questions. First, why does writing out the steps before the answer make a model better? Second, how did models like OpenAI o1 and DeepSeek-R1 pick up this habit? Third, and to me the most important one, when should you turn reasoning on in your own work, and when do you just get a slower and more expensive answer?
+
+## 1. Same question, two answers
+
+In 2022, Jason Wei and colleagues at Google ran a simple experiment. They gave PaLM, a 540-billion-parameter model, grade-school math word problems. In one setup the examples in the prompt showed only the answers, and in the other they also showed the steps that led to each answer. Same model, same questions; the only difference was the format of the examples. The problem below is the one in the paper’s first figure, and both answers are the ones the model gave there.
+
+Use NEXT to go one step at a time, or press PLAY to watch both answers being written side by side. Each little box is a piece the model produced, and the orange bar underneath shows how many tokens were generated on that side.
+
+<Ll19DualAnswer
+  n={1}
+  label="Direct answer vs step-by-step answer"
+  question="The cafeteria had 23 apples. If they used 20 to make lunch and bought 6 more, how many apples do they have?"
+  sides={[
+    { title: 'DIRECT ANSWER', text: 'The answer is 27.', verdict: 'WRONG', ok: false },
+    { title: 'STEP-BY-STEP ANSWER', text: 'The cafeteria had 23 apples originally. ¦ They used 20 to make lunch. ¦ So they had 23 − 20 = 3. ¦ They bought 6 more apples, ¦ so they have 3 + 6 = 9. ¦ The answer is 9.', verdict: 'RIGHT', ok: true },
+  ]}
+  stages={[
+    { caption: 'Both sides run the same model on the same question. On the left, the examples in the prompt showed only answers, so the model gets ready to write the answer right away. On the right, the examples showed worked solutions, so the model will write the steps first.', l: 0, r: 0 },
+    { caption: 'The model on the left wrote its answer in a handful of tokens and stopped. It had to squeeze all of the arithmetic, a subtraction and an addition, into the few forward passes it ran while producing those tokens. The model on the right has so far only restated the problem in its own words.', l: 1, r: 2 },
+    { caption: 'The model on the right wrote its first intermediate result, 23 − 20 = 3. That number now sits in the text. For every token it produces from here on, the model can look back at that 3, so it doesn’t have to “keep it in its head”.', l: 1, r: 3 },
+    { caption: 'In the second step the model uses the 3 it just wrote and adds 6. Each step is a small, easy operation on its own, because the hard part, deciding what to do in which order, has been spread out across the written text.', l: 1, r: 5 },
+    { caption: 'Here’s the result. The model that answered directly said 27 and got it wrong. The model that went step by step reached 9, the right answer. It produced roughly ten times as many tokens, which means roughly ten times as much compute, and it took that much longer.', l: 1, r: 6, verdict: true },
+  ]}
+  text={{ question: 'QUESTION', counter: '{n} tokens · {n} forward passes' }}
+  note="The question and both answers are taken from Figure 1 of Wei et al. (2022). The boxes are shown word by word; the real token count depends on the tokenizer and would be a little different."
+/>
+
+The difference in the figure is called *chain-of-thought*, or CoT for short. Wei and colleagues showed that with only eight such worked examples in the prompt, PaLM reached the best result reported at the time on GSM8K, a benchmark of grade-school math problems, beating even a GPT-3 that had been fine-tuned specifically for the task and paired with a verifier model. Nobody touched the model’s weights; only the format of the answer changed.
+
+At first glance that result is a little strange. It’s the same model, and it knows the same things. Why does it get the right answer just because it writes out the steps? In the next section we’ll see that there is nothing magical about it, and that it comes down mostly to how much computation the model gets to do.
+
+## 2. Why it works: a fixed amount of compute per token
+
+You may remember from LL-01 and LL-06 that to produce one token, the model runs the whole text through all of its layers once. We call this a *forward pass*. Here’s the key detail. The amount of computation in one forward pass doesn’t depend on how hard the question is. For the first token of the answer to “What is the capital of France?” and for the first token of the answer to a tricky probability question, the model goes through the same number of layers and does roughly the same number of multiplications and additions.
+
+We can put a rough but useful number on this. A model with N parameters does about 2 × N operations for every token it generates, because each parameter is multiplied once and the result is added once:
+
+```text
+compute per token ≈ 2 × N operations
+
+For a model with 8 billion parameters:
+  2 × 8,000,000,000 = 16 billion operations / token
+
+Direct answer   ("The answer is 27.")      ≈     5 tokens  →      80 billion operations
+Step-by-step    (Figure 1, right side)     ≈    45 tokens  →     720 billion operations
+Reasoning model (4,000 thinking tokens)    ≈ 4,000 tokens  →  64,000 billion operations
+```
+
+In other words, a model that answers directly has to solve the whole problem, however hard it is, inside a few forward passes. Because the number of layers is fixed, a single forward pass can only chain together a limited number of steps. A step-by-step answer instead breaks the problem into many small pieces and spends separate forward passes on each of them. So CoT gives the model the chance to spend more compute on harder questions.
+
+The second reason matters just as much. The model appends every token it produces to the text, and it looks at the whole text when producing the next one. That means the intermediate results it writes down work like scratch paper. In Figure 1, the moment the model wrote “23 − 20 = 3”, it no longer had to hold that 3 anywhere hidden, because the number was right there in the text and attention could look straight at it in the next step. Think of someone trying to multiply two three-digit numbers in their head, and the same person doing it on paper. They’re equally smart, but on paper they make far fewer mistakes because they don’t have to keep the partial results in memory.
+
+<PullQuote>Every token is a forward pass. Thinking longer means computing more.</PullQuote>
+
+These two observations have an important consequence, and the rest of the station builds on it. Training a bigger model isn’t the only way to buy more compute. You can also make the same model generate more tokens at answer time. This is called *test-time compute*, and we’ll come back to it in section 5.
+
+## 3. Chain-of-thought prompting: talking the model into writing steps
+
+Before reasoning models existed, the prompt was the only way to get this behavior out of a model. There are two common ways to do it.
+
+The first is what Wei and colleagues did, *few-shot CoT*. You put a few questions in the prompt, each with a step-by-step solution, and add your own question at the end. As we saw in LL-06, the model tries to continue the text, so it copies the format of the examples and writes out the steps for your question too.
+
+The second is *zero-shot CoT*, published the same year by Kojima and colleagues. They used no examples at all and simply started the answer with “Let’s think step by step.” That single sentence took OpenAI’s text-davinci-002 from 17.7% to 78.7% on the MultiArith arithmetic benchmark, and from 10.4% to 40.7% on GSM8K.
+
+There’s one more lesson in these papers. Wei and colleagues found that CoT barely helped small models and sometimes even hurt them. Small models wrote fluent-sounding but illogical steps and ended up at the wrong answer. The benefit only became clear once models were large enough, around 100 billion parameters in their experiments. So writing steps doesn’t give a model a new ability; it lets the model use what it already knows with more compute.
+
+<Callout type="not">
+Most of today’s chat models already learned to write out steps for math and logic questions during instruction tuning and RLHF. That’s why “think step by step” doesn’t make the huge difference it did in 2022. With reasoning models you don’t need the sentence at all, because the thinking phase is part of how the model was trained.
+</Callout>
+
+## 4. Self-consistency: think a few times, trust the majority
+
+A model that reasons step by step can still go wrong. If it writes a wrong number in one step, every step after that builds on the wrong number. In 2022, Wang and colleagues proposed a very simple fix. Instead of asking the model once, you ask it several times with a bit of randomness from temperature, which we met in LL-11. Each time the model takes a slightly different path. Then you look only at the final answers and pick the one that comes up most often. This is called *self-consistency*.
+
+In the animation below, we ask the model the question from Figure 1 five times. Each row is a separate attempt, and the box on the right is the answer that attempt arrived at.
+
+<Ll19Samples
+  n={2}
+  label="Self-consistency: five attempts, one vote"
+  mode="vote"
+  question="The cafeteria had 23 apples. If they used 20 to make lunch and bought 6 more, how many apples do they have?"
+  attempts={[
+    { trace: '23 − 20 = 3, then 3 + 6 = 9.', ans: '9' },
+    { trace: '23 + 6 = 29, then 29 − 20 = 9.', ans: '9' },
+    { trace: '20 + 6 = 26, plus 1 more… 27.', ans: '27' },
+    { trace: 'Used 20, bought 6, so a net drop of 14: 23 − 14 = 9.', ans: '9' },
+    { trace: '23 − 20 = 3. The answer is 3.', ans: '3' },
+  ]}
+  stages={[
+    { caption: 'The model answers the question for the first time. Because temperature is above zero, it will pick slightly different tokens on each attempt, so it may take different routes.', show: 1, step: 0 },
+    { caption: 'All five attempts are in. One subtracted first and then added, one added first, one worked out the net change. Two attempts went wrong along the way: one made a meaningless addition, the other forgot to add the 6 apples.', show: 5, step: 0 },
+    { caption: 'Now we set the reasoning aside and look only at the final answers. The correct paths differ from each other, but they all land on the same answer. The wrong paths tend to scatter across different wrong answers.', show: 5, step: 1 },
+    { caption: 'We count the answers. 9 got three votes, 27 got one and 3 got one, so 9 is chosen. If we had trusted a single attempt, we might have gotten 27 or 3; the majority of five attempts found the right answer.', show: 5, step: 2 },
+  ]}
+  text={{ question: 'QUESTION', attempt: 'ATTEMPT', answer: 'ANSWER', tally: 'VOTES', winner: '← CHOSEN' }}
+  note="Illustrative: I wrote these attempts myself. Real attempts are longer and their mistakes are subtler."
+/>
+
+The intuition goes like this. A hard problem can have many different routes to the right answer, but all of them meet at the same answer. Faulty routes go off track at random places, so they scatter across different wrong answers. That’s why, when a crowd forms around one answer, that answer is likely to be right. With this method Wang and colleagues improved CoT on GSM8K by 17.9 points.
+
+We can see this with a small calculation. Say the model finds the right answer 60% of the time on a single attempt. To look at the worst case, assume all the wrong answers are the same wrong answer. For the majority of five attempts to be right, at least three must be right, and we can work out that probability by hand with the binomial distribution:
+
+```text
+P(exactly 3 right) = C(5,3) × 0.6³ × 0.4² = 10 × 0.216 × 0.16 = 0.3456
+P(exactly 4 right) = C(5,4) × 0.6⁴ × 0.4  =  5 × 0.1296 × 0.4 = 0.2592
+P(all 5 right)     = 0.6⁵                                      = 0.0778
+                                                      total ≈ 0.68
+```
+
+An accuracy of 60% on a single attempt becomes 68% with a majority of five, and that’s the worst case. When the wrong answers scatter, as in Figure 2, the gain is bigger. Two caveats, though. First, if the wrong answers pile up on one value and the model is wrong more often than not, voting makes the wrong answer stronger. Second, five attempts mean five times the tokens and five times the cost. Self-consistency is also a form of test-time compute, and the bill grows directly with the number of attempts.
+
+## 5. Test-time compute: turning thinking time into a dial
+
+The two methods we’ve seen so far have one thing in common: they spend more compute at answer time without changing the model. CoT makes a single answer longer, and self-consistency produces several answers. In September 2024, when OpenAI introduced o1, it presented this idea openly as a scaling axis. A chart in the announcement showed o1’s accuracy rising steadily with both the RL compute spent during training and the compute spent thinking at test time.
+
+The numbers in the same announcement show how large the gap can be. On the 2024 AIME, a hard math competition for US high school students, GPT-4o solved 12% of problems on average. o1 reached 74% with a single attempt and 83% with a majority vote over 64 attempts. A study by Snell and colleagues the same year reached a similar conclusion: for some kinds of problems, spending test-time compute wisely can be more efficient than making the model bigger.
+
+In practice, this means you have a dial. As you turn it up the model thinks longer and accuracy rises up to a point, but latency and cost rise too. In the chart below I drew this relationship for two kinds of questions. Move the slider to change the thinking budget and watch how accuracy changes, along with the time and cost shown underneath.
+
+<Ll19BudgetChart
+  n={3}
+  label="Thinking budget, accuracy and the bill"
+  budgets={[0, 512, 1024, 2048, 4096, 8192, 16384, 32768]}
+  series={[
+    { name: 'hard math question', acc: [22, 34, 45, 55, 63, 68, 71, 72] },
+    { name: 'simple lookup question', acc: [93, 93, 94, 93, 93, 92, 93, 92] },
+  ]}
+  speed={60}
+  price={10}
+  answer={200}
+  says={[
+    'Thinking is off. The model writes only the 200-token answer and finishes in about 3 seconds. It already does very well on the simple lookup question, but on the hard math question it finds the right answer only about one time in five.',
+    'We gave the model 512 tokens of room to think. Accuracy on the hard question jumps right away, because the model can now write out intermediate steps. Nothing changes on the simple question, because finding that answer never needed an intermediate step.',
+    'The budget is now 1,024 tokens. The gain on the hard question continues. The time has also grown to about 20 seconds, and the user is starting to notice the wait.',
+    'At 2,048 tokens, accuracy on the hard question is more than double where it started. In this region, every extra thinking token is still a good investment.',
+    'At 4,096 tokens the curve is getting flatter: we doubled the budget, but accuracy rose less than the time before. The wait is now over a minute.',
+    'At 8,192 tokens the gain on the hard question is only a few points. Meanwhile, 1,000 requests cost about 40 times what they cost with thinking off.',
+    'At 16K tokens the curve has almost flattened out. At this point, a stronger model, a better prompt or self-consistency may be a smarter use of money than more thinking time.',
+    'At 32K tokens the gain is one point and the wait is over nine minutes. For the simple lookup question, every cent spent on this budget was wasted, because accuracy never moved from where it started.',
+  ]}
+  text={{ slider: 'THINKING BUDGET', off: 'off', xAxis: 'THINKING TOKENS (each step 2×)', yAxis: 'ACCURACY %', acc: 'ACCURACY', pctTpl: '{v}%', tokens: 'OUTPUT TOKENS', latency: 'TIME', latencyTpl: '{v} s', cost: '1,000 REQUESTS', costTpl: '${v}', costPer: 1000 }}
+  note="Illustrative data: the shape of the curves follows the general trend in the o1 and R1 papers, but the numbers are made up. I assumed 60 tokens per second, $10 per million output tokens, and that the model uses its entire budget."
+/>
+
+Two lessons come out of this chart. First, accuracy grows roughly logarithmically with the thinking budget. Each time you double the budget along the horizontal axis you get a roughly constant gain, but after a while even that gain shrinks and the curve flattens. Cost and time, on the other hand, grow linearly with the budget. Second, all of this only applies to questions that need intermediate steps. When the answer is just recalling a fact, the model can’t conjure that fact out of nowhere, however long it thinks. As we saw in LL-12, long thinking sometimes does nothing more than dress up a wrong fact in a convincing argument.
+
+## 6. How reasoning models are trained
+
+CoT you get from a prompt has a limit. The model can only imitate the reasoning styles it saw in its training data, and very little text on the internet contains the trial and error that goes through someone’s head while they solve a problem. People usually write up the clean version of the solution. What’s new in models like o1 and R1 is that instead of imitating ready-made examples, they learn long, useful ways of thinking by trial and error, in other words through reinforcement learning (RL).
+
+### 6.1. Verifiable rewards
+
+When we talked about RLHF in LL-09, we saw that answers are scored by a *reward model* trained on human preferences. That approach has a weak spot. The reward model is a neural network too, so it can be fooled, and the model being trained may learn to find patterns the reward model likes instead of actually getting better. This is called *reward hacking*.
+
+In areas like math and code there’s a much sturdier source of reward, because a program can check whether the answer is right. For a math problem you compare the model’s final answer with the known correct answer, and for code you run the model’s program against tests. These are called *verifiable rewards*, and the approach is often called RLVR (reinforcement learning with verifiable rewards). The reasoning training in the DeepSeek-R1 paper did exactly this. At that stage it used no neural reward model and defined just two rule-based rewards. An accuracy reward checked whether the answer was correct, and a format reward checked whether the model put its thinking between `<think>` and `</think>` tags.
+
+Notice that the reward only looks at the final answer. Nobody tells the model which steps to write; it only learns whether it reached the right answer. So the model has to discover, on its own, the thinking habits that get it to the right answer more often.
+
+### 6.2. GRPO: a group of attempts, one comparison
+
+For this training DeepSeek used an RL algorithm called GRPO (Group Relative Policy Optimization). GRPO was first introduced in the DeepSeekMath paper in 2024, and compared with the PPO from LL-09 its idea is surprisingly simple. For each question you sample a group of answers from the model, score each answer with the reward, and compare each answer with the group average. Answers that beat the average become more likely, and the ones below it become less likely. In the animation below you can follow this step by step with a small group of six attempts.
+
+<Ll19Samples
+  n={4}
+  label="GRPO: six attempts, reward and update"
+  mode="grpo"
+  question="A book has 48 pages. If Sam reads 6 pages a day, how many pages are left after 3 days?"
+  attempts={[
+    { trace: 'In 3 days Sam reads 6 × 3 = 18 pages. 48 − 18 = 30.', ans: '30', r: 1 },
+    { trace: '6 pages a day, so 48 − 6 = 42 left.', ans: '42', r: 0 },
+    { trace: '48 × 3 = 144 pages…', ans: '144', r: 0 },
+    { trace: 'Day 1: 42 left, day 2: 36, day 3: 30.', ans: '30', r: 1 },
+    { trace: '48 / 6 = 8 days in total, 8 − 3 = 5.', ans: '5', r: 0 },
+    { trace: '6 × 3 = 18 pages were read.', ans: '18', r: 0 },
+  ]}
+  stages={[
+    { caption: 'The model in training solves a question with a known answer six times. We call these six answers a group. Thanks to temperature, each attempt takes a slightly different route.', show: 6, step: 0 },
+    { caption: 'The final answer of each attempt is extracted. That final answer is the only thing the reward function looks at; it doesn’t care how nicely the steps in between were written.', show: 6, step: 1 },
+    { caption: 'Rewards are handed out. The right answer is 30, so attempts 1 and 4 get 1 point and the rest get 0. A program gives these points, so there’s no need for a human or a separate reward model.', show: 6, step: 2 },
+    { caption: 'Each attempt’s reward is compared with the group average, and the difference is divided by the standard deviation. The result is called the advantage. The correct attempts sit above the average, so they get a positive advantage, and the wrong ones get a negative one.', show: 6, step: 3 },
+    { caption: 'In the last step the model is updated. Tokens in attempts with a positive advantage become a bit more likely, and tokens in attempts with a negative advantage become a bit less likely. Repeated over thousands of questions, this strengthens the thinking habits that lead to correct answers.', show: 6, step: 4 },
+  ]}
+  text={{ question: 'QUESTION', attempt: 'ATTEMPT', answer: 'ANSWER', reward: 'REWARD', adv: 'ADVANTAGE', stats: 'GROUP STATISTICS', statsTpl: 'mean = {mean}   std = {std}\nadvantage = (reward − {mean}) / {std}', up: '▲ this path is made more likely', down: '▼ this path is made less likely' }}
+  note="Illustrative: I wrote these attempts myself. In real training the group size is usually between 8 and 64, and each attempt is hundreds or thousands of tokens long."
+/>
+
+Let’s do the calculation from the animation by hand. The group has six attempts and the rewards are `[1, 0, 0, 1, 0, 0]`. First we find the mean and the standard deviation, then we subtract the mean from each reward and divide by the standard deviation:
+
+```text
+mean = (1 + 0 + 0 + 1 + 0 + 0) / 6 = 0.333
+
+std = √( [2 × (1 − 0.333)² + 4 × (0 − 0.333)²] / 6 )
+    = √( [2 × 0.444 + 4 × 0.111] / 6 )
+    = √( 1.333 / 6 ) = √0.222 ≈ 0.471
+
+advantage (correct attempt) = (1 − 0.333) / 0.471 ≈ +1.41
+advantage (wrong attempt)   = (0 − 0.333) / 0.471 ≈ −0.71
+```
+
+There’s a detail worth noticing here. The correct attempts get twice the advantage of the wrong ones, because correct answers are rare in this group. When the model only occasionally finds the right answer to a question, that rare correct path gets a strong reward. Now picture a different case: if all six attempts are right, or all six are wrong, every reward equals the mean and every advantage comes out as zero. The model learns nothing from that question. That’s why, when you train with GRPO, the questions in your dataset should be neither too easy nor impossible for the model.
+
+<Callout type="not">
+The TRL library computes the standard deviation by dividing by n − 1 instead of n, because it uses PyTorch’s default. The numbers shift a little (in this group you get +1.29 and −0.65), but the signs and the ratio between them stay the same.
+</Callout>
+
+To see how GRPO differs from PPO, think back to LL-09. To measure how much “better than expected” an answer is, PPO trains a separate neural network, a *value model* (critic), which is usually as large as the model being trained. GRPO instead takes that “expected” value from the average of the other attempts at the same question. So there’s no second large network to train, which saves a lot of memory and compute. Two safety measures from PPO are kept: the size of each update is clipped, and a KL penalty stops the model from drifting too far from where it started.
+
+```text
+Aᵢ = (rᵢ − mean(r₁ … r_G)) / std(r₁ … r_G)
+
+Aᵢ > 0 → make the tokens of attempt i more likely
+Aᵢ < 0 → make the tokens of attempt i less likely
+(update is clipped + KL penalty toward a reference model)
+```
+
+### 6.3. DeepSeek-R1: the thinking grew longer on its own
+
+In their first experiment, DeepSeek took the DeepSeek-V3-Base model and put it straight into RL with these rules, without showing it any examples, and called the result DeepSeek-R1-Zero. The results were striking. On AIME 2024, the model’s single-attempt score rose from 15.6% to 71% over the course of training, and reached 86.7% with majority voting.
+
+Even more interesting, the model’s answers kept getting longer during training even though nobody asked for that. The model discovered by itself that thinking longer on hard questions earned the reward more often. New behaviors showed up along the way. The model started checking its own steps, noticing when an approach wasn’t working, backing up and trying something else. The paper shows an example where the model writes “Wait, wait. Wait. That’s an aha moment I can flag here” in the middle of its thinking, and the researchers called this the *aha moment*.
+
+R1-Zero had problems too. Its thoughts were hard to read, and it could switch from English to Chinese in the middle of a sentence. So the actual DeepSeek-R1 model was trained with a four-stage recipe:
+
+<Steps
+  n={5}
+  caption="DeepSeek-R1’s four-stage training recipe"
+  steps={[
+    { label: '1 · Cold start', code: 'SFT · a few thousand examples', note: 'The base model is fine-tuned on a few thousand carefully chosen examples with readable, long chains of thought.' },
+    { label: '2 · Reasoning RL', code: 'GRPO · verifiable reward', note: 'RL on math, code and logic questions as in R1-Zero, with an extra language-consistency reward so languages don’t get mixed.' },
+    { label: '3 · Rejection sampling', code: 'keep good answers → SFT', note: 'The model generates many answers, the good ones are kept and combined with general chat data for another round of SFT.' },
+    { label: '4 · General RL', code: 'rules + preference reward', note: 'A final round of RL on both verifiable questions and general requests; helpfulness and harmlessness enter the reward too.' },
+  ]}
+/>
+
+The resulting R1 reached 79.8% on AIME 2024, on par with OpenAI’s o1 at the time. The big difference was that R1’s weights were open and the recipe was described in a paper. DeepSeek went one step further and used about 800,000 samples generated by R1 to train smaller Qwen- and Llama-based models, from 1.5 to 70 billion parameters, with SFT alone. This is called *distillation*, and even the 7-billion-parameter distilled model reached 55.5% on AIME 2024. In other words, a large reasoning model’s way of thinking can largely be passed on to a small model through imitation.
+
+Hugging Face’s Open R1 project started right here. The paper described the recipe, but the training data and code weren’t released. Open R1 set out to rebuild those missing pieces in the open. The plan was to first reproduce the distillation results with a dataset distilled from R1, then rebuild the pure RL pipeline behind R1-Zero, and finally show multi-stage training from a base model through SFT and RL, end to end. Thanks to `GRPOTrainer` in the TRL library, you can now train a small model with GRPO yourself, and chapter 12 of the HF LLM course walks you through it.
+
+## 7. Thinking tokens, budgets and the bill
+
+When you send a question to a reasoning model through an API, the model generates a thinking section before it writes the answer. The tokens in that section are called *thinking tokens* or *reasoning tokens*. Depending on the provider you either don’t see them at all or only see a summary, but you pay for every one of them.
+
+Anthropic calls this feature *extended thinking*. When it first shipped with Claude 3.7 Sonnet in early 2025, you set a `budget_tokens` value of at least 1,024 and the model thought for at most that many tokens. On current Claude models that fixed budget has been replaced by *adaptive thinking*. The model decides how much to think based on how hard the question is, and you tell it how thorough to be with the `effort` setting (`low`, `medium`, `high`, `xhigh`, `max`). You can ask for a summary of the thinking (`display: "summarized"`), but the raw chain of thought isn’t shown as is. OpenAI’s reasoning models have a similar `reasoning_effort` setting, and there too you never see the raw reasoning tokens, at most a summary of them. The details vary by provider and by model, but three things hold everywhere:
+
+- Thinking tokens are billed as output tokens, and output tokens usually cost several times more than input tokens.
+- Thinking tokens are produced before the answer, so they add directly to how long the user waits before seeing the first visible word.
+- Thinking tokens also take up room in that request’s context window.
+
+Let’s work out what this means by hand, using the same assumptions as Figure 3. The model produces 60 output tokens per second, a million output tokens cost $10, and the visible answer is 200 tokens:
+
+```text
+Thinking off:  200 tokens
+  time = 200 / 60                    ≈ 3.3 s
+  cost = 200 × $10 / 1,000,000       = $0.002
+
+Thinking on:  4,000 thinking + 200 answer = 4,200 tokens
+  time = 4,200 / 60                  = 70 s
+  cost = 4,200 × $10 / 1,000,000     = $0.042
+
+100,000 requests a month:  $200  →  $4,200   (21×)
+```
+
+In this calculation I ignored input tokens and the time to first token we saw in LL-16, so the real gap may be a bit smaller. But the order of magnitude stays the same. Turning on reasoning can easily make a model 10 to 30 times slower and more expensive. That price is very cheap for finding a nasty bug on the first try, and very expensive for “make this email sound friendlier.”
+
+## 8. When is it worth it, and when is it just slow?
+
+We can boil everything so far down to one rule. Reasoning is worth it when getting the answer right depends on getting several intermediate steps right. When the answer is just recalling a fact, transforming a piece of text or picking a style, there are no intermediate steps, so there’s nothing to think about.
+
+<KeyList
+  items={[
+    { k: 'WORTH IT', t: 'Math and numerical reasoning.', d: 'In multi-step calculations, probability questions and unit conversions, a mistake usually happens at one specific step, so writing out the intermediate results cuts mistakes down noticeably.' },
+    { k: 'WORTH IT', t: 'Code.', d: 'When debugging, making a change that touches several files or designing an algorithm, the model has to work through many steps in the right order. And because you can check whether code passes its tests, this is exactly the area reasoning models were trained on with RL.' },
+    { k: 'WORTH IT', t: 'Multi-step planning and agents.', d: 'Deciding which tool to call in which order, planning a schedule or a route under constraints, and connecting conditions spread across a long document all involve intermediate decisions that depend on each other.' },
+    { k: 'SKIP IT', t: 'Simple lookup questions.', d: '“What’s the population of Chicago?” The model either knows it or it doesn’t. Thinking longer doesn’t create the fact; if the fact is wrong, it just writes a more convincing justification.' },
+    { k: 'SKIP IT', t: 'Style and transformation tasks.', d: 'Tasks like translation, summarizing, rewriting, changing tone or simple classification have no intermediate step to work out. Here a good prompt and the right examples make a much bigger difference than a thinking budget.' },
+    { k: 'SKIP IT', t: 'Latency-sensitive interfaces.', d: 'In autocomplete, voice assistants and short replies in a live chat, every second of waiting is noticeable. If the user won’t wait 30 seconds, even the most accurate answer is useless.' },
+  ]}
+/>
+
+When I make this call on a real project, I ask these four questions in order. In the figure below, think about your own use case and answer each question with YES or NO. At each step you’ll see underneath why I ask that question, and at the end, the reasoning behind the recommendation.
+
+<Ll19DecisionFlow
+  n={6}
+  label="Should I use reasoning?"
+  nodes={[
+    { q: 'Does getting the answer right depend on several intermediate steps? (calculation, chain of logic, planning, code)', say: 'The first question is about the nature of the task. All of a reasoning model’s gains come from intermediate steps. If the answer is just recalling a fact or transforming text, the extra tokens you pay for won’t do anything.', exit: 'no',
+      leaf: { t: 'No need for reasoning', d: 'On tasks without intermediate steps, reasoning only adds latency and cost. Use a fast model or keep effort at its lowest, and improve quality through the prompt and examples instead.', kind: 'no' } },
+    { q: 'Is a fast, non-reasoning model already good enough at this? (Did you measure it with an eval?)', say: 'The second question is about measurement. As we’ll see in LL-20, the healthiest approach is to build a small eval set from your own examples and try the cheap option first. If the non-reasoning model already hits your target, paying more makes no sense.', exit: 'yes',
+      leaf: { t: 'Stay with the fast model', d: 'You measured it and the fast model is good enough. Turning on reasoning now would buy the same quality slower and at a higher price. Keep the eval set and measure again if the task gets harder.', kind: 'no' } },
+    { q: 'Does the user expect an answer within a few seconds? (live chat, voice assistant, autocomplete)', say: 'The third question is about latency. Even if the gain from reasoning is real, you’ll never see it if the user won’t wait 40 seconds.', exit: 'yes',
+      leaf: { t: 'Think briefly or move it to the background', d: 'Try a short think at low effort and measure the latency. If that doesn’t work, move the heavy part to the background: give the user a quick answer right away, run the part that needs reasoning asynchronously and report back later.', kind: 'maybe' } },
+    { q: 'Does a wrong answer cost you more than the extra tokens do?', say: 'The last question is about economics. If a wrong answer costs you a customer, a production incident or an hour of someone’s time, paying a few extra cents per request is very cheap.', exit: 'no',
+      leaf: { t: 'Start at medium effort', d: 'There’s a gain, but mistakes are cheap. Start at medium effort, track accuracy and cost together on your eval set, and only raise the thinking when you see a measurable gain.', kind: 'maybe' } },
+  ]}
+  last={{ t: 'Turn reasoning on', d: 'The task depends on intermediate steps, the fast model isn’t enough, the user can wait and mistakes are expensive. Turn reasoning on at high effort. If it’s critical, add self-consistency or a second step that checks the answer (run the tests, redo the calculation in code).', kind: 'go' }}
+  text={{ yes: 'YES', no: 'NO', reset: 'RESET', start: 'WHY THIS QUESTION?', result: 'RECOMMENDATION' }}
+  note="This flow is the starting point I use in my own projects, so read it as a guide rather than a strict rule. Whichever path you end up on, the final call should come from measurements on your own examples."
+/>
+
+One more warning. Reasoning models sometimes overthink simple questions. On a question with an obvious answer they say “but wait” a few times, re-check the same calculation and burn hundreds of tokens doing it. The literature calls this *overthinking*. Adaptive thinking and effort settings exist precisely to cut that waste, but I still think the safest approach is to start at low effort and raise it only when you need to.
+
+## 9. How much can you trust the reasoning trace?
+
+Reading a reasoning model’s thoughts is very tempting. The model seems to explain what it’s doing step by step, and we naturally assume that shows how it really reached its decision. Unfortunately, it isn’t that simple.
+
+In 2023, Turpin and colleagues showed this with a neat experiment. They made the correct answer in every example in the prompt option (A). The model then leaned toward (A) on new questions too, but its chains of thought never mentioned that pattern; instead they built plausible-sounding arguments for why (A) was right. In 2025, Chen and colleagues at Anthropic asked the same question of reasoning models. They planted hints that gave away the answer in the prompt and measured how often the model mentioned the hint in its thinking in cases where it actually used it. In most settings that rate stayed below 20%.
+
+<Callout type="uyari">
+A reasoning trace is not a reliable record of how the model made its decision. Sometimes it gives you a genuinely useful clue, and it can help a lot when debugging, but the model may have relied on something it never wrote down, or decided on the answer first and built the justification afterwards. So for decisions that matter, don’t stop at reading the thinking; verify the final answer. Redo the calculation in code, run the tests, open the source yourself.
+</Callout>
+
+There’s a practical side to this too. Most current APIs don’t show the raw thinking anyway; they return a summary or nothing at all. So the text you show users in your product as “the model’s thinking” is often a summary of that thinking written by another model.
+
+## 10. Try it yourself
+
+This section has three small experiments. The first two are plain Python and need nothing installed. The third sends a real request to the Claude API and costs a small amount of money.
+
+The first experiment simulates self-consistency. It builds a “model” that is right 60% of the time on each attempt, checks how majority-vote accuracy changes as the number of attempts grows, and verifies the hand calculation from section 4.
+
+```python title="self_consistency.py"
+# Nothing to install, Python 3.8+ is enough
+import random
+from collections import Counter
+from math import comb
+
+RIGHT = "9"
+WRONG = ["27", "3", "29", "15"]
+
+def one_attempt(p_right):
+    # the right answer with probability p_right, otherwise a random wrong answer
+    return RIGHT if random.random() < p_right else random.choice(WRONG)
+
+def majority(n, p_right):
+    answers = [one_attempt(p_right) for _ in range(n)]
+    return Counter(answers).most_common(1)[0][0]
+
+random.seed(42)
+for n in [1, 3, 5, 9, 15]:
+    hits = sum(majority(n, 0.6) == RIGHT for _ in range(20_000))
+    print(f"{n:>2} attempts → accuracy ≈ {100 * hits / 20_000:.1f}%   (token cost {n}x)")
+
+# Worst case from section 4: all wrong answers identical, at least 3 of 5 must be right
+p = 0.6
+print("by hand:", round(sum(comb(5, k) * p**k * (1 - p)**(5 - k) for k in range(3, 6)), 4))
+```
+
+The second experiment does the GRPO advantage calculation from section 6. Change the reward list and try different groups.
+
+```python title="grpo_advantage.py"
+def advantages(rewards):
+    mean = sum(rewards) / len(rewards)
+    std = (sum((r - mean) ** 2 for r in rewards) / len(rewards)) ** 0.5
+    if std == 0:
+        return [0.0] * len(rewards)   # everyone got the same score: no signal to learn from
+    return [round((r - mean) / std, 2) for r in rewards]
+
+print(advantages([1, 0, 0, 1, 0, 0]))   # the group from Figure 4
+print(advantages([1, 0, 0, 0, 0, 0]))   # a single correct attempt
+print(advantages([1, 1, 1, 1, 1, 0]))   # a single wrong attempt
+print(advantages([1, 1, 1, 1, 1, 1]))   # the question is too easy
+```
+
+The third experiment asks Claude the same question at low and high effort, and prints how many output tokens each run used and how long it took.
+
+```python title="compare_effort.py"
+# pip install anthropic
+# To authenticate, run in a terminal: ant auth login   (or set ANTHROPIC_API_KEY)
+import time
+import anthropic
+
+client = anthropic.Anthropic()
+question = ("The cafeteria had 23 apples. If they used 20 to make lunch and "
+            "bought 6 more, how many apples do they have? Reply with the number only.")
+
+for effort in ["low", "high"]:
+    t0 = time.time()
+    r = client.messages.create(
+        model="claude-opus-5-5",
+        max_tokens=16000,
+        thinking={"type": "adaptive", "display": "summarized"},
+        output_config={"effort": effort},
+        messages=[{"role": "user", "content": question}],
+    )
+    answer = "".join(b.text for b in r.content if b.type == "text").strip()
+    print(f"{effort:>4}: {r.usage.output_tokens} output tokens, {time.time() - t0:.1f} s → {answer}")
+```
+
+A few things to look for when you run the code.
+
+In the first file, expect accuracy to go from 60% with one attempt to above 80% with five and above 95% with fifteen. That’s higher than the worst-case calculation in section 4 (68%), because in the simulation the wrong answers are spread across four different numbers and split their votes. Look at the token cost at the end of each line too: every extra point of accuracy gets more expensive. Also try changing `0.6` to `0.4`. As long as the wrong answers are spread out, voting still helps, but if you collapse all wrong answers into a single number, it backfires.
+
+In the second file, notice that a single correct attempt gets a very large advantage (+2.24). A single wrong attempt gets an equally large penalty (−2.24), because the answer in the minority gets the strongest signal in either direction. In the last line every advantage will be zero, which means the model learns nothing from questions that are too easy.
+
+In the third file you’ll most likely see both effort levels get the right answer, but with a different number of tokens spent. For a question this simple, that difference is pure waste, and it’s a small example of the decision from section 8. Then swap in something genuinely hard, like a meeting-scheduling problem with a few constraints, and watch how the gap changes.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why does a model spend a different amount of compute on a question when it answers directly versus step by step?', a: 'Each token takes one forward pass, and a forward pass costs a fixed amount of compute (roughly 2 × N operations). A direct answer is only a few tokens, so the whole problem has to fit into a few forward passes; a step-by-step answer spends tens or thousands of them.' },
+    { q: 'Besides more compute, what else do you gain by writing intermediate results into the text?', a: 'Every token written can be seen through attention when the next tokens are produced. Intermediate results sit in the text like scratch paper, so the model doesn’t have to “keep them in its head.”' },
+    { q: 'Wei et al. found that CoT didn’t help small models. What does that tell you about CoT?', a: 'Writing steps doesn’t give the model new knowledge or abilities; it lets the model use abilities it already has with more compute. Small models can write fluent but illogical steps and land on the wrong answer.' },
+    { q: 'For a model that is right 60% of the time on a single attempt, why does a majority vote over 5 attempts help, and what does it cost?', a: 'Because correct paths meet at the same answer while wrong paths scatter, the majority usually sides with the right answer. Even in the worst case, where all wrong answers are identical, the chance that at least three of five attempts are right is about 68%. The price is five times the tokens and five times the cost. And if the wrong answers pile up on one value and the model is usually wrong, voting can reinforce the wrong answer.' },
+    { q: 'What is a verifiable reward, and why is it sturdier than the reward model in RLHF?', a: 'A verifiable reward is one where a program checks whether the answer is right. In math the final answer is compared with the known answer, and for code the program is run against tests. There is no neural network involved, so the model being trained has a much harder time finding patterns that fool it, and the risk of reward hacking is much lower.' },
+    { q: 'A GRPO group has rewards [1, 0, 0, 1, 0, 0]. What are the advantages of the correct and wrong attempts?', a: 'Mean 0.333, std ≈ 0.471. Correct attempts get (1 − 0.333) / 0.471 ≈ +1.41, wrong attempts get (0 − 0.333) / 0.471 ≈ −0.71.' },
+    { q: 'If every attempt at a question is correct, what does GRPO learn from it?', a: 'Nothing. Every reward equals the mean, so every advantage is zero. That’s why the questions in the training data should be neither too easy nor impossible for the model.' },
+    { q: 'Which large component of PPO does GRPO get rid of?', a: 'The separate value model (critic). It takes the “expected” value from the average of the other attempts at the same question, which saves a lot of memory and compute.' },
+    { q: 'At 60 tokens per second and $10 per million output tokens, how long do 4,000 thinking tokens plus a 200-token answer take, and how much do they cost?', a: '4,200 / 60 = 70 seconds; 4,200 × 10 / 1,000,000 = $0.042. A 200-token answer without thinking takes ≈ 3.3 seconds and costs $0.002, a 21× difference.' },
+    { q: 'If a model’s reasoning trace never mentions a hint, does that show the model didn’t use the hint?', a: 'No. Turpin et al. and Chen et al. showed that models often use hints without saying so in their reasoning. A reasoning trace is a useful clue but not a reliable record; you still need to verify the final answer.' },
+  ]}
+/>

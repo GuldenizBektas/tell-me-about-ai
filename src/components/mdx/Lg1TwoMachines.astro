@@ -1,0 +1,187 @@
+---
+// LL-G1 · Aynı veriyle eğitilmiş iki makine: biri ayırt ediyor (p(y|x)), diğeri üretiyor (p(x|y)).
+// Kare kare ilerler; her karenin anlatımı `stages` ile gelir (5 kare).
+//   0: ortak eğitim verisi · 1: ayırt edici model sınıflıyor · 2: ayırt edici modelden yazı istenince yapamıyor
+//   3: üretken model koşula göre token token yazıyor · 4: üretken model Bayes ile sınıflıyor
+// Bütün metinler props ile gelir (TR/EN MDX’te).
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  inbox: { y: string; t: string }[];
+  text: {
+    inbox: string;
+    leftTitle: string;
+    leftFormula: string;
+    rightTitle: string;
+    rightFormula: string;
+    input: string;
+    email: string;
+    output: string;
+    probs: { k: string; v: number }[];
+    ask: string;
+    cant: string;
+    cond: string;
+    condValue: string;
+    gen: string[];
+    bayes: string[];
+    prev: string;
+    play: string;
+    next: string;
+  };
+  stages: string[];
+  note?: string;
+}
+const { n, label, inbox, text, stages, note } = Astro.props;
+const data = JSON.stringify({ stages });
+---
+
+<lg1-two-machines data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="tm-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+
+    <div class="tm-inbox" data-s="0">
+      <span class="tm-k">{text.inbox}</span>
+      <ul>
+        {inbox.map((m) => (
+          <li><b class={m.y === inbox[0].y ? 'tm-y0' : 'tm-y1'}>{m.y}</b><span>{m.t}</span></li>
+        ))}
+      </ul>
+    </div>
+
+    <div class="tm-cols">
+      <section class="tm-col" data-col="l">
+        <header><span class="tm-k">{text.leftTitle}</span><span class="tm-form">{text.leftFormula}</span></header>
+        <div class="tm-box" data-s="1">
+          <span class="tm-k">{text.input}</span>
+          <p class="tm-mail">{text.email}</p>
+        </div>
+        <div class="tm-box" data-s="1">
+          <span class="tm-k">{text.output}</span>
+          {text.probs.map((p, i) => (
+            <div class="tm-bar">
+              <span>{p.k}</span>
+              <i><em class={i === 0 ? 'tm-f0' : 'tm-f1'} style={`--w:${Math.round(p.v * 100)}%`}></em></i>
+              <span class="tm-pv" data-num={p.v}></span>
+            </div>
+          ))}
+        </div>
+        <div class="tm-box tm-no" data-s="2">
+          <p class="tm-ask">{text.ask}</p>
+          <p class="tm-cant">✕ {text.cant}</p>
+        </div>
+      </section>
+
+      <section class="tm-col" data-col="r">
+        <header><span class="tm-k">{text.rightTitle}</span><span class="tm-form">{text.rightFormula}</span></header>
+        <div class="tm-box" data-s="3">
+          <span class="tm-k">{text.cond}</span>
+          <p class="tm-cond">{text.condValue}</p>
+        </div>
+        <div class="tm-box" data-s="3">
+          <span class="tm-k">{text.output}</span>
+          <p class="tm-gen">{text.gen.map((g, i) => <span style={`--d:${0.25 + i * 0.28}s`}>{g}</span>)}</p>
+        </div>
+        <div class="tm-box tm-bayes" data-s="4">
+          {text.bayes.map((b) => <span class="tm-bl">{b}</span>)}
+        </div>
+      </section>
+    </div>
+
+    <div class="tm-foot">
+      <span class="tm-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="tm-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="tm-note">{note}</p>}
+  </Figure>
+</lg1-two-machines>
+
+<script>
+  class Lg1TwoMachines extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stages: string[] = JSON.parse(this.dataset.demo!).stages;
+      const lang = document.documentElement.lang || 'tr';
+      this.querySelectorAll<HTMLElement>('[data-num]').forEach((c) => {
+        c.textContent = Number(c.dataset.num).toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 });
+      });
+      const parts = [...this.querySelectorAll<HTMLElement>('[data-s]')];
+      const cols = [...this.querySelectorAll<HTMLElement>('[data-col]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        parts.forEach((p) => {
+          const s = Number(p.dataset.s);
+          p.classList.toggle('in', s <= i);
+          p.classList.toggle('now', s === i);
+        });
+        cols.forEach((c) => c.classList.toggle('act', (c.dataset.col === 'l' && (i === 1 || i === 2)) || (c.dataset.col === 'r' && i >= 3)));
+        cap.textContent = stages[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('lg1-two-machines', Lg1TwoMachines);
+</script>
+
+<style>
+  .tm-ctl { display: flex; gap: 6px; }
+  .tm-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .tm-ctl .go { background: var(--ink); color: var(--cream); }
+  .tm-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .tm-inbox ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .tm-inbox li { display: flex; gap: 10px; align-items: baseline; font-size: 14px; margin: 0; }
+  .tm-inbox b { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border: 2px solid var(--ink); flex-shrink: 0; min-width: 64px; text-align: center; }
+  .tm-y0 { background: var(--ll); color: #1B1522; }
+  .tm-y1 { background: var(--lavender); color: var(--ink); }
+  .tm-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .tm-col { border: 2px solid var(--ink); background: var(--paper); padding: 12px; display: flex; flex-direction: column; gap: 10px; transition: box-shadow 0.4s; }
+  :global(lg1-two-machines .tm-col.act) { box-shadow: 0 0 0 3px var(--ll); }
+  .tm-col header { display: flex; flex-direction: column; gap: 4px; border-bottom: 2px dashed var(--ink); padding-bottom: 8px; }
+  .tm-form { font-family: var(--font-mono); font-size: 15px; font-weight: 700; }
+  .tm-box { display: flex; flex-direction: column; gap: 6px; transition: opacity 0.5s, transform 0.5s; }
+  :global(lg1-two-machines [data-s]:not(.in)) { opacity: 0; transform: translateY(8px); }
+  .tm-mail { margin: 0; font-size: 14px; line-height: 1.45; padding: 8px; border: 2px solid var(--ink); background: var(--cream); }
+  .tm-bar { display: grid; grid-template-columns: 64px minmax(0, 1fr) 44px; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 12px; }
+  .tm-bar i { height: 14px; border: 2px solid var(--ink); display: block; position: relative; overflow: hidden; }
+  .tm-bar em { position: absolute; inset: 0 auto 0 0; width: 0; transition: width 0.9s 0.3s; }
+  :global(lg1-two-machines .tm-box.in .tm-bar em) { width: var(--w); }
+  .tm-f0 { background: var(--ll); }
+  .tm-f1 { background: #6A3FA3; }
+  .tm-pv { text-align: right; }
+  .tm-ask { margin: 0; font-size: 14px; font-style: italic; }
+  .tm-cant { margin: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: #B8323F; line-height: 1.5; }
+  .tm-cond { margin: 0; font-family: var(--font-mono); font-size: 14px; font-weight: 700; padding: 6px 8px; border: 2px solid var(--ink); background: var(--ll); color: #1B1522; align-self: flex-start; }
+  .tm-gen { margin: 0; font-size: 14px; line-height: 1.6; padding: 8px; border: 2px dashed var(--ink); background: var(--cream); min-height: 3.2em; }
+  .tm-gen span { opacity: 0; transition: opacity 0.2s; }
+  :global(lg1-two-machines .tm-box.in .tm-gen span) { opacity: 1; transition-delay: var(--d); }
+  .tm-bl { display: block; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+  .tm-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .tm-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .tm-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .tm-dots :global(i.on) { background: var(--ll); }
+  .tm-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .tm-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .tm-cols { grid-template-columns: minmax(0, 1fr); } .tm-cap { min-height: 8em; } }
+  @media (prefers-reduced-motion: reduce) { .tm-box, .tm-bar em, .tm-gen span { transition: none !important; } }
+</style>

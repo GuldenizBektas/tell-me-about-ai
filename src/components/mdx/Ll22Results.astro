@@ -1,0 +1,173 @@
+---
+// LL-22: üç modelin sonuçlarını metrik metrik karşılaştıran çubuk grafik. Veri ÖRNEKTİR (badge ile işaretlenir).
+//   models: model adları (renk sırası: turuncu, mor, yeşil)
+//   metrics: her metrik için sekme adı, birim, hangi yönün iyi olduğu, anlatım cümlesi ve değerler
+//     values: model başına tek sayı ([a, b, c]) ya da seri başına sayı ([[..], [..], [..]]) + series etiketleri
+import Figure from './Figure.astro';
+
+interface Metric {
+  tab: string;
+  title: string;
+  unit?: string;
+  better: string; // "↑ yüksek iyi" gibi, ekranda aynen görünür
+  decimals?: number;
+  max?: number; // çubuk ölçeğinin üst sınırı (verilmezse en büyük değer)
+  series?: string[];
+  values: (number | number[])[];
+  say: string;
+}
+interface Props {
+  n?: number;
+  label?: string;
+  badge: string;
+  text: { prev: string; play: string; next: string };
+  models: string[];
+  metrics: Metric[];
+  note?: string;
+}
+const { n, label, badge, text, models, metrics, note } = Astro.props;
+const COLORS = ['#D9731F', '#6A3FA3', '#2C7A51'];
+const data = JSON.stringify({ models, metrics, colors: COLORS });
+---
+
+<ll22-results data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="l22r-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="l22r-top">
+      <span class="l22r-badge">{badge}</span>
+      <div class="l22r-legend">
+        {models.map((m, i) => (<span><i style={`background:${COLORS[i]}`}></i>{m}</span>))}
+      </div>
+    </div>
+    <div class="l22r-tabs" role="tablist">
+      {metrics.map((m, i) => (<button type="button" role="tab" class="l22r-tab" data-tab={i}>{m.tab}</button>))}
+    </div>
+    <div class="l22r-panel">
+      <div class="l22r-ph">
+        <b data-title></b>
+        <span data-better></span>
+      </div>
+      <div class="l22r-bars" data-bars></div>
+    </div>
+    <div class="l22r-foot">
+      <span class="l22r-dots" data-dots>{metrics.map(() => <i></i>)}</span>
+      <p class="l22r-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="l22r-note">{note}</p>}
+  </Figure>
+</ll22-results>
+
+<script>
+  type M = { tab: string; title: string; unit?: string; better: string; decimals?: number; max?: number; series?: string[]; values: (number | number[])[]; say: string };
+  class Ll22Results extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { models, metrics, colors } = JSON.parse(this.dataset.demo!) as { models: string[]; metrics: M[]; colors: string[] };
+      const lang = document.documentElement.lang || 'tr';
+      const bars = this.querySelector<HTMLElement>('[data-bars]')!;
+      const title = this.querySelector('[data-title]')!;
+      const better = this.querySelector('[data-better]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const el = (tag: string, cls: string, txt?: string) => { const e = document.createElement(tag); e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
+
+      const show = (i: number) => {
+        this.i = i;
+        const m = metrics[i];
+        const d = m.decimals ?? 1;
+        const fmt = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d }) + (m.unit ? ` ${m.unit}` : '');
+        const flat = m.values.flatMap((v) => (Array.isArray(v) ? v : [v]));
+        const max = m.max ?? Math.max(...flat, 1e-9);
+        title.textContent = m.title;
+        better.textContent = m.better;
+        bars.innerHTML = '';
+        models.forEach((name, mi) => {
+          const row = el('div', 'l22r-row');
+          row.appendChild(el('span', 'l22r-name', name));
+          const group = el('div', 'l22r-group');
+          const vals = Array.isArray(m.values[mi]) ? (m.values[mi] as number[]) : [m.values[mi] as number];
+          vals.forEach((v, si) => {
+            const line = el('div', 'l22r-line');
+            if (m.series) line.appendChild(el('span', 'l22r-s', m.series[si]));
+            const track = el('span', 'l22r-track');
+            const bar = el('span', 'l22r-bar');
+            bar.style.background = colors[mi];
+            if (m.series) bar.style.opacity = String(0.45 + 0.55 * ((si + 1) / vals.length));
+            track.appendChild(bar);
+            line.appendChild(track);
+            line.appendChild(el('span', 'l22r-v', fmt(v)));
+            group.appendChild(line);
+            requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.width = `${Math.max(1.5, (v / max) * 100)}%`; }));
+          });
+          row.appendChild(group);
+          bars.appendChild(row);
+        });
+        cap.textContent = m.say;
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
+        dots.forEach((dd, j) => dd.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      tabs.forEach((t, j) => t.addEventListener('click', () => { stop(); show(j); }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(metrics.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= metrics.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('ll22-results', Ll22Results);
+</script>
+
+<style>
+  .l22r-ctl { display: flex; gap: 6px; }
+  .l22r-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .l22r-ctl .go { background: var(--ink); color: var(--cream); }
+  .l22r-top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  .l22r-badge { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; padding: 4px 8px; border: 2px dashed var(--ink); background: var(--lavender); }
+  .l22r-legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; }
+  .l22r-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .l22r-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .l22r-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .l22r-tab { font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 6px 10px; min-height: 34px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); cursor: pointer; }
+  .l22r-tab.on { background: var(--ink); color: var(--cream); }
+  .l22r-panel { border: 2px solid var(--ink); background: var(--paper); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .l22r-ph { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .l22r-ph b { font-size: 16px; }
+  .l22r-ph span { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .l22r-bars { display: flex; flex-direction: column; gap: 12px; }
+  :global(.l22r-row) { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; align-items: center; }
+  :global(.l22r-name) { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; line-height: 1.3; }
+  :global(.l22r-group) { display: flex; flex-direction: column; gap: 4px; }
+  :global(.l22r-line) { display: flex; align-items: center; gap: 8px; }
+  :global(.l22r-s) { flex: none; width: 52px; font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-2); }
+  :global(.l22r-track) { flex: 1; height: 18px; background: repeating-linear-gradient(90deg, transparent 0 9px, rgba(27, 21, 34, 0.06) 9px 10px); border-left: 2px solid var(--ink); }
+  :global(.l22r-bar) { display: block; height: 100%; width: 0; border: 2px solid var(--ink); border-left: 0; transition: width 0.9s cubic-bezier(0.45, 0, 0.2, 1); }
+  :global(.l22r-v) { flex: none; min-width: 64px; text-align: right; font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .l22r-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .l22r-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .l22r-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .l22r-dots :global(i.on) { background: var(--ll); }
+  .l22r-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .l22r-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 600px) {
+    :global(.l22r-row) { grid-template-columns: 1fr; gap: 4px; }
+    .l22r-ctl button { padding: 0 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(.l22r-bar) { transition: none; } }
+</style>
