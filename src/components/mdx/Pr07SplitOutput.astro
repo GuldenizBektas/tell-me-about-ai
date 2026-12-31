@@ -1,0 +1,147 @@
+---
+// PR-07 · Düşünceyi cevaptan ayırmak. Modelin ham çıktısı (etiketli iki bölüm) → ayrıştırıcı kod →
+// kullanıcının ekranı / kayıt (log) / hata yolu. Her aşama hangi kutuların yanacağını ve ham çıktıda
+// hangi bölümün vurgulanacağını söyler; altta tam cümlelik açıklama var.
+//   raw: { think, answer, tagT: ['<hesap>', '</hesap>'], tagA: ['<cevap>', '</cevap>'] }
+//   parse, user, log, err: kutu içerikleri (düz metin)
+//   stages: [{ caption, on: ('raw'|'parse'|'user'|'log'|'err')[], hl?: 'think'|'answer' }]
+//   text: { raw, parse, user, log, err, prev, play, next }
+import Figure from './Figure.astro';
+
+type Box = 'raw' | 'parse' | 'user' | 'log' | 'err';
+interface Stage { caption: string; on: Box[]; hl?: 'think' | 'answer' }
+interface Props {
+  n?: number;
+  label?: string;
+  raw: { think: string; answer: string; tagT: [string, string]; tagA: [string, string] };
+  parse: string;
+  user: string;
+  log: string;
+  err: string;
+  stages: Stage[];
+  text: { raw: string; parse: string; user: string; log: string; err: string; prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, raw, parse, user, log, err, stages, text, note } = Astro.props;
+const data = JSON.stringify({ stages });
+---
+
+<pr07-split-output data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p7s-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+
+    <div class="p7s-flow">
+      <div class="p7s-box" data-box="raw">
+        <span class="p7s-k">{text.raw}</span>
+        <div class="p7s-seg" data-seg="think">
+          <code class="p7s-tag">{raw.tagT[0]}</code>
+          <p class="p7s-pre">{raw.think}</p>
+          <code class="p7s-tag">{raw.tagT[1]}</code>
+        </div>
+        <div class="p7s-seg" data-seg="answer">
+          <code class="p7s-tag">{raw.tagA[0]}</code>
+          <p class="p7s-pre">{raw.answer}</p>
+          <code class="p7s-tag">{raw.tagA[1]}</code>
+        </div>
+      </div>
+      <div class="p7s-arrow" aria-hidden="true">↓</div>
+      <div class="p7s-box" data-box="parse">
+        <span class="p7s-k">{text.parse}</span>
+        <p class="p7s-pre p7s-code">{parse}</p>
+      </div>
+      <div class="p7s-arrow" aria-hidden="true">↓</div>
+      <div class="p7s-out">
+        <div class="p7s-box" data-box="user">
+          <span class="p7s-k">{text.user}</span>
+          <p class="p7s-pre p7s-big">{user}</p>
+        </div>
+        <div class="p7s-box" data-box="log">
+          <span class="p7s-k">{text.log}</span>
+          <p class="p7s-pre">{log}</p>
+        </div>
+        <div class="p7s-box p7s-err" data-box="err">
+          <span class="p7s-k">{text.err}</span>
+          <p class="p7s-pre">{err}</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="p7s-foot">
+      <span class="p7s-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="p7s-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p7s-note">{note}</p>}
+  </Figure>
+</pr07-split-output>
+
+<script>
+  type Stage = { caption: string; on: string[]; hl?: string };
+  class Pr07SplitOutput extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { stages } = JSON.parse(this.dataset.demo!) as { stages: Stage[] };
+      const boxes = [...this.querySelectorAll<HTMLElement>('[data-box]')];
+      const segs = [...this.querySelectorAll<HTMLElement>('[data-seg]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const st = stages[i];
+        boxes.forEach((b) => b.classList.toggle('on', st.on.includes(b.dataset.box!)));
+        segs.forEach((s) => s.classList.toggle('hl', st.hl === s.dataset.seg));
+        cap.textContent = st.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= stages.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr07-split-output', Pr07SplitOutput);
+</script>
+
+<style>
+  .p7s-ctl { display: flex; gap: 6px; }
+  .p7s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p7s-ctl .go { background: var(--ink); color: var(--cream); }
+  .p7s-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p7s-flow { display: flex; flex-direction: column; gap: 6px; }
+  .p7s-box { border: 2px solid var(--ink); background: var(--paper); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; opacity: 0.35; transition: opacity 0.4s, box-shadow 0.4s; }
+  :global(.p7s-box.on) { opacity: 1; box-shadow: 4px 4px 0 var(--line, var(--pr)); }
+  .p7s-err { border-style: dashed; }
+  :global(.p7s-err.on) { box-shadow: 4px 4px 0 #B8323F; }
+  .p7s-seg { border: 2px dashed var(--rule); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; transition: background 0.4s, border-color 0.4s; }
+  :global(.p7s-seg.hl) { background: var(--lavender); border-color: var(--ink); }
+  .p7s-tag { background: none; border: 0; padding: 0; font-family: var(--font-mono); font-size: 12px; color: var(--link-hover); font-weight: 700; }
+  .p7s-pre { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p7s-code { background: var(--ink); color: var(--cream); padding: 8px 10px; }
+  .p7s-big { font-family: var(--font-sans); font-size: 15px; font-weight: 600; }
+  .p7s-arrow { text-align: center; font-family: var(--font-mono); font-weight: 700; line-height: 1; }
+  .p7s-out { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .p7s-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p7s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p7s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p7s-dots :global(i.on) { background: var(--line, var(--pr)); }
+  .p7s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p7s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p7s-out { grid-template-columns: minmax(0, 1fr); }
+    .p7s-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p7s-box, .p7s-seg { transition: none; } }
+</style>

@@ -1,0 +1,164 @@
+---
+// PR-10 · Şema → geçerli / geçersiz çıktı. Hazır örneklerden birini seç ya da kutudaki JSON’u kendin düzenle;
+// istemci tarafındaki küçük doğrulayıcı (type, enum, required, additionalProperties: false) sonucu anında gösterir.
+// Mesaj şablonları: {k} alan, {v} değer, {list} izinli değerler, {want} beklenen tip, {got} gelen tip.
+import Figure from './Figure.astro';
+
+interface Sample { label: string; json: string; say?: string }
+interface Props {
+  n?: number;
+  label?: string;
+  schema: Record<string, unknown>;
+  samples: Sample[];
+  text: {
+    schema: string; output: string; result: string; pick: string; edited: string;
+    ok: string; parse: string; notObject: string; missing: string; extra: string; enumBad: string; typeBad: string;
+    types: Record<string, string>;
+  };
+  note?: string;
+}
+const { n, label, schema, samples, text, note } = Astro.props;
+const data = JSON.stringify({ schema, samples, text });
+// Şemayı kısa göster: üst düzey anahtarlar ayrı satırda, her alanın tanımı tek satırda.
+const flat = (v: unknown) => JSON.stringify(v, null, 1).replace(/\n\s*/g, ' ').replace(/\[ /g, '[').replace(/ \]/g, ']');
+const pretty = (() => {
+  const s = schema as Record<string, unknown>;
+  const out: string[] = ['{'];
+  const keys = Object.keys(s);
+  keys.forEach((k, i) => {
+    const comma = i < keys.length - 1 ? ',' : '';
+    if (k === 'properties' && s[k] && typeof s[k] === 'object') {
+      const props = s[k] as Record<string, unknown>;
+      const pk = Object.keys(props);
+      out.push(`  "properties": {`);
+      pk.forEach((p, j) => out.push(`    "${p}": ${flat(props[p])}${j < pk.length - 1 ? ',' : ''}`));
+      out.push(`  }${comma}`);
+    } else out.push(`  "${k}": ${flat(s[k])}${comma}`);
+  });
+  out.push('}');
+  return out.join('\n');
+})();
+---
+
+<pr10-schema-check data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p10sc-grid">
+      <div class="p10sc-col">
+        <span class="p10sc-k">{text.schema}</span>
+        <pre class="p10sc-schema">{pretty}</pre>
+      </div>
+      <div class="p10sc-col">
+        <span class="p10sc-k">{text.pick}</span>
+        <div class="p10sc-btns">
+          {samples.map((s, i) => <button type="button" class="p10sc-btn" data-s={i}>{s.label}</button>)}
+        </div>
+        <span class="p10sc-k">{text.output}</span>
+        <textarea class="p10sc-ta" data-ta spellcheck="false" rows="7" aria-label={text.output}></textarea>
+        <span class="p10sc-k">{text.result}</span>
+        <ul class="p10sc-res" data-res aria-live="polite"></ul>
+        <p class="p10sc-say" data-say></p>
+      </div>
+    </div>
+    {note && <p class="p10sc-note">{note}</p>}
+  </Figure>
+</pr10-schema-check>
+
+<script>
+  type S = { type?: string | string[]; enum?: unknown[]; properties?: Record<string, S>; required?: string[]; additionalProperties?: boolean; items?: S };
+  class Pr10SchemaCheck extends HTMLElement {
+    connectedCallback() {
+      const { schema, samples, text } = JSON.parse(this.dataset.demo!) as {
+        schema: S; samples: { label: string; json: string; say?: string }[]; text: Record<string, any>;
+      };
+      const ta = this.querySelector<HTMLTextAreaElement>('[data-ta]')!;
+      const res = this.querySelector('[data-res]')!;
+      const say = this.querySelector('[data-say]')!;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-s]')];
+      let current = 0;
+      const fill = (tpl: string, m: Record<string, string>) => tpl.replace(/\{(\w+)\}/g, (_, k) => m[k] ?? '');
+      const kind = (v: unknown) => {
+        if (v === null) return 'null';
+        if (Array.isArray(v)) return 'array';
+        if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'number';
+        return typeof v;
+      };
+      const tname = (t: string) => text.types[t] ?? t;
+      const typeOk = (want: string, got: string) => want === got || (want === 'number' && got === 'integer');
+      const check = (v: unknown, s: S, path: string, errs: string[]) => {
+        if (s.type) {
+          const wants = ([] as string[]).concat(s.type);
+          const got = kind(v);
+          if (!wants.some((w) => typeOk(w, got))) {
+            errs.push(fill(text.typeBad, { k: path, want: wants.map(tname).join(' / '), got: tname(got) }));
+            return;
+          }
+        }
+        if (s.enum && !s.enum.includes(v as never) && !(v === null && ([] as string[]).concat(s.type ?? []).includes('null'))) {
+          errs.push(fill(text.enumBad, { k: path, v: String(v), list: s.enum.filter((e) => e !== null).map((e) => `"${e}"`).join(', ') }));
+        }
+        if (kind(v) === 'object' && s.properties) {
+          const o = v as Record<string, unknown>;
+          for (const r of s.required ?? []) if (!(r in o)) errs.push(fill(text.missing, { k: r }));
+          for (const k of Object.keys(o)) {
+            if (s.properties[k]) check(o[k], s.properties[k], k, errs);
+            else if (s.additionalProperties === false) errs.push(fill(text.extra, { k }));
+          }
+        }
+      };
+      const run = () => {
+        res.innerHTML = '';
+        const add = (ok: boolean, msg: string) => {
+          const li = document.createElement('li');
+          li.className = ok ? 'ok' : 'no';
+          const b = document.createElement('b');
+          b.textContent = ok ? '✓' : '✗';
+          const sp = document.createElement('span');
+          sp.textContent = msg;
+          li.append(b, sp);
+          res.appendChild(li);
+        };
+        let v: unknown;
+        try { v = JSON.parse(ta.value); } catch { add(false, text.parse); return; }
+        if (kind(v) !== 'object') { add(false, text.notObject); return; }
+        const errs: string[] = [];
+        check(v, schema, '', errs);
+        if (!errs.length) add(true, text.ok);
+        else errs.forEach((e) => add(false, e));
+      };
+      const load = (i: number) => {
+        current = i;
+        ta.value = samples[i].json;
+        btns.forEach((b, j) => b.classList.toggle('on', j === i));
+        say.textContent = samples[i].say ?? '';
+        run();
+      };
+      btns.forEach((b, j) => b.addEventListener('click', () => load(j)));
+      ta.addEventListener('input', () => {
+        const edited = ta.value !== samples[current].json;
+        say.textContent = edited ? text.edited : samples[current].say ?? '';
+        run();
+      });
+      load(0);
+    }
+  }
+  customElements.define('pr10-schema-check', Pr10SchemaCheck);
+</script>
+
+<style>
+  .p10sc-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .p10sc-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .p10sc-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p10sc-schema { margin: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p10sc-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p10sc-btn { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 6px 9px; cursor: pointer; }
+  .p10sc-btn.on { background: var(--pr); color: var(--paper); border-color: var(--pr); }
+  .p10sc-ta { width: 100%; box-sizing: border-box; resize: vertical; padding: 10px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; }
+  .p10sc-res { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p10sc-res :global(li) { margin: 0; display: flex; gap: 8px; padding: 8px 10px; border: 2px solid #6A3FA3; border-left-width: 8px; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+  .p10sc-res :global(li b) { color: #6A3FA3; }
+  .p10sc-res :global(li.ok) { border-color: var(--pr); }
+  .p10sc-res :global(li.ok b) { color: var(--pr); }
+  .p10sc-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  .p10sc-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .p10sc-schema { font-size: 10.5px; } }
+</style>

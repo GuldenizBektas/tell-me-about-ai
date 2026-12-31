@@ -1,0 +1,127 @@
+---
+// PR-03 · Sohbet arayüzünde "merhaba" yazdığında modele aslında neyin gittiğini katman katman gösterir.
+//   layers: { name, who, seen (kullanıcı ekranda görüyor mu), sample, caption }
+//   Her karede bir katman daha ekleniyor; henüz eklenmeyenler soluk önizleme olarak duruyor.
+// Bütün metinler props'tan gelir; TR/EN MDX'te durur.
+import Figure from './Figure.astro';
+
+interface Layer { name: string; who: string; seen: boolean; sample: string; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  layers: Layer[];
+  text: { prev: string; play: string; next: string; seen: string; hidden: string; stack: string; screen: string };
+  screen: string;
+  note?: string;
+}
+const { n, label, layers, text, screen, note } = Astro.props;
+const data = JSON.stringify({ layers, text });
+---
+
+<pr03-layers data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p03l-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p03l-grid">
+      <div class="p03l-screen">
+        <span class="p03l-k">{text.screen}</span>
+        <div class="p03l-bubble">{screen}</div>
+      </div>
+      <div class="p03l-stackwrap">
+        <span class="p03l-k">{text.stack}</span>
+        <ol class="p03l-stack">
+          {layers.map((l) => (
+            <li class="p03l-layer" data-layer>
+              <div class="p03l-row">
+                <b>{l.name}</b>
+                <span class={`p03l-eye ${l.seen ? 'seen' : ''}`}>{l.seen ? text.seen : text.hidden}</span>
+              </div>
+              <span class="p03l-who">{l.who}</span>
+              <span class="p03l-sample">{l.sample}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+    <div class="p03l-foot">
+      <span class="p03l-dots" data-dots>{layers.map(() => <i></i>)}</span>
+      <p class="p03l-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p03l-note">{note}</p>}
+  </Figure>
+</pr03-layers>
+
+<script>
+  type D = { layers: { caption: string }[]; text: Record<string, string> };
+  class Pr03Layers extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const items = [...this.querySelectorAll<HTMLElement>('[data-layer]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        items.forEach((el, j) => {
+          el.classList.toggle('on', j <= i);
+          el.classList.toggle('cur', j === i);
+        });
+        cap.textContent = d.layers[i].caption;
+        dots.forEach((dd, j) => dd.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(d.layers.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= d.layers.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr03-layers', Pr03Layers);
+</script>
+
+<style>
+  .p03l-ctl { display: flex; gap: 6px; }
+  .p03l-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p03l-ctl .go { background: var(--ink); color: var(--cream); }
+  .p03l-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; align-items: start; }
+  .p03l-k { display: block; margin-bottom: 8px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p03l-screen { border: 2px solid var(--ink); background: var(--paper); padding: 12px; min-height: 120px; }
+  .p03l-bubble { margin-left: auto; width: fit-content; max-width: 100%; background: #2A5BA8; color: var(--paper); padding: 8px 12px; font-size: 15px; border: 2px solid var(--ink); }
+  .p03l-stack { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p03l-layer { margin: 0; border: 2px dashed var(--rule); padding: 7px 10px; display: flex; flex-direction: column; gap: 3px; opacity: 0.35; transition: opacity 0.5s, background 0.5s, border-color 0.5s; background: transparent; }
+  .p03l-layer.on { opacity: 1; border: 2px solid var(--ink); background: var(--paper); }
+  .p03l-layer.cur { background: var(--lavender); }
+  .p03l-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .p03l-row b { font-size: 14px; }
+  .p03l-eye { font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 6px; border: 2px solid var(--ink); background: var(--ink); color: var(--paper); }
+  .p03l-eye.seen { background: var(--pr); }
+  .p03l-who { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-2); }
+  .p03l-sample { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; display: none; }
+  .p03l-layer.on .p03l-sample { display: block; }
+  .p03l-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p03l-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; flex-wrap: wrap; max-width: 120px; }
+  .p03l-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p03l-dots :global(i.on) { background: var(--pr); }
+  .p03l-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p03l-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p03l-grid { grid-template-columns: 1fr; }
+    .p03l-foot { flex-direction: column; gap: 8px; }
+    .p03l-ctl button { padding: 0 9px; }
+  }
+</style>

@@ -1,0 +1,103 @@
+---
+// PR-15 · Aynı ReAct adımı iki biçimde: 2022’deki metin içi kalıp ve bugünkü native tool use.
+// İki panelde satırlar her zaman görünür; her karede birbirine karşılık gelen satırlar vurgulanır.
+//   a, b:   { title, rows: { id, t }[] }
+//   frames: { caption, hot: satır id’leri (iki panelden) }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Panel { title: string; rows: { id: string; t: string }[] }
+interface Props {
+  n?: number;
+  label?: string;
+  a: Panel;
+  b: Panel;
+  frames: { caption: string; hot: string[] }[];
+  text?: { prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, a, b, frames, text = {}, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ frames });
+---
+
+<pr15-native data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p15n-ctl">
+      <button type="button" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="go" data-next>{text.next ?? M.next}</button>
+    </div>
+    <div class="p15n-grid">
+      {[a, b].map((p, pi) => (
+        <div class={`p15n-panel p15n-p${pi}`}>
+          <span class="p15n-k">{p.title}</span>
+          <ol>
+            {p.rows.map((r) => <li data-row={r.id}><span class="p15n-code">{r.t}</span></li>)}
+          </ol>
+        </div>
+      ))}
+    </div>
+    <div class="p15n-foot">
+      <span class="p15n-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p15n-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p15n-note">{note}</p>}
+  </Figure>
+</pr15-native>
+
+<script>
+  class Pr15Native extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: { caption: string; hot: string[] }[] };
+      const rows = [...this.querySelectorAll<HTMLElement>('[data-row]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        rows.forEach((r) => r.classList.toggle('hot', f.hot.includes(r.dataset.row!)));
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr15-native', Pr15Native);
+</script>
+
+<style>
+  .p15n-ctl { display: flex; gap: 6px; }
+  .p15n-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p15n-ctl .go { background: var(--ink); color: var(--cream); }
+  .p15n-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  .p15n-panel { display: flex; flex-direction: column; gap: 8px; border: 2px solid var(--ink); background: var(--paper); padding: 10px; }
+  .p15n-p1 { border-color: #2C7A51; }
+  .p15n-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p15n-panel ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p15n-panel li { margin: 0; padding: 6px 8px; border: 2px solid var(--ink); opacity: 0.35; transition: opacity 0.35s, box-shadow 0.3s, background 0.3s; }
+  .p15n-panel li.hot { opacity: 1; box-shadow: 0 0 0 3px var(--ll); background: #FFF7EE; }
+  .p15n-code { display: block; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p15n-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p15n-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p15n-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p15n-dots :global(i.on) { background: var(--ll); }
+  .p15n-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p15n-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 720px) { .p15n-grid { grid-template-columns: 1fr; } .p15n-dots { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .p15n-panel li { transition: none; } }
+</style>

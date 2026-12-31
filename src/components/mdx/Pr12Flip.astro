@@ -1,0 +1,87 @@
+---
+// PR-12 · Önce/sonra kartları. Sekmeden ya da İLERİ/GERİ ile bir örnek seçilir; zayıf hali (önce),
+// düzeltilmiş hali (sonra) ve nedeni birlikte görünür. Olumsuz kısıtlar ve kısıt çatışmaları için.
+//   items: [{ tab, before, after, why }]
+//   text: { before, after, why, prev?, next? }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Item { tab: string; before: string; after: string; why: string }
+interface Props {
+  n?: number;
+  label?: string;
+  items: Item[];
+  text: { before: string; after: string; why: string; prev?: string; next?: string };
+  note?: string;
+}
+const { n, label, items, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+---
+
+<pr12-flip>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p12f-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+    <div class="p12f-tabs" role="tablist">
+      {items.map((it, i) => <button type="button" role="tab" class="pxs" data-t={i}>{it.tab}</button>)}
+    </div>
+    {items.map((it, i) => (
+      <div class="p12f-card" data-c={i} hidden={i !== 0}>
+        <div class="p12f-box bad">
+          <span class="p12f-k">{text.before}</span>
+          <p>{it.before}</p>
+        </div>
+        <div class="p12f-arrow" aria-hidden="true">↓</div>
+        <div class="p12f-box good">
+          <span class="p12f-k">{text.after}</span>
+          <p>{it.after}</p>
+        </div>
+        <p class="p12f-why"><span class="p12f-k">{text.why}</span> {it.why}</p>
+      </div>
+    ))}
+    {note && <p class="p12f-note">{note}</p>}
+  </Figure>
+</pr12-flip>
+
+<script>
+  class Pr12Flip extends HTMLElement {
+    i = 0;
+    connectedCallback() {
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-t]')];
+      const cards = [...this.querySelectorAll<HTMLElement>('[data-c]')];
+      const show = (i: number) => {
+        this.i = i;
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
+        cards.forEach((c, j) => (c.hidden = j !== i));
+      };
+      tabs.forEach((t, j) => t.addEventListener('click', () => show(j)));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => show(Math.max(0, this.i - 1)));
+      this.querySelector('[data-next]')!.addEventListener('click', () => show(Math.min(cards.length - 1, this.i + 1)));
+      show(0);
+    }
+  }
+  customElements.define('pr12-flip', Pr12Flip);
+</script>
+
+<style>
+  .p12f-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p12f-ctl button, .p12f-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p12f-ctl .go { background: var(--ink); color: var(--paper); }
+  .p12f-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p12f-tabs :global(button.on) { background: var(--pr); color: var(--paper); }
+  .p12f-card { display: flex; flex-direction: column; gap: 8px; }
+  .p12f-card[hidden] { display: none; }
+  .p12f-box { border: 2px solid var(--ink); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .p12f-box p { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p12f-box.bad { background: rgba(217, 115, 31, 0.1); border-style: dashed; }
+  .p12f-box.good { background: rgba(44, 122, 81, 0.12); }
+  .p12f-k { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; }
+  .bad .p12f-k { color: #A4500F; }
+  .good .p12f-k { color: var(--pr); }
+  .p12f-arrow { text-align: center; font-family: var(--font-mono); font-weight: 700; line-height: 1; }
+  .p12f-why { margin: 4px 0 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .p12f-why .p12f-k { color: var(--pr); margin-right: 4px; }
+  .p12f-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

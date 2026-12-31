@@ -4,4 +4,379 @@ code: "PR-07"
 line: "pr"
 order: 7
 shortName: "Chain-of-thought"
+subtitle: Why does asking a model to write out its steps before answering work, how do you put it in a prompt, and when is it pointless in the age of reasoning models?
+description: "The practical side of chain-of-thought prompting: zero-shot CoT (“think step by step”), few-shot CoT, guided and structured CoT, separating reasoning from the answer with tags, how it relates to extended/adaptive thinking, why manual CoT becomes unnecessary with reasoning models, cost and latency, and the tasks where CoT doesn’t help or even hurts. With interactive examples."
+why: "Some questions can’t be answered in one breath. Knowing how to give a model room to think, and how to get the result without showing that thinking to the user, can be the difference between a right and a wrong answer."
+quip: "Reasoning is the model’s scratch paper. You hand the customer the result, not the paper."
+readingMinutes: 30
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices · Thinking and reasoning
+    source: Anthropic · docs
+    note: Steering thinking on current Claude models, the advice to prefer general instructions over a step-by-step plan, asking for a self-check, and falling back on CoT when thinking is off. Read it alongside sections 3 and 5 of this station.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: DOCS
+    title: Thinking (adaptive thinking)
+    source: Anthropic · docs
+    note: Turning on thinking in Claude, the effort setting, the structure of thinking blocks and the summarized display.
+    url: https://platform.claude.com/docs/en/build-with-claude/thinking
+  - kind: DOCS
+    title: Reasoning best practices
+    source: OpenAI · docs
+    note: OpenAI’s prompting advice for its reasoning models. Give the goal, the constraints and the output format, and leave the intermediate steps to the model.
+    url: https://developers.openai.com/api/docs/guides/reasoning-best-practices
+  - kind: GUIDE
+    title: Chain-of-Thought Prompting
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Short examples of few-shot CoT, zero-shot CoT and automatic CoT.
+    url: https://www.promptingguide.ai/techniques/cot
+papers:
+  - title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
+    authors: Wei et al.
+    year: 2022
+    note: The paper showing that putting step-by-step worked examples in the prompt makes large models much better at math.
+    url: https://arxiv.org/abs/2201.11903
+  - title: Large Language Models are Zero-Shot Reasoners
+    authors: Kojima et al.
+    year: 2022
+    note: The “Let’s think step by step” sentence, plus a two-stage prompt that separates the reasoning from the answer.
+    url: https://arxiv.org/abs/2205.11916
+  - title: "To CoT or not to CoT? Chain-of-thought helps mainly on math and symbolic reasoning"
+    authors: Sprague et al.
+    year: 2024
+    note: A meta-analysis of over 100 papers plus 20 datasets on 14 models. Most of CoT’s gain comes on math and logic tasks.
+    url: https://arxiv.org/abs/2409.12183
+  - title: "Mind Your Step (by Step): Chain-of-Thought can Reduce Performance on Tasks where Thinking Makes Humans Worse"
+    authors: Liu et al.
+    year: 2024
+    note: The kinds of tasks where CoT lowers accuracy.
+    url: https://arxiv.org/abs/2410.21333
+  - title: "Language Models Don’t Always Say What They Think: Unfaithful Explanations in Chain-of-Thought Prompting"
+    authors: Turpin et al.
+    year: 2023
+    note: Shows that the written chain of thought doesn’t always reflect the model’s real reasons.
+    url: https://arxiv.org/abs/2305.04388
+sideNote: In this station I use the word “thinking” for convenience. Technically, what happens is that the model produces extra tokens before the answer. The mechanism and how reasoning models are trained are covered in LL-19; here we look at the prompting side.
+seeAlso: [LL-19, PR-05, PR-06, PR-09, PR-14]
 ---
+
+import { PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Pr07PromptLadder from '../../../../../components/mdx/Pr07PromptLadder.astro';
+import Pr07SplitOutput from '../../../../../components/mdx/Pr07SplitOutput.astro';
+import Pr07ThreeWays from '../../../../../components/mdx/Pr07ThreeWays.astro';
+import Pr07TaskSorter from '../../../../../components/mdx/Pr07TaskSorter.astro';
+
+In PR-05 we got a model to do a job without any examples, and in PR-06 we put a few examples in the prompt and watched the model copy their format. In both cases we asked the model for the answer directly. In this station we change one thing and ask the model to write down how it gets there before it writes the answer. This technique is called *chain-of-thought*, or CoT for short.
+
+If you’ve read LL-19, you already know why CoT works and how reasoning models picked up the habit. Here we’ll recap that mechanism briefly and move on to the practical side. By the end of the station you’ll be able to answer four questions. In what forms can you put CoT into a prompt? How do you separate the model’s reasoning from the answer that goes to the user? Does saying “think step by step” still mean anything for a model with extended thinking turned on? And finally, on which tasks does CoT waste your money and time, and on which does it actually lower accuracy?
+
+## 1. A refund email
+
+Across this line we work with customer emails, so let’s do the same here. Imagine you work in customer service for an online shop in Turkey and you run incoming refund requests through a model for a first assessment. The shop’s refund policy has three rules.
+
+```text
+1. Returns are accepted within 14 days of the delivery date.
+2. For opened but non-defective items, 15% is deducted from the item price.
+3. The shipping fee (49 TL) is refunded only if the item is defective.
+```
+
+And here is the email that comes in:
+
+> Hi, I ordered wireless headphones on December 3 and they arrived on December 5. I opened the box and tried them, nothing is wrong with them but I don’t like the sound. Today is December 17. I paid 1,200 TL including shipping. Can I return them, and how much will I get back?
+
+A person answering this takes a few steps in their head. First they count the days and see that 12 days have passed since delivery, so the customer is inside the 14-day window. Then they notice the item isn’t defective, so the 49 TL shipping fee isn’t refunded and the item price comes to 1,200 − 49 = 1,151 TL. Finally, because the box was opened, 15% comes off that amount.
+
+```text
+days passed  = Dec 17 − Dec 5     = 12 days     → inside 14 days, refund allowed
+item price   = 1,200 − 49         = 1,151 TL    → not defective, no shipping refund
+deduction    = 1,151 × 0.15       = 172.65 TL   → box opened
+refund       = 1,151 − 172.65     = 978.35 TL
+```
+
+None of these steps is hard, but the order matters, and so does which rule applies to which number. Skip a step or apply the percentage to the wrong number and the answer changes completely. For example, if you take 15% off the full 1,200 TL including shipping you get 1,020 TL, and if you count the days from the order date you’ll think the customer is right at the limit. A language model makes these mistakes for exactly the same reason.
+
+## 2. Why does it work? A short recap
+
+Let’s pull together the two ideas from LL-19 in a paragraph, because every piece of advice in this station rests on them.
+
+First, the model runs through its layers once to produce each token, and the amount of computation it can do in one pass doesn’t depend on how hard the question is. A model that answers with a fifteen-token reply like “Yes, 1,020 TL” has to fit the whole refund calculation into those fifteen passes. A model that writes out the steps produces hundreds of tokens, so it spends hundreds of passes on the question. Second, every intermediate result it writes stays in the text, and while producing later tokens the model can look straight back at it through attention. Once it has written “12 days have passed,” it doesn’t need to hold that fact somewhere hidden. In other words, intermediate tokens work as the model’s computing space and its scratch paper.
+
+<PullQuote>Reasoning is the model’s scratch paper. You hand the customer the result, not the paper.</PullQuote>
+
+A practical rule follows from these two ideas. CoT helps on questions whose answer depends on several intermediate steps, and it doesn’t give the model any new knowledge. If the model doesn’t know the refund policy, thinking step by step won’t invent it, so putting the policy in the prompt is still your job (we’ll talk about this in PR-11, on giving context).
+
+## 3. Four ways to write CoT into a prompt
+
+Let’s ask the model about the same refund email with four different prompts. In the figure below, each tab shows one prompt. You can click the tabs or step through them with the NEXT button. Each tab shows the prompt itself, the model’s output, how many tokens it produced, and the output-side cost of running that prompt on 10,000 emails a day. Click the top row to open the full text of the email and the policy.
+
+<Pr07PromptLadder
+  n={1}
+  label="Same email, four prompts"
+  task={{ k: 'Refund policy (3 rules) + customer email', body: 'Policy: 1) Returns accepted within 14 days of delivery. 2) For opened, non-defective items, 15% is deducted from the item price. 3) The shipping fee (49 TL) is refunded only if the item is defective.\n\nEmail: I ordered wireless headphones on December 3 and they arrived on December 5. I opened the box and tried them, nothing is wrong with them but I don’t like the sound. Today is December 17. I paid 1,200 TL including shipping. Can I return them, and how much will I get back?' }}
+  variants={[
+    { tab: 'DIRECT', prompt: '[policy]\n[email]\n\nIs the customer entitled to a refund, and how much do they get back? Write only the answer.', out: 'Yes, you can return them. You will get 1,020 TL back.', ok: false, tokens: 18,
+      say: 'The model wrote the answer in one breath and took the 15% off the full 1,200 TL, shipping included. The rule that shipping isn’t refunded for a non-defective item never made it into the calculation. A cheap, fast answer, but a wrong one, and it sounds very sure of itself.' },
+    { tab: 'THINK STEP BY STEP', prompt: '[policy]\n[email]\n\nIs the customer entitled to a refund, and how much do they get back? Think step by step.', out: 'First, the time window. The item was delivered on December 5 and today is December 17, so 12 days have passed. That is within 14 days.\nThe item is not defective, so the 49 TL shipping is not refunded: 1,200 − 49 = 1,151 TL.\nThe box was opened, so there is a 15% deduction: 1,151 × 0.15 = 172.65 TL.\n1,151 − 172.65 = 978.35 TL.\nSo you can return them and you will get 978.35 TL back.', ok: true, tokens: 160,
+      say: 'A single sentence at the end pushed the model to write the steps first, and the answer was fixed. This is the zero-shot CoT that Kojima and colleagues showed in 2022. But there are two problems. The whole calculation sits inside the text that goes to the customer, and the model decides for itself in which order to take the steps, so it may follow a different order on another email.' },
+    { tab: 'GUIDED', prompt: '[policy]\n[email]\n\nBefore answering, follow these steps in order:\n1. Count the days from delivery to today.\n2. Decide whether the item is defective.\n3. Decide whether shipping is refunded.\n4. Apply any deduction to the item price.\n5. Write the result in one sentence.', out: '1. Dec 5 → Dec 17: 12 days. Within the window.\n2. The customer says “nothing is wrong with them,” so the item is not defective.\n3. Not defective, so shipping (49 TL) is not refunded. Item price 1,151 TL.\n4. Box opened, 15% deduction: 1,151 × 0.85 = 978.35 TL.\n5. You can return them and will get 978.35 TL back.', ok: true, tokens: 190,
+      say: 'This time we wrote the steps ourselves. The model follows the same order on every email, and it becomes easy to see which step went wrong, because each one is numbered and checkable. This works very well when the company already has a defined procedure. The output still mixes the calculation and the answer in one text, though.' },
+    { tab: 'STRUCTURED', prompt: '[policy]\n[email]\n\nFirst do your calculation inside a <calc> tag, applying the rules above in order. Then write the one-sentence reply for the customer inside an <answer> tag.', think: '<calc>\nDelivered Dec 5, today Dec 17: 12 days, within the window.\nNot defective → no shipping refund: 1,200 − 49 = 1,151 TL.\nBox opened → 15% deduction: 1,151 × 0.85 = 978.35 TL.\n</calc>', out: '<answer>You can return them. After the 15% deduction and the shipping fee, you will get 978.35 TL back.</answer>', ok: true, tokens: 210,
+      say: 'In the last step we put the calculation and the answer in two separate tags. The calculation sits in the dashed box, the place your code reads and stores but the customer never sees. Only the inside of the <answer> tag goes to the customer. This prompt has the highest token count, but it is also the only one that is correct, consistent and parseable by code.' },
+  ]}
+  price={10}
+  per={10000}
+  text={{ task: 'INPUT', prompt: 'PROMPT', output: 'MODEL OUTPUT', think: 'CALCULATION · CUSTOMER DOESN’T SEE IT', tokens: 'TOKENS GENERATED', cost: '10,000 EMAILS A DAY', costTpl: '${v}', ok: 'CORRECT', bad: 'WRONG', prev: '← BACK', next: 'NEXT →' }}
+  note="Illustrative: I wrote the outputs and token counts myself, and a real model’s reply will differ a little each time. Cost covers output tokens only, assuming $10 per million output tokens (the Claude Sonnet 5.6 price in December 2026)."
+/>
+
+The four prompts in the figure match the four common ways of writing CoT into a prompt. Let’s look at each a little more closely.
+
+**Zero-shot CoT.** In 2022, Kojima and colleagues used no examples at all and simply added “Let’s think step by step” at the start of the answer. That one sentence raised the accuracy of OpenAI’s text-davinci-002 on the MultiArith arithmetic test from 17.7% to 78.7%. The beauty of the method is that it needs no preparation. Its weakness is that the model takes the steps however it sees fit and you have no control over the format of the output.
+
+**Few-shot CoT.** This is what Wei and colleagues actually did. You put a few questions in the prompt, each with a step-by-step worked solution, and add your own question at the end. As we saw in PR-06, the model copies the format of the examples, so it writes the steps first for its own question too. In the refund case, that means putting two or three old emails in the prompt along with their solutions. The rules from PR-06 apply when you pick the examples. They should reflect the variety of real emails, which means at least one defective item, one request past the deadline and one unopened item. Otherwise, because every example ends the same way, the model can drift toward that outcome on new emails.
+
+**Guided CoT.** Instead of just asking the model to think step by step, you also write which steps it should take. This is very valuable for work that has a written procedure behind it, because you know the model applies the company’s rules in the same order on every request, and when debugging you can see which step broke. But as we’ll see in section 5, on current models with thinking turned on, dictating the steps one by one sometimes gives worse results than the path the model would have found on its own.
+
+**Structured CoT.** You separate the reasoning from the answer with delimiters such as XML tags. We’ll talk about why delimiters work in general in PR-09. What matters for CoT is that the tags let your code set the reasoning aside and pass only the answer to the user. The next section is about exactly that.
+
+<Callout type="ipucu">
+If you’re working in a chat window, a simple version of the fourth format works too. Tell the model “Show your calculation first, then put the one-line result on a final line that starts with RESULT,” and you can look at the result without reading the long calculation, then go back to the calculation to check which step went wrong whenever you’re unsure.
+</Callout>
+
+## 4. Separating the reasoning from the answer
+
+In the second tab of Figure 1 the model found the right answer, but the text meant for the customer started with “First, the time window…” You don’t want to send that text to a support agent’s screen, let alone straight to the customer. The calculation is long, it exposes internal rules, and sometimes it’s confusing because the model tried something on the way and dropped it. That’s why using CoT in an application almost always has two parts. The model writes its reasoning and its answer in separate places, and your code pulls the two apart.
+
+This idea was actually already in Kojima and colleagues’ paper. They called the model twice. In the first call they got the reasoning by saying “Let’s think step by step,” and in the second call they added that reasoning to the prompt and pulled out only the number with the sentence “Therefore, the answer (arabic numerals) is.” Today we do the same in a single call, with tags. In the animation below you can follow, step by step, where the output from the last tab of Figure 1 goes inside an application.
+
+<Pr07SplitOutput
+  n={2}
+  label="Reasoning one way, answer the other"
+  raw={{ think: 'Delivered Dec 5, today Dec 17: 12 days, within the window.\nNot defective → no shipping refund: 1,200 − 49 = 1,151 TL.\nBox opened → 15% deduction: 1,151 × 0.85 = 978.35 TL.', answer: 'You can return them. After the deduction and the shipping fee, you will get 978.35 TL back.', tagT: ['<calc>', '</calc>'], tagA: ['<answer>', '</answer>'] }}
+  parse={'answer = re.search(r"<answer>(.*?)</answer>", text)\ncalc = re.search(r"<calc>(.*?)</calc>", text)'}
+  user="You can return them. After the deduction and the shipping fee, you will get 978.35 TL back."
+  log={'request #48213\ncalc: 12 days · not defective · 1,151 × 0.85\nresult: 978.35 TL'}
+  err={'no <answer> tag\n→ retry once\n→ still missing: hand to a human'}
+  stages={[
+    { caption: 'This is the raw text the model produced. It has two parts: the <calc> part where the calculation happens, and the <answer> part meant for the customer. The model wrote both in one go, in the same output.', on: ['raw'] },
+    { caption: 'The calculation was written first. The model put every intermediate result into the text before writing the answer, so it could look at those numbers while producing the answer. That is where the calculation pays off, in coming before the answer.', on: ['raw'], hl: 'think' },
+    { caption: 'Your code takes the raw text and pulls out the inside of each tag with two small regular expressions. Because you chose the tag names in the prompt, the code can search for them reliably.', on: ['raw', 'parse'] },
+    { caption: 'Only the inside of the <answer> tag goes to the support agent’s screen. The calculation, the internal rules and the model’s attempts along the way never show up there.', on: ['raw', 'parse', 'user'], hl: 'answer' },
+    { caption: 'The calculation isn’t thrown away. It is written to a log along with the request number. When a customer disputes a refund, or when you study errors to improve the prompt (PR-18), this log is very useful.', on: ['raw', 'parse', 'log'], hl: 'think' },
+    { caption: 'Sometimes the model forgets a tag or leaves it half-finished. Your code shouldn’t quietly let that slide. The safest path is to retry once and, if that fails too, hand the request to a person.', on: ['parse', 'err'] },
+  ]}
+  text={{ raw: 'RAW MODEL OUTPUT', parse: 'YOUR CODE', user: 'AGENT’S SCREEN', log: 'LOG', err: 'ERROR PATH', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  note="The tag names are up to you: <analysis>/<result> works just as well as <calc>/<answer>. What matters is using the same names in the prompt and in the code."
+/>
+
+I want you to notice two details here. First, order matters. The calculation has to come before the answer, because when the model writes the answer it can only look at tokens it has already produced. If you say “Give the answer first, then explain,” the explanation doesn’t help the answer at all and only justifies an answer that has already been given. The same rule applies to field order if you get the output as JSON, so the `reasoning` field should come before the `refund_amount` field. On current Claude models, though, a reasoning field like this can lead to a refusal, so there it is better to leave the thinking to thinking (section 5). We’ll cover JSON output in detail in PR-10.
+
+Second, you shouldn’t read the reasoning you set aside as evidence. As we saw in the last section of LL-19, Turpin and colleagues showed that the chain of thought a model writes doesn’t always reflect its real reasons. The model may have relied on a hint and never written it down, or decided on the answer first and built the justification afterwards. So for numbers that matter, checking the result is a sturdier path than trusting the reasoning. In the refund case this is easy, because the policy is a three-line rule you can turn into code. The first script in section 7 does exactly that.
+
+## 5. Reasoning models and extended thinking
+
+Everything so far assumed that the model doesn’t think on its own before answering. Since 2024 that assumption has held less and less. OpenAI’s o-series, DeepSeek-R1 and Claude models with thinking turned on were trained with RL to produce a thinking section before the answer. I covered how these models are trained in LL-19. What matters for someone writing prompts is that the thinking no longer depends on your prompt. The model produces the thinking section on its own, the API returns it as a block separate from the answer, and you control how much it thinks with a setting.
+
+When Anthropic first shipped this feature it called it *extended thinking* and asked for a fixed token budget for thinking. On current Claude models it has been replaced by *adaptive thinking*. The model decides how much to think based on how hard the question is, and you use the `effort` setting (`low`, `medium`, `high`, `xhigh`, `max`) to say how thorough you want it to be. On Claude Sonnet 5.6, the model in this station’s code examples, thinking is always on and can’t be turned off, and effort defaults to `medium`. In the figure below we ask the same refund question in three different ways. Each tab shows the relevant part of the request, which blocks the response is made of, and where the reasoning ends up.
+
+<Pr07ThreeWays
+  n={3}
+  label="Three ways to make it think"
+  modes={[
+    { tab: 'MANUAL CoT', req: 'client.messages.create(\n  # older model, thinking off by default\n  model="claude-haiku-4-5",\n  system="First do your calculation in <calc>,\n          then write the answer in <answer>.",\n  messages=[...],\n)',
+      blocks: [{ kind: 'text', title: 'text', body: '<calc>12 days, within the window. Not defective → no shipping refund. 1,151 × 0.85 = 978.35</calc>\n<answer>You can return them and will get 978.35 TL back.</answer>' }],
+      facts: [{ k: 'WHERE THE REASONING IS', v: 'Inside the answer text, in your tags' }, { k: 'WHO STARTS IT', v: 'You, with an instruction in the prompt' }, { k: 'WHO SEPARATES IT', v: 'Your code (Figure 2)' }],
+      say: 'With thinking off, you ask for the reasoning in the prompt and the model writes it inside the normal answer text. This is the classic method in use since 2022. The example uses an older Claude model that has thinking off by default, because thinking can’t be turned off on Sonnet 5.6. The method is still useful with open-weight models, older models and other providers.' },
+    { tab: 'ADAPTIVE THINKING', req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  thinking={"type": "adaptive"},\n  output_config={"effort": "medium"},\n  messages=[...],\n)',
+      blocks: [{ kind: 'thinking', title: 'thinking (text empty)', body: 'The model thought here and you paid for those tokens, but by default the text of the thinking is not returned.' }, { kind: 'text', title: 'text', body: 'You can return them. After the deduction and the shipping fee, you will get 978.35 TL back.' }],
+      facts: [{ k: 'WHERE THE REASONING IS', v: 'In a separate thinking block' }, { k: 'WHO STARTS IT', v: 'The model, guided by effort' }, { k: 'WHO SEPARATES IT', v: 'The API, no tags needed' }],
+      say: 'With thinking on, thinking is part of how the model was trained. You don’t need to say “think step by step” or ask for tags, because the API already returns the thinking in a separate block and only the answer is left in the text block. You steer how many tokens it thinks with the effort setting.' },
+    { tab: 'THINKING + SUMMARY', req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  thinking={"type": "adaptive",\n            "display": "summarized"},\n  output_config={"effort": "medium"},\n  messages=[...],\n)',
+      blocks: [{ kind: 'thinking', title: 'thinking (summary)', body: 'I counted the days since delivery, removed shipping because the item is not defective, and applied the 15% deduction to the remaining price.' }, { kind: 'text', title: 'text', body: 'You can return them. After the deduction and the shipping fee, you will get 978.35 TL back.' }],
+      facts: [{ k: 'WHERE THE REASONING IS', v: 'In the thinking block, as a summary' }, { k: 'RAW THINKING', v: 'Not shown on any model' }, { k: 'WHAT IT’S FOR', v: 'Showing progress while users wait, debugging' }],
+      say: 'With “summarized” you get a readable summary of the thinking. This summary is a condensed account of the raw thinking. If your product shows something labeled “the model’s thinking,” this summary is what you will be showing. On Sonnet 5.6 the summary doesn’t stream; it arrives in one piece after the thinking ends.' },
+  ]}
+  text={{ req: 'REQUEST (EXCERPT)', res: 'RESPONSE BLOCKS', prev: '← BACK', next: 'NEXT →' }}
+  note="Parameters checked against Anthropic’s documentation in December 2026; they vary by model version. Thinking can’t be turned off at all on Claude Sonnet 5.6 and Opus 5.6 (disabled and between_tools return a 400 error), the previous Sonnet 5.5 turned it off with between_tools, and older models such as Haiku 4.5 run without thinking by default. Block contents are illustrative."
+/>
+
+An important conclusion follows from the second and third tabs. On a model with thinking turned on, manual CoT becomes largely unnecessary. The model already thinks, and the “think step by step” you add at the end tells it nothing new. All it can do is make the visible answer longer too, so the same calculation is done twice, once in the thinking block and once in the answer. In LL-19 we also saw that every thinking token is billed as an output token, so this duplication goes straight onto the bill.
+
+This doesn’t mean prompting a thinking model is a completely different craft, but the emphasis shifts. Anthropic’s current advice comes down to three points.
+
+<KeyList
+  items={[
+    { k: 'GOAL', t: 'Don’t dictate the steps, state the goal.', d: 'According to Anthropic’s documentation, a general instruction such as “think thoroughly” often produces better reasoning than a hand-written step-by-step plan, because the path the model finds can be better than the one a person would write. OpenAI likewise recommends giving its reasoning models the goal, the constraints and the output format and leaving the intermediate steps to the model. In the refund case, writing the policy and the expected output clearly matters more than a numbered list of five steps.' },
+    { k: 'EXAMPLE', t: 'Worked examples still help.', d: 'Worked examples in your prompt shape how the model approaches similar problems in its own thinking block. The recommendation is to present each example as a problem, the method to apply and the expected answer. So the few-shot technique from PR-06 still applies to reasoning models, except that the examples now steer the model’s thinking.' },
+    { k: 'CHECK', t: 'Ask for a check before it finishes.', d: 'An instruction like “Before you finish, verify your answer against these criteria” catches errors, especially in math and code. But some newer models already check their own work well, so this instruction can cause needless extra checking and extra tokens. Don’t add it without measuring on your own examples.' },
+  ]}
+/>
+
+At first glance this advice may seem to clash with guided CoT, but the two situations are different. If you’re having the model apply a company procedure, where the order of steps is a business rule, writing those steps is right, because what you want from the model is to follow your rule. On an open-ended problem, such as finding the cause of a bug or designing a plan, dictating the steps limits the model to the path you happened to think of.
+
+<Callout type="uyari">
+For current Claude models, Anthropic recommends using adaptive thinking at a low effort level instead of falling back on manual CoT with thinking off. On models like Sonnet 5.6, where thinking never turns off, there is no other option anyway. According to the documentation, these models may decline, with the reason `reasoning_extraction`, prompts that ask them to write out their reasoning before the answer, for example inside `<thinking>` tags or in a `reasoning` field of JSON output. So today you’ll use manual CoT mostly with open-weight models, older models or other providers. If you work with Claude, try turning thinking on and adjusting effort first.
+</Callout>
+
+## 6. When to use CoT and when not to
+
+CoT has a price, and you saw it in the bottom row of Figure 1. The direct answer took 18 tokens, the structured CoT 210 tokens. That’s about 12 times more output tokens, and as we saw in LL-16, output tokens are produced one at a time, so the time grows by roughly the same factor. For a model that produces 60 tokens per second, the numbers look like this:
+
+```text
+                 tokens   time (60 tokens/s)   10,000 emails a day ($10 / 1M output tokens)
+direct              18        0.3 s                 $1.80
+structured         210        3.5 s                $21.00
+reasoning model  2,000       33.3 s               $200.00   (illustrative 2,000 thinking tokens)
+```
+
+In the refund case this is a very cheap price, because a wrong refund amount either angers the customer or loses the company money. But not every task is like that. In 2024, Sprague and colleagues surveyed over 100 papers and tested 20 datasets on 14 models. Their conclusion was that CoT’s gains are concentrated mostly in math and symbolic logic tasks and are much smaller elsewhere. They also found an interesting detail on MMLU questions. If neither the question nor the model’s response contained an equals sign, in other words if there was no calculation involved, answering directly came out almost exactly as accurate as CoT.
+
+An even more interesting finding came from Liu and colleagues. The psychology literature describes tasks where thinking things over at length makes people perform worse. Intuitively learning a pattern from examples that can’t be put into words is one of them. The researchers adapted six of these tasks for models and found that in three of them CoT lowered accuracy significantly. In the largest drop, OpenAI o1-preview lost up to 36.3% absolute accuracy compared with GPT-4o. So on some tasks CoT isn’t just unnecessary, it can actually hurt.
+
+The figure below has eight realistic tasks. For each one, pick your own guess first, then look at the answer and the reasoning behind it.
+
+<Pr07TaskSorter
+  n={4}
+  label="Does CoT help on this task?"
+  tasks={[
+    { t: 'Assessing a refund request against a three-rule policy and calculating the amount to pay back.', v: 'help', why: 'The answer rests on several connected steps: counting the days, choosing the rule, applying the percentage to the right number. Skipping a step changes the result, so writing out the intermediate results reduces errors noticeably.' },
+    { t: 'Sorting an incoming customer email into one of “refund, complaint, question, suggestion, other.”', v: 'same', why: 'There is no intermediate step to solve here; the model reads the email and picks a label right away. CoT usually barely changes accuracy but makes every email several times more expensive and slower. Clear category definitions and well-chosen examples, as in PR-06, make a much bigger difference on this task.' },
+    { t: 'Turning the notes from an hour-long meeting into a five-point summary.', v: 'same', why: 'Summarizing is a transformation task, and there is no chain of calculation leading to a right answer. CoT makes the reply longer but doesn’t noticeably improve the summary. For quality, it works better to state clearly who the audience is, how long it should be and what matters.' },
+    { t: 'Finding a shared meeting time from four people’s calendars and constraints like “Ayşe doesn’t work on Tuesdays.”', v: 'help', why: 'You have to keep several constraints in mind at once and eliminate options one by one. A model answering directly easily overlooks one of the constraints, whereas it is far more reliable when it eliminates step by step or has thinking turned on.' },
+    { t: 'Finding the bug in a SQL query that returns the wrong result.', v: 'help', why: 'Debugging needs connected intermediate decisions: what the query is trying to do, which condition brings in extra rows, where the JOIN multiplies rows. This is exactly why reasoning models were trained with RL on code.' },
+    { t: 'Answering a factual question such as “What is the longest river in Turkey?”', v: 'same', why: 'The model either knows this fact or it doesn’t. Thinking step by step doesn’t produce the fact. As we saw in LL-12, if the model is wrong, CoT only makes it write a more convincing-looking justification.' },
+    { t: 'Intuitively picking up, from hundreds of examples, a labeling pattern full of exceptions whose rule can’t be put into words.', v: 'hurt', why: 'According to Liu and colleagues, on implicit learning tasks like this, where people also get worse the more they think, CoT can lower accuracy significantly. The model tries to turn the pattern into a verbal rule, the rule misses the exceptions, and it spoils a job it would have done better by intuition.' },
+    { t: 'Adding “Think step by step.” to the prompt of a model that already has thinking turned on.', v: 'same', why: 'The model already thinks before answering, and this sentence tells it nothing new. At best nothing changes; at worst the visible answer gets longer too. It is better to manage the amount of thinking with the effort setting than with a sentence.' },
+  ]}
+  text={{ task: 'TASK', help: 'CoT HELPS', same: 'NO DIFFERENCE', hurt: 'CAN HURT', right: 'GOOD GUESS', wrong: 'LOOK AGAIN', pending: 'Pick your guess first; the answer and the reasoning will open here.', score: '{c} / {n} correct guesses', prev: '← BACK', next: 'NEXT →' }}
+  note="These verdicts reflect general trends and shouldn’t be read as hard rules. The way to be sure for your own task is to compare the prompt with and without CoT on the same test set (PR-19)."
+/>
+
+We can boil the verdicts in the figure down to a single question. If a person did this task, would they want pen and paper? Most of us would scribble something on paper to work out a refund, arrange a calendar or debug a query. We don’t need paper to categorize an email, summarize a text or recall a fact. It’s roughly the same for models, and CoT is exactly that piece of paper.
+
+There’s also the question of reliability. The same CoT prompt can sometimes take different paths to the same question and give different answers. The method that turns this weakness into an advantage is called self-consistency. You ask the same question several times and pick the majority answer, and we’ll look at it in detail in PR-14. A model using tools while it thinks, where reasoning and action interleave, is the topic of PR-15 on ReAct.
+
+<Callout type="hata">
+A common mistake is adding CoT to every prompt by default. “Think step by step” looks harmless, but on a classification prompt that runs thousands of times a day it multiplies the bill and the latency, makes the output harder to parse, and often adds nothing to accuracy. Think of CoT like medicine. Give it only to the tasks that need it, in a measured dose, and measure its effect.
+</Callout>
+
+## 7. Try it yourself
+
+This section has three small experiments, one in a chat window and two in Python.
+
+**In a chat window.** Paste the policy and the email from section 1 into the chat app you use and try the four prompts from Figure 1 in order. Check whether the direct answer gets it wrong, how much longer the answer gets when you add “think step by step,” and how much easier it is to find the result with the structured prompt. If your app has a thinking or extended thinking option, turn it on and try the direct prompt again. You’ll very likely get the right answer this time, because the model does the thinking on its own. Then repeat the experiment with an email categorization task and watch the difference disappear.
+
+**In Python, a script with nothing to install.** The first script turns the refund policy into code and calculates the correct amount, then pulls the inside of the `<answer>` tag out of three outputs a model might return and compares the amount with that correct answer. This is the simplest form of the “trust the result, not the reasoning” idea from section 4.
+
+```python title="cot_extract.py"
+# Nothing to install, Python 3.8+ is enough
+import re
+from datetime import date
+
+# 1) Compute the policy in code: the "correct answer" we will check the model against
+def refund_amount(delivered, today, paid, shipping, opened, defective):
+    days = (today - delivered).days
+    if days > 14:
+        return days, 0.0
+    if defective:
+        return days, paid                      # defective: everything, shipping included
+    item = paid - shipping                     # not defective: shipping not refunded
+    if opened:
+        item = item * (1 - 0.15)               # opened: 15% deduction
+    return days, round(item, 2)
+
+days, amount = refund_amount(date(2026, 12, 5), date(2026, 12, 17), 1200, 49, opened=True, defective=False)
+print(f"days passed: {days}, refund: {amount} TL")
+
+# 2) Take only the inside of the <answer> tag from the model's output
+def extract_answer(text):
+    m = re.search(r"<answer>(.*?)</answer>", text, re.DOTALL)
+    return m.group(1).strip() if m else None
+
+samples = [
+    "<calc>12 days passed, within the window. 1,151 × 0.85 = 978.35</calc>\n<answer>You can return them, 978.35 TL.</answer>",
+    "Let's go step by step... so you will get 978.35 TL back.",   # tag forgotten
+    "<calc>...</calc><answer>You can return them, 1,020 TL.</answer>",
+]
+for s in samples:
+    answer = extract_answer(s)
+    if answer is None:
+        print("NO TAG → retry or hand to a human")
+        continue
+    numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", answer)
+    correct = any(abs(float(n.replace(",", "")) - amount) < 0.01 for n in numbers)
+    print(f"{answer!r:45} → {'amount correct' if correct else 'AMOUNT WRONG'}")
+```
+
+**In Python, with the Claude API.** The second script asks Claude Sonnet 5.6 about the same email in four ways. Thinking is always on in this model, so we separate the runs with the effort setting and the prompt: direct at low effort, manual CoT at low effort, direct at medium effort and direct at high effort. Each time it prints how many output tokens were spent, how long it took and the answer. It sends real requests, so it costs a little.
+
+```python title="cot_compare.py"
+# pip install anthropic
+# To authenticate, in a terminal: ant auth login   (or set ANTHROPIC_API_KEY)
+import re
+import time
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # checked in December 2026; change it in this one line
+client = anthropic.Anthropic()
+
+POLICY = """1. Returns are accepted within 14 days of the delivery date.
+2. For opened but non-defective items, 15% is deducted from the item price.
+3. The shipping fee (49 TL) is refunded only if the item is defective."""
+EMAIL = ("I ordered wireless headphones on December 3 and they arrived on December 5. I opened "
+         "the box and tried them, nothing is wrong with them but I don't like the sound. Today "
+         "is December 17. I paid 1,200 TL including shipping. Can I return them, and how much "
+         "will I get back?")
+context = f"<policy>\n{POLICY}\n</policy>\n<email>\n{EMAIL}\n</email>\n\n"
+
+DIRECT = "Is a refund allowed, and how much? Put only the answer inside <answer>."
+MANUAL_COT = ("First write out the calculation by applying the rules in order, then "
+              "put the one-sentence reply for the customer inside <answer>.")
+
+# Thinking is always on (adaptive) on Sonnet 5.6, so we don't send a thinking parameter.
+runs = {
+    "direct low":    ("low", DIRECT),
+    "manual CoT low": ("low", MANUAL_COT),
+    "direct medium": ("medium", DIRECT),
+    "direct high":   ("high", DIRECT),
+}
+
+for name, (effort, instruction) in runs.items():
+    t0 = time.time()
+    r = client.messages.create(
+        model=MODEL,
+        max_tokens=16000,
+        output_config={"effort": effort},
+        messages=[{"role": "user", "content": context + instruction}],
+    )
+    if r.stop_reason == "refusal":
+        print(f"{name:>14}: the model declined the request ({r.stop_details})")
+        continue
+    text = "".join(b.text for b in r.content if b.type == "text")
+    m = re.search(r"<answer>(.*?)</answer>", text, re.DOTALL)
+    answer = m.group(1).strip() if m else "(no tag) " + text[:80]
+    print(f"{name:>14}: {r.usage.output_tokens:>5} output tokens, {time.time() - t0:4.1f} s → {answer}")
+```
+
+There are a few things to watch for when you run the code.
+
+The first script prints 12 days and a refund of 978.35 TL, the same as the hand calculation in section 1. Of the three sample outputs, the first is marked “amount correct,” the second “NO TAG” and the third “AMOUNT WRONG.” The third line shows that even a confident answer from the model shouldn’t reach the user without being checked by code. Try `opened=False` or `defective=True` to exercise the other branches of the policy.
+
+In the second script, a current model has a good chance of finding the right answer even with the direct prompt, because models are much better at this kind of question than they used to be. The column to watch is output tokens, because that number includes the thinking tokens. The high-effort row will probably spend many times more tokens than the low-effort row, and the manual CoT row will come out longer than the direct one because it does the same calculation a second time in the visible answer. If the manual CoT row comes back as a refusal, remember the warning in section 5, drop the instruction to write out the calculation and leave the thinking to thinking. If you run this on another model, check that model’s documentation for its thinking and effort settings, because some models let you turn thinking off and the effort default differs. Finally, swap the question for something harder, for example an order of three items with one defective, and watch when the direct answer starts to break.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why can CoT make a model answer more accurately? Give two reasons.', a: 'First, the model runs through its layers once for each token, so a model that writes out the steps spends far more computation on the question. Second, the intermediate results it writes stay in the text and the model can look back at them through attention while producing later tokens, so the text works like scratch paper.' },
+    { q: 'What is the difference between zero-shot CoT and few-shot CoT?', a: 'Zero-shot CoT uses no examples; you just add a sentence like “Think step by step” to the prompt (Kojima et al.). Few-shot CoT puts a few questions with step-by-step worked solutions in the prompt, and the model copies that format (Wei et al.).' },
+    { q: 'When is guided CoT especially valuable, and when can it be a drawback?', a: 'It is valuable when the order of steps is a business rule, for example when you want a refund policy applied in the same order on every request, because consistency and debugging get easier. On open-ended problems, and with current models that have thinking turned on, dictating the steps can limit the model to your path. Anthropic says a general instruction often gives better results in that case.' },
+    { q: 'Why does saying “Give the answer first, then explain” in a prompt cancel out the benefit of CoT?', a: 'When the model produces a token, it can only look at tokens it has already produced. If the answer is written first, the explanation that follows adds no computation to the answer and only justifies an answer already given. For the same reason, the reasoning field in JSON output should come before the result field.' },
+    { q: 'How do you separate the model’s reasoning from the answer in an application, and what do you do with the reasoning?', a: 'You ask for separate tags for the reasoning and the answer in the prompt (e.g. <calc> and <answer>), and your code extracts the inside of each tag. Only the answer goes to the user; the reasoning is written to a log and used for debugging or disputes. If a tag is missing, you retry once and, if that fails too, hand the request to a person.' },
+    { q: 'Why is adding “Think step by step” to the prompt of a model with thinking turned on usually unnecessary?', a: 'The model already thinks before answering, and the API returns that thinking in a separate thinking block. The sentence tells the model nothing new and at most makes the visible answer longer too. It is better to manage the amount of thinking with the effort setting.' },
+    { q: 'A direct answer takes 18 output tokens and structured CoT takes 210. At $10 per million output tokens, what is the difference for 10,000 requests a day?', a: '18 × 10,000 = 180,000 tokens, which is $1.80. 210 × 10,000 = 2,100,000 tokens, which is $21. The difference is about $19 a day, 12 times more. At 60 tokens per second the time also goes from 0.3 seconds to 3.5 seconds.' },
+    { q: 'What do the findings of Sprague et al. and Liu et al. say about when you should use CoT?', a: 'Sprague et al. showed that CoT’s gains are concentrated mostly in math and symbolic logic tasks and stay small elsewhere. Liu et al. found that on some implicit learning tasks, where people also get worse the more they think, CoT can lower accuracy significantly. So you should use CoT on tasks that need intermediate steps, and measure its effect, rather than by default.' },
+  ]}
+/>

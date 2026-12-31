@@ -230,7 +230,7 @@ Döngünün bir sonucu da cevabın parça parça ortaya çıkması. Model ilk to
 
 <Ll06Stream
   n={4}
-  label="Streaming zaman çizelgesi"
+  label="STREAMING ZAMAN ÇİZELGESİ"
   question="Gökyüzü neden mavi?"
   tokens={'Güneş ışığı atmosfere girdiğinde havadaki moleküllere çarpıp her yöne saçılıyor. Mavi ışığın dalga boyu kısa olduğu için kırmızı ışıktan çok daha fazla saçılıyor. Bu yüzden gökyüzünün hangi noktasına bakarsan bak, gözüne en çok mavi ışık geliyor.'.split(/(?= )/)}
   ttft={500}
@@ -268,7 +268,7 @@ Buraya kadar eğitilmiş bir modelin metni nasıl ürettiğini konuştuk. LL-01�
 
 <Ll06TeacherForcing
   n={5}
-  label="Teacher forcing ve üretim"
+  label="TEACHER FORCING VE ÜRETİM"
   train={{ tokens: ['Kedi', ' süt', ' içti', '.'], guesses: [' bütün', ' içti', '.', '⟨son⟩'], targets: [' süt', ' içti', '.', '⟨son⟩'], p: [0.05, 0.48, 0.61, 0.35] }}
   gen={{ prompt: 'Kedi', outs: [' bütün', ' gün', ' uyudu', '.'] }}
   text={{ train: 'EĞİTİM · TEACHER FORCING', gen: 'ÜRETİM', input: 'GİRDİ', guess: 'MODELİN TAHMİNİ', target: 'DOĞRU CEVAP', prob: 'P(DOĞRU)', loss: 'LOSS = −ln P', avg: 'ORTALAMA LOSS = {v}', pass: 'TEK FORWARD PASS · BÜTÜN POZİSYONLAR AYNI ANDA', passes: 'FORWARD PASS {k} · SIRAYLA', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}

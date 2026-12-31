@@ -4,4 +4,430 @@ code: "PR-08"
 line: "pr"
 order: 8
 shortName: "Şablonlar"
+subtitle: İyi bir prompt’u bir kez yazıp yüz farklı girdiyle nasıl güvenle kullanırsın?
+description: "Prompt şablonu nedir, değişkenler ({{değişken}}) nasıl doldurulur, f-string, str.format, string.Template ve Jinja arasındaki farklar, şablonu koddan ayırmak, sürümlemek, prompt kütüphanesi kurmak ve şablonu model çağırmadan test etmek. Etkileşimli örneklerle."
+why: "Aynı prompt’u her girdi için elle kopyalamak, bir süre sonra birbirinden habersiz beş farklı prompt demek. Şablon, prompt’u ölçülebilir, sürümlenebilir ve test edilebilir bir parçaya çeviriyor."
+quip: "Prompt’u bir kez yaz, boşluklarını her seferinde doldur."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Template Designer Documentation
+    source: Jinja · resmî doküman
+    note: Değişken, döngü (for), koşul (if) ve filtre sözdiziminin tamamı burada. 5. bölümden sonra oku.
+    url: https://jinja.palletsprojects.com/en/stable/templates/
+  - kind: DOCS
+    title: "string: Template strings"
+    source: Python · resmî doküman
+    note: Standart kütüphanedeki $değişken şablonları; substitute ve safe_substitute farkı. 4. bölümle birlikte oku.
+    url: https://docs.python.org/3/library/string.html#template-strings
+  - kind: DOCS
+    title: Get started with prompt management
+    source: Langfuse · doküman
+    note: Şablonları koddan ayırıp sürüm ve “production” etiketiyle yöneten bir araç örneği. 6. ve 7. bölümlerle birlikte oku.
+    url: https://langfuse.com/docs/prompt-management/get-started
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · doküman
+    note: Örnek prompt’larda değişken girdiler {{ANNUAL_REPORT}} gibi çift süslü parantezle yazılıyor; talimatı veriden ayırma önerileri de burada.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: DOCS
+    title: Chat templates
+    source: Hugging Face · transformers dokümanı
+    note: Jinja’nın bir başka kullanım yeri, mesaj listesini modele giden metne çeviren chat template’ler. LL-08’le birlikte oku.
+    url: https://huggingface.co/docs/transformers/chat_templating
+sideNote: Bu istasyonda “şablon” senin yazdığın, değişkenleri olan prompt metni anlamına geliyor. LL-08’deki chat template başka bir şey, mesaj listesini modelin özel token’larıyla tek bir metne çeviren kural. İkisi de çoğu zaman Jinja ile yazıldığı için karışabiliyor.
+seeAlso: [PR-06, PR-09, PR-13, PR-18, LL-15]
 ---
+
+import { Steps, Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr08Cards from '../../../../components/mdx/Pr08Cards.astro';
+import Pr08Fill from '../../../../components/mdx/Pr08Fill.astro';
+import Pr08Versions from '../../../../components/mdx/Pr08Versions.astro';
+
+PR-01’de bir prompt’u parçalarına ayırdık, PR-02’de talimatı netleştirdik, PR-06’da da modele örnek göstermeyi öğrendik. Bunları yaptığında elinde işe yarayan bir prompt oluyor. Ama gerçek hayatta o prompt’u bir kez kullanmıyorsun. Müşteri maillerini sınıflandıran bir prompt yazdıysan, onu bugün gelen 300 mailin her biri için, yarın da gelecek 300 mail için tekrar tekrar çalıştıracaksın. Her seferinde değişen tek şey mailin kendisi, geri kalan her şey aynı kalıyor.
+
+Bu istasyon tam olarak bu durum için. Sonunda şu sorulara cevap verebiliyor olacaksın. Prompt şablonu nedir ve neden kopyala-yapıştırdan daha güvenli? Değişkenler nasıl doldurulur, f-string ile Jinja arasındaki fark ne? Şablon neden kodun içinde değil de ayrı bir dosyada durmalı? Bir şablon nasıl sürümlenir ve model hiç çağrılmadan nasıl test edilir? Örnek olarak hattın ortak örneklerinden birini, müşteri maillerini sınıflandırmayı kullanacağız. Defne Kitap adında uydurma bir online kitapçının maillerini kargo, iade, ödeme ve diğer kategorilerine ayıracağız.
+
+## 1. Kopyala-yapıştırın gizli maliyeti
+
+Bir prompt’u yeni bir girdiyle kullanmanın en kolay yolu, eski prompt’u kopyalayıp mail kısmını değiştirmek. Sohbet ekranında tek tük işler için bu gayet yeterli. Sorun, aynı prompt’un birden fazla yerde yaşamaya başladığı an ortaya çıkıyor. Aşağıdaki animasyonda bir prompt’un üç farklı yere kopyalandıktan sonra başına ne geldiğini adım adım izleyebilirsin.
+
+<Pr08Cards
+  n={1}
+  label="Üç kopya, üç farklı prompt"
+  text={{
+    prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →',
+    legend: [{ st: 'new', t: 'güncellenmiş satır' }, { st: 'old', t: 'eskide kalmış satır' }, { st: 'var', t: 'her seferinde değişen kısım' }],
+  }}
+  frames={[
+    { caption: 'Her şey sohbet ekranında denenmiş, işe yarayan tek bir prompt’la başlıyor. Prompt bir not dosyasında duruyor ve en alttaki mail satırı dışında her şey sabit.',
+      cards: [{ title: 'notlar.txt', tone: 'src', lines: [
+        { t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' },
+        { t: 'kargo, iade, ödeme, diğer' }, { t: 'Sadece kategori adını yaz.' }, { t: 'Mail: Kitabım hâlâ gelmedi.', st: 'var' } ] }] },
+    { caption: 'Prompt beğenildiği için üç yere kopyalanıyor: destek botunun koduna, haftalık rapor script’ine ve bir ekip arkadaşının kendi notlarına. Üç kopya da şimdilik birebir aynı, sadece mail satırları farklı.',
+      cards: [
+        { title: 'destek_botu.py', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, diğer' }, { t: 'Sadece kategori adını yaz.' }, { t: 'Mail: İade kodum çalışmıyor.', st: 'var' }] },
+        { title: 'rapor.py', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, diğer' }, { t: 'Sadece kategori adını yaz.' }, { t: 'Mail: Kartımdan iki kez çekildi.', st: 'var' }] },
+        { title: 'ayse_notlar.txt', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, diğer' }, { t: 'Sadece kategori adını yaz.' }, { t: 'Mail: Fatura istiyorum.', st: 'var' }] },
+      ] },
+    { caption: 'Şirket hediye çeki satmaya başlıyor ve destek botundaki prompt’a yeni bir kategori ekleniyor. Diğer iki kopyadan kimsenin haberi yok, bu yüzden rapor script’i hediye çeki maillerini hâlâ “diğer” diye sayıyor.',
+      cards: [
+        { title: 'destek_botu.py', tone: 'ok', tag: 'GÜNCEL', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, hediye çeki, diğer', st: 'new' }, { t: 'Sadece kategori adını yaz.' }, { t: 'Mail: …', st: 'var' }] },
+        { title: 'rapor.py', tone: 'warn', tag: 'ESKİ', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, diğer', st: 'old' }, { t: 'Sadece kategori adını yaz.' }, { t: 'Mail: …', st: 'var' }] },
+        { title: 'ayse_notlar.txt', tone: 'warn', tag: 'ESKİ', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, diğer', st: 'old' }, { t: 'Sadece kategori adını yaz.' }, { t: 'Mail: …', st: 'var' }] },
+      ] },
+    { caption: 'Bu kez rapor script’inde bir hata düzeltiliyor. Model bazen “Kargo.” diye büyük harf ve noktayla cevap veriyordu, bu yüzden talimata “küçük harfle” ekleniyor. Artık üç kopyanın üçü de birbirinden farklı ve hangisinin doğru olduğunu kimse bilmiyor.',
+      cards: [
+        { title: 'destek_botu.py', tone: 'warn', tag: '?', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, hediye çeki, diğer', st: 'new' }, { t: 'Sadece kategori adını yaz.', st: 'old' }, { t: 'Mail: …', st: 'var' }] },
+        { title: 'rapor.py', tone: 'warn', tag: '?', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, diğer', st: 'old' }, { t: 'Sadece kategori adını küçük harfle yaz.', st: 'new' }, { t: 'Mail: …', st: 'var' }] },
+        { title: 'ayse_notlar.txt', tone: 'warn', tag: '?', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, diğer', st: 'old' }, { t: 'Sadece kategori adını yaz.', st: 'old' }, { t: 'Mail: …', st: 'var' }] },
+      ] },
+    { caption: 'Şablonla aynı iş böyle görünüyor. Prompt tek bir dosyada duruyor ve değişen kısım {{ mail }} adında bir boşluk olarak işaretli. Üç yer de bu dosyayı okuyup boşluğu kendi mailiyle dolduruyor, yani bir düzeltme tek yerde yapılıyor ve üçüne birden yansıyor.',
+      cards: [
+        { title: 'prompts/mail_siniflandir.j2', tone: 'src', tag: 'TEK KAYNAK', lines: [{ t: 'Sen Defne Kitap’ın müşteri hizmetlerindesin.' }, { t: 'Maili şu kategorilerden birine koy:' }, { t: 'kargo, iade, ödeme, hediye çeki, diğer', st: 'new' }, { t: 'Sadece kategori adını küçük harfle yaz.', st: 'new' }, { t: 'Mail: {{ mail }}', st: 'var' }] },
+        { title: 'destek_botu.py · rapor.py · ayşe', tone: 'ok', lines: [{ t: 'sablon = yukle("mail_siniflandir.j2")' }, { t: 'prompt = sablon.render(mail=gelen_mail)', st: 'var' }, { t: '' }, { t: 'Üçü de aynı dosyayı okuyor.' }] },
+      ] },
+  ]}
+  note="Senaryo uydurma. Gerçek ekiplerde bu kayma genellikle aylar içinde ve fark edilmeden oluyor."
+/>
+
+Animasyondaki prompt aslında iyi yazılmıştı. Sorun, aynı bilginin birden fazla yerde tutulmasıydı. Yazılımcıların uzun zamandır bildiği bir ilke var. Bir bilgi tek bir yerde durmalı, çünkü iki kopya er geç birbirinden ayrılıyor. Prompt’lar da bu ilkeden muaf değil. Üstelik prompt’taki kayma koddaki kaymadan daha sinsi, çünkü program hata vermiyor. Rapor script’i hediye çeki maillerini sessizce “diğer” diye saymaya devam ediyor ve bunu ancak biri sayılara dikkatle baktığında fark ediyorsun.
+
+Son karedeki çözüme *prompt şablonu* (prompt template) deniyor. Şablon, prompt’un değişmeyen kısmını bir kez yazıp değişen kısımlarını adı olan boşluklar olarak bırakmak demek. Bu boşluklara *değişken* (variable) diyoruz ve şablonu kullanmak, her seferinde bu boşlukları o anki değerlerle doldurmak anlamına geliyor.
+
+## 2. Şablon: sabit metin ve adı olan boşluklar
+
+Bir şablonu bankadaki dilekçe formuna benzetebilirsin. Formun metni herkes için aynı, sadece “Ad Soyad: ______” ve “Tarih: ______” gibi boşluklar her başvuruda farklı doluyor. Prompt şablonunda da metnin büyük kısmı sabit ve boşluklar genellikle `{{ mail }}` gibi çift süslü parantezle işaretleniyor. Bu yazım resmî bir standart sayılmaz, yine de çok yaygın. Jinja şablon dili, Langfuse gibi prompt yönetim araçları ve Anthropic’in prompt dokümantasyonundaki örnekler de (`{{ANNUAL_REPORT}}` gibi) bu biçimi kullanıyor.
+
+Aşağıdaki şekilde Defne Kitap’ın şablonunu kendin doldurabilirsin. Üstteki düğmelerle her değişken için bir değer seç ve doldurulmuş prompt’un nasıl değiştiğine bak. Şablon panelinde mor görünen kısımlar boşluklar, doldurulmuş panelde yeşil görünenler ise o boşluklara giren değerler.
+
+<Pr08Fill
+  n={2}
+  label="Bir şablonu doldurmak"
+  template={'Sen {{ sirket }} adlı online kitapçının müşteri hizmetleri ekibinde çalışıyorsun.\nGelen maili şu kategorilerden tam olarak birine koy: {{ kategoriler }}.\nSadece kategori adını küçük harfle yaz.\n\nMail:\n{{ mail }}'}
+  vars={[
+    { name: 'sirket', label: 'ŞİRKET', options: [{ label: 'Defne Kitap', value: 'Defne Kitap' }, { label: 'Pusula Kitabevi', value: 'Pusula Kitabevi' }] },
+    { name: 'kategoriler', label: 'KATEGORİLER', options: [{ label: '4 kategori', value: 'kargo, iade, ödeme, diğer' }, { label: '5 kategori', value: 'kargo, iade, ödeme, hediye çeki, diğer' }] },
+    { name: 'mail', label: 'MAİL', options: [
+      { label: 'kargo gecikmesi', value: 'Merhaba, 3 Aralık’ta verdiğim sipariş hâlâ gelmedi. Kargo takip numarası da çalışmıyor.' },
+      { label: 'çift ödeme', value: 'Kartımdan aynı sipariş için iki kez para çekilmiş görünüyor, birini iade edebilir misiniz?' },
+      { label: 'hediye çeki', value: 'Doğum günü için aldığım 250 TL’lik hediye çekinin kodu sepette kabul edilmiyor.' },
+    ] },
+  ]}
+  text={{
+    template: 'ŞABLON (BİR KEZ YAZILIYOR)',
+    result: 'DOLDURULMUŞ PROMPT (MODELE GİDEN METİN)',
+    first: 'Yukarıdan bir değer seç. Doldurulmuş prompt şu an {chars} karakter. Model süslü parantezleri hiç görmüyor, ona giden metin alt paneldeki metnin ta kendisi.',
+    say: 'Sadece {changed} değişkeninin değeri değişti, şablonun geri kalanı harfi harfine aynı kaldı. Doldurulmuş prompt şu an {chars} karakter ve modele giden metin tam olarak bu.',
+  }}
+  note="Şablon ve mailler uydurma. “Hediye çeki” mailini 4 kategoriyle denersen modelin bu maili “diğer”e koymak zorunda kalacağını göreceksin."
+/>
+
+Şekilde dikkat etmeni istediğim iki şey var. Birincisi, model şablonu hiçbir zaman görmüyor. Şablon senin tarafında duran bir kalıp, modele giden ise doldurulmuş metin. LL-02’den hatırlarsan model sadece token’ları görüyor. Bir boşluk doldurulmadan giderse `{{ mail }}` yazısı da model için sıradan birkaç token’dan ibaret oluyor. Bu yüzden doldurulmamış bir değişkenin modele gitmesi, 8. bölümde göreceğimiz gibi, şablonla çalışırken yakalaman gereken ilk hata.
+
+İkincisi, her değişken bir karar. Şablonu yazarken “bu prompt’ta neler her seferinde değişecek?” diye soruyorsun. Mail elbette değişiyor. Kategoriler bugün sabit, ama yarın yeni bir kategori eklenebilir ya da aynı şablon başka bir mağaza için kullanılabilir, bu yüzden onları da değişken yapmak mantıklı. Öte yandan her kelimeyi değişkene çevirmek şablonu okunmaz hale getiriyor. İyi bir şablonda değişkenler, gerçekten değişen ve adı konmuş birkaç kavramdan oluşuyor.
+
+<Callout type="ipucu">
+Sohbet ekranında çalışıyorsan da şablon fikri işine yarar. İşe yarayan bir prompt’u bir not dosyasına `{{ mail }}` boşluğuyla kaydet ve her kullanımda sadece o boşluğu değiştir. Claude Projects ya da benzeri bir “kalıcı talimat” alanı kullanıyorsan, sabit kısmı oraya koymak da aynı fikrin bir başka hali. Bunun ayrıntısı PR-03’te.
+</Callout>
+
+## 3. Sabit kısım önde, değişen kısım sonda
+
+Şablonu yazarken boşlukları nereye koyduğun da önemli. Defne Kitap şablonunda mail en sonda duruyor ve bunun iki sebebi var.
+
+Birinci sebep okunabilirlik. Talimatlar ve kurallar bir arada, girdi verisi ise kendi bölümünde durunca hem sen hem model neyin talimat neyin veri olduğunu daha kolay ayırıyorsunuz. Veriyi talimattan XML etiketleri ya da başlıklarla nasıl ayıracağımızı PR-09’da konuşacağız. Bir şablonda `{{ mail }}` boşluğunu `<mail>` etiketleri arasına koymak, o istasyondaki tekniklerin doğal bir uygulaması.
+
+İkinci sebep maliyet. LL-15’te prompt caching’i gördük. Sağlayıcı bir isteğin başındaki ortak kısmın hesabını saklıyor ve aynı başlangıçla gelen bir sonraki istekte o kısmı yeniden hesaplamıyor. Ama bu sadece baştan itibaren birebir aynı olan kısımda işe yarıyor. Şablonda sabit talimatlar öndeyse, her istekte prompt’un büyük kısmı aynı başlangıçla gidiyor ve cache tutuyor. Mail ya da tarih gibi değişen bir değeri şablonun ilk satırına koyarsan prefix her istekte farklı başlıyor ve cache hiç tutmuyor. Yani şablonun düzeni, faturana da doğrudan yansıyan bir tasarım kararı.
+
+<PullQuote>Prompt’u bir kez yaz, boşluklarını her seferinde doldur.</PullQuote>
+
+## 4. Python’da bir şablonu doldurmanın dört yolu
+
+Şablonu kodda kullanacaksan onu dolduracak bir yönteme ihtiyacın var. Python’da en sık kullanılan dört yol var ve her birinin kendine göre bir tuzağı bulunuyor.
+
+### f-string
+
+`f"Mail:\n{mail}"` yazdığında Python `mail` değişkeninin değerini o anda metne koyuyor. Bu en kısa yol, ama tam anlamıyla bir şablon sayılmaz. f-string kodun içine yazılıyor ve tanımlandığı satırda hemen dolduruluyor. Yani onu bir dosyada saklayıp sonra doldurmak, başka bir yerden yüklemek ya da doldurmadan önce test etmek mümkün olmuyor. Tek seferlik bir deneme için iyi, tekrar kullanılacak bir prompt için zayıf.
+
+### str.format
+
+`"Mail:\n{mail}".format(mail=...)` bir dosyada saklanabildiği için gerçek bir şablon. Tuzağı süslü parantezlerde. Prompt’un içinde PR-10’da göreceğimiz türden bir JSON örneği varsa, `format` o süslü parantezleri de değişken sanıyor. Aşağıdaki satırı çalıştırdığımda gerçekten şu hatayı aldım:
+
+```text
+>>> 'Şu biçimde cevap ver: {"kategori": "..."}\nMail: {mail}'.format(mail="x")
+KeyError: '"kategori"'
+```
+
+Çözüm, JSON’daki parantezleri `{{` ve `}}` diye ikiye katlamak. Ama bu prompt’u okumayı zorlaştırıyor ve bir parantezi unutmak çok kolay.
+
+### string.Template
+
+Standart kütüphanedeki bu sınıf değişkenleri `$mail` diye yazıyor, bu yüzden JSON’daki süslü parantezlerle hiç çakışmıyor. İki doldurma yöntemi var. `substitute()` eksik bir değişken görünce `KeyError` veriyor, `safe_substitute()` ise eksik değişkeni olduğu gibi `$mail` diye metinde bırakıyor. İkincisi kulağa güvenli geliyor ama aslında tehlikeli, çünkü doldurulmamış bir boşluk sessizce modele gidiyor.
+
+### Jinja
+
+Jinja, web sayfaları için geliştirilmiş ve bugün prompt’larda da çok kullanılan bir şablon dili. Değişkenleri `{{ mail }}` diye yazıyor ve f-string ile format’ın yapamadığı iki şeyi yapabiliyor, döngü ve koşul. Bir sonraki bölümde bunların neden işe yaradığını göreceğiz. Aşağıdaki liste dört yöntemi yan yana özetliyor.
+
+<KeyList
+  items={[
+    { k: 'F', t: 'f-string.', d: 'Kodun içinde, tanımlandığı anda doluyor. Dosyada saklanamıyor ve önceden test edilemiyor. Tek seferlik denemeler için.' },
+    { k: 'FMT', t: 'str.format.', d: 'Dosyada saklanabiliyor. Prompt’taki JSON parantezleri değişken sanılıyor ve KeyError veriyor; parantezleri ikiye katlamak gerekiyor.' },
+    { k: '$', t: 'string.Template.', d: '$değişken yazımı JSON’la çakışmıyor. substitute eksik değişkende hata veriyor, safe_substitute boşluğu sessizce bırakıyor.' },
+    { k: 'J2', t: 'Jinja.', d: '{{ değişken }} yazımı, döngü ve koşul desteği. StrictUndefined ile eksik değişken hata veriyor. Tekrar kullanılan prompt’lar için en esnek seçenek.' },
+  ]}
+/>
+
+## 5. Jinja: döngü, koşul ve eksik değişken
+
+PR-06’da few-shot örneklerin prompt’un kalitesini ne kadar etkileyebildiğini gördük. Örnekleri şablona elle yazarsan, yeni bir örnek eklemek ya da sırasını değiştirmek için şablonun kendisini düzenlemen gerekiyor. Jinja’da ise örnekleri bir liste olarak verip şablonun içinde bir döngüyle yazdırabiliyorsun. Bu istasyonun “Kendin dene” bölümündeki şablonun ilgili kısmı şöyle:
+
+```text
+Kategoriler:
+{% for k in kategoriler -%}
+- {{ k }}
+{% endfor %}
+{% if ornekler -%}
+Örnekler:
+{% for o in ornekler -%}
+Mail: {{ o.mail }}
+Kategori: {{ o.kategori }}
+{% endfor %}
+{% endif -%}
+```
+
+Bu satırları şöyle okuyabilirsin. `{% for k in kategoriler %}` kategori listesindeki her eleman için bir “- kargo” satırı yazdırıyor. `{% if ornekler %}` ise örnek listesi boşsa “Örnekler:” bölümünü hiç yazdırmıyor, yani aynı şablon hem zero-shot hem few-shot çalışabiliyor. `-%}` işaretindeki tire, etiketin bıraktığı fazladan satır sonunu silmek için var. Böylece doldurulmuş prompt’ta gereksiz boş satırlar kalmıyor.
+
+Jinja’nın prompt’lar için en önemli ayarı ise eksik değişkenlerle ilgili. Jinja varsayılan olarak tanımlanmamış bir değişkeni boş metin olarak yazdırıyor. `Template("Mail:\n{{ mail }}\nSon.").render()` çağrısını `mail` vermeden çalıştırdığımda sonuç `'Mail:\n\nSon.'` oldu. Hiç hata yok, mail kısmı sadece boş. Bir prompt için bu, modelin boş bir maili sınıflandırmaya çalışması ve muhtemelen “diğer” demesi anlamına geliyor. Bu yüzden Jinja’yı prompt’larda kullanırken ortamı `undefined=StrictUndefined` ayarıyla kurmanı öneririm. Bu ayarla eksik bir değişken `UndefinedError: 'mail' is undefined` hatası veriyor ve hata model çağrılmadan önce yakalanıyor.
+
+<Callout type="hata">
+Sık yapılan hata, kullanıcıdan gelen metni şablonun kendisi olarak kullanmak. Şablonu sen yazıyorsun, mail ise sadece bir değişkenin değeri olmalı. `Template(gelen_mail).render()` gibi bir kullanımda mailin içindeki `{{ ... }}` ifadeleri Jinja tarafından çalıştırılıyor. Değeri `render(mail=gelen_mail)` ile verdiğinde ise Jinja onu düz metin olarak koyuyor ve içindeki parantezlere dokunmuyor. Yine de değişkenle verilen bir metin modelin gözünde talimata dönüşebilir. Bu ayrı bir sorun, adı prompt injection ve PR-17’de ele alacağız.
+</Callout>
+
+## 6. Şablonu koddan ayırmak ve prompt kütüphanesi
+
+Şablonu bir Python dosyasının ortasına uzun bir metin olarak yazmak mümkün, ama bunun bir bedeli var. Prompt’u düzeltmek isteyen herkes kodu açmak zorunda kalıyor, prompt’taki değişiklik kod değişiklikleri arasında kayboluyor ve aynı prompt’u başka bir script’te kullanmak için yine kopyalamak gerekiyor. Bu yüzden tekrar kullanılan şablonları kendi dosyalarına koymak iyi bir alışkanlık. Örneğin bir `prompts/` klasöründe `mail_siniflandir.v3.j2` adında bir dosya.
+
+Bu ayrımın ilk faydası, kod bilmeyen bir ürün yöneticisinin ya da destek ekibinden birinin de prompt’u okuyup düzeltebilmesi. İkinci faydası, prompt değişikliklerinin git geçmişinde ayrı ve okunur farklar (diff) olarak görünmesi. Üçüncüsü ise aynı dosyanın hem uygulamada hem testlerde kullanılabilmesi, yani test ettiğin prompt’la canlıda çalışan prompt’un aynı olduğundan emin olabilmen. Aşağıdaki adımlar, şablonun dosyadan modele kadar yolculuğunu gösteriyor.
+
+<Steps
+  n={3}
+  caption="Şablonun dosyadan modele yolculuğu"
+  steps={[
+    { label: '1 · Dosya', code: 'prompts/\nmail_siniflandir.v3.j2', note: 'Şablon kendi dosyasında duruyor, sürüm numarası adında.' },
+    { label: '2 · Yükle', code: 'env.get_template(...)', note: 'Uygulama şablonu dosyadan okuyor; StrictUndefined açık.' },
+    { label: '3 · Doldur', code: 'render(mail=...)', note: 'Sabit değerler ve o anki mail boşluklara giriyor.' },
+    { label: '4 · Gönder', code: 'messages.create(...)', note: 'Modele sadece doldurulmuş metin gidiyor.' },
+    { label: '5 · Kaydet', code: 'şablon=v3 · cevap', note: 'Hangi sürümün hangi cevabı ürettiği kayda geçiyor.' },
+  ]}
+/>
+
+Şablonlar çoğaldıkça bu klasör bir *prompt kütüphanesine* dönüşüyor. Kütüphane, ekibin kullandığı bütün şablonların bir arada durduğu, her birinin ne işe yaradığının ve hangi değişkenleri beklediğinin yazdığı bir yer. Küçük bir ekip için bir git deposundaki klasör ve kısa bir README yeterli. Daha büyük ekipler Langfuse gibi prompt yönetim araçlarını kullanıyor. Bu araçlarda şablonu bir arayüzden düzenliyorsun, her kayıt yeni bir sürüm oluyor ve kod `get_prompt("mail-siniflandir")` çağrısıyla “production” etiketli sürümü çekiyor. Böylece prompt’u değiştirmek için uygulamayı yeniden yayına almak gerekmiyor, etiketi yeni sürüme taşımak yetiyor.
+
+Bir şablonun çıktısı başka bir şablonun girdisi de olabilir. Örneğin önce maili sınıflandıran, sonra kategoriye göre farklı bir cevap şablonu seçen bir akış kurabilirsin. Bu, prompt chaining’in konusu ve PR-13’te ayrıntısıyla göreceğiz.
+
+## 7. Sürümleme: hangi prompt hangi cevabı üretti?
+
+Bir prompt’u değiştirdiğinde iki soru önem kazanıyor. Bu değişiklik işleri iyileştirdi mi, kötüleştirdi mi? Ve dün akşam modelin verdiği tuhaf cevabı prompt’un hangi hali üretti? İki sorunun cevabı da sürümlemeye bağlı. Şablonu yerinde değiştirip eskisinin üzerine yazarsan bu soruları cevaplayamıyorsun. Her anlamlı değişiklikte yeni bir sürüm numarası verirsen, sürümleri yan yana karşılaştırabiliyor ve her cevabın yanına onu üreten sürümü yazabiliyorsun.
+
+Aşağıdaki şekilde Defne Kitap şablonunun dört sürümlük geçmişini görebilirsin. Bir sürüme tıkladığında, o sürümün bir öncekine göre neyi değiştirdiğini, neden değiştirildiğini ve aynı test setindeki sonucunu görüyorsun.
+
+<Pr08Versions
+  n={4}
+  label="Bir şablonun sürüm geçmişi"
+  text={{ pick: 'SÜRÜM SEÇ', diff: 'BİR ÖNCEKİ SÜRÜME GÖRE FARK', note: 'SÜRÜM NOTU', score: 'AYNI 20 MAİLLİK TEST SETİNDE' }}
+  versions={[
+    { v: 'v1', label: 'ilk taslak', score: '13 / 20 doğru',
+      note: 'Sohbet ekranında denenmiş ilk prompt şablona çevrildi. Şirket adı, kategoriler ve mail değişken yapıldı.',
+      diff: [{ t: 'Sen {{ sirket }} adlı online kitapçının müşteri', st: 'add' }, { t: 'hizmetleri ekibinde çalışıyorsun.', st: 'add' }, { t: 'Maili şu kategorilerden birine koy:', st: 'add' }, { t: '{{ kategoriler }}', st: 'add' }, { t: 'Sadece kategori adını yaz.', st: 'add' }, { t: 'Mail: {{ mail }}', st: 'add' }] },
+    { v: 'v2', label: '+ hediye çeki', score: '15 / 20 doğru',
+      note: 'Hediye çeki mailleri “diğer”e düşüyordu. Kategori listesine hediye çeki eklendi. Şablon metni değişmedi, sadece değişkene giden değer değişti.',
+      diff: [{ t: 'Maili şu kategorilerden birine koy:', st: 'ctx' }, { t: 'kategoriler = kargo, iade, ödeme, diğer', st: 'del' }, { t: 'kategoriler = kargo, iade, ödeme, hediye çeki, diğer', st: 'add' }, { t: 'Mail: {{ mail }}', st: 'ctx' }] },
+    { v: 'v3', label: '+ örnekler', score: '17 / 20 doğru',
+      note: '“Param ne zaman yatar?” gibi mailler kargo sanılıyordu. Jinja döngüsüyle iki örnek eklendi; örnek listesi boşsa bu bölüm hiç yazılmıyor.',
+      diff: [{ t: '{{ kategoriler }}', st: 'ctx' }, { t: '{% if ornekler -%}', st: 'add' }, { t: '{% for o in ornekler -%}', st: 'add' }, { t: 'Mail: {{ o.mail }}', st: 'add' }, { t: 'Kategori: {{ o.kategori }}', st: 'add' }, { t: '{% endfor %}', st: 'add' }, { t: '{% endif -%}', st: 'add' }, { t: 'Sadece kategori adını yaz.', st: 'ctx' }] },
+    { v: 'v4', label: 'biçim düzeltmesi', score: '17 / 20 doğru · 0 biçim hatası',
+      note: 'Model bazen “Kargo.” diye cevap veriyor ve kodun eşleştirmesi bozuluyordu. Doğruluk değişmedi ama biçim hataları sıfırlandı.',
+      diff: [{ t: '{% endif -%}', st: 'ctx' }, { t: 'Sadece kategori adını yaz.', st: 'del' }, { t: 'Cevabın sadece kategori adı olsun, küçük harfle,', st: 'add' }, { t: 'noktalama olmadan.', st: 'add' }, { t: 'Mail: {{ mail }}', st: 'ctx' }] },
+  ]}
+  note="Skorlar temsili. Kendi şablonunda bu sayıları PR-19’daki gibi gerçek bir test setinde ölçmen gerekiyor."
+/>
+
+Şekildeki geçmişte iyi bir sürümlemenin üç alışkanlığını görebilirsin. Birincisi, her sürüm tek bir değişiklik içeriyor. v3’te hem örnek ekleyip hem biçim talimatını değiştirseydik, skorun neden değiştiğini bilemezdik. İkincisi, her sürümün yanında kısa bir not var ve not, ne değiştiğinden çok neden değiştiğini anlatıyor. Üçüncüsü, her sürüm aynı test setinde ölçülmüş, bu yüzden sürümler gerçekten karşılaştırılabiliyor. Bu döngünün kendisini, yani taslak, test, düzeltme ve tekrar adımlarını PR-18’de, test setini ve ölçmeyi de PR-19’da ayrıntısıyla göreceğiz.
+
+Pratikte sürümlemeyi yapmanın birkaç yolu var. En basiti sürüm numarasını dosya adına yazmak (`mail_siniflandir.v4.j2`) ya da şablonun başına bir yorum satırı koymak. Git kullanıyorsan her değişiklik zaten bir commit, ama kodun hangi sürümü kullandığını açıkça bilmek için yine de bir sürüm adı tutmak işe yarıyor. Hangi yolu seçersen seç, en önemli adım modelin her cevabını kaydederken yanına şablonun sürümünü de yazmak. Şekil 3’teki beşinci adım tam olarak bu.
+
+## 8. Şablonu model çağırmadan test etmek
+
+Bir prompt’u test etmek denince akla genellikle modelin cevaplarını değerlendirmek geliyor. Bu önemli, ama şablonlarda ondan önce gelen ve hiç model çağırmadan yapılabilen bir test katmanı var. Bu katmanda modelin ne cevap verdiğine değil, modele ne gönderdiğine bakıyorsun. Bu testler bedava ve milisaniyeler içinde çalışıyor, bu yüzden şablonu her değiştirdiğinde otomatik olarak çalıştırabilirsin. Aşağıdaki animasyonda Defne Kitap şablonu için yazılmış beş kontrolün sırayla çalışmasını izleyebilirsin.
+
+<Pr08Cards
+  n={5}
+  label="Model çağırmadan şablon testleri"
+  text={{
+    prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →',
+    legend: [{ st: 'ok', t: 'geçti' }, { st: 'bad', t: 'kaldı' }],
+  }}
+  frames={[
+    { caption: 'Beş kontrol hazır ve hiçbiri henüz çalışmadı. Hepsi şablonu farklı maillerle dolduruyor ve çıkan metne bakıyor. Hiçbirinde model çağrılmıyor, yani bu testlerin maliyeti sıfır.',
+      cards: [{ title: 'test_sablon.py · v4', tag: '0 / 5', lines: [
+        { t: '1. Eksik değişken hata veriyor mu?', st: 'wait' }, { t: '2. Doldurulmuş metinde {{ kalmış mı?', st: 'wait' },
+        { t: '3. Mailin içinde {{ 4471 }} varsa?', st: 'wait' }, { t: '4. 40.000 karakterlik mail bütçeye sığıyor mu?', st: 'wait' }, { t: '5. Boş mail reddediliyor mu?', st: 'wait' } ] }] },
+    { caption: 'İlk iki kontrol geçti. StrictUndefined açık olduğu için eksik değişken hata veriyor ve doldurulmuş metinde açıkta kalmış bir {{ ya da {% işareti yok.',
+      cards: [{ title: 'test_sablon.py · v4', tag: '2 / 5', tone: 'warn', lines: [
+        { t: '1. Eksik değişken hata veriyor mu?  ✓', st: 'ok' }, { t: '2. Doldurulmuş metinde {{ kalmış mı?  ✓', st: 'ok' },
+        { t: '3. Mailin içinde {{ 4471 }} varsa?', st: 'wait' }, { t: '4. 40.000 karakterlik mail bütçeye sığıyor mu?', st: 'wait' }, { t: '5. Boş mail reddediliyor mu?', st: 'wait' } ] }] },
+    { caption: 'Üçüncü kontrol de geçti. Müşteri mailinde süslü parantez olsa bile Jinja değeri düz metin olarak koyuyor ve içini yeniden çalıştırmıyor. Mail prompt’a olduğu gibi girdi.',
+      cards: [{ title: 'test_sablon.py · v4', tag: '3 / 5', tone: 'warn', lines: [
+        { t: '1. Eksik değişken hata veriyor mu?  ✓', st: 'ok' }, { t: '2. Doldurulmuş metinde {{ kalmış mı?  ✓', st: 'ok' },
+        { t: '3. Mailin içinde {{ 4471 }} varsa?  ✓', st: 'ok' }, { t: '4. 40.000 karakterlik mail bütçeye sığıyor mu?', st: 'wait' }, { t: '5. Boş mail reddediliyor mu?', st: 'wait' } ] }] },
+    { caption: 'Dördüncü kontrol kaldı. Biri maile uzun bir yazışma geçmişi yapıştırmış ve doldurulmuş prompt, bu iş için belirlediğimiz token bütçesini aşıyor. LL-10’daki bütçe hesabı burada işe yarıyor, çünkü maili ya kırpmak ya da reddetmek gerekiyor.',
+      cards: [{ title: 'test_sablon.py · v4', tag: '3 / 5', tone: 'bad', lines: [
+        { t: '1. Eksik değişken hata veriyor mu?  ✓', st: 'ok' }, { t: '2. Doldurulmuş metinde {{ kalmış mı?  ✓', st: 'ok' },
+        { t: '3. Mailin içinde {{ 4471 }} varsa?  ✓', st: 'ok' }, { t: '4. 40.000 karakterlik mail bütçeye sığıyor mu?  ✗', st: 'bad' }, { t: '5. Boş mail reddediliyor mu?', st: 'wait' } ] }] },
+    { caption: 'Beşinci kontrol de kaldı. Boş mail şablonu sorunsuzca doldurdu, çünkü boş metin de geçerli bir değer. Şablon açısından hata yok, ama modele boş bir maili sınıflandırtmak anlamsız. Bunu şablondan önce, doldurma fonksiyonunda yakalamak gerekiyor.',
+      cards: [{ title: 'test_sablon.py · v4', tag: '3 / 5', tone: 'bad', lines: [
+        { t: '1. Eksik değişken hata veriyor mu?  ✓', st: 'ok' }, { t: '2. Doldurulmuş metinde {{ kalmış mı?  ✓', st: 'ok' },
+        { t: '3. Mailin içinde {{ 4471 }} varsa?  ✓', st: 'ok' }, { t: '4. 40.000 karakterlik mail bütçeye sığıyor mu?  ✗', st: 'bad' }, { t: '5. Boş mail reddediliyor mu?  ✗', st: 'bad' } ] }] },
+    { caption: 'Doldurma fonksiyonuna boş maili reddeden ve uzun maili belli bir sınırda kırpan iki satır eklendi. Beş kontrolün beşi de geçti. Sıradaki katman, aynı şablonun modelle gerçek maillerde nasıl cevap verdiğini ölçmek ve o da PR-19’un konusu.',
+      cards: [{ title: 'test_sablon.py · v4', tag: '5 / 5', tone: 'ok', lines: [
+        { t: '1. Eksik değişken hata veriyor mu?  ✓', st: 'ok' }, { t: '2. Doldurulmuş metinde {{ kalmış mı?  ✓', st: 'ok' },
+        { t: '3. Mailin içinde {{ 4471 }} varsa?  ✓', st: 'ok' }, { t: '4. 40.000 karakterlik mail bütçeye sığıyor mu?  ✓', st: 'ok' }, { t: '5. Boş mail reddediliyor mu?  ✓', st: 'ok' } ] }] },
+  ]}
+  note="Senaryo temsili. 1., 2., 3. ve 5. kontrolün davranışını 9. bölümdeki kodla kendin görebilirsin."
+/>
+
+Animasyondaki kontroller iki gruba ayrılıyor. İlk üçü şablonun kendisini sınıyor. Bütün boşluklar doluyor mu, eksik bir değişken yakalanıyor mu, tuhaf karakterler içeren bir girdi şablonu bozuyor mu? Son ikisi ise şablona giren verinin sınırlarını sınıyor. Gerçek mailler beklediğinden çok daha uzun, boş ya da garip olabiliyor ve bunları modele gitmeden yakalamak hem parayı hem kafa karışıklığını azaltıyor.
+
+Bu testleri bir kez yazdıktan sonra şablonun her yeni sürümünde otomatik olarak çalıştırabilirsin. Böylece v5’te bir değişkenin adını değiştirip kodu güncellemeyi unutursan, bunu canlıda değil testte görüyorsun. Modelin cevaplarının kalitesini ölçen ikinci katman ise para ve zaman gerektiriyor, bu yüzden genellikle daha seyrek ve küçük bir test setiyle yapılıyor. Bu katmanı PR-19’da kuracağız.
+
+## 9. Kendin dene
+
+Bu bölümde iki deney var. İlki API anahtarı gerektirmiyor. Şablonu bir dosyadan yüklüyor, dolduruyor ve 8. bölümdeki kontrollerin bir kısmını çalıştırıyor. Önce bir `prompts` klasörü oluştur ve içine şu dosyayı koy:
+
+```text title="prompts/mail_siniflandir.v3.j2"
+Sen {{ sirket }} adlı online kitapçının müşteri hizmetleri ekibinde çalışıyorsun.
+Görevin, gelen bir müşteri mailini aşağıdaki kategorilerden tam olarak birine koymak.
+
+Kategoriler:
+{% for k in kategoriler -%}
+- {{ k }}
+{% endfor %}
+{% if ornekler -%}
+Örnekler:
+{% for o in ornekler -%}
+Mail: {{ o.mail }}
+Kategori: {{ o.kategori }}
+{% endfor %}
+{% endif -%}
+Cevabın sadece kategori adı olsun, başka hiçbir şey yazma.
+
+Mail:
+{{ mail }}
+```
+
+Sonra `prompts` klasörünün yanına şu script’i kaydet ve çalıştır:
+
+```python title="sablon_dene.py"
+# pip install jinja2
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, UndefinedError
+
+SABLON = "mail_siniflandir.v3.j2"      # sürüm dosya adında
+env = Environment(loader=FileSystemLoader("prompts"), undefined=StrictUndefined)
+sablon = env.get_template(SABLON)
+
+sabitler = {
+    "sirket": "Defne Kitap",
+    "kategoriler": ["kargo", "iade", "ödeme", "diğer"],
+    "ornekler": [{"mail": "Kitabım 10 gündür gelmedi.", "kategori": "kargo"}],
+}
+
+def doldur(mail):
+    return sablon.render(**sabitler, mail=mail)
+
+# 1) Normal kullanım
+prompt = doldur("Kartımdan iki kez para çekilmiş, yardım eder misiniz?")
+print(prompt)
+
+# 2) Testler: model çağırmadan şablonu kontrol et
+testler = [
+    "Merhaba, iade kodum çalışmıyor.",
+    "Sipariş no: {{ 4471 }} hâlâ yolda mı?",   # içinde süslü parantez olan mail
+    "",                                          # boş mail
+]
+for mail in testler:
+    p = doldur(mail)
+    assert mail in p, "mail prompt’a girmedi"
+    assert p.count("{%") == 0, "kapanmamış Jinja etiketi"
+    print(f"OK  {len(p):4d} karakter  ← {mail[:30]!r}")
+
+# 3) Eksik değişken sessizce boş kalmamalı
+try:
+    sablon.render(sirket="Defne Kitap", kategoriler=[], ornekler=[])
+except UndefinedError as e:
+    print("Yakalandı:", e)
+```
+
+Script’i çalıştırdığımda önce doldurulmuş prompt’un tamamı yazıldı. Kategori listesinin döngüyle dört satıra açıldığına ve tek örneğin “Örnekler:” başlığının altına girdiğine bak. Ardından şu satırlar geldi:
+
+```text
+OK   370 karakter  ← 'Merhaba, iade kodum çalışmıyor'
+OK   376 karakter  ← 'Sipariş no: {{ 4471 }} hâlâ yo'
+OK   339 karakter  ← ''
+Yakalandı: 'mail' is undefined
+```
+
+İkinci satır, mailin içindeki süslü parantezlerin şablonu bozmadığını gösteriyor. Üçüncü satır ise 8. bölümdeki beşinci kontrolün neden kaldığını gösteriyor, çünkü boş mail de sorunsuzca “OK” aldı. Küçük bir alıştırma olarak `doldur` fonksiyonuna boş maili reddeden bir satır ekle ve script’i tekrar çalıştır. Sonra `ornekler` listesini boşaltıp prompt’u yazdır ve “Örnekler:” bölümünün tamamen kaybolduğunu gör.
+
+İkinci deney doldurulmuş prompt’u gerçekten modele gönderiyor ve bir API anahtarı gerektiriyor. Model adını Aralık 2026’da kontrol ettim. Model adları değiştiği için onu tek bir satırda tuttum.
+
+```python title="modele_gonder.py"
+# pip install anthropic jinja2
+import anthropic
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+MODEL = "claude-sonnet-5-6"            # Aralık 2026’da kontrol edildi
+SABLON = "mail_siniflandir.v3.j2"
+
+env = Environment(loader=FileSystemLoader("prompts"), undefined=StrictUndefined)
+sablon = env.get_template(SABLON)
+client = anthropic.Anthropic()
+
+mailler = [
+    "3 Aralık’ta verdiğim sipariş hâlâ gelmedi.",
+    "Kartımdan aynı sipariş için iki kez para çekilmiş.",
+    "Kitabı beğenmedim, nasıl geri gönderirim?",
+]
+for mail in mailler:
+    prompt = sablon.render(sirket="Defne Kitap",
+                           kategoriler=["kargo", "iade", "ödeme", "diğer"],
+                           ornekler=[], mail=mail)
+    cevap = client.messages.create(
+        model=MODEL, max_tokens=2000,
+        output_config={"effort": "low"},  # sınıflandırma için düşük effort yeter
+        messages=[{"role": "user", "content": prompt}],
+    )
+    metin = "".join(b.text for b in cevap.content if b.type == "text")
+    print(f"{SABLON}  {metin.strip():8s}  ← {mail}")
+```
+
+Her satırın başında şablonun sürümünün yazdığına dikkat et. 7. bölümde anlattığım kayıt alışkanlığının en küçük hali bu. OpenAI kullanıyorsan şablon hiç değişmeden çalışır, sadece `messages.create` çağrısını o SDK’nın karşılığıyla değiştirmen yeterli.
+
+Kod yazmıyorsan aynı deneyi sohbet ekranında da yapabilirsin. Yukarıdaki şablonu bir not dosyasına kopyala, döngü ve koşul satırlarını silip kategorileri ve örneği elle yaz, sonra `{{ mail }}` yerine sırayla üç farklı mail koyup her birini yeni bir sohbette gönder. Ardından şablonda tek bir şeyi değiştir, örneğin “küçük harfle” talimatını ekle, ve aynı üç maili tekrar dene. Not dosyasının en üstüne “v1”, “v2” diye yazmak bile sürümlemenin başlangıcı.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Prompt şablonu nedir, tek cümleyle?', a: 'Prompt’un değişmeyen kısmının bir kez yazıldığı ve değişen kısımlarının {{ mail }} gibi adı olan boşluklar olarak bırakıldığı, her kullanımda bu boşlukların o anki değerlerle doldurulduğu bir metin kalıbı.' },
+    { q: 'Aynı prompt’u üç yere kopyalamanın asıl riski ne?', a: 'Kopyalar zamanla birbirinden ayrılıyor. Bir yerde yapılan düzeltme diğerlerine yansımıyor ve program hata vermediği için bu kayma çoğu zaman sessizce, yanlış sayılar ya da tutarsız cevaplar olarak ortaya çıkıyor.' },
+    { q: 'Model {{ mail }} yazısını görür mü?', a: 'Normalde görmez, çünkü modele şablon değil doldurulmuş metin gidiyor. Ama boşluk doldurulmadan kalırsa model onu sıradan token’lar olarak görür. Bu yüzden doldurulmamış değişkenleri model çağrılmadan önce yakalamak gerekiyor.' },
+    { q: 'Prompt’un içinde JSON örneği varsa str.format neden hata veriyor?', a: 'format bütün süslü parantezleri değişken işareti sanıyor ve JSON’daki {"kategori": ...} kısmını da doldurmaya çalışıyor. Sonuç KeyError oluyor. Çözüm, parantezleri ikiye katlamak ya da $ veya {{ }} yazımı kullanan bir yönteme geçmek.' },
+    { q: 'Jinja’yı prompt’larda kullanırken neden StrictUndefined açılmalı?', a: 'Varsayılan ayarda tanımlanmamış bir değişken boş metin olarak yazdırılıyor ve hiç hata çıkmıyor. StrictUndefined ile eksik değişken UndefinedError veriyor, böylece boş bir mail modele gitmeden hata yakalanıyor.' },
+    { q: 'Şablonda değişen kısmı sona koymak faturayı neden etkiliyor?', a: 'Prompt caching sadece baştan itibaren birebir aynı olan kısımda çalışıyor. Sabit talimatlar öndeyse her istekte prompt aynı başlangıçla gidiyor ve cache tutuyor. Değişen bir değer başta durursa prefix her seferinde farklı oluyor ve cache hiç tutmuyor.' },
+    { q: 'Şablonu ayrı bir dosyada tutmanın üç faydası ne?', a: 'Kod bilmeyen biri de prompt’u okuyup düzeltebiliyor, prompt değişiklikleri git geçmişinde ayrı ve okunur farklar olarak görünüyor ve aynı dosya hem uygulamada hem testlerde kullanıldığı için test edilen prompt’la canlıdaki prompt aynı oluyor.' },
+    { q: 'İyi bir sürüm geçmişinde her sürüm neden tek bir değişiklik içermeli?', a: 'Aynı sürümde iki şey değişirse test sonucundaki farkın hangisinden geldiğini bilemezsin. Tek değişiklikli sürümler, her değişikliğin etkisini aynı test setinde ayrı ayrı görmeni sağlıyor.' },
+    { q: 'Model çağırmadan bir şablonda neleri test edebilirsin?', a: 'Eksik değişkenin hata verip vermediğini, doldurulmuş metinde açıkta {{ ya da {% kalıp kalmadığını, süslü parantez gibi tuhaf karakterler içeren girdilerin şablonu bozup bozmadığını, uzun girdilerin token bütçesine sığıp sığmadığını ve boş girdilerin reddedilip reddedilmediğini test edebilirsin.' },
+  ]}
+/>

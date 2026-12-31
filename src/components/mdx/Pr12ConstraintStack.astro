@@ -1,0 +1,130 @@
+---
+// PR-12 · Aynı görev, kısıtlar tek tek ekleniyor. Her adımda prompt’a bir satır eklenir ve
+// temsili çıktı değişir. Kelime sayısı istemci tarafında hesaplanır.
+//   base: kısıtsız görev metni
+//   steps: [{ tag?, add?, out, caption }]  ilk adım genellikle kısıtsız hal (add yok)
+//   text: { prompt, out, words, added, prev?, play?, next? }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Step { tag?: string; add?: string; out: string; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  base: string;
+  steps: Step[];
+  text: { prompt: string; out: string; words: string; added?: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, base, steps, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ steps: steps.map((s) => ({ out: s.out, caption: s.caption })), words: text.words });
+---
+
+<pr12-constraint-stack data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p12s-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="p12s-cols">
+      <div class="p12s-col">
+        <div class="p12s-head"><b>{text.prompt}</b></div>
+        <div class="p12s-body">
+          <p class="p12s-base">{base}</p>
+          <ul class="p12s-list">
+            {steps.map((s, i) => s.add && (
+              <li data-i={i}><span class="p12s-tag">{s.tag}</span><span class="p12s-add">{s.add}</span></li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <div class="p12s-col">
+        <div class="p12s-head"><b>{text.out}</b><span data-count></span></div>
+        <p class="p12s-out" data-out aria-live="polite"></p>
+      </div>
+    </div>
+
+    <div class="p12s-foot">
+      <span class="p12s-dots" data-dots>{steps.map(() => <i></i>)}</span>
+      <p class="p12s-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p12s-note">{note}</p>}
+  </Figure>
+</pr12-constraint-stack>
+
+<script>
+  class Pr12ConstraintStack extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const d: { steps: { out: string; caption: string }[]; words: string } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const items = [...this.querySelectorAll<HTMLElement>('.p12s-list li')];
+      const out = this.querySelector<HTMLElement>('[data-out]')!;
+      const count = this.querySelector<HTMLElement>('[data-count]')!;
+      const cap = this.querySelector<HTMLElement>('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const s = d.steps[i];
+        items.forEach((li) => {
+          const k = Number(li.dataset.i);
+          li.classList.toggle('on', k <= i);
+          li.classList.toggle('new', k === i);
+        });
+        out.textContent = s.out;
+        const w = s.out.trim().split(/\s+/).filter((x) => /[\p{L}\p{N}]/u.test(x)).length;
+        count.textContent = `${w.toLocaleString(lang)} ${d.words}`;
+        cap.textContent = s.caption;
+        dots.forEach((el, j) => el.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(d.steps.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= d.steps.length - 1 ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr12-constraint-stack', Pr12ConstraintStack);
+</script>
+
+<style>
+  .p12s-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p12s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p12s-ctl .go { background: var(--ink); color: var(--paper); }
+  .p12s-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .p12s-col { border: 2px solid var(--ink); background: var(--paper); display: flex; flex-direction: column; }
+  .p12s-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 2px solid var(--ink); background: var(--lavender); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; }
+  .p12s-head b { font-size: 12px; letter-spacing: 0.1em; }
+  .p12s-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .p12s-base { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; font-weight: 700; overflow-wrap: anywhere; }
+  .p12s-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p12s-list li { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 2px dashed rgba(0, 0, 0, 0.25); opacity: 0.35; transition: opacity 0.3s, border-color 0.3s, background 0.3s; }
+  .p12s-list li.on { opacity: 1; border-style: solid; border-color: var(--ink); }
+  .p12s-list li.new { background: rgba(44, 122, 81, 0.14); border-color: var(--pr); }
+  .p12s-tag { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; color: var(--pr); }
+  .p12s-add { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+  .p12s-out { margin: 0; padding: 12px; font-size: 14.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 12em; }
+  .p12s-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p12s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p12s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p12s-dots :global(i.on) { background: var(--pr); }
+  .p12s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p12s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p12s-cols { grid-template-columns: minmax(0, 1fr); }
+    .p12s-out { min-height: 0; }
+  }
+  @media (max-width: 560px) { .p12s-foot { flex-direction: column; gap: 8px; } }
+</style>

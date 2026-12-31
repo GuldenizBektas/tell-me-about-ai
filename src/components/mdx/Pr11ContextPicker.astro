@@ -1,0 +1,144 @@
+---
+// PR-11 · Masaya ne koyacaksın? Aday bağlam parçalarını seç; toplam token, ilgili bilginin payı ve bir değerlendirme cümlesi değişir.
+// items[i].kind: 'need' (olmazsa olmaz), 'help' (yararlı), 'noise' (gürültü). Türler seçilince görünür.
+// Bütün metinler props’tan gelir. Metin şablonlarında {list}, {n}, {p} yer tutucuları kullanılır.
+import Figure from './Figure.astro';
+
+interface Item { t: string; tok: number; kind: 'need' | 'help' | 'noise'; fb: string }
+interface Props {
+  n?: number;
+  label?: string;
+  task: string;
+  items: Item[];
+  text: {
+    task: string; pick: string; total: string; share: string; tok: string; reset: string;
+    kinds: { need: string; help: string; noise: string };
+    empty: string; missing: string; noisy: string; good: string; great: string; hint: string;
+  };
+  note?: string;
+}
+const { n, label, task, items, text, note } = Astro.props;
+const data = JSON.stringify({ items, text });
+---
+
+<air-p11-pick data-demo={data}>
+  <Figure n={n} label={label}>
+    <button slot="controls" type="button" class="p11p-reset" data-reset>{text.reset}</button>
+    <div class="p11p-task">
+      <span class="p11p-k">{text.task}</span>
+      <p>{task}</p>
+    </div>
+    <div>
+      <span class="p11p-k">{text.pick}</span>
+      <ul class="p11p-items">
+        {items.map((it, i) => (
+          <li>
+            <button type="button" data-item={i} aria-pressed="false" class={`k-${it.kind}`}>
+              <span class="box" aria-hidden="true"></span>
+              <span class="t">{it.t}</span>
+              <span class="meta"><span class="tok" data-tok={it.tok}></span><span class="kind">{text.kinds[it.kind]}</span></span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+    <div class="p11p-meter">
+      <div class="p11p-nums">
+        <p><span class="p11p-k">{text.total}</span><b data-total>0</b></p>
+        <p><span class="p11p-k">{text.share}</span><b data-share>–</b></p>
+      </div>
+      <div class="p11p-bar" aria-hidden="true"><span class="rel" data-rel></span><span class="noi" data-noi></span></div>
+    </div>
+    <p class="p11p-fb" data-fb aria-live="polite">{text.hint}</p>
+    <p class="p11p-verdict" data-verdict aria-live="polite">{text.empty}</p>
+    {note && <p class="p11p-note">{note}</p>}
+  </Figure>
+</air-p11-pick>
+
+<script>
+  interface Item { t: string; tok: number; kind: 'need' | 'help' | 'noise'; fb: string }
+  class AirP11Pick extends HTMLElement {
+    connectedCallback() {
+      const { items, text } = JSON.parse(this.dataset.demo!) as { items: Item[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => v.toLocaleString(lang);
+      const pct = (v: number) => v.toLocaleString(lang, { style: 'percent', maximumFractionDigits: v < 0.1 && v > 0 ? 1 : 0 });
+      this.querySelectorAll<HTMLElement>('[data-tok]').forEach((el) => { el.textContent = `${fmt(Number(el.dataset.tok))} ${text.tok}`; });
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-item]')];
+      const sel = new Set<number>();
+      const $ = (s: string) => this.querySelector<HTMLElement>(s)!;
+      const update = () => {
+        let total = 0, rel = 0;
+        sel.forEach((i) => { total += items[i].tok; if (items[i].kind !== 'noise') rel += items[i].tok; });
+        const noise = total - rel;
+        $('[data-total]').textContent = `${fmt(total)} ${text.tok}`;
+        $('[data-share]').textContent = total ? pct(rel / total) : '–';
+        $('[data-rel]').style.width = total ? `${(rel / total) * 100}%` : '0';
+        $('[data-noi]').style.width = total ? `${(noise / total) * 100}%` : '0';
+        const missing = items.map((it, i) => ({ it, i })).filter(({ it, i }) => it.kind === 'need' && !sel.has(i)).map(({ it }) => it.t);
+        const noisy = [...sel].filter((i) => items[i].kind === 'noise').length;
+        const helps = items.filter((it, i) => it.kind === 'help' && sel.has(i)).length;
+        let v: string;
+        if (!sel.size) v = text.empty;
+        else if (missing.length) v = text.missing.replace('{list}', missing.join(' · '));
+        else if (noisy) v = text.noisy.replace('{n}', fmt(noise)).replace('{p}', pct(noise / total));
+        else if (helps) v = text.great;
+        else v = text.good;
+        const vEl = $('[data-verdict]');
+        vEl.textContent = v;
+        vEl.dataset.state = !sel.size ? '' : missing.length ? 'bad' : noisy ? 'warn' : 'ok';
+      };
+      btns.forEach((b) => b.addEventListener('click', () => {
+        const i = Number(b.dataset.item);
+        if (sel.has(i)) sel.delete(i); else sel.add(i);
+        b.setAttribute('aria-pressed', String(sel.has(i)));
+        $('[data-fb]').textContent = items[i].fb;
+        update();
+      }));
+      $('[data-reset]').addEventListener('click', () => {
+        sel.clear();
+        btns.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+        $('[data-fb]').textContent = text.hint;
+        update();
+      });
+      update();
+    }
+  }
+  customElements.define('air-p11-pick', AirP11Pick);
+</script>
+
+<style>
+  .p11p-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 6px; }
+  .p11p-reset { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p11p-task p { margin: 0; font-size: 15px; line-height: 1.5; font-weight: 600; }
+  .p11p-items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .p11p-items li { margin: 0; }
+  .p11p-items button { width: 100%; height: 100%; display: grid; align-content: start; grid-template-columns: 18px 1fr; grid-template-areas: 'box t' '. meta'; column-gap: 10px; row-gap: 4px; text-align: left; border: 2px solid var(--ink); background: var(--paper); padding: 8px 10px; cursor: pointer; color: var(--ink); font: inherit; }
+  .p11p-items .box { grid-area: box; width: 16px; height: 16px; border: 2px solid var(--ink); margin-top: 2px; background: var(--cream); }
+  .p11p-items .t { grid-area: t; font-size: 14px; line-height: 1.4; }
+  .p11p-items .meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .p11p-items .tok, .p11p-items .kind { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .p11p-items .kind { visibility: hidden; font-weight: 700; letter-spacing: 0.06em; }
+  .p11p-items button[aria-pressed='true'] .kind { visibility: visible; }
+  .p11p-items button[aria-pressed='true'] .box { background: var(--ink); }
+  .p11p-items button.k-need[aria-pressed='true'], .p11p-items button.k-help[aria-pressed='true'] { background: rgba(44, 122, 81, 0.14); }
+  .p11p-items button.k-noise[aria-pressed='true'] { background: rgba(106, 63, 163, 0.16); }
+  .p11p-items button.k-need[aria-pressed='true'] .kind, .p11p-items button.k-help[aria-pressed='true'] .kind { color: #2C7A51; }
+  .p11p-items button.k-noise[aria-pressed='true'] .kind { color: #6A3FA3; }
+  .p11p-meter { display: flex; flex-direction: column; gap: 8px; }
+  .p11p-nums { display: flex; gap: 24px; flex-wrap: wrap; }
+  .p11p-nums p { margin: 0; }
+  .p11p-nums b { font-family: var(--font-mono); font-size: 20px; }
+  .p11p-bar { display: flex; height: 18px; border: 2px solid var(--ink); background: var(--cream); }
+  .p11p-bar span { display: block; height: 100%; width: 0; transition: width 0.5s; }
+  .p11p-bar .rel { background: #2C7A51; }
+  .p11p-bar .noi { background: #6A3FA3; }
+  .p11p-fb { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink-2); min-height: 3.1em; }
+  .p11p-verdict { margin: 0; font-size: 15px; line-height: 1.55; padding: 10px 12px; border: 2px solid var(--ink); }
+  .p11p-verdict[data-state='bad'] { background: rgba(106, 63, 163, 0.18); }
+  .p11p-verdict[data-state='warn'] { background: rgba(217, 115, 31, 0.16); }
+  .p11p-verdict[data-state='ok'] { background: rgba(44, 122, 81, 0.16); }
+  .p11p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .p11p-items { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .p11p-bar span { transition: none; } }
+</style>

@@ -4,4 +4,382 @@ code: "PR-02"
 line: "pr"
 order: 2
 shortName: "Clear instructions"
+subtitle: The model can’t see inside your head, so it guesses every detail you leave out. How do you shrink that margin of guesswork?
+description: "Writing clear, specific, measurable instructions: what ambiguity makes a model do, the “brilliant new hire” test, turning vague words into numbers, saying what to do instead of what not to do, explaining why, and sequential steps. With before/after examples and interactive figures."
+why: "Every ambiguity in a prompt leaves the model a guess. Clear instructions replace those guesses with your decisions."
+quip: "Every detail you leave out, the model picks for you."
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · docs
+    note: The “Be clear and direct”, “Add context to improve performance” and “Tell Claude what to do instead of what not to do” sections are the backbone of this station. The new-employee analogy and the ellipsis example come from here.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: COURSE
+    title: "Prompt Engineering Interactive Tutorial · Chapter 2: Being Clear and Direct"
+    source: Anthropic · GitHub course
+    note: A free course built from Jupyter notebooks with exercises. Chapter 2 is exactly this station’s topic. It was written for models that have since been retired and is no longer maintained (the repo is being archived in December 2026), so use it for the exercises and follow the current guide wherever the two disagree.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial
+  - kind: DOCS
+    title: Best practices for prompt engineering with the OpenAI API
+    source: OpenAI · help article
+    note: The “Reduce fluffy and imprecise descriptions” and “say what to do instead” rules, with short before/after examples. I adapted the password example from here.
+    url: https://help.openai.com/en/articles/6654000-best-practices-for-prompt-engineering-with-the-openai-api
+  - kind: GUIDE
+    title: General Tips for Designing Prompts
+    source: DAIR.AI · Prompt Engineering Guide
+    note: A short summary on being specific, avoiding imprecision and saying what to do rather than what not to do.
+    url: https://www.promptingguide.ai/introduction/tips
+papers:
+  - title: "Can Large Language Models Truly Understand Prompts? A Case Study with Negated Prompts"
+    authors: Jang et al.
+    year: 2022
+    note: Shows that the models of the time struggled with instructions phrased as negations, and got worse at this task as they grew. Today’s models are far better, but it’s worth reading to understand why positive phrasing is still recommended.
+    url: https://arxiv.org/abs/2209.12711
+  - title: Training language models to follow instructions with human feedback
+    authors: Ouyang et al.
+    year: 2022
+    note: InstructGPT. How models learned to follow instructions; the background to LL-08 and LL-09.
+    url: https://arxiv.org/abs/2203.02155
+sideNote: This station focuses on the instruction itself. We cover output format (JSON, tables) in PR-10, the finer points of constraints such as length and prohibitions in PR-12, and giving the model background information in PR-11.
+seeAlso: [PR-01, PR-11, PR-12, LL-08]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr02Guesses from '../../../../../components/mdx/Pr02Guesses.astro';
+import Pr02InternTest from '../../../../../components/mdx/Pr02InternTest.astro';
+import Pr02Compare from '../../../../../components/mdx/Pr02Compare.astro';
+
+In PR-01 we split a prompt into six parts. Role and context, input data, example, output format and constraints could be added or dropped depending on the situation, but the task part, the instruction that says what you want from the model, was in every prompt. In this station we’ll look at how to write that part well. It sounds simple, because all of us ask people for things every day. But when you don’t like an answer from a model, the cause is very often the gaps your instruction left for it to fill.
+
+By the end of this station you’ll be able to answer three questions. First, why does an innocent request like “summarize this” bring back a different answer every time, and often one you didn’t want? Second, how do you test whether an instruction is clear enough before you send it? Third, what concrete steps turn a vague instruction into a clear one? You can try every example in a chat window without writing any code. At the end there’s also a small script that runs the same experiment through the API.
+
+## 1. The model can’t see inside your head
+
+In LL-06 we saw how a model generates text. At every step it looks at the tokens in its context so far, computes a probability distribution for the next token and picks one from it. In LL-08 we learned that instruction tuning tilts this process toward “answer in line with the instruction”. Put those two together and an important consequence falls out. The model can only work out what you want from what’s written in the prompt. If the reader, length, focus or tone you have in mind isn’t in the prompt, the model can’t know it, and it fills each of those in on its own, based on the answers most often given to similar requests in its training data.
+
+Let’s see this with an example. You’ve just come out of a meeting, you hand the notes to the model and type “Summarize this meeting note.” You have a particular summary in mind, but when the model starts with those few words, it faces a whole set of questions. Who will read the summary, how long should it be, should it focus on decisions or on how the discussion went, and in what order? The figure below shows five of those questions, each with three reasonable answers. Use the NEXT button to add one sentence at a time to the prompt and watch the number of possible readings shrink.
+
+<Pr02Guesses
+  n={1}
+  label="Each sentence deletes a guess"
+  base="Summarize this meeting note."
+  questions={[
+    { q: 'Who will read the summary?', opts: ['a manager', 'the team', 'a customer'], pick: 0, clause: 'Our product manager, who missed the meeting, will read the summary.' },
+    { q: 'How long should it be?', opts: ['one sentence', 'a few bullets', 'one page'], pick: 1, clause: 'Write at most 8 bullet points.' },
+    { q: 'What should it focus on?', opts: ['decisions only', 'decisions and actions', 'how the discussion went'], pick: 1, clause: 'Cover the decisions and who will do what by when.' },
+    { q: 'In what order?', opts: ['order of discussion', 'order of importance', 'person by person'], pick: 1, clause: 'Start with the most important decision.' },
+    { q: 'Information not in the note?', opts: ['guess it', 'leave it blank', 'write “not in note”'], pick: 2, clause: 'If a detail isn’t in the note, write “not in note”.' },
+  ]}
+  captions={[
+    'The prompt is just a few words. As the model starts, there are at least five open questions it has to answer, each with three reasonable answers. That makes 3⁵ = 243 different summaries. Each green square is one of them, and whether the model’s pick matches the one in your head is down to luck.',
+    'We said who will read the summary. Summaries written for the team or for a customer drop out, and 81 of the 243 readings remain. A single sentence wiped out two thirds of the possibilities.',
+    'We gave the length. One-sentence and one-page summaries drop out too, leaving 27 readings.',
+    'We named the focus. Summaries that retell the discussion or list only decisions are gone, leaving 9 readings.',
+    'We gave the order. The remaining 3 readings differ only in what to do when the note is missing a detail.',
+    'With the last sentence a single reading remains. The model is no longer guessing, it’s writing the summary you wanted. The prompt grew by five sentences, but each sentence removed a guess.',
+  ]}
+  text={{ prompt: 'PROMPT', count: 'POSSIBLE READINGS', questions: 'Questions the model has to answer' }}
+  note="Illustrative. In reality there are many more open questions and many more options per question. I chose 5 questions with 3 options each so you can do the arithmetic by hand."
+/>
+
+The arithmetic in the figure is very simple, but it carries the main idea of this station. If each of five questions has three options, the model could write any one of 3 × 3 × 3 × 3 × 3 = 243 different summaries. Every sentence you add to the prompt answers one question and cuts the possibilities to a third:
+
+```text
+0 sentences: 3⁵ = 243 possible readings
+1 sentence:  3⁴ =  81
+2 sentences: 3³ =  27
+3 sentences: 3² =   9
+4 sentences: 3¹ =   3
+5 sentences: 3⁰ =   1
+```
+
+In a real model these 243 readings aren’t equally likely. The model usually picks the most “average” one, in other words a medium-length text that looks most like the summaries on the internet and mentions a bit of everything. If what you need happens to be the average, that’s fine. But most of the time you want a summary for a particular person and a particular purpose, and that person and purpose are different from the average.
+
+This is also one of the reasons you get two different answers when you send the same prompt twice. In LL-11 we saw that sampling is random. When the prompt is vague, probability spreads across many different readings and each attempt can land on a different one. As the prompt gets clearer, probability gathers around a single reading and the answers start to look alike. So a clear instruction doesn’t only bring a better answer, it also makes the answers more consistent.
+
+## 2. The new-hire test
+
+So how do you tell whether an instruction you’ve written is clear enough? Anthropic’s prompting guide has a very handy analogy for this. It suggests thinking of Claude as a brilliant but new employee who lacks context on your team’s norms and workflows. Because this person is smart, they can do the job you give them, but they can’t know your company’s refund policy, that your manager likes short texts or who is supposed to sign this email. If you don’t tell them, they’ll either ask or guess. A model, most of the time, guesses without asking.
+
+The guide turns this into a test. Show your prompt to a colleague who has little context on the task and ask them to follow it. If they can do the job without getting confused, the model probably can too. If your colleague asks “what did you mean here?”, the model is going to guess at exactly the same spot. In this station we’ll simply call this the new-hire test.
+
+You can try the test on a customer email in the figure below. Right now the prompt is a single sentence, and a new hire reading it would come up with five questions. Use the buttons to add information to the prompt and watch the new hire’s questions get answered one by one.
+
+<Pr02InternTest
+  n={2}
+  label="The new-hire test"
+  base="Write a reply to this customer email."
+  items={[
+    { ask: 'What exactly did the customer write?', chip: 'The customer’s email', add: 'The customer wrote: “My order hasn’t arrived in 9 days, I want my money back.”' },
+    { ask: 'Are we allowed to refund?', chip: 'Refund policy', add: 'If delivery is more than 7 days late, we can give a full refund.' },
+    { ask: 'What kind of tone should I use?', chip: 'Tone', add: 'Write in a warm, plain voice and apologize once.' },
+    { ask: 'How long should it be?', chip: 'Length', add: 'Keep the reply to 4–5 sentences.' },
+    { ask: 'Whose name do I sign it with?', chip: 'Signature', add: 'Sign it “Sarah, Customer Support”.' },
+  ]}
+  text={{
+    prompt: 'PROMPT',
+    intern: 'THE NEW HIRE’S QUESTIONS',
+    chips: 'ADD TO THE PROMPT',
+    open: 'Unanswered questions left: {n}. If the new hire starts without asking, they’ll guess the answer to each one.',
+    ready: 'The new hire has no questions left. The model will read this prompt roughly the way someone new to the job would.',
+    all: 'ADD ALL',
+    reset: 'RESET',
+  }}
+  note="The questions are an example; in your job a new hire would ask different ones. What matters is asking yourself these questions before you send the prompt."
+/>
+
+The final prompt in the figure is many times longer than the first one, but every sentence in it answers a question and none of them is there for decoration. There’s a subtle point to notice here. Details like the refund policy or the signature aren’t really instructions, they’re context the model needs to do the job. In practice the two are intertwined, and the new-hire test catches gaps in both. We’ll talk separately about how much context to give and how in PR-11. In this station we focus on the part that says what you want.
+
+<Callout type="ipucu">
+You can have the model run the new-hire test too. After writing your prompt, and before sending the real request, ask the model: “Before you carry out this instruction, list the points you find ambiguous or would have to guess.” The model usually finds and lists gaps you missed. Read that list, fix the prompt, then send the real request.
+</Callout>
+
+## 3. Be specific and measurable
+
+The sneakiest source of ambiguity is words we assume everyone understands the same way. When you say “keep it short”, you might mean three sentences, while the model might count half a page as short. “Make it professional” means one thing at a law firm and another at a game studio. That’s why OpenAI’s prompting guide has a separate rule about reducing fluffy, imprecise descriptions, and suggests writing “a 3 to 5 sentence paragraph” instead of “a fairly short product description”.
+
+There’s an easy way to find these words. As you read the instruction, ask yourself “how would I check, by looking at the output, whether this was followed?” If the answer is a number, a count or a yes/no, the instruction is measurable. If the answer is “I’ll know it when I see it”, the word is vague. The table below lists a few common vague phrases and their measurable counterparts.
+
+| Vague | Measurable | How do you check it? |
+|---|---|---|
+| Keep it short. | Write at most 3 sentences. | You count the sentences. |
+| Explain in detail. | Give one example for each step. | You check that every step has an example. |
+| Make it professional. | Write as you would to a bank customer, address them formally and use no emoji. | You look at the greeting and the emoji. |
+| Pull out the key points. | List only the decisions made and who will do what. | You check whether anything other than decisions and actions is on the list. |
+| Finish it soon. | Set the deadline to January 15. | You look at the date. |
+
+Writing measurably has one more benefit, and it grows as you go on. In PR-19 we’ll measure prompts against a test set. When an instruction is measurable, a script can check automatically whether the model followed it. You can’t check “keep it short” in code, but you can check “at most 3 sentences”. There’s also a subtlety with length instructions. Models are bad at counting words, because, as we saw in LL-02, they see text token by token rather than word by word. That’s why giving a number of sentences or bullet points is more reliable than a word count. We’ll go into the details in PR-12.
+
+### If you want more, ask for it
+
+Being specific has a flip side. Current models follow instructions much more literally than earlier ones did, and Anthropic’s guide says so explicitly. If you want the model to do more than the narrowest reading of the task, you need to ask for it explicitly instead of expecting the model to infer it from a vague request. The guide’s example suggests writing “Create an analytics dashboard. Include as many relevant features and interactions as possible. Go beyond the basics to create a fully-featured implementation” instead of just “Create an analytics dashboard”. The first request brings back a dashboard too, but only as much as you asked for.
+
+The same goes for requests phrased as questions. If you ask “Can you suggest some changes to improve this function?”, the model will most likely write a list of suggestions and leave the code alone, because that’s exactly what you asked for. If you want the code changed, you need to say “Change this function to make it run faster.” Asking politely is a nice habit, but to the model “can you suggest” and “change” are two different jobs.
+
+## 4. Say what to do instead of what not to do
+
+One of the most common habits when writing instructions is listing the things we don’t want. “Don’t use markdown”, “don’t make it too long”, “don’t use technical terms”. These sentences feel clear to us, because we know what we don’t want. But for the model they have a problem. Forbidding something doesn’t say what should go in its place. When you say “don’t use markdown”, should the model drop the headings, the bullet points or just the bold text? Should it write paragraphs instead, or numbered lines? A prohibition rules out one option but still leaves plenty of others.
+
+That’s why Anthropic’s guide recommends telling the model what to do rather than what not to do. In the guide’s example, “Do not use markdown in your response” becomes “Your response should be composed of smoothly flowing prose paragraphs.” OpenAI’s guide has the same rule. In the figure below you can step through four negative instructions and their positive counterparts. The purple wavy line marks the part of the instruction that stays vague, and the green background marks the part that describes the goal.
+
+<Pr02Compare
+  n={3}
+  label="From prohibition to goal"
+  a={{ title: 'SAYS WHAT NOT TO DO', sub: 'describes what you don’t want' }}
+  b={{ title: 'SAYS WHAT TO DO', sub: 'describes the goal' }}
+  frames={[
+    { a: '{{Do not use markdown in your response.}}', b: '[[Your response should be composed of smoothly flowing prose paragraphs, in plain text.]]',
+      caption: 'The negative instruction says what’s forbidden but not what goes in its place. The positive one describes the goal directly, so the model has nothing left to guess. This example comes from Anthropic’s prompting guide.' },
+    { a: '{{Do not ask the customer for their password.}}', b: 'If the customer can’t log in, [[point them to the password reset page and explain the reset steps in two sentences.]]',
+      caption: 'I adapted this example from OpenAI’s guide. The prohibition itself is right, but on its own the model doesn’t know what to say to the customer and may dodge the issue. A good instruction describes the path to follow in that situation, so the model never needs to ask for a password at all.' },
+    { a: '{{Don’t use technical terms.}}', b: '[[Write in everyday words, as if explaining to someone who has never dealt with banking.]] If a term is unavoidable, [[add a one-sentence explanation in parentheses.]]',
+      caption: 'Where does “technical term” begin? Is “interest” technical, is “credit score”? The negative instruction leaves that line to the model. The positive one describes a reader and also says what to do when a term can’t be avoided.' },
+    { a: '{{Don’t make it too long or boring.}}', b: '[[Write 3 short paragraphs and give the core point in the first sentence.]]',
+      caption: 'Two problems are stacked here. “Too long” and “boring” are words you can’t measure, and both are negative. The positive version is measurable and describes the goal, so you can check whether the instruction was followed just by counting.' },
+  ]}
+/>
+
+There’s a second reason negative instructions are weaker, and it has to do with what happens inside the model. In LL-05 we saw that attention looks at the tokens in the context. When you write “don’t use markdown”, you also put the token “markdown” into the context, and the negation doesn’t always fully cancel that token’s pull. People work in a similar way. Tell someone “don’t think of a pink elephant” and the first thing that comes to mind is a pink elephant. A 2022 study showed that the language models of the time struggled noticeably with instructions phrased as negations, and even got worse at this task as they grew. Today’s instruction-tuned models handle negation much better, so this finding shouldn’t be read as “models don’t understand don’t”. Still, positive instructions remain more reliable, because they leave less to guess and they steer the model’s attention away from what you don’t want and toward what you do.
+
+None of this means you should never use prohibitions. Some things really should be hard rules, such as never asking a customer for their password or never guessing a medication dose. In those cases keep the prohibition, but always add what to do instead. A prohibition works like a guardrail that stops the model if it leaves the road, but it doesn’t draw the road. We’ll cover how to write constraints, conflicting constraints and giving the model permission to say “I don’t know” in detail in PR-12.
+
+<PullQuote>A prohibition rules out one option, while a goal points to the right one.</PullQuote>
+
+## 5. Explain why
+
+So far we’ve talked about making instructions more specific. This section makes a slightly different suggestion. Sometimes, instead of making an instruction even longer, adding a single “because” does more than dozens of rules. Anthropic’s guide says that explaining the context or motivation behind an instruction gives the model more information about your goals and leads to more targeted answers, and it gives this example. Instead of “NEVER use ellipses”, it’s more effective to write “Your response will be read aloud by a text-to-speech engine, so never use ellipses since the text-to-speech engine will not know how to pronounce them.”
+
+You can see why it works better in the figure below. Both prompts contain the same rule, but the second also states the reason for it. In the second frame I’ve put illustrative answers to the two prompts side by side.
+
+<Pr02Compare
+  n={4}
+  label="Rule or reason?"
+  a={{ title: 'RULE ONLY', sub: 'says what is forbidden' }}
+  b={{ title: 'RULE + REASON', sub: 'also says why it is forbidden' }}
+  frames={[
+    { a: 'Reply to the customer’s question about their order status.\n\n{{Never use ellipses.}}',
+      b: 'Reply to the customer’s question about their order status.\n\n[[Your reply will be read aloud to the customer over the phone by a text-to-speech engine.]] So never use ellipses, [[because the engine won’t know how to pronounce them.]]',
+      caption: 'Both prompts set the same rule. The difference is that the second also tells the model why the rule exists. Now the model knows more than a prohibition, it knows how its answer will be used.' },
+    { a: 'Hi Mr. Miller, your order is on its way {{📦}} Your tracking number is TR-4821-X. For details, see {{shipping.example.com/track?no=4821}}.\n\n{{| Status     | Date  |\n| In transit | 12/12 |}}',
+      b: 'Hi Mr. Miller, your order was shipped on December 12 and should reach you tomorrow. [[We’ve also sent your tracking number to you by text message.]]',
+      caption: 'Illustrative answers. The model given only the rule really does avoid ellipses, but an emoji, a long link and a table can’t be read aloud either, and the rule never mentions them. The model that knows the reason understands the real goal is to sound right when spoken, and applies the same logic to cases that aren’t on the list.' },
+  ]}
+  note="The answers are illustrative; a real model won’t necessarily make exactly these mistakes on every run. The point is that the reason helps in cases the rule doesn’t cover."
+/>
+
+Here’s how I’d sum up what happened. A rule covers one situation. A reason gives the goal the rule was derived from, and the model can derive other rules from that goal, including ones you didn’t think of. In the words of Anthropic’s guide, the model can generalize from the explanation. You only mentioned ellipses, but the model concluded on its own that emoji, links and tables can’t be read aloud either.
+
+You can use this in everyday work too. If you write “This text will be read by students who are just learning English, so keep the sentences short” instead of “Keep the sentences short”, the model doesn’t only shorten the sentences, it also simplifies its word choice. If you write “I’m going to share this note with an outside consultant, so remove personal information” instead of “Remove personal information”, the model cleans out phone numbers and addresses along with the names. Adding the answer to “why do I want this?” next to a rule usually takes one sentence, and that sentence is often the most useful one in the prompt.
+
+## 6. If order matters, write steps
+
+When a task has several steps and their order, or doing all of them, matters, writing the instruction as numbered steps works better than squeezing it into one paragraph. Anthropic’s guide also recommends giving instructions as sequential steps using numbered lists or bullet points when the order or completeness of the steps matters. That’s because an instruction buried inside a paragraph easily gets lost among the other instructions. An instruction that sits on its own line with a number is much harder to skip.
+
+In the figure below I’ve written the same five instructions first as a single paragraph and then as numbered steps. The second frame shows illustrative answers to the two prompts.
+
+<Pr02Compare
+  n={5}
+  label="Paragraph or steps?"
+  a={{ title: 'ONE PARAGRAPH', sub: 'instructions tangled together' }}
+  b={{ title: 'SEQUENTIAL STEPS', sub: 'one instruction per line' }}
+  frames={[
+    { a: 'Draft a reply to the incoming email and classify it, if it’s a complaint apologize first but if it’s a question go straight to the answer, {{don’t write as if you checked the order status}}, put the type at the bottom and {{start with the customer’s name}}.',
+      b: '[[1.]] Read the email and decide its type: complaint, question or suggestion.\n[[2.]] Start the reply with the customer’s name.\n[[3.]] If it’s a complaint, apologize in one sentence, then give the solution. If it’s a question, go straight to the answer.\n[[4.]] If you don’t know the order status, say you’ll check and get back to them today.\n[[5.]] On a separate line at the bottom, write the type, for example “TYPE: complaint”.',
+      caption: 'The same five instructions written two ways. In the paragraph the order is jumbled, for example “start with the customer’s name” comes at the very end. And “don’t write as if you checked the order status” is negative and doesn’t say what to do when the status is unknown. Step 4 of the numbered version spells that out.' },
+    { a: '{{Hello,}}\nWe’re very sorry your order is late. {{Your order is out for delivery and will reach you tomorrow.}}\n\nType: complaint',
+      b: '[[Hi Mr. Miller,]]\nWe apologize for the delay with your order. [[We’ll contact the carrier and update you on the status today.]]\n\n[[TYPE: complaint]]',
+      caption: 'Illustrative answers. With the paragraph, the model missed two things. It didn’t start with the customer’s name, and it made up a delivery status it didn’t have. In the numbered version each step sits on its own line, so it’s hard to skip. And when you check the answer, you can go through it step by step and ask “was step 4 followed?”' },
+  ]}
+  note="The answers are illustrative. Current models follow most of the instructions in the paragraph too; the gap grows as the number of steps rises and the instructions depend on each other."
+/>
+
+Numbered steps help you as well. When you try to write instructions line by line, you’re forced to get the order of the task straight in your own head. When you try to split a paragraph-style prompt into steps, you often discover a step you hadn’t thought about at all. The question “what should it do if it doesn’t know the order status?” in the example above came up in exactly this way.
+
+If the number of steps grows large, say an instruction reaches fifteen steps, splitting the job across several prompts can work better than doing it in one. We’ll see how to feed one step’s output into the next in PR-13, the prompt chaining station.
+
+## 7. Putting it all together: before and after
+
+Now let’s apply everything from this station to the meeting note example from section 1. Our starting point is the kind of prompt most of us would type into a chat window without thinking.
+
+```text title="before"
+Could you summarize this meeting note in a short, professional way? Don't include unnecessary detail.
+```
+
+This prompt has almost every problem this station listed. “Short” and “professional” are vague words. “Could you summarize” is phrased as a question. “Don’t include unnecessary detail” is negative, and which details are unnecessary is unclear too. And it says nothing at all about who the reader is or what the summary is for. Below is the clear version of the same request.
+
+```text title="after"
+Summarize the meeting note below for our product manager, who missed the meeting.
+She will read it on her phone in the morning and decide what to follow up on during the day.
+
+1. First list the decisions, one sentence per decision.
+2. Then list the action items: for each one, say who owns it and the deadline.
+   If the note gives no deadline, write "no deadline".
+3. Finally, gather the open questions that weren't decided into a single sentence.
+
+Keep the summary to at most 8 bullet points. In each bullet, write where the discussion landed,
+because she cares about outcomes.
+```
+
+Every sentence in the second prompt has a job. The first two sentences name the reader and the purpose, answering the new hire’s “who is this for?” question. The three numbered steps give the order of the work. The “no deadline” instruction tells the model what to write when it meets a deadline that isn’t in the note, instead of guessing. “At most 8 bullet points” gives a measurable length. And the “because” in the last sentence gives the model the reason for its focus. So when the model runs into a long retelling of a discussion, it understands that it should compress it, without anyone having to say so. The prompt got several times longer, but there’s almost nothing left for the model to guess.
+
+I’ve collected the questions you can ask yourself while writing a clear instruction in the list below.
+
+<KeyList
+  items={[
+    { k: 'WHO', t: 'Are the reader and purpose stated?', d: 'Who will read the output and what will they do with it? Could a new hire know this without asking?' },
+    { k: 'WHAT', t: 'Is your request phrased as an instruction?', d: '“Can you suggest” and “change” are two different jobs. If you want more, say so explicitly.' },
+    { k: 'MEASURE', t: 'Can you check whether it was followed?', d: '“3 sentences” instead of “short”, “decisions and action items” instead of “key points”.' },
+    { k: 'DO', t: 'Does every prohibition come with a goal?', d: '“Write in flowing paragraphs” instead of “don’t use markdown”. If you need the prohibition, keep it, but add what to do instead.' },
+    { k: 'WHY', t: 'Does at least one instruction give its reason?', d: 'From a reason, the model can derive rules you never wrote.' },
+    { k: 'ORDER', t: 'If order matters, are the steps numbered?', d: 'An instruction inside a paragraph can get lost, while one on its own numbered line is hard to skip.' },
+  ]}
+/>
+
+<Callout type="hata">
+A common mistake is confusing clarity with capital letters and harsh words. Sentences like “VERY IMPORTANT: NEVER DO THIS!” don’t make an instruction clearer, they only make it louder. With older models this kind of emphasis sometimes helped, but Anthropic’s guide says current models are much more responsive to instructions and that this aggressive language can now cause overreaction. The guide suggests normal language such as “Use this tool when…” instead of “CRITICAL: You MUST use this tool when…”. If an instruction matters, give its reason instead of putting it in capitals.
+</Callout>
+
+## 8. Try it yourself
+
+This section has three small experiments. You can do the first in a chat window, the second on your own computer without installing anything, and the third with an Anthropic API account.
+
+**In a chat window.** Pick a real text from your own work, such as a meeting note or a customer email. First write a vague one-sentence request like the one at the start of this station and save the answer. Then open a new chat, send the same request a few more times and look at how different the answers are. Next, use the list in section 7 to make the request clear and send that a few times as well, each in a new chat. You should see that the answers to the clear prompt are both closer to what you wanted and more alike. Make sure you run each attempt in a new chat, because within the same chat the earlier answers stay in the context and affect the next one.
+
+**On your computer, no packages.** The small script below roughly flags vague words, negative instructions, question phrasing and missing reasons in a prompt. Of course a word list can’t tell you whether a prompt is clear, but the script is a good mirror for spotting your habits.
+
+```python title="clarity_check.py"
+# No extra packages needed, plain Python 3 is enough.
+import re
+
+VAGUE = ["short", "brief", "long", "detailed", "good", "nice", "professional",
+         "some", "appropriate", "properly", "etc", "stuff"]
+NEGATIVE = re.compile(r"\b(?:don't|do not|never|avoid)\b[^.!]*[.!]", re.IGNORECASE)
+REQUEST = re.compile(r"\b(?:can|could|would) you\b[^?]*\?", re.IGNORECASE)
+
+def check(prompt):
+    words = re.findall(r"[\w']+", prompt.lower())
+    print(f"--- {prompt[:45]!r}…  ({len(words)} words)")
+    for w in VAGUE:
+        if w in words:
+            print(f"  vague word: '{w}'  → replace it with a number or an example")
+    for m in NEGATIVE.finditer(prompt):
+        print(f"  negative instruction: '{m.group(0)}'  → say what to do instead")
+    for m in REQUEST.finditer(prompt):
+        print(f"  question form: '{m.group(0)}'  → state what you want as an instruction")
+    if not re.search(r"\d", prompt):
+        print("  no numbers  → is there a length, count or date you can make measurable?")
+    if "because" not in words and "so" not in words:
+        print("  no reason  → give the reason behind at least one instruction")
+
+check("Could you summarize this meeting note in a short, professional way? Don't include unnecessary detail.")
+check("""Summarize the meeting note below for our product manager, who missed the meeting.
+She will read it on her phone in the morning and decide what to follow up on during the day.
+1. First list the decisions, one sentence per decision.
+2. Then list the action items: for each one, say who owns it and the deadline. If the note gives no deadline, write "no deadline".
+3. Finally, gather the open questions that weren't decided into a single sentence.
+Keep the summary to at most 8 bullet points. In each bullet, write where the discussion landed, because she cares about outcomes.""")
+```
+
+When I ran it, the first prompt got six warnings. Two vague words (“short” and “professional”), one negative instruction (“Don’t include unnecessary detail.”), one question form (“Could you summarize…”), no numbers and no reason. The second prompt got no warnings at all. You can extend the script’s rules to match your own habits. For example, if you keep writing “nicely”, add it to the list.
+
+**With the API.** The last experiment sends the same meeting note to the model with both prompts and prints the answers one after the other. Because it needs API access, I didn’t run this code here, so you’ll see the output yourself. The model name was checked in December 2026 and can be changed in one line. As we explained in LL-11, current Claude models don’t accept the temperature parameter, so I left it out. If you use OpenAI, you can run the same experiment with the `openai` package by swapping only the client and the model name.
+
+```python title="before_after.py"
+# pip install anthropic
+# Sign in: `ant auth login` or the ANTHROPIC_API_KEY environment variable
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # checked in December 2026
+client = anthropic.Anthropic()
+
+NOTE = """Monday product meeting, December 9. Attendees: Sarah, Ben, Matt, Emma.
+Ben said the payment bug in the mobile app has been going on for two weeks,
+and support is getting about 40 complaints a day.
+After a long discussion we decided to delay the new feature launch by 2 weeks;
+the payment bug gets fixed first. Matt will finish the fix by Friday.
+Emma will draft the email to inform customers.
+A price increase was discussed but not decided; Sarah will gather competitor prices."""
+
+BEFORE = "Could you summarize this meeting note in a short, professional way? Don't include unnecessary detail."
+AFTER = """Summarize the meeting note below for our product manager, who missed the meeting.
+She will read it on her phone in the morning and decide what to follow up on during the day.
+
+1. First list the decisions, one sentence per decision.
+2. Then list the action items: for each one, say who owns it and the deadline.
+   If the note gives no deadline, write "no deadline".
+3. Finally, gather the open questions that weren't decided into a single sentence.
+
+Keep the summary to at most 8 bullet points. In each bullet, write where the discussion landed,
+because she cares about outcomes."""
+
+for name, instruction in [("BEFORE", BEFORE), ("AFTER", AFTER)]:
+    reply = client.messages.create(
+        model=MODEL,
+        max_tokens=1000,
+        messages=[{"role": "user", "content": f"{instruction}\n\nMeeting note:\n{NOTE}"}],
+    )
+    # The reply may also contain thinking blocks; we keep only the text blocks.
+    text = "".join(b.text for b in reply.content if b.type == "text")
+    print(f"===== {name} =====\n{text}\n")
+```
+
+When you run the code, look out for a few things. In the “before” answer, check whether Emma’s email or Sarah’s price research gets a deadline. Neither deadline is in the note, and with the vague prompt how to handle that is entirely up to the model. In the “after” answer, you can expect “no deadline” next to those two action items. Run the code two or three times and see how similar the answers are, because this is where you can see the consistency difference from section 1 with your own eyes. In this example I separated the instruction and the meeting note with just a heading line. With long, messy inputs it’s safer to separate instructions from data with XML tags, and we’ll see how in PR-09.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why does a short request like “summarize this note” bring a different, often unexpected answer each time?', a: 'Because the prompt leaves many questions open, such as reader, length, focus and order, and the model guesses each of them on its own. Probability spreads across many different readings, so each sample can land on a different one, and the reading picked is usually the most average one rather than the one you wanted.' },
+    { q: 'With 5 open questions and 3 options each, how many possible readings are there? How many remain once you answer two questions?', a: 'There are 3⁵ = 243 possible readings. Once you answer two questions, 3³ = 27 readings remain, because each answered question cuts the possibilities to a third.' },
+    { q: 'What is the new-hire test, and what does it catch?', a: 'You imagine handing your prompt to someone smart but new to the job, with no context on the task, and look for the questions they would ask. If they would ask “what did you mean here?”, the model will guess at that same spot. The test catches both missing instructions and missing context.' },
+    { q: 'How can you tell whether an instruction is measurable?', a: 'If you can check by looking at the output whether the instruction was followed, with a number, a count or a yes/no, it’s measurable. “Keep it short” isn’t measurable, “write at most 3 sentences” is. Measurable instructions can later be tested automatically with a script.' },
+    { q: 'What’s weak about “don’t use markdown”, and what would you write instead?', a: 'It says what’s forbidden but not what goes in its place, so the model still has to guess among many options. It also puts the forbidden word into the context. Instead you write an instruction that describes the goal, such as “Your response should be composed of smoothly flowing prose paragraphs, in plain text.”' },
+    { q: 'What should you do when a prohibition really is necessary?', a: 'You keep the prohibition but add what to do instead. For example, next to “Do not ask the customer for their password” you add “If they can’t log in, point them to the password reset page.” That way the model knows which path to follow when it hits the forbidden situation.' },
+    { q: 'Why does giving the reason for an instruction help?', a: 'A rule covers one situation, while a reason gives the goal behind the rule. From that goal the model can derive rules you never wrote. A model that knows its answer will be read aloud avoids not only ellipses but also emoji, long links and tables on its own.' },
+    { q: 'When should you write instructions as numbered steps?', a: 'When the order of the steps or doing all of them matters. Instructions buried in a paragraph get lost among each other, while instructions on their own numbered lines are hard to skip. And when you check the output, you can go through it step by step.' },
+    { q: 'Do all-caps warnings like “VERY IMPORTANT: NEVER DO THIS!” make an instruction clearer?', a: 'No. They don’t make the instruction clearer, only harsher. Current models are already very responsive to instructions, so aggressive language can cause overreaction. Writing an important instruction in normal language and adding its reason works better.' },
+  ]}
+/>

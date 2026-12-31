@@ -4,4 +4,512 @@ code: "PR-10"
 line: "pr"
 order: 10
 shortName: "JSON output"
+subtitle: When code reads the answer instead of a person, a single extra comma can stop everything. How do you get reliable JSON out of a model?
+description: "Structured output: asking for JSON in the prompt, giving a schema, prefill, enforcing the schema with constrained decoding (Claude structured outputs, strict tool use), validating with Pydantic, and catching broken output to retry. With an interactive schema checker."
+quip: "A schema guarantees the shape of an answer, not its truth."
+readingMinutes: 35
+practiceMinutes: 30
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Structured outputs
+    source: Anthropic · docs
+    note: output_config.format, messages.parse with Pydantic, stop reasons and the supported JSON Schema features. Read alongside section 5.
+    url: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+  - kind: DOCS
+    title: Structured outputs schema rules
+    source: Anthropic · docs
+    note: Which JSON Schema keywords are supported, which return a 400 error, and how property order is kept. Check it before writing your own schema.
+    url: https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
+  - kind: DOCS
+    title: Structured Outputs
+    source: OpenAI · docs
+    note: The OpenAI equivalent; it also explains the difference between JSON mode and Structured Outputs.
+    url: https://developers.openai.com/api/docs/guides/structured-outputs
+  - kind: DOCS
+    title: Pydantic documentation
+    source: Pydantic · docs
+    note: The standard way in Python to write a schema as a class and validate incoming data. The code in sections 7 and 9 uses it.
+    url: https://docs.pydantic.dev/latest/
+papers:
+  - title: Efficient Guided Generation for Large Language Models
+    authors: Willard and Louf
+    year: 2023
+    note: Frames constrained decoding as a state machine and makes it cheap by indexing the vocabulary in advance. The basis of the Outlines library. Read after section 4.
+    url: https://arxiv.org/abs/2307.09702
+  - title: "Let Me Speak Freely? A Study on the Impact of Format Restrictions on Performance of Large Language Models"
+    authors: Tam et al.
+    year: 2024
+    note: Shows that strict format restrictions can lower performance on some reasoning tasks. Background for section 6.
+    url: https://arxiv.org/abs/2408.02442
+sideNote: The API details in this station (output_config.format, prefill being closed off, stop reason names) were checked against Anthropic’s documentation in December 2026. This area moves fast, so look at the docs once more before you write code.
+seeAlso: [PR-09, PR-12, LL-06, LL-11, AG-04]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr10BrokenGallery from '../../../../../components/mdx/Pr10BrokenGallery.astro';
+import Pr10SchemaCheck from '../../../../../components/mdx/Pr10SchemaCheck.astro';
+import Pr10MaskDemo from '../../../../../components/mdx/Pr10MaskDemo.astro';
+import Pr10RetryLoop from '../../../../../components/mdx/Pr10RetryLoop.astro';
+
+When we took a prompt apart in PR-01, we saw that one of its parts is the “output format”. So far in this line we’ve assumed that a person reads the answer. A person is a flexible reader, so even if the answer opens with an extra “Sure, happy to help” or arrives as a paragraph instead of a list, they still get what it means. In this station we switch to the case where a program reads the answer. A program is a much less forgiving reader, so when it expects a curly brace and finds a letter, it throws an error and stops.
+
+We’ll keep using the customer email example that runs through this line. An online shop’s support inbox gets hundreds of emails a day, and you’re building a system that reads each email and pulls out its category, its urgency, the order number if there is one, and a short summary. This information will be passed on to the next piece of code as a JSON object, and that code will route the email to the right team. By the end of this station you’ll be able to answer these questions. Why isn’t “just give me JSON” always enough? How can a schema force a model to follow it? Why can an answer that matches the schema still be wrong? How do you catch a broken answer and try again?
+
+## 1. An answer that code will read
+
+Let’s start with the incoming email. You’ll see it all over this station.
+
+```text
+Hi, the mug in order TR-48213 that arrived yesterday is broken.
+It was meant as a weekend gift, so I want my money back as soon as possible. Emma
+```
+
+For this email, the answer we want is a JSON object like this:
+
+```json
+{"category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a mug that arrived broken."}
+```
+
+JSON (JavaScript Object Notation) is a text format made of key and value pairs that almost every programming language can read. Its rules are very strict. Keys go inside double quotes, there’s no comma after the last element, and not a single character that isn’t part of the JSON may appear before or after it. In Python the function that reads this text is called `json.loads`, and when one of these rules is broken it raises an error.
+
+The trouble is that a model doesn’t produce JSON the way a program does. As we saw in LL-06, the model writes text token by token and at each step picks the most plausible continuation of what has been written so far. Because it has seen millions of JSON examples in its training data, it follows the rules most of the time, but “most of the time” isn’t good enough for a system that handles ten thousand emails a day. In the gallery below you can see the kinds of broken answers you actually run into when you ask a model to “just give me JSON”. Each frame shows the model’s raw answer, a highlight on the broken part, and the real error message Python gives for it.
+
+<Pr10BrokenGallery
+  n={1}
+  label="What comes back when we say “just give me JSON”"
+  text={{ raw: 'THE MODEL’S RAW ANSWER', check: 'json.loads AND SCHEMA CHECK', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  items={[
+    { tag: 'CLEAN', ok: true,
+      raw: '{"category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a broken mug."}',
+      err: 'Parsed. All four fields are there and the values are on the allowed lists.',
+      say: 'This is the answer we want. There is a single JSON object, nothing before or after it, and every field holds the kind of value we expect. Our code can read it with json.loads and route the email to the refunds team based on the category field.' },
+    { tag: 'PREAMBLE', bad: 'Sure! Here is the JSON you asked for:',
+      raw: 'Sure! Here is the JSON you asked for:\n{"category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a broken mug."}',
+      err: 'Expecting value: line 1 column 1 (char 0)',
+      say: 'Models trained for chat also learned to be polite, and opening with a friendly sentence is part of that. A person skips the sentence, but json.loads expects a curly brace at the very first character, so it gives up as soon as it sees the letter “S”.' },
+    { tag: 'MARKDOWN', bad: '```json',
+      raw: '```json\n{"category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a broken mug."}\n```',
+      err: 'Expecting value: line 1 column 1 (char 0)',
+      say: 'This one is very common, because chat interfaces show code and JSON inside triple-backtick blocks and the model repeats the habit. Those marks look nice on screen, but for a program they’re extra characters that aren’t part of the JSON.' },
+    { tag: 'TRAILING COMMA', bad: ',}',
+      raw: '{"category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a broken mug.",}',
+      err: 'Expecting property name enclosed in double quotes: line 1 column 113 (char 112)',
+      say: 'JavaScript and Python allow a comma after the last element, while JSON doesn’t. The model has seen both styles a lot, so now and then it leaves that comma in. The parser expects a new key after the comma, so it fails at the closing brace.' },
+    { tag: 'SINGLE QUOTES', bad: "'category'",
+      raw: "{'category': 'refund', 'urgency': 'high', 'order_id': 'TR-48213', 'summary': 'Wants a refund for a broken mug.'}",
+      err: 'Expecting property name enclosed in double quotes: line 1 column 2 (char 1)',
+      say: 'This answer is a valid Python dictionary, but it isn’t valid JSON, because JSON only accepts double quotes. The chance of this mistake goes up in a conversation where Python code was written earlier.' },
+    { tag: 'MADE-UP VALUE', bad: '"urgent refund"',
+      raw: '{"category": "urgent refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a broken mug."}',
+      err: 'The JSON parsed, but "urgent refund" isn’t one of the category options.',
+      say: 'This answer is flawless JSON and json.loads has no complaints. The problem sits one layer up, because instead of picking one of the four allowed categories, the model invented its own. Our code looks for an exact “refund” match, so this email gets lost without reaching any team.' },
+    { tag: 'CUT OFF', bad: '"TR-482',
+      raw: '{"category": "refund", "urgency": "high", "order_id": "TR-482',
+      err: 'Unterminated string starting at: line 1 column 55 (char 54)',
+      say: 'This is the length limit we saw in LL-06. When max_tokens is set too low, generation stops in the middle and you’re left with half a JSON that ends in an unclosed quote. The model doesn’t know it didn’t finish, because the code running the loop cut it off.' },
+  ]}
+  note="The raw answers are illustrative, but the error messages were produced by passing these exact strings to json.loads in Python 3.10."
+/>
+
+You can sort the mistakes in the gallery into two groups. In the first group the text can’t even be read as JSON. The preamble, the markdown marks, the trailing comma, the single quotes and the cut-off answer belong here, and they all blow up at the `json.loads` step. In the second group the text is valid JSON, but it doesn’t match the structure we expect. A field might be missing, an extra field might have been added, or a value might fall outside the allowed list. In the rest of this station we’ll guard against both groups. First we’ll write a prompt that pushes the model in the right direction, then we’ll describe the structure with a schema, then we’ll force the model to follow that schema, and finally we’ll validate the answer with our own code.
+
+## 2. The first way: ask in the prompt
+
+The simplest way is to describe the format you want clearly in the prompt. You can do this in the chat window you use every day. A good JSON prompt contains four things. First, the exact field names, because if the model writes “type” or “kind” instead of “category”, your code can’t find the field. Second, the values each field may take. For fields with limited options, like the category, listing the options one by one cuts the risk of made-up values a lot. Third, what to do when information is missing. If you don’t say that the model should write `null` instead of inventing an order number when the email has none, it may produce a plausible-looking number just to avoid leaving the field empty. That’s the hallucination we met in LL-12, showing up inside JSON. Fourth, that the answer should contain nothing except the JSON.
+
+```text
+Label the customer email below. Your answer must be a single JSON object.
+Don't add any explanation, markdown or ``` marks before or after it.
+
+Fields:
+- "category": one of "refund", "shipping", "billing" or "other"
+- "urgency": "low", "medium" or "high"
+- "order_id": the order number mentioned in the email. If there is none, write null; don't invent one.
+- "summary": a single sentence of at most 15 words
+
+Example answer:
+{"category": "shipping", "urgency": "medium", "order_id": null, "summary": "Says the parcel hasn't been dispatched for three days."}
+
+<email>
+Hi, the mug in order TR-48213 that arrived yesterday is broken.
+It was meant as a weekend gift, so I want my money back as soon as possible. Emma
+</email>
+```
+
+This prompt uses two tools from earlier stations. We put the email inside `<email>` tags, because as we explained in PR-09, delimiters help the model tell instructions apart from data. We also gave one example answer. As we saw in PR-06, a model copies the format of an example very strongly, and a single example is enough to pin down the field names, the quoting style and the length of the answer. We picked the example on purpose from a different category and from an email with no order number, because the values in an example can be copied too. If the example had also been a “refund”, the model might lean towards calling every email a refund.
+
+Why does this work most of the time? Because during the instruction tuning we described in LL-08, models are trained to follow thousands of instructions of the “answer in this format” kind. With current large models, a well-written JSON prompt produces correct output at a very high rate. But that rate never reaches a hundred percent, and the failures tend to show up when you least expect them, for example when a very long or unusual email arrives. That’s why asking in the prompt is enough for a prototype, but a real system needs the next layers too.
+
+### Prefill: write the first character of the answer yourself
+
+For a long time there was a clever trick against the preamble problem. As we saw in LL-06, the model always produces a continuation of the text written so far. If you end the conversation you send to the API with an assistant message that contains only the `{` character, the model has to continue from your curly brace instead of starting its answer from scratch. Since the answer already begins with `{`, there’s no room left for a “Sure, here’s your JSON” opening. This technique is called *prefill*.
+
+Prefill still works with open models and with some older API models. The Hugging Face `transformers` library has an option for continuing the final assistant message when it applies the chat template (the `continue_final_message` parameter of `apply_chat_template`), so you can pull the same trick with a model you run on your own machine. However, as of December 2026, current Claude models don’t accept requests whose last message is an assistant message and return a 400 error. Anthropic’s documentation recommends the structured outputs feature we’ll cover in the next sections, or instructions in the system prompt, instead. It’s still worth knowing about prefill, because you’ll meet it in older code and with open models. In a new Claude application, though, you shouldn’t rely on it.
+
+## 3. The schema: writing down the contract
+
+The field list in the prompt is really a contract between us and the model, written in plain prose. The standard way to write this contract so that a program can read it too is *JSON Schema*. JSON Schema is a language that describes, in JSON itself, which fields a JSON object will have, the type of each field, which values it may take and which fields are required. The schema for our customer email example looks like this:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "category": {"type": "string", "enum": ["refund", "shipping", "billing", "other"]},
+    "urgency":  {"type": "string", "enum": ["low", "medium", "high"]},
+    "order_id": {"type": ["string", "null"]},
+    "summary":  {"type": "string"}
+  },
+  "required": ["category", "urgency", "order_id", "summary"],
+  "additionalProperties": false
+}
+```
+
+Let’s read it line by line. `type: object` says the answer will be a JSON object. `properties` defines each field and its type. `enum` says a field may only take one of the listed values, and that’s exactly the cure for the made-up category. The type of `order_id` is `["string", "null"]`, so this field can be either a string or `null`. `required` says which fields must be present, and `additionalProperties: false` says no field outside the list may be added.
+
+There’s a small but important design decision here. Instead of leaving `order_id` optional, we made it required and allowed `null`. That way the model can never skip the field, but it also isn’t forced to invent a value when there is none. Anthropic’s documentation recommends exactly this, because optional fields are sometimes skipped even when the information is in the email, while required fields that don’t allow `null` invite the model to make something up.
+
+The real power of a schema is that a program can check automatically whether an answer honours the contract. You can try this yourself in the figure below. The schema panel holds the same schema as above. When you pick one of the ready-made answers, the validator compares it with the schema and shows each violation on its own line. You can also edit the JSON in the box yourself, for example by deleting a quote or changing the category, and watch the result change.
+
+<Pr10SchemaCheck
+  n={2}
+  label="Schema and answer: valid or not?"
+  schema={{
+    type: 'object',
+    properties: {
+      category: { type: 'string', enum: ['refund', 'shipping', 'billing', 'other'] },
+      urgency: { type: 'string', enum: ['low', 'medium', 'high'] },
+      order_id: { type: ['string', 'null'] },
+      summary: { type: 'string' },
+    },
+    required: ['category', 'urgency', 'order_id', 'summary'],
+    additionalProperties: false,
+  }}
+  samples={[
+    { label: 'VALID', json: '{"category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a mug that arrived broken."}',
+      say: 'All four fields are there, every value has the right type, and the category and urgency come from the allowed lists. Our code can use this answer safely.' },
+    { label: 'MISSING FIELD', json: '{"category": "refund", "urgency": "high", "summary": "Wants a refund for a mug that arrived broken."}',
+      say: 'The model skipped the order number field entirely. When the code tries answer["order_id"] it gets a KeyError, whereas the field arriving as null wouldn’t have broken anything.' },
+    { label: 'MADE-UP CATEGORY', json: '{"category": "urgent refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a mug that arrived broken."}',
+      say: 'The JSON is valid but the category value isn’t on the list. enum exists to catch exactly this kind of mistake.' },
+    { label: 'EXTRA FIELD', json: '{"category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a mug that arrived broken.", "customer_name": "Emma"}',
+      say: 'Trying to be helpful, the model added a field. That can look harmless, but the schema says additionalProperties: false, so it breaks the contract and can cause trouble when you write to a database.' },
+    { label: 'WRONG TYPE', json: '{"category": "refund", "urgency": 3, "order_id": "TR-48213", "summary": "Wants a refund for a mug that arrived broken."}',
+      say: 'The model thought of urgency as a score and wrote 3. The schema expects a string and doesn’t accept a number.' },
+    { label: 'PREAMBLE', json: 'Sure! {"category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a mug that arrived broken."}',
+      say: 'We never even get to the schema, because the text can’t be read as JSON. This is one of the first-group mistakes from the gallery.' },
+    { label: 'VALID BUT WRONG', json: '{"category": "refund", "urgency": "high", "order_id": "TR-48231", "summary": "Wants a refund for a mug that arrived broken."}',
+      say: 'The validator shows green, but the last two digits of the order number are swapped. The number in the email is TR-48213. The schema checks the shape of the answer and has no way of knowing whether its content is correct.' },
+  ]}
+  text={{
+    schema: 'SCHEMA', pick: 'PICK AN ANSWER', output: 'THE MODEL’S ANSWER (EDITABLE)', result: 'VALIDATION RESULT',
+    edited: 'You changed the answer. The validator re-checks the schema on every keystroke.',
+    ok: 'The answer matches the schema.',
+    parse: 'This text can’t be read as JSON, so json.loads fails at the very first step.',
+    notObject: 'This is valid JSON, but the schema expects an object ({ … }).',
+    missing: 'The "{k}" field is required but missing from the answer.',
+    extra: 'The "{k}" field isn’t defined in the schema (additionalProperties: false).',
+    enumBad: '"{v}" isn’t an allowed value for "{k}". Options: {list}.',
+    typeBad: 'The "{k}" field should be of type {want}, but the answer has type {got}.',
+    types: { string: 'string', integer: 'integer', number: 'number', boolean: 'boolean', null: 'null', object: 'object', array: 'list' },
+  }}
+  note="The validator here is a small example that only checks the type, enum, required and additionalProperties rules. In real projects use a library such as Pydantic or jsonschema."
+/>
+
+I’d like you to look closely at the last ready-made answer, because the most important idea of this station lives there. The validator accepts that answer, since every field has the right type and sits in the right place. Yet the order number is wrong. A schema checks the formal part of a contract, so it can see whether a field is a string or a number and whether a value is on the list. What it can’t know is whether a value really matches the information in the email. We’ll do part of that second kind of check with our own code in section 7.
+
+<PullQuote>A schema guarantees the shape of an answer, not its truth.</PullQuote>
+
+## 4. The second way: make the model follow the schema
+
+You can paste the schema into the prompt and say “follow this”, and that works a little better than giving the field list in prose. But it’s still a request. The really powerful approach is to turn the schema into a rule that steps in at the moment the model picks a token. This is called *constrained decoding*, and to see how it works we need to go back to the generation loop from LL-06 and LL-11.
+
+At every step the model gives a probability to every token in its vocabulary, and one token is picked from that list. When we covered top-k in LL-11, we saw that we throw some tokens out of the list and rescale the remaining probabilities by dividing them by their own total. Constrained decoding does the same thing, the only difference being that the schema decides which tokens are thrown out. The schema is first turned into a *grammar*, a state machine that can answer the question “which characters may come next at this point?” at any moment. At each step this machine marks the tokens that can’t lead to a valid continuation under the schema, and their probability is set to zero. Technically, the logits of these tokens are pushed to minus infinity, so after the softmax their probability comes out as exactly 0.
+
+In the figure below the model is about to write the value of the category field. Step through it with NEXT and watch how the grammar steps into the list.
+
+<Pr10MaskDemo
+  n={3}
+  label="Constrained decoding: closing off tokens that break the schema"
+  text={{ prefix: 'WRITTEN SO FAR', cands: 'CANDIDATES FOR THE NEXT TOKEN', before: 'before', after: 'after', allowed: 'fits the schema', blocked: 'breaks the schema', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  frames={[
+    { mode: 'raw', prefix: '{"category": "',
+      cands: [{ t: 'urgent', p: 0.35, ok: false }, { t: 'refund', p: 0.30, ok: true }, { t: 'shipping', p: 0.12, ok: true }, { t: 'Refund', p: 0.10, ok: false }, { t: 'billing', p: 0.06, ok: true }, { t: '\n', p: 0.05, ok: false }, { t: 'other', p: 0.02, ok: true }],
+      caption: 'The model has written the opening quote and is moving on to the category value. This is the model’s own probability list. The highest probability sits on “urgent”, because the email really is written in a hurried tone. Without a grammar the model would most likely invent a value such as “urgent refund”.' },
+    { mode: 'mask', prefix: '{"category": "',
+      cands: [{ t: 'urgent', p: 0.35, ok: false }, { t: 'refund', p: 0.30, ok: true }, { t: 'shipping', p: 0.12, ok: true }, { t: 'Refund', p: 0.10, ok: false }, { t: 'billing', p: 0.06, ok: true }, { t: '\n', p: 0.05, ok: false }, { t: 'other', p: 0.02, ok: true }],
+      caption: 'The grammar looks at the schema. At this point only the start of one of the four enum values may come. “urgent” doesn’t fit any of them, and neither does the capitalised “Refund”, because enum demands an exact match. A line break is also invalid inside a string value. The probability of these three tokens is set to zero.' },
+    { mode: 'renorm', prefix: '{"category": "',
+      cands: [{ t: 'urgent', p: 0.35, ok: false }, { t: 'refund', p: 0.30, ok: true }, { t: 'shipping', p: 0.12, ok: true }, { t: 'Refund', p: 0.10, ok: false }, { t: 'billing', p: 0.06, ok: true }, { t: '\n', p: 0.05, ok: false }, { t: 'other', p: 0.02, ok: true }],
+      caption: 'The probabilities of the four remaining tokens add up to 0.50. We divide each one by that total and the probabilities sum to 1 again. “refund” becomes 0.30 / 0.50 = 0.60 and “shipping” becomes 0.12 / 0.50 = 0.24. The ratios between them didn’t change; the share of the blocked tokens was simply spread over the allowed ones.' },
+    { mode: 'pick', pick: 'refund', prefix: '{"category": "',
+      cands: [{ t: 'urgent', p: 0.35, ok: false }, { t: 'refund', p: 0.30, ok: true }, { t: 'shipping', p: 0.12, ok: true }, { t: 'Refund', p: 0.10, ok: false }, { t: 'billing', p: 0.06, ok: true }, { t: '\n', p: 0.05, ok: false }, { t: 'other', p: 0.02, ok: true }],
+      caption: 'The pick is made from the new list and “refund” is chosen. Instead of the “urgent” it would have written without the constraint, the model wrote the most likely value the schema allows. The grammar didn’t decide for the model; it only narrowed its options.' },
+    { mode: 'renorm', prefix: '{"category": "refund',
+      cands: [{ t: '"', p: 0.70, ok: true }, { t: ' urgent', p: 0.20, ok: false }, { t: 's', p: 0.10, ok: false }],
+      caption: 'At the next step “refund” is a complete enum value and the schema only allows the closing quote here. “␣urgent” would give “refund urgent” and “s” would give “refunds”, but neither is on the list. With a single candidate left, its probability becomes 1.00 and the model writes the quote without really making a choice.' },
+  ]}
+  note="Illustrative: the probabilities are made up and tokens are shown as whole words so they’re easy to read. A real tokenizer may split “refund” into several pieces; in that case the grammar checks whether each piece is the start of one of the enum values."
+/>
+
+Let’s write what happened in the figure as a formula. If we call the set of allowed tokens `A`, the new probability of each token is computed like this:
+
+```text
+p′(t) = p(t) / Σ p(s)   (s ∈ A),   if t ∈ A
+p′(t) = 0                          if t ∉ A
+
+Example: Σ = 0.30 + 0.12 + 0.06 + 0.02 = 0.50
+p′(refund)   = 0.30 / 0.50 = 0.60
+p′(shipping) = 0.12 / 0.50 = 0.24
+p′(billing)  = 0.06 / 0.50 = 0.12
+p′(other)    = 0.02 / 0.50 = 0.04
+```
+
+With this method the guarantee comes from the structure. A token that breaks the schema has a probability of exactly zero, so it can’t be picked, and you no longer have to guess whether the model will comply this time. A preamble can’t be written, because the first token has to be `{`. A trailing comma can’t be written, because the grammar doesn’t allow a closing brace after a comma. A made-up category can’t be written, because every start outside the enum is closed. Almost all of the mistakes in the gallery disappear with this method.
+
+The idea has one practical difficulty. A vocabulary has more than a hundred thousand tokens, so asking the grammar about every one of them at every step could be slow. Willard and Louf’s 2023 paper solved this by turning the schema into a state machine and computing in advance which tokens are valid in each state, and the open-source Outlines library is built on that idea. Today open model servers such as vLLM and llama.cpp also offer grammar-based generation, so you can use the same method with a model you run on your own server.
+
+You may have noticed that one mistake from the gallery isn’t solved even by this method. The cut-off answer is a length problem, not a grammar problem. The grammar tells the model which tokens it may write, but it can’t stop the code that ends the loop at the `max_tokens` limit. That’s why you still need to check why the answer ended, even with schema enforcement. We’ll see how in the next section.
+
+## 5. Structured outputs in Claude
+
+Anthropic offers this method under the name *structured outputs*, and the feature has two parts. The first is *JSON outputs*. You add a JSON Schema to the request in the `output_config.format` field, and Claude’s answer comes back as JSON that matches the schema. The second is *strict tool use*. When you add `strict: true` to the definition of a tool the model calls, the arguments the model sends to that tool are also made to match the schema. According to Anthropic’s documentation both features use the same grammar machinery. Tool use itself is the subject of the AG line, especially AG-04. Here we only care about getting the model’s answer back as JSON.
+
+A request with a raw schema looks like this:
+
+```python
+import json
+import anthropic
+
+client = anthropic.Anthropic()
+response = client.messages.create(
+    model="claude-sonnet-5-6",
+    max_tokens=4000,   # thinking counts toward this limit, so don’t set it low
+    messages=[{"role": "user", "content": "<email>…</email> Label this email."}],
+    output_config={"format": {"type": "json_schema", "schema": SCHEMA}},   # SCHEMA: the schema from section 3
+)
+if response.stop_reason == "end_turn":
+    text = next(b.text for b in response.content if b.type == "text")
+    data = json.loads(text)
+```
+
+In Python there’s a more comfortable way. Instead of writing the schema as JSON, you define it as a Pydantic class and pass it to `client.messages.parse()` through the `output_format` parameter. The SDK builds the schema from the class, sends the request, validates the answer against the same class and hands you a ready-made Python object. We’ll use this approach in the full example in section 9.
+
+There are a few rules to know when you use schema enforcement, and all of them were checked against Anthropic’s documentation in December 2026.
+
+<KeyList
+  items={[
+    { k: 'CLOSED', t: 'Objects must be closed.', d: 'You need additionalProperties: false on every object. Since the model can only write the keys you list, use a list of key and value pairs instead of a dictionary whose keys you don’t know in advance.' },
+    { k: 'LIMITS', t: 'Not every JSON Schema feature is supported.', d: 'Numeric constraints such as minimum and maximum, oneOf, and recursive schemas return a 400 error. The Python and TypeScript SDKs can transform some of these constraints automatically when they send the request. minLength and maxLength are accepted but not enforced, so check string lengths in your own code.' },
+    { k: 'STOP', t: 'Check stop_reason first.', d: 'Only read the JSON when stop_reason is end_turn. max_tokens means the answer was cut off and refusal means the model declined the request; in both cases the output may not match the schema. Models after Claude 5.5 also have a separate value, schema_enforcement_failed, for rare cases.' },
+    { k: 'FIRST', t: 'The first request may be a bit slower.', d: 'The API compiles the schema into a grammar before the model runs, and for large schemas this adds latency. The compiled schema is cached for up to 24 hours after its last use. Every time you change the schema, descriptions included, it is compiled again.' },
+    { k: 'ORDER', t: 'Field order is preserved.', d: 'Required fields are written in the order they appear in the schema. We’ll see why that matters in the next section.' },
+  ]}
+/>
+
+It’s also worth mentioning an old habit. Before structured outputs existed, some developers defined a single fake tool for the model and forced the model to call it just to get JSON back. The tool’s arguments were the JSON they wanted. As of December 2026, most of the newest Claude models (Claude Sonnet 5.6, for example) reject `tool_choice` settings that force a specific tool call with a 400 error, and the documentation recommends using `output_config.format` directly for this job. If you see the trick in older code, you now know why it’s there.
+
+OpenAI has a similar pair. *JSON mode* only guarantees valid JSON, while *Structured Outputs* also guarantees that the answer follows the schema you give, and OpenAI’s documentation recommends the latter whenever possible. In other words, a feature a provider calls “JSON mode” protects you from the first group of mistakes in the gallery, but does nothing about second-group mistakes such as a made-up category.
+
+## 6. Field order and room to think
+
+Schema enforcement has a subtle side effect that comes straight from LL-06. The model writes from left to right and can’t take back a token it has written. Since JSON fields are also written in order, the first field in the schema is the one the model decides on before writing any intermediate step. If you put the category first, the model has to choose it before summarising the email or finding the order number, that is, before it has gathered its thoughts about the case.
+
+There’s a practical fix. You can add a short `reasoning` field at the start of the schema and ask the model to explain its decision in a sentence or two before making it. Because required fields are written in schema order, by the time the model reaches the category it has already read the explanation it just wrote. This is a small application of the chain-of-thought idea we covered in detail in PR-07. Two warnings apply here. First, Anthropic’s documentation says that asking the model to write out its step-by-step thinking in a field can lead to refusals in some cases, and recommends asking for a short explanation instead. Second, when thinking is turned on in current Claude models, the model can already think freely before it answers, because the schema only applies to the final answer and leaves the thinking alone. So a short reasoning field is enough in most cases.
+
+Research backs this up as well. Tam and colleagues’ 2024 paper showed that forcing models to answer in a strict JSON or XML format can lower performance on some reasoning tasks, and that the drop can grow as the format gets stricter. The lesson here shouldn’t be to avoid structured outputs. It’s enough to leave a model that has to make a hard decision some room to think before it answers. For tasks like classification and information extraction the effect is usually small, but the only way to be sure is to measure it on your own test set, which we’ll do in PR-19.
+
+## 7. Validate, catch, retry
+
+If we have schema enforcement, why validate separately? There are three reasons. First, you may be working with a model or provider that doesn’t support schema enforcement, and then every mistake in the gallery comes back. Second, there are rules the schema language can’t express or the API doesn’t enforce. An order number that must start with “TR-” followed by digits, a summary that mustn’t exceed 120 characters, or a date that mustn’t be in the future are examples. Third, as the last example in figure 2 showed, an answer that matches the schema can still be wrong, and you can catch some of those errors in code. Checking whether the extracted order number actually appears in the email text, for instance, is a one-line check.
+
+In Python the standard tool for this is Pydantic. You write the schema as a class, declare the type of each field with Python type hints, and add the rules the schema can’t express with `field_validator`. When you validate incoming JSON against this class, Pydantic either gives you a ready object or raises a `ValidationError` that tells you which field failed and why. We’ll write this class in full and run it in section 9.
+
+What do you do when validation fails? Since the model can make use of feedback, the most effective approach is to add the error message to the prompt and ask again. A concrete message such as “in your previous answer the order_id field didn’t start with TR-, fix it” works much better than sending the same request again unchanged. But the loop needs a limit. If there’s still no valid answer after two or three attempts, the problem most likely lies in the input itself, meaning the email describes a situation the schema can’t express. At that point it’s better to log the request and hand it to a person than to keep trying forever. You can watch one round of this loop in the animation below.
+
+<Pr10RetryLoop
+  n={4}
+  label="The validate-and-retry loop"
+  text={{ main: 'MAIN PATH', side: 'SIDE BRANCHES', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  nodes={[
+    { id: 'req', k: '1 · REQUEST', d: 'The prompt, the email and the schema go to the model.' },
+    { id: 'stop', k: '2 · STOP_REASON', d: 'If it isn’t end_turn, don’t try to read the JSON.' },
+    { id: 'parse', k: '3 · JSON PARSE', d: 'json.loads turns the text into a dictionary.' },
+    { id: 'val', k: '4 · VALIDATION', d: 'Pydantic checks the schema and the business rules.' },
+    { id: 'use', k: '5 · USE', d: 'The data moves on to the next piece of code.' },
+    { id: 'fb', k: 'FEEDBACK', d: 'Add the error message to the prompt and ask again.', side: true },
+    { id: 'human', k: 'HAND OFF', d: 'After three attempts, log it and put it in the support queue.', side: true },
+  ]}
+  frames={[
+    { log: 'Attempt 1 / 3', st: { req: 'on' },
+      caption: 'The broken mug email goes to the model. The request carries the prompt, the email text and the schema together. In this example let’s assume we’re using a model that doesn’t enforce the schema, so we can see what each check catches.' },
+    { log: 'Attempt 1 / 3 · stop_reason = end_turn', st: { req: 'ok', stop: 'ok' },
+      caption: 'The answer arrives, and the first job is to check why it ended. stop_reason is end_turn, so the model finished its answer on its own. Had the value been max_tokens, the answer would be cut off and trying to read it would be pointless.' },
+    { log: 'Attempt 1 / 3 · json.loads succeeded', st: { req: 'ok', stop: 'ok', parse: 'ok' },
+      caption: 'The text is valid JSON, so none of the first-group mistakes such as a preamble, markdown or a trailing comma are present. json.loads turned the answer into a dictionary.' },
+    { log: 'Attempt 1 / 3 · order_id = "48213"', st: { req: 'ok', stop: 'ok', parse: 'ok', val: 'bad' },
+      caption: 'Pydantic checks the dictionary and trips over a business rule. The model wrote the order number as “48213”, without the TR- prefix. The schema couldn’t have caught this, because the value is still a string. The field_validator we wrote caught it.' },
+    { log: 'Attempt 2 / 3 · feedback added', st: { val: 'bad', fb: 'on', req: 'on' },
+      caption: 'We append a note to the prompt saying “In your previous attempt the order_id field didn’t start with TR-; copy the number exactly as it appears in the email” and send the request again with it. The attempt counter goes up to two.' },
+    { log: 'Attempt 2 / 3 · order_id = "TR-48213"', st: { req: 'ok', stop: 'ok', parse: 'ok', val: 'ok', use: 'ok', fb: 'ok' },
+      caption: 'This time every check passes. The validated object goes to the next piece of code and the email lands in the refunds team’s queue. A second attempt with a concrete error message often clears up business-rule mistakes like this one.' },
+    { log: 'Bad case · 3 / 3 attempts failed', st: { val: 'bad', human: 'bad' },
+      caption: 'And what if all three attempts fail? If, say, the email talks about two separate orders and the schema has a single order_id field, no amount of retrying will let the model fit the right answer into this schema. In that case the request should be logged and handed to a person.' },
+  ]}
+  note="The scenario is illustrative. The attempt limit (3 here) is a cost decision, because every attempt is a new API call and a new bill."
+/>
+
+When you combine this loop with schema enforcement, the JSON parse failure at step 3 almost never happens, and most of the cases that fall into the feedback branch come from business rules. With a model that doesn’t enforce the schema, the loop runs more often, but the same structure still does the job. In both cases, don’t skip the `stop_reason` check. For an answer that hit the length limit, raise `max_tokens` instead of trying to fix it with feedback.
+
+<Callout type="hata">
+A common mistake is to “repair” a broken JSON answer with regular expressions. Trimming text before and after, or deleting ```json marks, can get a small prototype by. But once you start fixing trailing commas, single quotes and cut-off text, you’ve begun writing your own JSON parser, and every new kind of failure needs a new patch. Turn on the layer that prevents the mistake in the first place, which is schema enforcement. Where enforcement isn’t available, don’t try to repair the answer; reject it and ask again with the error message.
+</Callout>
+
+## 8. Which approach when?
+
+We’ve now seen four layers, and they’re less alternatives to each other than layers you stack on top of one another. How much you lean on each depends on who reads the output and how expensive a mistake would be.
+
+<KeyList
+  items={[
+    { k: 'CHAT', t: 'Prompt only.', d: 'If you’re doing a one-off job in the chat window, say turning twenty reviews into a table, a good prompt that lists the fields and allowed values is enough. You’ll check the output with your own eyes anyway.' },
+    { k: 'OPEN', t: 'Prompt, validation and retry.', d: 'If you’re working with an API that doesn’t offer schema enforcement, this trio is the minimum. If you run an open model on your own server, also look at the grammar options of servers like vLLM or llama.cpp.' },
+    { k: 'PROD', t: 'Structured outputs plus validation.', d: 'This is the default for any output that code will read. Schema enforcement removes the first group of mistakes, and Pydantic catches the business rules the schema can’t see.' },
+    { k: 'TOOL', t: 'Strict tool use.', d: 'If the model will call one of your functions and wrong arguments would break something, add strict: true to the tool definition. The details of tool use are in the AG line.' },
+  ]}
+/>
+
+There’s also the option we saw in LL-13. If you’ll use the same schema hundreds of thousands of times and a small model is good enough, fine-tuning the model on this format can improve both accuracy and cost. But that’s a later step. Start with the layers in this station and measure your error rate first.
+
+## 9. Try it yourself
+
+There are three experiments. The first happens in the chat window and needs no setup. The second only needs Pydantic and runs on your computer right away. The third needs an Anthropic account.
+
+**In the chat window.** Paste the prompt from section 2 into Claude or another assistant you use. Then delete the order number from the email and also remove the sentence “If there is none, write null; don’t invent one” from the prompt. See whether the model makes up a number. Then put the sentence back and repeat the experiment. Finally, replace the example answer with a “refund” example and watch, across a few different emails, whether the model starts leaning towards “refund”.
+
+**Validating with Pydantic.** The file below checks six answers like the ones in figure 1 against the same class. The class starts with the `reasoning` field we discussed in section 6.
+
+```python title="validate.py"
+# pip install pydantic
+import json
+from typing import Literal, Optional
+from pydantic import BaseModel, ValidationError, field_validator
+
+class MailLabel(BaseModel):
+    reasoning: str                                 # short explanation before the decision (section 6)
+    category: Literal["refund", "shipping", "billing", "other"]
+    urgency: Literal["low", "medium", "high"]
+    order_id: Optional[str]                        # required, but may be null
+    summary: str
+
+    @field_validator("order_id")
+    @classmethod
+    def order_format(cls, v):
+        if v is not None and not (v.startswith("TR-") and v[3:].isdigit()):
+            raise ValueError("order id must start with TR- followed by digits")
+        return v
+
+    @field_validator("summary")
+    @classmethod
+    def summary_short(cls, v):
+        if len(v) > 120:                           # the API doesn't enforce maxLength, so we do
+            raise ValueError("summary must be at most 120 characters")
+        return v
+
+def check(raw: str) -> str:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        return f"not JSON: {e.msg} (line {e.lineno}, column {e.colno})"
+    try:
+        MailLabel.model_validate(data)
+    except ValidationError as e:
+        return "schema mismatch: " + "; ".join(
+            f"{'.'.join(map(str, h['loc'])) or '(root)'} → {h['msg']}" for h in e.errors()
+        )
+    return "valid"
+
+if __name__ == "__main__":
+    answers = {
+        "1 clean": '{"reasoning": "Wants money back for a damaged item.", "category": "refund", "urgency": "high", "order_id": "TR-48213", "summary": "Wants a refund for a broken mug."}',
+        "2 preamble": 'Sure, here is the JSON: {"category": "refund"}',
+        "3 trailing comma": '{"category": "refund", "urgency": "high",}',
+        "4 made-up category": '{"reasoning": "-", "category": "urgent refund", "urgency": "high", "order_id": null, "summary": "Refund"}',
+        "5 missing field": '{"reasoning": "-", "category": "shipping", "urgency": "medium", "summary": "Parcel is late"}',
+        "6 business rule": '{"reasoning": "-", "category": "shipping", "urgency": "medium", "order_id": "48213", "summary": "Parcel is late"}',
+    }
+    for name, raw in answers.items():
+        print(f"{name:20} {check(raw)}")
+```
+
+When I ran this file with Python 3.10 and Pydantic 2.11, I got this output:
+
+```text
+1 clean              valid
+2 preamble           not JSON: Expecting value (line 1, column 1)
+3 trailing comma     not JSON: Expecting property name enclosed in double quotes (line 1, column 42)
+4 made-up category   schema mismatch: category → Input should be 'refund', 'shipping', 'billing' or 'other'
+5 missing field      schema mismatch: order_id → Field required
+6 business rule      schema mismatch: order_id → Value error, order id must start with TR- followed by digits
+```
+
+Look at the fifth line. We declared `order_id` as `Optional[str]` but gave it no default value. That’s why Pydantic treats the field as required, so it lets `null` through but doesn’t let the field go missing. That’s exactly the design we chose for the schema in section 3. The error on the sixth line, on the other hand, couldn’t have been caught by JSON Schema, because “48213” is a perfectly valid string. For your own experiments, try writing a summary longer than 120 characters, or changing the category to a capitalised “Refund”.
+
+**With the API, schema enforcement and retries.** The short script below gives the same class to Claude as a schema and builds the loop from figure 4. To run it you need an Anthropic account. On your computer you can sign in through the browser with `ant auth login`, or set the `ANTHROPIC_API_KEY` environment variable.
+
+```python title="label.py"
+# pip install anthropic pydantic
+import anthropic
+from pydantic import ValidationError
+from validate import MailLabel            # the file above, in the same folder
+
+MODEL = "claude-sonnet-5-6"               # checked December 2026; change it in this one line
+client = anthropic.Anthropic()
+
+SYSTEM = ("You label customer emails sent to an online shop. "
+          "If the email has no order number, write null in order_id; don't invent one.")
+
+def label(email: str, attempts: int = 3):
+    last_error = None
+    for i in range(attempts):
+        content = f"<email>\n{email}\n</email>"
+        if last_error:
+            content += f"\n\nYour previous attempt failed this check; fix it and answer again: {last_error}"
+        try:
+            response = client.messages.parse(
+                model=MODEL,
+                max_tokens=4000,               # thinking counts towards this limit, so be generous
+                system=SYSTEM,
+                messages=[{"role": "user", "content": content}],
+                output_format=MailLabel,       # the SDK builds the schema and validates the answer
+            )
+        except ValidationError as e:           # business rules (TR- format, summary length)
+            last_error = str(e.errors()[0]["msg"])
+            continue
+        if response.stop_reason == "end_turn" and response.parsed_output is not None:
+            return response.parsed_output
+        last_error = f"the answer ended with {response.stop_reason}"
+    print("No valid answer, handing off to a person:", last_error)
+    return None
+
+result = label("Hi, the mug in order TR-48213 that arrived yesterday is broken. "
+               "It was meant as a weekend gift, so I want my money back as soon as possible. Emma")
+print(result)
+```
+
+I couldn’t run this script here because it needs API access, but I checked its Python syntax, and the functions it uses match Anthropic’s Python examples as of December 2026. When you run it, you can expect a line in the form `reasoning='…' category='refund' urgency='high' order_id='TR-48213' summary='…'`. For your own experiment, add a second order number to the email and see how the model handles it with a single `order_id` field. That way you’ll see the bad case from figure 4 with your own eyes. This script will also be the skeleton of the JSON validation step in PR-21, the mini project at the end of this line.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why isn’t saying “just give me JSON” in the prompt enough on its own?', a: 'Because it’s a request, and although the model complies most of the time, now and then it adds a preamble, markdown marks, a trailing comma or a made-up value. In a system handling thousands of requests a day, even a small error rate means dozens of broken records every day.' },
+    { q: 'Into which two groups do the mistakes in the gallery fall?', a: 'In the first group the text can’t even be read as JSON and json.loads fails. The preamble, markdown, trailing comma, single quotes and cut-off answer belong here. In the second group the text is valid JSON but doesn’t match the expected structure. A missing or extra field, a wrong type or a value that isn’t on the list belong here.' },
+    { q: 'How did prefill work, and why shouldn’t you use it with current Claude models?', a: 'By ending the conversation with an assistant message containing {, you made the model produce its answer as a continuation of that brace, so it couldn’t write a preamble. As of December 2026, current Claude models reject such requests with a 400 error, and structured outputs through output_config.format is recommended instead.' },
+    { q: 'Why did we make order_id required and allow null, instead of leaving it optional?', a: 'An optional field can be skipped even when the information is in the email. A required field that doesn’t allow null pushes the model to invent a value. A required field that may be null makes sure the model never skips the field and honestly writes null when the information isn’t there.' },
+    { q: 'How does constrained decoding “forbid” a token?', a: 'The schema is first turned into a grammar, a state machine that knows which continuations are valid at each step. At every step the logits of tokens that can’t lead to a valid continuation are pushed to minus infinity, so their probability becomes 0. The probabilities of the remaining tokens are then divided by their own total so that they sum to 1 again.' },
+    { q: 'If the grammar allows only the last three of “urgent” (0.35), “refund” (0.30), “shipping” (0.12) and “billing” (0.03), what is the new probability of “refund”?', a: 'The allowed tokens add up to 0.30 + 0.12 + 0.03 = 0.45. The new probability of “refund” is 0.30 / 0.45 ≈ 0.67. The probability of “urgent” is exactly 0.' },
+    { q: 'Why should you check stop_reason before reading the JSON, even with schema enforcement on?', a: 'Because the grammar limits which tokens the model can write, but it can’t stop the code that cuts the loop off at the max_tokens limit. If stop_reason is max_tokens the answer is incomplete, and if it’s refusal the model may have declined the request; in both cases the output may not match the schema. You should only read the JSON when it’s end_turn.' },
+    { q: 'Why can an answer that fully matches the schema still be wrong? Give an example.', a: 'The schema only checks the form, meaning which fields exist, their types and the allowed values. It doesn’t know whether the content is correct. For example, an order number written as TR-48231 instead of the TR-48213 in the email passes the schema but is wrong. You can catch it with code that checks whether the number appears in the email text.' },
+    { q: 'Why can it help to put a short reasoning field in front of the category field?', a: 'The model writes JSON from left to right and can’t take back what it has written. Since required fields are written in schema order, if the reasoning comes first, the model has already read its own explanation by the time it decides on the category. That keeps the decision from being made before the case has been thought through.' },
+  ]}
+/>

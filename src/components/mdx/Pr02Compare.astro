@@ -1,0 +1,132 @@
+---
+// PR-02 · Kare kare iki panelli karşılaştırma (ör. belirsiz talimat ↔ net talimat, sadece kural ↔ kural + neden).
+//   a / b: { title, sub }  panel başlıkları
+//   frames: [{ a, b, caption, focus? }]  a/b: panel metni. [[...]] = iyi (yeşil vurgu), {{...}} = sorun (mor dalgalı alt çizgi)
+//   text: { prev, play, next }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Side { title: string; sub?: string }
+interface Frame { a: string; b: string; caption: string; focus?: 'a' | 'b' }
+interface Props {
+  n?: number;
+  label?: string;
+  a: Side;
+  b: Side;
+  frames: Frame[];
+  text?: { prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, a, b, frames, text = {}, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ frames });
+const parse = (s: string) => s.split(/(\[\[[\s\S]*?\]\]|\{\{[\s\S]*?\}\})/).filter(Boolean).map((p) =>
+  p.startsWith('[[') ? { t: p.slice(2, -2), k: 'good' } : p.startsWith('{{') ? { t: p.slice(2, -2), k: 'bad' } : { t: p, k: '' });
+const f0 = frames[0];
+---
+
+<pr02-compare data-demo={data}>
+  <Figure n={n} label={label}>
+    {frames.length > 1 && (
+      <div slot="controls" class="p2c-ctl">
+        <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+        <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+        <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+      </div>
+    )}
+    <div class="p2c-cols">
+      {(['a', 'b'] as const).map((s) => (
+        <div class="p2c-col" data-side={s}>
+          <div class={`p2c-head p2c-head-${s}`}><b>{(s === 'a' ? a : b).title}</b>{(s === 'a' ? a : b).sub && <span>{(s === 'a' ? a : b).sub}</span>}</div>
+          <p class="p2c-doc" data-doc>{parse(f0[s]).map((g) => (g.k ? <span class={`p2c-${g.k}`}>{g.t}</span> : g.t))}</p>
+        </div>
+      ))}
+    </div>
+    <div class="p2c-foot">
+      {frames.length > 1 && <span class="p2c-dots" data-dots>{frames.map(() => <i></i>)}</span>}
+      <p class="p2c-cap" data-cap aria-live="polite">{f0.caption}</p>
+    </div>
+    {note && <p class="p2c-note">{note}</p>}
+  </Figure>
+</pr02-compare>
+
+<script>
+  type Frame = { a: string; b: string; caption: string; focus?: string };
+  const fill = (el: HTMLElement, s: string) => {
+    el.textContent = '';
+    s.split(/(\[\[[\s\S]*?\]\]|\{\{[\s\S]*?\}\})/).filter(Boolean).forEach((p) => {
+      if (p.startsWith('[[') || p.startsWith('{{')) {
+        const sp = document.createElement('span');
+        sp.className = p.startsWith('[[') ? 'p2c-good' : 'p2c-bad';
+        sp.textContent = p.slice(2, -2);
+        el.appendChild(sp);
+      } else el.appendChild(document.createTextNode(p));
+    });
+  };
+  class Pr02Compare extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const d: { frames: Frame[] } = JSON.parse(this.dataset.demo!);
+      const cols = { a: this.querySelector<HTMLElement>('[data-side="a"]')!, b: this.querySelector<HTMLElement>('[data-side="b"]')! };
+      const docs = { a: cols.a.querySelector<HTMLElement>('[data-doc]')!, b: cols.b.querySelector<HTMLElement>('[data-doc]')! };
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]');
+      const playLabel = play?.textContent;
+      const last = d.frames.length - 1;
+      const show = (i: number) => {
+        this.i = i;
+        const f = d.frames[i];
+        fill(docs.a, f.a);
+        fill(docs.b, f.b);
+        cols.a.classList.toggle('focus', f.focus === 'a');
+        cols.b.classList.toggle('focus', f.focus === 'b');
+        cols.a.classList.toggle('dim', f.focus === 'b');
+        cols.b.classList.toggle('dim', f.focus === 'a');
+        cap.textContent = f.caption;
+        dots.forEach((el, j) => el.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; if (play) play.textContent = playLabel!; };
+      this.querySelector('[data-prev]')?.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')?.addEventListener('click', () => { stop(); show(Math.min(last, this.i + 1)); });
+      play?.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= last ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr02-compare', Pr02Compare);
+</script>
+
+<style>
+  .p2c-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p2c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p2c-ctl .go { background: var(--ink); color: var(--paper); }
+  .p2c-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .p2c-col { border: 2px solid var(--ink); background: var(--paper); display: flex; flex-direction: column; transition: opacity 0.4s, box-shadow 0.4s; }
+  :global(pr02-compare .p2c-col.focus) { box-shadow: 0 0 0 3px var(--pr); }
+  :global(pr02-compare .p2c-col.dim) { opacity: 0.55; }
+  .p2c-head { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-bottom: 2px solid var(--ink); background: var(--lavender); color: var(--ink); }
+  .p2c-head-b { background: var(--pr); color: var(--paper); }
+  .p2c-head b { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.1em; }
+  .p2c-head span { font-family: var(--font-mono); font-size: 11px; opacity: 0.85; }
+  .p2c-doc { margin: 0; padding: 12px; font-family: var(--font-mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 11em; }
+  .p2c-doc :global(.p2c-good) { background: rgba(44, 122, 81, 0.18); font-weight: 700; }
+  .p2c-doc :global(.p2c-bad) { text-decoration: underline wavy #6A3FA3; text-decoration-thickness: 1.5px; text-underline-offset: 3px; color: #6A3FA3; }
+  .p2c-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p2c-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p2c-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p2c-dots :global(i.on) { background: var(--pr); }
+  .p2c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p2c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p2c-cols { grid-template-columns: minmax(0, 1fr); }
+    .p2c-doc { min-height: 0; font-size: 12px; }
+    .p2c-foot { flex-direction: column; gap: 8px; }
+  }
+</style>

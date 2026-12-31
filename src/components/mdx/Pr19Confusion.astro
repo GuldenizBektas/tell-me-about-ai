@@ -1,0 +1,104 @@
+---
+// PR-19: Karışıklık matrisi (confusion matrix). Satırlar gerçek sınıf, sütunlar modelin tahmini.
+// İki prompt sürümü arasında geçiş yapılır; doğruluk, sınıf başına recall ve precision hesaplanır.
+// Bir hücreye tıklayınca o hücre bir cümleyle anlatılır.
+//   text.cell: {a} {p} {c} {t}   text.acc: {c} {t} {pa}
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  classes: string[];
+  versions: { name: string; m: number[][]; sum: string }[];
+  text: { actual: string; predicted: string; recall: string; precision: string; acc: string; cellOk: string; cellBad: string };
+  note?: string;
+}
+const { n, label, classes, versions, text, note } = Astro.props;
+const data = JSON.stringify({ classes, versions, text });
+---
+
+<pr19-confusion data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p19c-btns" data-btns>
+      {versions.map((v, i) => <button type="button" class="pxs" data-i={i}>{v.name}</button>)}
+    </div>
+    <div class="p19c-wrap">
+      <span class="p19c-ax">{text.predicted} →</span>
+      <table class="p19c-t" data-t></table>
+    </div>
+    <p class="p19c-acc" data-acc></p>
+    <p class="p19c-say" data-say aria-live="polite"></p>
+    {note && <p class="p19c-note">{note}</p>}
+  </Figure>
+</pr19-confusion>
+
+<script>
+  type V = { name: string; m: number[][]; sum: string };
+  class Pr19Confusion extends HTMLElement {
+    connectedCallback() {
+      const { classes, versions, text } = JSON.parse(this.dataset.demo!) as { classes: string[]; versions: V[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const pc = (v: number) => (isFinite(v) ? v.toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 }) : '–');
+      const fill = (t: string, m: Record<string, string | number>) => t.replace(/\{(\w+)\}/g, (_, k) => String(m[k] ?? `{${k}}`));
+      const t = this.querySelector<HTMLTableElement>('[data-t]')!;
+      const say = this.querySelector<HTMLElement>('[data-say]')!;
+      const acc = this.querySelector<HTMLElement>('[data-acc]')!;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-btns] button')];
+      let cur = 0;
+      const draw = () => {
+        const m = versions[cur].m;
+        const K = classes.length;
+        const rowSum = m.map((r) => r.reduce((a, b) => a + b, 0));
+        const colSum = classes.map((_, j) => m.reduce((a, r) => a + r[j], 0));
+        const total = rowSum.reduce((a, b) => a + b, 0);
+        const diag = m.reduce((a, r, i) => a + r[i], 0);
+        const max = Math.max(...m.flat());
+        let h = `<thead><tr><th class="corner">${text.actual} ↓</th>${classes.map((c) => `<th>${c}</th>`).join('')}<th class="met">${text.recall}</th></tr></thead><tbody>`;
+        m.forEach((r, i) => {
+          h += `<tr><th>${classes[i]}</th>`;
+          r.forEach((v, j) => {
+            const a = v / max;
+            const bg = i === j ? `rgba(44,122,81,${(0.12 + a * 0.5).toFixed(2)})` : v ? `rgba(184,50,63,${(0.15 + a * 0.6).toFixed(2)})` : 'transparent';
+            h += `<td><button type="button" class="cell${i === j ? ' diag' : ''}" data-r="${i}" data-c="${j}" style="background:${bg}">${v}</button></td>`;
+          });
+          h += `<td class="met">${pc(r[i] / rowSum[i])}</td></tr>`;
+        });
+        h += `<tr class="prec"><th>${text.precision}</th>${classes.map((_, j) => `<td class="met">${pc(m[j][j] / colSum[j])}</td>`).join('')}<td></td></tr></tbody>`;
+        t.innerHTML = h;
+        btns.forEach((b, k) => b.classList.toggle('on', k === cur));
+        acc.textContent = fill(text.acc, { c: diag, t: total, pa: pc(diag / total) });
+        say.textContent = versions[cur].sum;
+        t.querySelectorAll<HTMLButtonElement>('.cell').forEach((b) => b.addEventListener('click', () => {
+          const i = +b.dataset.r!, j = +b.dataset.c!;
+          t.querySelectorAll('.cell').forEach((x) => x.classList.remove('sel'));
+          b.classList.add('sel');
+          say.textContent = fill(i === j ? text.cellOk : text.cellBad, { a: classes[i], p: classes[j], c: m[i][j], t: rowSum[i] });
+        }));
+        void K;
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => { cur = i; draw(); }));
+      draw();
+    }
+  }
+  customElements.define('pr19-confusion', Pr19Confusion);
+</script>
+
+<style>
+  .p19c-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p19c-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p19c-btns button.on { background: var(--ink); color: var(--cream); }
+  .p19c-wrap { overflow-x: auto; }
+  .p19c-ax { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); text-align: right; margin-bottom: 4px; }
+  .p19c-t { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0; font-size: 12px; }
+  .p19c-t :global(th) { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.03em; padding: 6px 3px; text-align: center; overflow-wrap: anywhere; background: var(--lavender); border: 1px solid var(--ink); color: var(--ink); }
+  .p19c-t :global(th.corner) { font-size: 9px; color: var(--ink-2); }
+  .p19c-t :global(td) { padding: 0; border: 1px solid var(--ink); text-align: center; background: var(--paper); }
+  .p19c-t :global(.cell) { width: 100%; min-height: 40px; border: 0; font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: var(--ink); cursor: pointer; }
+  .p19c-t :global(.cell.diag) { box-shadow: inset 0 0 0 2px #2C7A51; }
+  .p19c-t :global(.cell.sel) { box-shadow: inset 0 0 0 3px var(--ll); }
+  .p19c-t :global(td.met) { font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--cream); padding: 4px 2px; }
+  .p19c-t :global(tr.prec th) { font-size: 9px; }
+  .p19c-acc { margin: 0; font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+  .p19c-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; padding-left: 12px; border-left: 3px solid var(--ll); }
+  .p19c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

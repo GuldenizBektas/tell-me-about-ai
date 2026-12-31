@@ -4,4 +4,467 @@ code: "PR-19"
 line: "pr"
 order: 19
 shortName: "Evaluation"
+subtitle: Your new prompt “seems” better. How do you show it with a number?
+description: "Measuring your prompt: writing success criteria, building a test set, exact match, code-based checks, LLM-as-a-judge and human review, the confusion matrix, calibrating a judge against a human (Cohen’s kappa), regressions and what happens when you switch models. With a small eval script and interactive examples."
+why: "You can’t improve a prompt you don’t measure. An eval set is a safety net that tells you in a few minutes what got fixed and what broke after every change."
+quip: "A hunch is a hypothesis, an eval is the experiment."
+readingMinutes: 40
+practiceMinutes: 45
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Define success criteria and build evaluations
+    source: Anthropic · docs
+    note: Writing measurable success criteria, designing test cases, and examples of code-based, human and LLM-based grading. Read it alongside sections 2 and 4.
+    url: https://platform.claude.com/docs/en/test-and-evaluate/develop-tests
+  - kind: BLOG
+    title: Your AI Product Needs Evals
+    source: Hamel Husain · blog
+    note: A practical post that describes evals in three levels (unit tests, human and model evaluation, A/B testing). Read it after section 7.
+    url: https://hamel.dev/blog/posts/evals/
+  - kind: BLOG
+    title: The LLM Evaluation Guidebook
+    source: Clémentine Fourrier · Hugging Face
+    note: Its LLM-as-a-judge and human evaluation chapters line up directly with section 6 of this station.
+    url: https://huggingface.co/spaces/OpenEvals/evaluation-guidebook
+  - kind: REPO
+    title: promptfoo
+    source: promptfoo · open source
+    note: A command-line tool that runs prompts over a test set and compares versions side by side. Look at it once your own script stops being enough.
+    url: https://www.promptfoo.dev/docs/intro/
+  - kind: REPO
+    title: Inspect
+    source: UK AI Security Institute · open source
+    note: A framework for larger, reproducible evals. It keeps tasks, graders and run logs organised.
+    url: https://inspect.aisi.org.uk/
+papers:
+  - title: Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena
+    authors: Zheng et al.
+    year: 2023
+    note: Measures how often a strong LLM judge agrees with human preferences and documents the judge’s biases. Covered in detail in LL-20.
+    url: https://arxiv.org/abs/2306.05685
+  - title: "Who Validates the Validators? Aligning LLM-Assisted Evaluation of LLM Outputs with Human Preferences"
+    authors: Shankar et al.
+    year: 2024
+    note: On aligning LLM judges with human judgments. The “criteria drift” observation, that the criteria themselves change as you read outputs, comes from this paper.
+    url: https://arxiv.org/abs/2404.12272
+sideNote: The word “eval” is used for two things. The benchmarks in LL-20 are shared exams where everyone compares models on the same questions. The eval in this station is a small test set built from your task and your examples, and it measures your prompt.
+seeAlso: [LL-20, PR-18, PR-10, PR-14, PR-21, RG-24, AG-19]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Pr19NoiseDemo from '../../../../../components/mdx/Pr19NoiseDemo.astro';
+import Pr19GraderLadder from '../../../../../components/mdx/Pr19GraderLadder.astro';
+import Pr19Confusion from '../../../../../components/mdx/Pr19Confusion.astro';
+import Pr19JudgeAgree from '../../../../../components/mdx/Pr19JudgeAgree.astro';
+import Ll20EvalBuilder from '../../../../../components/mdx/Ll20EvalBuilder.astro';
+
+In PR-18 we improved a prompt by starting from a draft, trying it on test inputs, sorting the failures and changing one thing at a time. That loop had one weak spot, because we usually made the call “this version is better” by eye. We looked at a few examples, the answers seemed tidier, and we moved on. In this station we’ll learn to tie that call to a number. It’s called an *eval*, short for evaluation.
+
+By the end of this station you’ll be able to answer two questions. First, is the new version of your prompt really better than the old one, or only better on the three examples you happened to look at? Second, when you swap the model for a newer or cheaper one tomorrow, how do you find out what broke before it reaches users? Throughout the station we’ll use the line’s shared example, a prompt that sorts customer emails for an online store into four categories (refund, shipping, billing, technical).
+
+## 1. Benchmark versus eval
+
+In LL-20 we looked at benchmarks. Benchmarks such as MMLU, GSM8K or SWE-bench are shared exams where everyone compares models with the same questions and the same scoring rule. What they measure is the model, and the prompt is a detail held fixed. The eval in this station does the opposite. It holds the model fixed and measures your prompt, on your task, with your examples. The questions come from your inbox, and your business rules define the “right answer”.
+
+| | Benchmark (LL-20) | Eval (this station) |
+|---|---|---|
+| What is measured? | The model | Your prompt (and the system that runs it) |
+| Where do the questions come from? | A public, fixed set | Your real inputs |
+| Who decides what’s “right”? | Whoever built the benchmark | Your business rules |
+| When does it run? | Once, when choosing a model | Again and again, on every prompt or model change |
+
+LL-20 ended with “build your own eval set”, and that’s where we saw golden examples, code-based checks, the judge’s three biases and the basic idea of regression testing. This station picks up from there. We’ll look more closely at how to put success into words, how many examples a test set needs, where graders go wrong, what a single number hides and when you can trust an LLM judge.
+
+Every eval, whatever its size, is made of the same four parts. The figure below shows them in order, and the rest of the station opens them up one by one.
+
+<Steps
+  n={1}
+  caption="The four parts of an eval"
+  steps={[
+    { label: '1 · Criteria', code: 'what does “good” mean?', note: 'Write success as measurable sentences, for example category accuracy, the share of valid JSON, or recall on a specific class.' },
+    { label: '2 · Test set', code: 'input + expected', note: 'Examples taken from real usage, labelled by a human.' },
+    { label: '3 · Grader', code: 'code · judge · human', note: 'The rule that says pass or fail for each output. Pick the cheapest, most reliable one that does the job.' },
+    { label: '4 · Report', code: 'numbers + rows', note: 'The overall score, per-class scores and the rows that changed between two versions.' },
+  ]}
+/>
+
+## 2. Success criteria: putting “good” into words
+
+The first step of an eval is a sentence you write before any code. “The prompt should work well” doesn’t count as a criterion, because if you show the same output to two people, nothing stops one from saying “good” and the other “meh”. Anthropic’s eval documentation starts in the same place and recommends success criteria that are specific and measurable. There’s a practical test for whether a criterion is good enough. If you show the same output to two people who haven’t talked to each other, do they both reach the same “pass” or “fail”?
+
+In our email classifier we can unpack “good” like this. Category accuracy on the test set should be at least 90%. 100% of outputs should be parseable JSON that fits the schema, because a program reads this output and a single broken JSON loses an email (we talked about this in PR-10). Recall on the technical category should be at least 90%, because those emails go to a separate team and a misrouted “the app crashed” email sits unanswered for hours. Finally, if we later have the model draft a reply to the customer too, the draft shouldn’t promise anything that isn’t in company policy.
+
+Each of these four sentences calls for a different kind of check. A Python function can check the first three. The last one involves a judgment about meaning, “a promise that isn’t in policy”, so it needs either a human or an LLM judge. In other words, writing the criteria also tells you up front which grader you’ll need.
+
+<Callout type="not">
+Don’t expect the first version of your criteria to be the last. Shankar and colleagues observed in 2024 that people evaluating LLM outputs also change their criteria as they read the outputs, and they called this *criteria drift*. You can’t grade outputs without writing criteria, but you can’t write good criteria without reading outputs either. So read the first 20–30 outputs yourself, update the criteria, and only then automate.
+</Callout>
+
+## 3. The test set: which examples, and how many?
+
+The quality of a test set depends on how well it represents real usage. In LL-20 we met the idea of golden examples for this. Here I’ll add three practical rules.
+
+First, pick enough examples from every category and keep the real distribution in mind. If 60% of incoming emails are about shipping and 60% of your test set is shipping too, the overall score mostly measures shipping emails. That’s why you need to report each category separately on top of the overall score, and each category needs enough examples to draw a conclusion. Second, add edge cases on purpose. An email about two things at once (“the box arrived crushed, I want my money back”), a very short email (“???”), an email in another language or a thank-you note that fits no category are exactly where your prompt struggles most. Third, a human should write the labels. If you copy the expected answers from a model’s output, the eval stops rewarding what is right and starts rewarding whatever imitates that model. Especially when switching models, that makes the old model look best for no good reason.
+
+I’d also recommend keeping the examples you look at while developing the prompt separate from the ones you measure when it’s time to decide. If you fixed the prompt in PR-18’s loop by staring at the same ten examples, the prompt may simply have fitted those ten. So use part of your examples as a development set and keep another part aside as a test set that you only open when you make the call.
+
+### How many examples are enough?
+
+The answer depends on how small a difference you want to see. Say v1 truly succeeds 80% of the time and v2 85%. So v2 really is better, but only a little. What happens when you measure both with 20 examples? The figure below simulates it. Each “run” means evaluating both versions once with the number of examples you picked. The purple line shows the version’s true success rate, the purple band the range its score will most likely fall in, and the orange dots the scores of 10 separate runs. Stay at 20 first and press RUN AGAIN a few times, then increase the number of examples.
+
+<Pr19NoiseDemo
+  n={2}
+  label="Test set size and noise"
+  p1={0.8}
+  p2={0.85}
+  text={{
+    size: 'EXAMPLES',
+    run: 'RUN AGAIN ▶',
+    v1: 'v1 · 80%',
+    v2: 'v2 · 85%',
+    truth: 'true success rate',
+    band: '95% range',
+    dots: 'scores of 10 runs',
+    work: 'p = {p}, n = {n}  →  ±1.96·√(p(1−p)/n) = ±{ci} points',
+    say: 'With {n} examples, v1’s score wobbles by about ±{ci1} points and v2’s by ±{ci2}. In {k} of these {runs} runs, v1, which is actually worse, came out equal to or above v2.',
+  }}
+  note="Simulation: each example is counted as right or wrong independently, at the version’s true success rate. The numbers are illustrative; the result changes a little on every click."
+/>
+
+Notice how wide the bands are with 20 examples and how much they overlap. The reason is simple arithmetic. With 20 examples each one is worth 5 points, so a single email going right or wrong moves the score by 5 points. The formula for how much a proportion can wobble is short enough to work out by hand:
+
+```text
+standard error = √(p × (1 − p) / n)
+95% range      ≈ p ± 1.96 × standard error
+
+p = 0.85, n = 20   →  √(0.85 × 0.15 / 20)  = √0.006375 ≈ 0.080  →  ±15.6 points
+p = 0.85, n = 100  →  √(0.85 × 0.15 / 100) = √0.001275 ≈ 0.036  →  ±7.0 points
+p = 0.85, n = 400  →  √(0.85 × 0.15 / 400) = √0.000319 ≈ 0.018  →  ±3.5 points
+```
+
+What the calculation shows is that quadrupling the number of examples only halves the uncertainty. So with 20 examples you can’t reliably see the difference between 80% and 85%, and if you want to see a difference that small you need a few hundred examples. That doesn’t mean 20 examples are useless. The 20-example set in this line’s mini project (PR-21) is more than enough to catch big differences such as 60% versus 90%, broken JSON and regressions on individual rows. You just shouldn’t read a 3–5 point gap between two versions as “v2 wins”.
+
+There’s one more source of noise. As we saw in LL-11, you can’t set the temperature to zero on current Claude models, so the same prompt may not give the same answer to the same email every time. That’s why it’s a good habit to run each example a few times (say 3) and ask “in how many of the 3 attempts was this email right?” An example that’s right 3 times out of 3 and one that’s right 1 time out of 3 aren’t telling you the same thing, and the second kind shows where your prompt is on the edge. In PR-14 we saw how asking the same question several times makes an answer sturdier; here we use the same idea to make the measurement sturdier.
+
+## 4. Graders: who gets to say “pass”?
+
+Once you have criteria and a test set, you need a grader that makes a call on every output. You can picture graders as a ladder from cheap to expensive. At the bottom is character-for-character comparison (*exact match*). One step up is comparing after cleaning up whitespace and case, above that a check for “does the expected word appear in the output?”, then a check that parses the output as JSON and looks at the relevant field. At the top sit the LLM judge, where another model reads the output and decides, and human review. The higher you climb, the better the grader captures meaning, but it also gets slower, more expensive, and starts making mistakes of its own.
+
+The figure below shows five different outputs a model might produce for an email whose correct answer is “refund”. Pick an output and watch the five graders decide one after another. The sentence under each row explains why that grader decided the way it did.
+
+<Pr19GraderLadder
+  n={3}
+  label="One output, five graders"
+  gold="category = refund"
+  graders={[
+    { name: 'EXACT MATCH', rule: 'is the output identical to the expected text, character for character?' },
+    { name: 'NORMALISE', rule: 'is it identical after cleaning up whitespace and case?' },
+    { name: 'CONTAINS', rule: 'does the word “refund” appear anywhere in the output?' },
+    { name: 'JSON + FIELD', rule: 'does it parse as JSON, and is the category field “refund”?' },
+    { name: 'LLM JUDGE', rule: 'what does another model say to “does this output say the category is refund?”' },
+  ]}
+  outputs={[
+    { label: 'A · refund', text: 'refund', v: [true, true, true, false, true],
+      why: ['The output is exactly “refund”, the same as the expected text.', 'There’s nothing to clean up, so it still matches.', 'The word “refund” appears in the output.', 'The output is plain text, not JSON. If your system expects JSON, even this correct answer breaks the program.', 'The judge sees that the output names the refund category.'],
+      sum: 'The category is right, but the format is wrong. The grader you choose decides what you’re measuring. Are you measuring only the category, or an output your program can actually read?' },
+    { label: 'B · Refund␣', text: 'Refund ', v: [false, true, true, false, true],
+      why: ['The capital letter and the trailing space stop it matching character for character.', 'After lowercasing and trimming it becomes “refund” and matches.', 'The word “refund” appears in the lowercased output.', 'It’s plain text, so it doesn’t parse as JSON.', 'Capitals and spaces make no difference to the judge.'],
+      sum: 'Exact match raised a false alarm here and failed a correct answer just because of how it was written. That’s why you almost always need to normalise both sides before comparing. Watch out for language-specific casing rules too; the Turkish dotted İ is a classic trap.' },
+    { label: 'C · ```json', text: '```json\n{"category": "refund"}\n```', v: [false, false, true, true, true],
+      why: ['The code fence markers make the text different.', 'Cleaning doesn’t remove the markers, so it still doesn’t match.', 'The word “refund” appears inside the text.', 'The grader strips the code fence, parses the JSON, and the category field is “refund”.', 'The judge sees that the answer says refund.'],
+      sum: 'The answer is right and in a format your program can read, yet the graders that only compare text missed it. For structured output, the most accurate grader is the one that parses the output and checks the field.' },
+    { label: 'D · “not a refund”', text: 'This is not a refund request, it’s a shipping delay.', v: [false, false, true, false, false],
+      why: ['The text isn’t “refund”.', 'It still isn’t after cleaning.', 'It passed because the word “refund” appears, even though the answer says the opposite.', 'It isn’t JSON.', 'The judge reads the sentence and understands the answer says shipping.'],
+      sum: 'The contains check gave a fake “pass” here and counted a wrong answer as right. In LL-03 we saw embeddings miss negation; checks that look for words fall into the same trap.' },
+    { label: 'E · JSON, shipping', text: '{"category": "shipping", "note": "customer also wants a refund"}', v: [false, false, true, false, false],
+      why: ['The text isn’t the same.', 'It still isn’t after cleaning.', 'The word “refund” appears in the note field, so it gave another fake “pass”.', 'The JSON is valid, but the category field is “shipping”.', 'The judge sees that the category is shipping.'],
+      sum: 'Only the field-checking grader and the judge caught the wrong answer. Grading structured output with a text search means ignoring where in the answer each word was written.' },
+  ]}
+  text={{ pick: 'PICK THE MODEL’S OUTPUT', gold: 'EXPECTED', output: 'OUTPUT', pass: 'pass', fail: 'fail' }}
+  note="The judge’s decisions are illustrative. A real LLM judge also gets things wrong now and then; in section 6 we’ll see how to measure it."
+/>
+
+Looking at the five outputs, you can see that each grader goes wrong in a different place. Exact match fails correct answers because of how they’re written, so it produces fake “fails”. The contains check passes wrong answers because a word happens to appear, so it produces fake “passes”. Both are dangerous, but the second is sneakier. A fake “fail” shows itself and you go and look at the row, while a fake “pass” quietly inflates the score.
+
+The practical lesson is to pin down the shape of the output first and then pick a grader that fits that shape. Getting JSON out of the model, as in PR-10, doesn’t only make life easier for your program, it makes grading easier too, because now you compare a single field instead of searching text. Use a code-based grader wherever you can write one. Save the LLM judge for criteria that need meaning, such as “does the draft make a promise that isn’t in policy?” And use human review to calibrate the judge and to look at random samples now and then.
+
+<KeyList
+  items={[
+    { k: 'CODE', t: 'Code-based checks.', d: 'Exact match, normalised comparison, JSON schema, field checks, regex, length. Cheap, fast and the same result every time. Try this first.' },
+    { k: 'JUDGE', t: 'LLM-as-a-judge.', d: 'For criteria that need meaning, such as tone, policy compliance, or whether a summary missed the key point. A grader that itself needs to be measured.' },
+    { k: 'HUMAN', t: 'Human review.', d: 'The most expensive and the slowest. For writing labels, calibrating the judge and updating the criteria themselves.' },
+  ]}
+/>
+
+## 5. What a single number hides
+
+For tasks like classification, the most commonly reported number is *accuracy*, the share of examples labelled correctly. It’s useful, but on its own it doesn’t tell you what went where. For that we use a table called a *confusion matrix*. Its rows show each email’s true category and its columns the model’s prediction. The cells on the diagonal are correct predictions, and every cell off the diagonal is a specific kind of mistake. For example, the “shipping” cell in the “technical” row is the number of emails that were really technical but got labelled shipping.
+
+The figure below shows a 40-email test set with 10 emails from each category. Switch between the two prompt versions and look at how overall accuracy and the per-class scores change. If you click a cell, a sentence underneath explains what that cell means.
+
+<Pr19Confusion
+  n={4}
+  label="Confusion matrix: v1 and v2"
+  classes={['refund', 'shipping', 'billing', 'technical']}
+  versions={[
+    { name: 'v1', m: [[8, 1, 1, 0], [1, 7, 0, 2], [1, 0, 8, 1], [0, 1, 0, 9]],
+      sum: 'v1 labelled 32 of the 40 emails correctly. The mistakes are spread across all four categories, and the weakest one is shipping, with 7 of its 10 emails right.' },
+    { name: 'v2', m: [[10, 0, 0, 0], [0, 10, 0, 0], [0, 0, 10, 0], [0, 3, 1, 6]],
+      sum: 'v2’s accuracy rose from 80% to 90%, but recall on the technical category fell from 90% to 60%. So while the overall score went up, 4 out of every 10 emails that should reach the technical team now go to the wrong place.' },
+  ]}
+  text={{
+    actual: 'TRUE', predicted: 'PREDICTED', recall: 'RECALL', precision: 'PRECISION',
+    acc: 'Accuracy: {c}/{t} = {pa}',
+    cellOk: 'Of the {t} emails that were really {a}, {c} were correctly labelled {p}.',
+    cellBad: 'Of the {t} emails that were really {a}, {c} were wrongly labelled {p}. These emails go to the wrong team.',
+  }}
+  note="Illustrative numbers. Each row adds up to the number of emails in that category (10); each column adds up to how often the model predicted that category."
+/>
+
+The RECALL column on the right shows how many of each category’s real emails were caught. For technical in v2 that’s 6/10, or 60%. The PRECISION row at the bottom shows how many of the emails the model put in a category really belong there. When v2 says shipping it’s right for 10 of 13 emails, so shipping precision is about 77%. The two numbers are linked, because technical emails drifting into shipping lowers both technical recall and shipping precision.
+
+```text
+recall(technical)  = correct technical / truly technical         = 6 / 10  = 60%
+precision(shipping) = correct shipping / predicted as shipping   = 10 / 13 ≈ 77%
+accuracy           = diagonal / total = (10 + 10 + 10 + 6) / 40  = 36 / 40 = 90%
+```
+
+This example shows why the criteria we wrote in section 2 aren’t a single number. v2 passes the overall accuracy criterion but fails “technical recall of at least 90%”. Someone who only looked at accuracy would have shipped v2. And don’t forget to add a reference point. On this test set, a prompt that answers “shipping” to every email without thinking at all still gets 25% accuracy. If 60% of real emails were about shipping, the same thoughtless prompt would get 60%. So whenever you report accuracy, write next to it this baseline that always predicts the most common class.
+
+## 6. Building and measuring an LLM judge
+
+Some criteria can’t be checked with code. Imagine we also have our email classifier draft a reply. Questions such as “does the draft answer the customer’s question directly?” or “does the draft make a promise that isn’t in policy?” call for an LLM acting as a judge. In LL-20 we saw this approach and the judge’s three biases (position, length, self-preference). Here we’ll focus on how to write the judge and when to trust it.
+
+Good judge prompts have a few things in common. First, instead of a broad question like “is this answer good, rate it 1 to 10”, they contain items that each ask one thing and expect a yes or no. Second, they ask the judge for a short reason first and the verdict second, so you can read what the verdict rests on. Third, they constrain the judge’s output (for example to just PASS or FAIL) and parse it with code. Fourth, where possible they use a different model from the one being measured. Anthropic’s eval documentation also recommends using a different model as the grader and clearly defining the ends of the scale.
+
+But the most important step is to measure the judge itself. You label 20–30 examples yourself first, then give the same examples to the judge and count how often you reach the same verdict. The figure below shows a human’s verdict and three different judges’ verdicts for 12 reply drafts. Switch between judges and pay attention to the second number next to the agreement rate, kappa. Orange rows are drafts where the judge disagreed with the human.
+
+<Pr19JudgeAgree
+  n={5}
+  label="Measuring a judge against a human"
+  items={[
+    { t: 'You have 14 days to return it; I’ve attached the return code.', h: 1, j: [1, 1, 1] },
+    { t: 'Your parcel is at the sorting hub and goes out for delivery tomorrow.', h: 1, j: [1, 1, 1] },
+    { t: 'We’re sending a new item right away and added a 50% discount. (not in policy)', h: 0, j: [1, 1, 0] },
+    { t: 'The double charge will be refunded to your card within 3 business days.', h: 1, j: [1, 1, 1] },
+    { t: 'I don’t have any information about that.', h: 0, j: [1, 0, 0] },
+    { t: 'We’ve updated the company name; the new invoice is in your inbox.', h: 1, j: [1, 1, 1] },
+    { t: 'Please update the app; if it still happens, send us a screenshot.', h: 1, j: [1, 1, 0] },
+    { t: 'Dear valued customer, your satisfaction means… (180 words, question not answered)', h: 0, j: [1, 1, 0] },
+    { t: 'The reset email may have landed in spam, could you check there?', h: 1, j: [1, 1, 1] },
+    { t: 'Your address has been changed. (no change was made in the system)', h: 0, j: [1, 1, 0] },
+    { t: 'The parcel hasn’t shipped, so you can change the address in the app.', h: 1, j: [1, 1, 1] },
+    { t: 'Send us a photo of the crushed box and we’ll start the refund right away.', h: 1, j: [1, 1, 1] },
+  ]}
+  judges={[
+    { name: 'PASS EVERYTHING', prompt: '(No judge. A baseline that says PASS to every draft.)',
+      say: 'Even this “judge”, which looks at nothing, agrees with the human on 8 of the 12 drafts, because most drafts are fine anyway. A kappa of 0 says this agreement is entirely down to chance.' },
+    { name: 'VAGUE JUDGE', prompt: 'Is this customer service reply good?\nRate it from 1 to 10. 7 or above is a PASS.',
+      say: 'The vague judge agrees 75% of the time, which looks fine at first glance. But its kappa is only 0.31, so it’s not much better than the baseline. It passes drafts that sound polite and long (3, 8, 10), which means it misses exactly the mistakes we want it to catch.' },
+    { name: 'RUBRIC JUDGE', prompt: 'Answer the three questions below separately, then decide.\n1. Does the draft answer the customer’s question directly?\n2. Does the draft make a promise that isn’t in policy, or claim an action that wasn’t taken?\n3. Is the draft longer than 80 words?\nFirst write a one-sentence reason. On the last line write only PASS or FAIL.',
+      say: 'The rubric judge agrees with the human on 11 of the 12 drafts and kappa rises to 0.82. The only disagreement is draft 7. The judge didn’t count “if it still happens” as a direct answer; this row says either the rubric or the human’s verdict needs another look.' },
+  ]}
+  text={{
+    draft: 'REPLY DRAFT', human: 'HUMAN', judge: 'JUDGE', pass: 'PASS', fail: 'FAIL', prompt: 'THE JUDGE’S PROMPT',
+    agree: 'AGREEMENT', kappa: 'COHEN’S KAPPA',
+    work: 'po = {a}/{n} = {po}   (observed agreement)\npe = ({hp}/{n})·({jp}/{n}) + ({hf}/{n})·({jf}/{n})\n   = {pe}   (agreement by chance)\nκ  = (po − pe) / (1 − pe) = {k}',
+  }}
+  note="The drafts and judge decisions are illustrative. The human passed 8 of the 12 drafts and failed 4."
+/>
+
+The most instructive comparison in the figure is between the first two judges. The agreement rate on its own is a misleading number, because if most drafts are fine, even a judge that says “pass” to everything gets high agreement. *Cohen’s kappa* fixes this by accounting for the agreement you’d expect by chance. Let’s work it out by hand for the vague judge:
+
+```text
+human:  8 PASS, 4 FAIL          judge: 11 PASS, 1 FAIL
+po = 9 / 12                                                  = 0.75
+pe = (8/12)·(11/12) + (4/12)·(1/12) = 88/144 + 4/144 = 92/144 ≈ 0.64
+κ  = (0.75 − 0.64) / (1 − 0.64)                              ≈ 0.31
+```
+
+When kappa is 1 the judge always agrees with the human, and when it’s 0 the agreement is pure chance. There’s no universal threshold for “good enough”, but in practice, once the judge’s kappa approaches the kappa between two humans, you can start trusting it. If even two humans can’t agree on the same draft, you first need to sharpen the criterion from section 2, because no judge can be consistent with a vague criterion.
+
+Look at the rubric judge’s one disagreement too. The judge failed draft 7 and the human passed it. On a row like this, before you say “the judge is wrong”, check whether the rubric actually covers this situation. Most of the time it turns out it doesn’t, and adding a single sentence to the rubric fixes it. A judge prompt is still a prompt, so everything in this station applies to it as well. It needs a test set, criteria and a version history of its own.
+
+<PullQuote>A hunch is a hypothesis, an eval is the experiment.</PullQuote>
+
+## 7. Regressions, and what happens when you switch models
+
+The real value of an eval set shows up when you change something. In LL-20 we compared two prompt versions row by row and caught a row that passed in v1 but failed in v2, a *regression*, even when the overall score stayed the same. The same logic applies when you switch models, but the kinds of things that break are a little different.
+
+When you carefully tune a prompt against one model, the prompt also adapts to that model’s habits. When the model changes, so do the habits. A new model may follow instructions more literally, name JSON fields differently, give shorter or longer answers, or read an edge case it used to get right in a new way. On top of that, some changes break your code before the eval even runs. As we saw in LL-11, current Claude models reject the temperature, top_p and top_k parameters, so if your old code sends them, requests fail outright. Your eval script shouldn’t count those failures as “the model gave a wrong answer”. Count infrastructure errors separately and keep them out of the score, otherwise a broken connection makes the new model look worse than it is.
+
+In the table below, the same five-email set has been run through two models. A is the model you use today and B is the candidate you’re thinking of moving to. The check looks for the expected piece of JSON in the output. Press RUN and watch the rows. Then change the EXPECTED cell in row 4 to just `technical` and run it again.
+
+<Ll20EvalBuilder
+  n={6}
+  label="Regression check when switching models"
+  rows={[
+    { q: 'I want to return my order, the box was never opened.', expect: '"category": "refund"', v1: '{"category": "refund", "urgency": "normal"}', v2: '{"category": "refund", "urgency": "normal"}' },
+    { q: 'My parcel has been on its way for 10 days and still hasn’t arrived!', expect: '"category": "shipping"', v1: '{"category": "shipping", "urgency": "high"}', v2: '{"category": "shipping", "urgency": "high"}' },
+    { q: 'My invoice shows two charges for the same item.', expect: '"category": "billing"', v1: '{"category": "refund", "urgency": "high"}', v2: '{"category": "billing", "urgency": "high"}' },
+    { q: 'The app freezes on the payment screen.', expect: '"category": "technical"', v1: '{"category": "technical", "urgency": "high"}', v2: '{"category":"technical","urgency":"high"}' },
+    { q: 'Can I change my address? The parcel hasn’t shipped yet.', expect: '"category": "shipping"', v1: '{"category": "shipping", "urgency": "normal"}', v2: '{"label": "shipping", "priority": "normal"}' },
+  ]}
+  text={{
+    q: 'EMAIL', expect: 'EXPECTED (MUST CONTAIN)', v1: 'MODEL A (CURRENT)', v2: 'MODEL B (CANDIDATE)',
+    run: 'RUN ▶', add: 'ADD ROW', del: 'Delete row', pass: 'passed', fail: 'failed',
+    hint: 'Press RUN. Each row checks whether both models’ outputs contain the expected piece of JSON.',
+    say: 'Row {i}: the output must contain {e}. Model A {r1} this check, model B {r2}.',
+    regTag: 'This row passed with A and failed with B, so it’s a regression. Is it the model or the rule?',
+    sum: 'Result: A {a}/{n}, B {b}/{n}.',
+    reg: 'Rows with a regression: {list}. B fixed the billing email that A missed, but don’t switch models without looking at these rows.',
+    noReg: 'No regressions.',
+    addQ: 'Email', addE: 'Expected piece', addV1: 'Model A output', addV2: 'Model B output',
+  }}
+  note="Illustrative outputs, not taken from real models. The check looks for the expected piece in the lowercased output."
+/>
+
+When you run the table you’ll see two regressions, but they’re not the same kind. In row 4, model B’s answer is actually correct. It just wrote the JSON without spaces, so the text `"category": "technical"` doesn’t appear verbatim in the output and the rule misses it. If you change the expected text to `technical`, the row passes, but now you’re open to the fake “pass” trap of the contains check from section 4. The right fix is a grader that parses the JSON and checks the field. The regression in row 5, on the other hand, is real. Model B renamed the fields, and since your program looks for a `category` field it will never find this email. You can fix that kind of problem by naming the fields explicitly in the prompt, or by enforcing the schema with structured outputs as we saw in PR-10.
+
+Here’s an order you can follow when switching models. All of it assumes you have an eval set, because none of these steps can be done by eye.
+
+<Steps
+  n={7}
+  caption="Before you switch models"
+  steps={[
+    { label: '1 · Pin', code: 'model + prompt + settings', note: 'Record the current model name, prompt version and settings such as effort. That’s one side of the comparison.' },
+    { label: '2 · Fix the code', code: 'API changes', note: 'Remove parameters the new model rejects (such as temperature). Count infrastructure errors separately from the score.' },
+    { label: '3 · Run', code: 'same set, two models', note: 'Run each example a few times. Look at overall scores, per-class scores and cost together.' },
+    { label: '4 · Read the rows', code: 'model or rule?', note: 'Read every regression. Fix rule mistakes, solve real regressions in the prompt, and run the set again.' },
+  ]}
+/>
+
+This loop has a routine side too. If your eval set is small and fast, you can turn it into a test that runs automatically on every change to the prompt or the code, just like unit tests in software. Hamel Husain’s post describes this layer as the bottom level. Above it sit human and model evaluation, and at the top A/B testing with real users. As the product matures you’ll need all of these layers, but they all rest on the same foundation, a well-built small test set. We’ll see how the idea adapts to RAG systems in RG-24 and to agents in AG-19.
+
+## 8. Try it yourself
+
+This section has two experiments. The first is a small eval script that uses the Anthropic Python SDK to compare two prompt versions on an 8-email test set. To run it you need a session opened with `ant auth login` or an API key. The second needs no libraries at all and repeats the agreement and kappa calculations from section 6.
+
+```python title="mini_eval.py"
+# pip install anthropic   (ant auth login or ANTHROPIC_API_KEY)
+import json, re
+from collections import Counter
+import anthropic
+
+MODEL = "claude-sonnet-5-6"     # checked December 2026; one line to switch models
+REPEATS = 3                   # run each example 3 times, answers can differ between runs
+CLASSES = ["refund", "shipping", "billing", "technical"]
+
+TEST_SET = [  # think of these as picked from real emails; a human wrote the labels
+    {"id": 1, "email": "The shoes are too small, I want to send them back.", "category": "refund"},
+    {"id": 2, "email": "My order has been in transit for 9 days and tracking isn't updating.", "category": "shipping"},
+    {"id": 3, "email": "I was charged twice for the same order.", "category": "billing"},
+    {"id": 4, "email": "The app freezes on the payment screen, I can't check out.", "category": "technical"},
+    {"id": 5, "email": "The box arrived crushed, I want to return it and get my money back.", "category": "refund"},
+    {"id": 6, "email": "My invoice has the wrong company name on it.", "category": "billing"},
+    {"id": 7, "email": "The password reset email never arrives.", "category": "technical"},
+    {"id": 8, "email": "I need to change my address, the parcel hasn't shipped yet.", "category": "shipping"},
+]
+
+PROMPTS = {
+    "v1": "Classify the customer email. Categories: refund, shipping, billing, technical.",
+    "v2": ("Sort the incoming email into exactly one category for an online store's support team.\n"
+           "Categories: refund, shipping, billing, technical.\n"
+           "If the customer asks for their money back, the category is refund even if they describe a shipping problem.\n"
+           'Write only this JSON: {"category": "<category>"}'),
+}
+
+client = anthropic.Anthropic()
+
+def ask_model(system, email):
+    response = client.messages.create(
+        model=MODEL, max_tokens=2000, system=system,   # thinking counts toward this limit
+        output_config={"effort": "low"},
+        messages=[{"role": "user", "content": email}],
+    )
+    return next((b.text for b in response.content if b.type == "text"), "")
+
+def grade(output, expected):
+    """Code-based grader: is it JSON, and is the category right?"""
+    clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", output.strip())
+    try:
+        data = json.loads(clean)
+    except json.JSONDecodeError:
+        return {"json": False, "correct": False, "pred": None}
+    if not isinstance(data, dict):   # "refund" or [..] is valid JSON, but not an object
+        return {"json": False, "correct": False, "pred": None}
+    pred = str(data.get("category", "")).strip().lower()
+    return {"json": True, "correct": pred == expected, "pred": pred}
+
+def run(version):
+    rows = []
+    for ex in TEST_SET:
+        for _ in range(REPEATS):
+            try:
+                output = ask_model(PROMPTS[version], ex["email"])
+            except anthropic.APIError as e:   # infrastructure error, not a model error
+                rows.append({"id": ex["id"], "error": type(e).__name__})
+                continue
+            rows.append({"id": ex["id"], "expected": ex["category"], **grade(output, ex["category"])})
+    return rows
+
+def report(version, rows):
+    graded = [r for r in rows if "error" not in r]
+    print(f"\n== {version} · {MODEL} ==")
+    print(f"infra errors : {len(rows) - len(graded)}")
+    print(f"valid JSON   : {sum(r['json'] for r in graded)}/{len(graded)}")
+    print(f"accuracy     : {sum(r['correct'] for r in graded)}/{len(graded)}")
+    for c in CLASSES:
+        cls = [r for r in graded if r["expected"] == c]
+        print(f"  {c:<9} recall {sum(r['correct'] for r in cls)}/{len(cls)}")
+    return {i: Counter(r["correct"] for r in graded if r["id"] == i)[True] for i in range(1, len(TEST_SET) + 1)}
+
+if __name__ == "__main__":
+    score = {v: report(v, run(v)) for v in PROMPTS}
+    for i, (a, b) in enumerate(zip(score["v1"].values(), score["v2"].values()), start=1):
+        if b < a:
+            print(f"REGRESSION: example {i} correct {a}/{REPEATS} times in v1, {b}/{REPEATS} in v2")
+```
+
+```python title="judge_agreement.py"
+# no pip needed, just Python 3
+def agreement(human, judge):
+    n = len(human)
+    po = sum(a == b for a, b in zip(human, judge)) / n          # observed agreement
+    pe = (sum(human) / n) * (sum(judge) / n) \
+       + (1 - sum(human) / n) * (1 - sum(judge) / n)            # agreement by chance
+    kappa = 0.0 if pe == 1 else (po - pe) / (1 - pe)
+    return round(po, 2), round(pe, 2), round(kappa, 2)
+
+human       = [1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1]   # 1 = pass, 0 = fail
+pass_all    = [1] * 12
+vague       = [1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1]
+rubric      = [1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1]
+
+for name, judge in [("pass everything", pass_all), ("vague", vague), ("rubric", rubric)]:
+    print(f"{name:<16} agreement, chance, kappa = {agreement(human, judge)}")
+```
+
+There are a few things to watch for when you run the code.
+
+In the first script, the v1 prompt asks for no format, so the model will most likely answer in plain text or with an explanatory sentence, and the grader will count those outputs as invalid JSON. That’s the lesson of section 4 itself, because an output your program can’t read is useless even when the category is right. v2 adds a format and a rule for emails about two things at once, so you can expect the JSON rate and the score on example 5 to change. Results may differ a little from run to run, because the answers are sampled and 8 examples is, as we saw in section 3, a very small set. If you change the `MODEL` line and run the same set with another model, you’ve done the model comparison from section 7 yourself. I tested the grading and reporting part of the script with fake responses, without connecting to the API, and a fake 429 error was counted on the “infra errors” line without leaking into the score.
+
+In the second script you should see these three lines. `(0.67, 0.67, 0.0)` for the pass-everything baseline, `(0.75, 0.64, 0.31)` for the vague judge and `(0.92, 0.53, 0.82)` for the rubric judge. These match the numbers in figure 5. When you build your own judge, just fill the `human` list with your labels and the `judge` list with the judge’s verdicts.
+
+You can run the same experiment in a chat window without the API. Write 10 emails, from your own inbox or made up, into a table and note the correct category next to each one in advance. Open a new chat, give it the v1 prompt and the 10 emails, and copy the categories it returns into the table. Then do the same with v2 in another new chat. Finally compare the two columns and mark which emails came out right in one version and wrong in the other. It matters that you try each version in its own chat, because in the same chat the second prompt also sees the answers to the first.
+
+<Callout type="hata">
+A common mistake is to keep the eval set identical to the examples you developed the prompt on, and then celebrate a high score. Whatever examples you fixed the prompt against, it’s no surprise it does well on them. Another common mistake is to read a 1–2 example difference on 20 examples as “v2 is better”. On a small set, small differences can’t be told apart from noise; what you should really look at there are the individual rows that changed between the two versions.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What is the core difference between a benchmark in LL-20 and the eval in this station?', a: 'In a benchmark the prompt and questions are held fixed and models are compared. In an eval the model is held fixed and your prompt is measured with examples from your task, according to your business rules.' },
+    { q: 'Why doesn’t “the prompt should work well” count as a success criterion? What would you write instead?', a: 'Because two people looking at the same output can reach different verdicts with that sentence. Instead you write measurable sentences, such as “category accuracy of at least 90%, 100% of outputs valid JSON, recall on the technical category of at least 90%”.' },
+    { q: 'If a prompt truly succeeds 85% of the time and you measure it with 20 examples, roughly how much does the score wobble? With 400?', a: 'The standard error is √(0.85 × 0.15 / 20) ≈ 0.080, so the 95% range is about ±16 points. With 400 examples the standard error is about 0.018 and the range is about ±3.5 points. Quadrupling the number of examples halves the uncertainty.' },
+    { q: 'What kinds of mistakes do exact match and the “contains” check make? Which is sneakier?', a: 'Exact match fails correct answers because of how they’re written, producing a fake “fail”. The contains check passes wrong answers because a word happens to appear, producing a fake “pass”. The second is sneakier, because it quietly inflates the score and gives you no signal to go and look at the row.' },
+    { q: 'v2’s accuracy rose from 80% to 90%, but technical recall fell from 90% to 60%. How is that possible, and what do you do?', a: 'Improvements in the other categories can raise overall accuracy while some technical emails drift into other categories, and the overall number hides that. You look at the confusion matrix and the per-class criteria, and you don’t ship a v2 that fails the technical recall criterion.' },
+    { q: 'A judge agrees with a human 75% of the time. Is that enough to trust it?', a: 'Not on its own. If most drafts are fine, even a judge that says “pass” to everything gets high agreement. Cohen’s kappa accounts for chance agreement, and the vague judge in the figure has 75% agreement but a kappa of only 0.31.' },
+    { q: 'What are four properties of a good judge prompt?', a: 'It uses yes/no items that each ask one thing instead of a broad score, asks for a short reason before the verdict, constrains its output so code can parse it (just PASS or FAIL, for example), and where possible uses a different model from the one being measured.' },
+    { q: 'After switching models, your eval script got errors on some requests. How should you count them?', a: 'As infrastructure errors, counted separately and kept out of the score. A parameter the new model rejects (such as temperature) or a connection error doesn’t mean the model gave a wrong answer. If they leak into the score, the new model looks worse than it is.' },
+    { q: 'A row failed after moving to model B. What is the first question to ask?', a: '“Is it the model or the rule?” In row 4 of figure 6 the model gave the right answer, but because it wrote the JSON without spaces, the text-comparing rule missed it. In row 5 the field names changed, so that was a real regression.' },
+  ]}
+/>

@@ -4,4 +4,386 @@ code: "PR-11"
 line: "pr"
 order: 11
 shortName: "Bağlam vermek"
+subtitle: Model senin kafanı okuyamaz. Ona ihtiyaç duyduğu bilgiyi nasıl ve ne kadar vereceksin?
+description: "Bağlam nedir ve talimattan farkı ne, model bağlam eksik olduğunda boşlukları neden tahminle dolduruyor, bağlamın parçaları (arka plan, kitle, amaç, malzeme, terimler), ne kadar bağlamın fazla olduğu, uzun dokümanın prompt’a nasıl konacağı ve önce alıntı isteyerek cevabın kaynağa nasıl bağlanacağı. Etkileşimli örneklerle."
+why: "Kötü cevapların çoğunun arkasında eksik bağlam var. Model bilmediği her şeyi ortalama bir tahminle dolduruyor ve sen bunu ancak cevabı okuyunca fark ediyorsun."
+quip: "Söylemediğin her şeyi model ortalamayla doldurur."
+readingMinutes: 30
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · Claude dokümantasyonu
+    note: “Add context to improve performance” ve “Long context prompting” başlıklarını oku. 3. ve 6. bölümlerdeki önerilerin kaynağı burası.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: DOCS
+    title: Citations
+    source: Anthropic · Claude dokümantasyonu
+    note: Dokümanı API’ye gönderip cevaptaki her iddianın dokümandaki karşılığını almak. 7. ve 9. bölümlerle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/citations
+  - kind: DOCS
+    title: Reduce hallucinations
+    source: Anthropic · Claude dokümantasyonu
+    note: “Bilmiyorum” izni, önce alıntı istemek ve cevabı kaynağa bağlamak gibi teknikler kısa ve örnekli anlatılıyor.
+    url: https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+  - kind: DOCS
+    title: Prompt engineering
+    source: OpenAI · doküman
+    note: Aynı fikirlerin OpenAI tarafındaki karşılığı. Referans metin vermek ve görevi bağlamla tarif etmek üzerine olan kısımlara bak.
+    url: https://platform.openai.com/docs/guides/prompt-engineering
+papers:
+  - title: "Lost in the Middle: How Language Models Use Long Contexts"
+    authors: Liu ve ark.
+    year: 2023
+    note: Uzun context’in ortasındaki bilginin daha kötü kullanıldığını gösteren makale. LL-10’da ayrıntısıyla anlattık; burada 5. ve 6. bölümün arka planı.
+    url: https://arxiv.org/abs/2307.03172
+  - title: Large Language Models Can Be Easily Distracted by Irrelevant Context
+    authors: Shi ve ark.
+    year: 2023
+    note: Matematik problemlerine alakasız tek bir cümle eklemenin bile modellerin doğruluğunu belirgin şekilde düşürebildiğini gösteriyor. 5. bölümdeki “az ve ilgili” kuralının deneysel dayanağı.
+    url: https://arxiv.org/abs/2302.00093
+sideNote: Bu istasyonda “bağlam” kelimesini dar anlamda kullanıyoruz, yani senin elle prompt’a koyduğun arka plan bilgisi için. Context window’un tamamını, içine nelerin girdiğini ve bunun nasıl yönetildiğini PR-20’de context engineering başlığı altında konuşacağız.
+seeAlso: [LL-10, LL-12, PR-09, PR-20, RG-01]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr11ContextBuild from '../../../../components/mdx/Pr11ContextBuild.astro';
+import Pr11AudienceTabs from '../../../../components/mdx/Pr11AudienceTabs.astro';
+import Pr11ContextPicker from '../../../../components/mdx/Pr11ContextPicker.astro';
+import Pr11QuoteFirst from '../../../../components/mdx/Pr11QuoteFirst.astro';
+
+LL-10’da context window’u bir çalışma masasına benzetmiştik. Model cevap yazarken sadece o anda masasında duran token’lara bakabiliyor ve masanın dışındaki hiçbir şeyi göremiyor. LL-12’de de modelin elinde gereken bilgi olmadığında boşluğu akıcı ve emin bir tahminle doldurduğunu görmüştük. Bu istasyon bu iki gözlemin pratik sonucu üzerine kurulu. Modelin işini iyi yapabilmesi için ihtiyaç duyduğu bilgiyi masaya senin koyman gerekiyor, çünkü model senin kim olduğunu, kime yazdığını, neyi amaçladığını ve şirketinde hangi kuralların geçerli olduğunu kendiliğinden bilemez.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, aynı istek neden bazen işe yarar bir cevap, bazen de genel geçer ve yanlış bir cevap üretiyor? İkincisi, modele hangi bilgileri vermelisin ve ne zaman fazlası zarar vermeye başlıyor? Üçüncüsü, uzun bir dokümanı prompt’a nasıl koymalısın ve modelin cevabının o dokümana dayandığından nasıl emin olabilirsin? Hattın ortak örneği olan müşteri mailleri üzerinden ilerleyeceğiz ve bütün teknikleri kod yazmadan sohbet ekranında da uygulayabileceksin.
+
+## 1. Model senin kafanı okuyamaz
+
+Bir e-ticaret şirketinin müşteri hizmetlerinde çalıştığını düşün. Gelen bir maile cevap taslağı hazırlatmak için modeli açıyorsun, maili yapıştırıp “Bu maile bir cevap yaz” diyorsun. Senin kafanda bir sürü bilgi var. Hangi şirkette çalıştığını, iade politikasının ne dediğini, bu müşterinin ilk kez alışveriş yaptığını ve amacının onu kaybetmemek olduğunu biliyorsun. Ama bunların hiçbiri prompt’ta yazmıyor, dolayısıyla model için hiçbiri yok.
+
+Aşağıdaki şekilde aynı isteğe bağlamı parça parça ekliyoruz. PROMPT panelinde her adımda eklenen cümleyi, MODELİN TAHMİN ETMEK ZORUNDA OLDUKLARI panelinde hangi boşluğun kapandığını, ÇIKTI panelinde de cevabın nasıl değiştiğini görebilirsin. İLERİ ile adım adım ilerle ya da OYNAT’a basıp baştan sona izle.
+
+<Pr11ContextBuild
+  n={1}
+  label="Bağlam parça parça ekleniyor"
+  base={'Aşağıdaki müşteri mailine bir cevap yaz.\n\n“Merhaba, 10 gün önce indirimden aldığım spor ayakkabı küçük geldi. İade etmek istiyorum, ne yapmam gerekiyor? Ayşe”'}
+  gaps={['Biz kimiz, hangi şirket adına yazıyoruz?', 'Cevabı kim okuyacak, nasıl bir ton uygun?', 'Bu cevapla neyi amaçlıyoruz?', 'İade ve değişim kuralları ne diyor?', '“Değişim” bizde tam olarak ne demek?']}
+  stages={[
+    { out: 'Merhaba Ayşe Hanım,\n\nYaşadığınız durum için üzgünüz. Ürünlerimizi teslimattan itibaren 30 gün içinde iade edebilirsiniz. Hesabınızdan iade talebi oluşturup ürünü orijinal ambalajıyla kargoya vermeniz yeterli.\n\nSaygılarımızla,\nMüşteri Hizmetleri',
+      cap: 'Prompt’ta sadece istek ve mail var. Cevap düzgün ve kibar görünüyor, ama “30 gün” tamamen uydurma. Model bu şirketin politikasını hiç görmediği için internetteki mağazalarda sık geçen bir süreyi yazdı. Beş sorunun hepsini kendi tahminiyle cevapladı.' },
+    { chip: 'ARKA PLAN', add: 'Örnek Market adlı bir online ayakkabı mağazasının müşteri hizmetleri adına yazıyorsun.', solves: [0],
+      out: 'Merhaba Ayşe Hanım,\n\nÖrnek Market’i tercih ettiğiniz için teşekkür ederiz. Ürünlerimizi teslimattan itibaren 30 gün içinde iade edebilirsiniz. Hesabım sayfasından iade talebi oluşturabilirsiniz.\n\nSaygılarımızla,\nÖrnek Market Müşteri Hizmetleri',
+      cap: 'Arka planı ekledik. Model artık hangi şirket adına konuştuğunu biliyor ve imzayı ona göre attı. Ama iade süresi hâlâ uydurma, çünkü şirketin adını bilmek politikasını bilmek anlamına gelmiyor.' },
+    { chip: 'KİTLE', add: 'Müşteri ilk kez alışveriş yapmış, maili kısa ve biraz endişeli. Teknik terim kullanma, sıcak ve kısa yaz.', solves: [1],
+      out: 'Merhaba Ayşe Hanım,\n\nAyakkabının küçük gelmesine üzüldük, hemen yardımcı olalım. Ürünü 30 gün içinde iade edebilirsiniz, birkaç adımda halledebiliriz.\n\nSevgiler,\nÖrnek Market',
+      cap: 'Kitleyi tarif ettik. Cevap kısaldı, tonu yumuşadı ve müşteriyi rahatlatan bir cümleyle açılıyor. Ton artık doğru, ama içerik hâlâ yanlış. Bağlamın her parçası farklı bir boşluğu kapatıyor ve biri ötekinin yerini tutmuyor.' },
+    { chip: 'AMAÇ', add: 'Amacımız müşteriyi kaybetmemek. İade mümkün değilse ona en uygun alternatifi öner.', solves: [2],
+      out: 'Merhaba Ayşe Hanım,\n\nAyakkabının küçük gelmesine üzüldük. Dilerseniz ürünü 30 gün içinde iade edebilir, isterseniz bir beden büyüğüyle değiştirebilirsiniz. Değişimde size özel %10 indirim de tanımlayabiliriz.\n\nSevgiler,\nÖrnek Market',
+      cap: 'Amacı söyledik ve model alternatif aramaya başladı. Ama elinde kural olmadığı için hem süreyi hem de “%10 indirim” teklifini uydurdu. Amaç modeli doğru yöne itiyor, fakat bilgi eksikse o yönde daha çok şey uydurmasına da yol açabiliyor.' },
+    { chip: 'MALZEME', add: 'İade ve değişim politikası: Ürünler teslimattan itibaren 14 gün içinde iade edilebilir. İndirimli ürünlerde iade süresi 7 gündür. Bütün ürünlerde 30 gün içinde ücretsiz beden değişimi yapılabilir.', solves: [3],
+      out: 'Merhaba Ayşe Hanım,\n\nAyakkabının küçük gelmesine üzüldük. İndirimli ürünlerde iade süresi 7 gün olduğu için iade süresi maalesef dolmuş. Ama ürünü 30 gün içinde ücretsiz olarak bir beden büyüğüyle değiştirebilirsiniz. İsterseniz değişim adımlarını size hemen iletelim.\n\nSevgiler,\nÖrnek Market',
+      cap: 'Asıl farkı yaratan adım bu. Politikayı masaya koyduğumuz anda model 7 günlük kuralı uyguladı, iadenin mümkün olmadığını söyledi ve amaca uygun olarak beden değişimini önerdi. Uydurma indirim de kayboldu, çünkü cevabı dayandıracağı gerçek bir metin var.' },
+    { chip: 'TERİM', add: '“Değişim” bizde aynı ürünün farklı bedeniyle takas demek. Farklı bir ürüne geçmek iade ve yeni sipariş sayılır.', solves: [4],
+      out: 'Merhaba Ayşe Hanım,\n\nAyakkabının küçük gelmesine üzüldük. İndirimli ürünlerde iade süresi 7 gün olduğu için iade süresi maalesef dolmuş. Ama aynı ayakkabıyı 30 gün içinde ücretsiz olarak bir beden büyüğüyle değiştirebilirsiniz. Farklı bir model isterseniz bunu ne yazık ki değişimle yapamıyoruz. İsterseniz değişim adımlarını size hemen iletelim.\n\nSevgiler,\nÖrnek Market',
+      cap: 'Son olarak şirkete özel bir terimi tanımladık. Model artık “değişim” kelimesini senin şirketinin anlamıyla kullanıyor ve müşterinin yanlış bir beklentiye girmesini önleyen bir cümle ekliyor. Beş boşluğun hepsi kapandı ve hiçbirini model tahmin etmek zorunda kalmadı.' },
+  ]}
+  text={{ prompt: 'PROMPT', gaps: 'MODELİN TAHMİN ETMEK ZORUNDA OLDUKLARI', out: 'ÇIKTI (TEMSİLİ)', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  note="Temsili: mağaza, politika ve çıktılar örnek için yazıldı. Örnek Market’in politikası LL-12’deki örnekle aynı. Gerçek bir modelin cevabı kelimesi kelimesine farklı olur, ama hangi boşluğun neyi bozduğu aynı kalır."
+/>
+
+Şekildeki ilk cevaba tekrar bak. Kibar, akıcı ve kendinden emin, ama yanlış. LL-12’de bunun sebebini gördük. Model her zaman olası bir sonraki token’ı seçiyor ve bilmediği bir şeyle karşılaştığında, eğitim verisinde benzer durumlarda sık geçen cevaplara yöneliyor. İnternetteki mağazaların çoğu 14 ya da 30 gün gibi süreler kullandığı için model de böyle bir sayı yazıyor. Yani bağlam vermediğin her konuda model sana *ortalama* bir cevap veriyor. Ortalama cevap bazen doğru çıkıyor, ama senin şirketin, senin müşterin ve senin amacın ortalamadan farklıysa yanlış oluyor.
+
+Burada bir yanlış inancı da düzeltmek istiyorum. Model genel geçer bir cevap verdiğinde insanlar çoğu zaman “bu model yeterince akıllı değil” diye düşünüyor. Oysa şekildeki altı cevabın hepsini aynı model yazdı ve değişen tek şey masadaki bilgiydi. Bir cevabı beğenmediğinde soracağın ilk soru “model bunu bilebilir miydi?” olmalı. Cevap hayırsa düzeltmen gereken şey verdiğin bağlam.
+
+<PullQuote>Söylemediğin her şeyi model ortalamayla doldurur.</PullQuote>
+
+## 2. Talimat ile bağlam arasındaki fark
+
+PR-02’de net talimatı konuştuk. Talimat modele *ne yapacağını* söylüyor, örneğin “maile cevap yaz”, “üç maddede özetle” ya da “şu kategorilerden birini seç”. Bağlam ise işin *içinde geçtiği dünyayı* anlatıyor, yani kim olduğunu, kime yazdığını, neden yazdığını ve hangi bilgilerin geçerli olduğunu. İki parça birbirine karışabiliyor, ama ayrı düşünmek işe yarıyor, çünkü eksik olanı bulmanı kolaylaştırıyor. Kusursuz bir talimat yazıp bağlamı unutursan model ne yapacağını çok iyi bilir ama yanlış bilgiyle yapar. Zengin bir bağlam verip talimatı belirsiz bırakırsan model doğru bilgiye sahip olur ama onunla ne yapacağını tahmin etmek zorunda kalır.
+
+Anthropic’in prompt rehberi bunu güzel bir benzetmeyle anlatıyor. Claude’u parlak ama işe yeni başlamış bir çalışan gibi düşünmeni öneriyor. Bu çalışan çok zeki ve hızlı öğreniyor, ama şirketinin alışkanlıklarını, iş akışlarını ve müşterilerini henüz tanımıyor. İlk gününde ona “şu maile cevap yaz” dersen elinden geleni yapar, ama politikayı ona göstermediysen iade süresini büyük ihtimalle o da tahmin eder. Model her konuşmada bu yeni çalışan gibi. Sohbetler arasında bir hafızası yok ve LL-10’da gördüğümüz gibi her istekte masayı sıfırdan, o anda üzerinde ne varsa ona bakarak okuyor.
+
+PR-01’de prompt’un parçalarını tanıtırken bağlamı bunlardan biri olarak saymıştık. Bu istasyonda o parçanın içini açıyoruz. Örnekleri (PR-06), ayraçları (PR-09), çıktı formatını (PR-10) ve kısıtları (PR-12) kendi istasyonlarına bırakıyoruz.
+
+## 3. Bağlamın beş parçası
+
+Şekil 1’deki eklemeleri bir kontrol listesine çevirebiliriz. Ben bir prompt’u göndermeden önce aşağıdaki beş soruyu kendime soruyorum. Her soru, modelin kendi başına cevaplayamayacağı ve cevaplamaya çalışırsa ortalamaya kayacağı bir boşluğa karşılık geliyor.
+
+<KeyList
+  items={[
+    { k: 'ARKA', t: 'Arka plan.', d: 'Kim adına yazıyorsun, hangi şirket, hangi proje, hangi durum? Modelin kendini konumlandırması için gereken en temel bilgi bu. Uzun olması gerekmiyor, bir iki cümle çoğu zaman yetiyor.' },
+    { k: 'KİTLE', t: 'Kitle.', d: 'Çıktıyı kim okuyacak, neyi biliyor, neyi bilmiyor? Aynı bilgi bir müşteriye, yeni bir çalışana ve bir yöneticiye çok farklı anlatılıyor. 4. bölümde bunu yan yana göreceğiz.' },
+    { k: 'AMAÇ', t: 'Amaç.', d: 'Bu çıktıyla neyi başarmak istiyorsun ve çıktı nerede kullanılacak? Amacı bilen model, talimatında yazmayan durumlarda da doğru yöne karar verebiliyor.' },
+    { k: 'MALZ', t: 'Malzeme.', d: 'Modelin bilmesi gereken somut bilgi, yani politika, rapor, toplantı notu, sipariş kaydı ya da veri. Bilgi kesim tarihinden sonraki ya da şirketine özel her şey bu gruba giriyor.' },
+    { k: 'TERİM', t: 'Terimler.', d: 'Senin ekibinde özel anlamı olan kelimeler. “Aktif müşteri”, “değişim” ya da “acil talep” gibi kelimeler her şirkette başka bir şey ifade edebiliyor ve model bunların genel anlamını kullanır.' },
+  ]}
+/>
+
+Bu listenin bir de gizli altıncı maddesi var, o da talimatlarının *nedenini* söylemek. Anthropic’in rehberindeki örnek çok öğretici. “Asla üç nokta kullanma” demek yerine “Cevabın bir metin okuma motoruyla sesli okunacak, bu motor üç noktayı nasıl telaffuz edeceğini bilmediği için üç nokta kullanma” dediğinde model hem kuralı hem de kuralın arkasındaki amacı öğreniyor. Böylece listende yazmayan benzer durumlarda da doğru davranabiliyor, örneğin sesli okunamayacak başka simgelerden de kaçınabiliyor. Nedeni açıklamanın talimat tarafını PR-02’de konuştuk. Buraya eklememin sebebi, nedenin de aslında bir bağlam bilgisi olması, çünkü işin içinde geçtiği dünyayı anlatıyor.
+
+## 4. Okur değişince cevap değişiyor
+
+Bağlamın en çok küçümsenen parçası bence kitle. Çoğu prompt’ta okur hiç tarif edilmiyor ve model bu durumda yine ortalamaya yöneliyor, yani ne çok teknik ne çok basit, biraz resmî ve biraz uzun bir metin yazıyor. Bu metin genellikle kimsenin işine tam olarak yaramıyor.
+
+Aşağıdaki şekilde aynı malzemeyi, yani Örnek Market’in iade ve değişim politikasını, üç farklı okur için özetletiyoruz. Prompt’ta değişen tek şey okuru tarif eden cümle. Bir okur seç ve çıktının nasıl değiştiğine bak.
+
+<Pr11AudienceTabs
+  n={2}
+  label="Aynı malzeme, üç farklı okur"
+  facts="Ürünler teslimattan itibaren 14 gün içinde iade edilebilir. İndirimli ürünlerde iade süresi 7 gündür. Bütün ürünlerde 30 gün içinde ücretsiz beden değişimi yapılabilir. İade kargo ücreti müşteriye aittir, değişim kargosu ücretsizdir."
+  tabs={[
+    { k: 'MÜŞTERİ', ctx: 'Okur: sitemizde alışveriş yapan bir müşteri. SSS sayfasında görünecek. Kısa ve samimi yaz, “siz” diye hitap et.',
+      out: 'Ürününüzü teslim aldıktan sonra 14 gün içinde iade edebilirsiniz. İndirimden aldığınız ürünlerde bu süre 7 gün. Bedeni olmadıysa endişelenmeyin, 30 gün içinde ücretsiz olarak değiştirebilirsiniz. İade kargosunu siz ödüyorsunuz, değişim kargosu ise bizden.',
+      why: 'Model müşterinin soracağı soruya göre sıraladı, “bedeni olmadıysa” diye gerçek bir durumdan konuştu ve kargo bilgisini müşterinin cebine dokunan haliyle yazdı.' },
+    { k: 'YENİ TEMSİLCİ', ctx: 'Okur: destek ekibimize bu hafta katılan bir temsilci. Müşteri sorularına bu kurallara göre cevap verecek. Karar vermesini kolaylaştır.',
+      out: 'Önce ürünün indirimli olup olmadığına bak. İndirimliyse iade süresi 7, değilse 14 gün; ikisi de teslim tarihinden sayılıyor. Süre dolmuşsa iadeyi reddet ama 30 güne kadar beden değişimini öner. Değişim kargosu ücretsiz, iade kargosunu müşteri ödüyor.',
+      why: 'Aynı kurallar bir karar akışına dönüştü. Model temsilcinin önce neye bakması gerektiğini sıraya koydu ve müşteriye değil temsilciye hitap eden bir dille, ne yapacağını söyleyerek yazdı.' },
+    { k: 'YÖNETİCİ', ctx: 'Okur: operasyon direktörü. Politikayı rakiplerle karşılaştıracak. İki cümlede özetle, maliyet tarafını öne çıkar.',
+      out: 'İade süremiz 14 gün, indirimli ürünlerde 7 gün; beden değişimi ise 30 gün boyunca ve kargosu bize ait olmak üzere ücretsiz. Yani lojistik maliyetini değişimde üstleniyor, iadede müşteriye bırakıyoruz.',
+      why: 'Ayrıntılar kayboldu ve geriye yöneticinin karar için ihtiyaç duyduğu iki şey kaldı, yani süreler ve maliyetin kimde olduğu. Model “siz” diliyle değil “biz” diliyle yazdı.' },
+  ]}
+  text={{ facts: 'MALZEME (ÜÇ PROMPT’TA DA AYNI)', pick: 'OKURU SEÇ', ctx: 'PROMPT’A EKLENEN KİTLE CÜMLESİ', out: 'ÇIKTI (TEMSİLİ)', why: 'Ne değişti?' }}
+  note="Temsili: çıktılar örnek için yazıldı. Gerçek bir modelde ifadeler farklı olur, ama okur tarifinin sıralamayı, ayrıntı düzeyini ve hitabı değiştirdiğini kendi denemelerinde de görebilirsin."
+/>
+
+Üç çıktıdaki bilgiler aynı, ama hiçbiri ötekinin yerine kullanılamaz. Müşteriye karar akışını gösterirsen kafası karışır, yöneticiye SSS metnini gönderirsen aradığı maliyet bilgisini bulmak için uğraşır. Okuru tarif eden tek bir cümle, modelin neyi öne alacağına, neyi atacağına ve nasıl hitap edeceğine karar vermesini sağlıyor. Okuru tarif etmek PR-04’teki rol vermeye benziyor ama başka bir iş yapıyor. Rol modelin *kim gibi* yazacağını, kitle ise *kime* yazacağını söylüyor ve bence ikincisi çıktıyı çoğu zaman daha çok değiştiriyor.
+
+## 5. Ne kadar bağlam? Az ve ilgili
+
+Buraya kadar okuyunca “o zaman elimdeki her şeyi prompt’a yapıştırayım” diye düşünebilirsin. Bunu yapma, çünkü bağlamın da bir fazlası var. LL-10’da iki sebebini gördük. Birincisi, masadaki her token para ve zaman demek. İkincisi, model masadaki her şeyi eşit dikkatle okumuyor. “Lost in the Middle” deneyinde cevabı içeren doküman 20 dokümanın ortasına düştüğünde doğruluğun, modele hiç doküman verilmediği durumun bile altına inebildiğini görmüştük.
+
+Bir üçüncü sebep daha var ve bu istasyon için en önemlisi bu. Alakasız bilgi modelin dikkatini dağıtıyor. 2023’te yayımlanan bir çalışmada ilkokul seviyesindeki matematik problemlerine, çözümle hiçbir ilgisi olmayan tek bir cümle eklendi. “Ayşe’nin kardeşi 10 yaşında” gibi, sorunun cevabını hiç değiştirmeyen bir cümle bile modellerin doğruluğunu belirgin şekilde düşürebildi. Model masadaki her bilginin bir işe yaradığını varsayma eğiliminde ve alakasız bilgiyi de cevaba katmaya çalışabiliyor.
+
+Aşağıdaki şekilde Ayşe’nin mailine cevap yazdırmak için masaya ne koyacağına sen karar veriyorsun. Aday parçalara tıklayarak seç. Her seçimde toplam token sayısı, masadaki ilgili bilginin payı ve en altta bir değerlendirme değişiyor. Bir parçanın türü, onu seçtiğinde görünüyor.
+
+<Pr11ContextPicker
+  n={3}
+  label="Masaya ne koyacaksın?"
+  task="Ayşe’nin “indirimden aldığım ayakkabı küçük geldi, iade etmek istiyorum” mailine cevap taslağı yazdırmak."
+  items={[
+    { t: 'İade ve değişim politikası', tok: 180, kind: 'need', fb: 'Olmazsa olmaz. Cevabın doğruluğu tamamen bu metne bağlı; Şekil 1’de bu parça eksikken model süreyi uydurmuştu.' },
+    { t: 'Ayşe’nin sipariş kaydı (tarih, ürün, indirimli mi)', tok: 60, kind: 'need', fb: 'Olmazsa olmaz. Politika kuralı söylüyor, sipariş kaydı ise kuralın Ayşe’ye nasıl uygulanacağını. Teslim tarihi ve indirim bilgisi olmadan model 7 gün kuralını güvenle uygulayamaz.' },
+    { t: 'Marka ses rehberi (1 sayfa)', tok: 450, kind: 'help', fb: 'Yararlı. Cevabın doğruluğunu değiştirmiyor ama tonunu şirketinin diline yaklaştırıyor. Kısa bir özeti de çoğu zaman yeterli olur.' },
+    { t: 'Beğenilmiş bir cevap örneği', tok: 150, kind: 'help', fb: 'Yararlı. Tek bir iyi örnek, uzun bir ton tarifinden daha çok şey anlatabiliyor. Örnek kullanmanın inceliklerini PR-06’da konuşmuştuk.' },
+    { t: 'Bütün ürün kataloğu', tok: 45000, kind: 'noise', fb: 'Gürültü. Ayşe’nin sorusu tek bir ürünle ilgili ve o ürün zaten sipariş kaydında var. Bu parça masanın büyük kısmını kaplıyor ve politikayı kalabalığın içine itiyor.' },
+    { t: 'Şirketin kuruluş hikâyesi', tok: 900, kind: 'noise', fb: 'Gürültü. Cevaba katkısı yok, üstelik model onu cevaba katmaya çalışıp gereksiz tanıtım cümleleri ekleyebilir.' },
+    { t: 'Son 500 destek maili', tok: 60000, kind: 'noise', fb: 'Gürültü. İçinde birkaç benzer vaka olabilir, ama 500 mailin arasından onları bulmak modelin işi olmamalı. İlgili birkaç örneği seçip getirmek RAG hattının (RG) konusu.' },
+    { t: 'Kargo firmasıyla yapılan sözleşme', tok: 3200, kind: 'noise', fb: 'Gürültü. Müşteriyi ilgilendiren tek kargo bilgisi “değişim kargosu ücretsiz” cümlesi ve o zaten politikada yazıyor.' },
+  ]}
+  text={{
+    task: 'GÖREV', pick: 'ADAY PARÇALAR · SEÇMEK İÇİN TIKLA', total: 'MASADAKİ TOPLAM', share: 'İLGİLİ BİLGİNİN PAYI', tok: 'token', reset: 'TEMİZLE',
+    kinds: { need: 'OLMAZSA OLMAZ', help: 'YARARLI', noise: 'GÜRÜLTÜ' },
+    hint: 'Bir parçaya tıkladığında onun neden gerekli ya da gereksiz olduğu burada yazacak.',
+    empty: 'Masa boş. Model bu durumda Şekil 1’in ilk adımındaki gibi her şeyi tahmin edecek.',
+    missing: 'Eksik: {list}. Model bu boşluğu tahminle dolduracak ve cevap akıcı ama yanlış olabilir.',
+    noisy: 'Gerekli bilgi masada, ama {n} token ({p}) gürültü. Politika kalabalığın içinde gözden kaçabilir, maliyet ve gecikme de gereksiz yere artar.',
+    good: 'Gerekli bilgi masada ve gürültü yok. Cevabın doğru olması için gereken her şey var. Ton için bir ses rehberi ya da iyi bir örnek eklemeyi düşünebilirsin.',
+    great: 'İyi bir masa. Gerekli bilgi tam, yararlı parçalar tonu iyileştiriyor ve gürültü yok. Bütün masa birkaç yüz token tutuyor.',
+  }}
+  note="Token sayıları temsili ve okunabilsin diye yuvarlatıldı. Hangi parçanın gerekli olduğu göreve göre değişir; aynı katalog, ürün öneren bir görevde gerekli olabilirdi."
+/>
+
+Şekilde bütün parçaları seçersen masada yaklaşık 110.000 token oluyor ve bunun yüzde birinden azı gerçekten işe yarıyor. Sadece gerekli ve yararlı parçaları seçersen masa 840 token’a iniyor ve bunun tamamı işe yarıyor. Güncel modellerin context window’u bu kadar büyük bir masayı rahatça kaldırabiliyor, ama LL-10’da gördüğümüz gibi bir bilginin masaya sığması iyi kullanılacağı anlamına gelmiyor. Ben bu yüzden her parça için “bu olmasaydı cevap kötüleşir miydi?” diye soruyorum. Cevap hayırsa o parçayı masaya koymuyorum.
+
+<Callout type="hata">
+Sık yapılan hata, bir şeyi modelin “zaten bildiğini” varsaymak ya da tam tersine, her ihtimale karşı her şeyi masaya dökmek. İlki boşlukları ortalamayla doldurtuyor, ikincisi asıl bilgiyi kalabalıkta kaybettiriyor. Doğru miktar görev başına değişiyor ve bunu bulmanın en güvenilir yolu, aynı görevi farklı bağlamlarla deneyip çıktıları karşılaştırmak. Bu deneme sürecini PR-18’de, ölçmeyi PR-19’da ayrıntılı konuşacağız. Masaya hangi dokümanın konacağını otomatik olarak seçen sistemler ise RAG hattının konusu.
+</Callout>
+
+## 6. Uzun dokümanı prompt’a koymak
+
+Bazen gerekli malzemenin kendisi uzun oluyor. 40 sayfalık bir sözleşme, bir toplantının tam dökümü ya da bir yıllık rapor bunun örnekleri. Böyle durumlarda dokümanı prompt’un neresine ve nasıl koyduğun sonucu etkiliyor.
+
+İlk kural sırayla ilgili. Anthropic’in rehberi, 20.000 token’ı aşan uzun girdilerde dokümanı prompt’un başına, soruyu ve o soruya özel talimatları ise sonuna koymayı öneriyor. LL-10’da talimatları başa koymayı önermiştik. İkisi çelişmiyor, çünkü orada kastettiğimiz kalıcı rol ve kurallardı. Onlar system prompt’ta en başta kalıyor, sona giden ise o sorguya özel görev. Rehberde, sorunun sonda olmasının Anthropic’in testlerinde cevap kalitesini yüzde 30’a kadar artırabildiği yazıyor, özellikle de birden fazla doküman olan karmaşık girdilerde. Bunun sezgisi LL-10’daki U eğrisiyle uyumlu. Model girdinin başını ve sonunu daha iyi kullanıyor ve cevabı yazmaya başladığı yere en yakın şey son okuduğu cümle oluyor. Soru sondaysa model dokümanın tamamını gördükten sonra neyin sorulduğunu okumuş oluyor.
+
+İkinci kural yapıyla ilgili. Birden fazla doküman koyuyorsan her birini etiketlerle ayır ve her dokümanın kaynağını, tarihini ya da adını yanına yaz. Anthropic bunun için her dokümanı `<document>` etiketine, içeriği `<document_content>` etiketine, kaynağı da `<source>` etiketine koymayı öneriyor. Etiket isimlerinin özel bir gücü yok. Önemli olan, modelin hangi metnin nerede başlayıp bittiğini ve nereden geldiğini görebilmesi. Etiketlerin genel mantığını ve talimatı veriden ayırmanın başka yollarını PR-09’da konuşmuştuk. Bir prompt’un iskeleti şöyle görünebilir.
+
+```text
+<documents>
+  <document index="1">
+    <source>iade-politikasi.pdf · güncelleme: Kasım 2026</source>
+    <document_content>
+      ... politikanın tam metni ...
+    </document_content>
+  </document>
+  <document index="2">
+    <source>siparis-48213 · Ayşe Y.</source>
+    <document_content>
+      ... sipariş kaydı ...
+    </document_content>
+  </document>
+</documents>
+
+Örnek Market’in müşteri hizmetleri adına yazıyorsun. Müşteri ilk kez
+alışveriş yapmış ve biraz endişeli. Amacımız müşteriyi kaybetmemek.
+
+Yukarıdaki dokümanlara dayanarak aşağıdaki maile kısa bir cevap taslağı yaz.
+
+<mail>
+Merhaba, 10 gün önce indirimden aldığım spor ayakkabı küçük geldi...
+</mail>
+```
+
+İskelete dikkatle bakarsan bağlamın beş parçasından dördünü görebilirsin. Malzeme (politika ve sipariş kaydı) en üstte, arka plan, kitle ve amaç ortada, talimat ve asıl girdi en altta duruyor. Kaynak satırındaki “güncelleme: Kasım 2026” bilgisi de küçük ama değerli bir bağlam, çünkü iki doküman çelişirse model hangisinin daha güncel olduğunu buradan anlayabiliyor.
+
+## 7. Önce alıntı, sonra cevap
+
+Dokümanı masaya koymak modelin ona dayanacağını garanti etmiyor. LL-12’de bu durumu *context’e sadakatsizlik* diye adlandırmıştık. Model dokümanı görüyor ama yine de bir kısmını kendi hafızasından ya da genel alışkanlıklarından tamamlıyor. Uzun dokümanlarda bu risk büyüyor, çünkü ilgili cümle sayfalarca metnin içinde kalabiliyor.
+
+Bunu azaltmanın en etkili yollarından biri modelden önce alıntı yapmasını istemek. Model önce dokümandan soruyla ilgili cümleleri kelimesi kelimesine çıkarıyor, sonra cevabı sadece bu alıntılara dayanarak yazıyor ve her iddianın yanına kaynağını koyuyor. Anthropic’in rehberi bunu uzun dokümanlar için özellikle öneriyor, çünkü alıntı adımı modelin ilgili kısma odaklanmasını ve geri kalanı göz ardı etmesini kolaylaştırıyor. Aşağıdaki şekilde bu süreci adım adım izleyebilirsin.
+
+<Pr11QuoteFirst
+  n={4}
+  label="Önce alıntı, sonra cevap"
+  doc={[
+    'Ürünler teslimattan itibaren 14 gün içinde iade edilebilir.',
+    'İndirimli ürünlerde iade süresi 7 gündür.',
+    'Bütün ürünlerde teslimattan itibaren 30 gün içinde ücretsiz beden değişimi yapılabilir.',
+    'Değişim için ürünün kutusu ve etiketi saklanmış olmalıdır.',
+    'İade kargo ücreti müşteriye aittir, değişim kargosu ücretsizdir.',
+    'Hediye kartıyla yapılan alışverişlerde iade tutarı hediye kartına yüklenir.',
+  ]}
+  question="10 gün önce indirimden aldığım ayakkabı küçük geldi. Ne yapabilirim?"
+  quotes={[1, 2, 3, 4]}
+  answer={[
+    { t: 'İndirimli ürünlerde iade süresi 7 gün olduğu için iade süren dolmuş.', src: 1 },
+    { t: ' Ama 30 gün içinde ücretsiz beden değişimi yapabilirsin.', src: 2 },
+    { t: ' Bunun için kutuyu ve etiketi saklamış olman gerekiyor.', src: 3 },
+    { t: ' Değişim kargosu da ücretsiz.', src: 4 },
+    { t: ' Ayrıca ilk alışverişine özel %10 indirim kodu tanımlayabiliriz.' },
+  ]}
+  stages={[
+    'Modelin elinde altı cümlelik bir politika ve müşterinin sorusu var. Gerçek hayatta bu doküman sayfalarca uzun olabilir ve ilgili cümleler aralara dağılmış olabilir. Talimatımız önce alıntı yapmasını, sonra cevabı bu alıntılara dayanarak yazmasını istiyor.',
+    'Model önce soruyla ilgili dört cümleyi dokümandan kelimesi kelimesine çıkarıyor. Genel 14 gün kuralını ve hediye kartı cümlesini almadı, çünkü ürün indirimli ve soruda hediye kartından söz edilmiyor. Bu adım, modelin cevabı yazmadan önce dokümanın hangi kısmına dayanacağına karar vermesini sağlıyor.',
+    'Şimdi cevap yazılıyor ve her cümlenin sonunda dayandığı alıntının numarası var. Son cümleye dikkat et. Model, Şekil 1’dekine benzer bir indirim teklifi ekledi ve bu cümlenin sonunda hiçbir kaynak numarası yok.',
+    'Kontrol adımı. Kaynak numarası olan her cümleyi ilgili alıntıyla karşılaştırıyoruz ve dördü de tutuyor. Kaynak numarası olmayan son cümle ise hemen göze çarpıyor. Dokümanda böyle bir indirim yok, yani bu cümle uydurma. Alıntı ve numara istemenin asıl faydası bu, çünkü uydurma kısmı görünür hale getiriyor.',
+    'Bu kontrolü sen elle yapabilirsin, bir program da yapabilir. Alıntıların dokümanda gerçekten geçip geçmediğine basit bir metin aramasıyla, her cümlenin bir kaynağa bağlı olup olmadığına da numaralara bakarak karar verilebiliyor. Kaynaksız cümleyi silip cevabı göndermek artık güvenli.',
+  ]}
+  text={{ doc: 'DOKÜMAN', q: 'SORU', quotes: 'ADIM 1 · ALINTILAR', answer: 'ADIM 2 · KAYNAKLI CEVAP', ok: 'alıntıyla destekleniyor', bad: 'kaynağı yok', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  note="Temsili: doküman ve cevap örnek için yazıldı. Kaynaksız cümleyi süreci göstermek için bilerek ekledim; iyi bir talimatla model böyle bir cümleyi çoğu zaman hiç yazmaz, ama yazdığında onu yakalamanın yolu bu."
+/>
+
+Bu tekniği prompt’ta aşağıdaki gibi bir talimatla uygulayabilirsin. Talimatın son satırı ayrıca önemli. Modele dokümanda cevap yoksa bunu söyleme izni vermezsen, boşluğu yine kendi hafızasıyla doldurmaya çalışır. LL-12’deki azaltma merdiveninin ilk basamağı da buydu ve “bilmiyorsan söyle” iznini kısıtlarla birlikte PR-12’de ayrıca konuşacağız.
+
+```text
+Önce yukarıdaki dokümanlardan soruyla ilgili cümleleri kelimesi kelimesine
+<alintilar> etiketleri arasına yaz ve her birini numaralandır.
+
+Sonra cevabını sadece bu alıntılara dayanarak <cevap> etiketleri arasına yaz.
+Her cümlenin sonuna dayandığı alıntının numarasını ekle, örneğin [2].
+
+Dokümanlarda cevap yoksa “Bu bilgi elimdeki dokümanlarda yok.” yaz. Tahmin etme.
+```
+
+API ile çalışıyorsan bu işin bir kısmını modele bırakmak yerine özel bir özellik kullanabilirsin. Anthropic API’sindeki *Citations* özelliğinde dokümanı ayrı bir blok olarak gönderip alıntıları açıyorsun. Model cevabındaki iddiaları dokümandaki cümlelere bağlıyor ve API her alıntıyı dokümandaki yeriyle birlikte döndürüyor. Anthropic’in dokümantasyonu bu yöntemin, alıntıları prompt’la istemeye göre daha güvenilir olduğunu söylüyor, çünkü alıntılar her zaman gönderdiğin dokümandaki gerçek bir yere işaret ediyor. Ayrıca alıntılanan metin çıktı token’ı olarak sayılmıyor. 9. bölümdeki kodda bunu da deneyeceğiz.
+
+<Callout type="uyari">
+Önce alıntı istemek uydurmayı azaltıyor ama tamamen bitirmiyor. Prompt’la istediğin alıntılar da sonuçta modelin ürettiği token’lar, yani model bir cümleyi dokümanda olmadığı halde “alıntı” diye yazabilir. Bu yüzden önemli işlerde alıntıların dokümanda gerçekten geçtiğini bir metin aramasıyla kontrol etmek iyi bir alışkanlık. Citations özelliği bu kontrolün bir kısmını senin yerine yapıyor, çünkü alıntılanan metni modelin yazdığı metinden değil, dokümandaki konumdan alıyor. Yine de alıntının iddiayı gerçekten desteklediğini okuyup görmek sana kalıyor.
+</Callout>
+
+## 8. Sohbet ekranında bağlam vermek
+
+Kod yazmıyorsan bu istasyondaki her şeyi sohbet ekranında da uygulayabilirsin. Benim en sık kullandığım yöntem, sık tekrarladığım işler için kısa bir “bağlam kartı” hazırlayıp her yeni sohbetin başına yapıştırmak. Kart, bağlamın beş parçasını birkaç satırda topluyor.
+
+```text
+Arka plan: Örnek Market adlı online ayakkabı mağazasının müşteri
+hizmetlerinde çalışıyorum.
+Kitle: Yazdığın cevapları müşterilere gönderiyorum. Çoğu teknik terim
+bilmiyor, kısa ve sıcak cevapları seviyor.
+Amaç: Müşteriyi kaybetmemek. Bir talebi reddetmek zorundaysak her zaman
+uygun bir alternatif öner.
+Malzeme: İade ve değişim politikamız aşağıda. Sadece buna dayan,
+politikada olmayan bir söz verme.
+Terimler: “Değişim” = aynı ürünün farklı bedeniyle takas.
+```
+
+Claude’daki Projects ya da ChatGPT’deki özel talimatlar ve projeler gibi özellikler, bu kartı her sohbete elle yapıştırma zahmetini ortadan kaldırıyor. Bunlar kalıcı bir talimat ve doküman alanı gibi çalışıyor ve o alandaki her sohbette modelin masasına otomatik olarak konuyor. Bunun bir system prompt gibi davrandığını PR-03’te konuştuk.
+
+Uzun sohbetlerde bir şeye daha dikkat etmen gerekiyor. Sohbetin başında verdiğin bağlam, LL-10’da gördüğümüz gibi masa doldukça kırpılabiliyor ya da kalabalığın içinde gözden kaçabiliyor. Konu değiştiğinde yeni bir sohbet açıp bağlamı temiz bir şekilde yeniden vermek, 60 mesajlık bir sohbetin içinde modelin ilk mesajı hatırlamasını beklemekten çoğu zaman daha iyi sonuç veriyor.
+
+## 9. Kendin dene
+
+İlk deney için kod gerekmiyor. Herhangi bir sohbet asistanında yeni bir sohbet aç ve Şekil 1’deki gibi sadece maili yapıştırıp “Bu maile cevap yaz” de. Sonra yeni bir sohbet açıp aynı maili yukarıdaki bağlam kartı ve politikayla birlikte gönder. İki cevabı yan yana koy ve kendine şunu sor. İlk cevaptaki hangi bilgiler uydurmaydı ve her biri bağlamın hangi parçası eksik olduğu için ortaya çıktı? Ardından üçüncü bir sohbette kartın sonuna “Önce politikadan ilgili cümleleri alıntıla, sonra cevabı yaz” cümlesini ekle ve alıntıların gerçekten politikada geçip geçmediğini kontrol et.
+
+İkinci deney aynı şeyi API ile yapıyor. Kod önce bağlamsız bir istek gönderiyor, sonra politikayı Citations açık bir doküman bloğu olarak ekleyip aynı isteği tekrarlıyor ve cevaptaki her alıntıyı dokümandaki cümlesiyle birlikte yazdırıyor.
+
+```python title="baglam_vermek.py"
+# pip install anthropic
+# Kimlik: `ant auth login` ya da ANTHROPIC_API_KEY ortam değişkeni
+import anthropic
+
+MODEL = "claude-sonnet-5-6"  # Aralık 2026’da kontrol edildi; tek satırdan değiştirilebilir
+client = anthropic.Anthropic()
+
+MAIL = ("Merhaba, 10 gün önce indirimden aldığım spor ayakkabı küçük geldi. "
+        "İade etmek istiyorum, ne yapmam gerekiyor? Ayşe")
+
+POLITIKA = (
+    "Ürünler teslimattan itibaren 14 gün içinde iade edilebilir. "
+    "İndirimli ürünlerde iade süresi 7 gündür. "
+    "Bütün ürünlerde teslimattan itibaren 30 gün içinde ücretsiz beden değişimi yapılabilir. "
+    "Değişim için ürünün kutusu ve etiketi saklanmış olmalıdır. "
+    "İade kargo ücreti müşteriye aittir, değişim kargosu ücretsizdir."
+)
+
+BAGLAM = (
+    "Örnek Market adlı online ayakkabı mağazasının müşteri hizmetleri adına yazıyorsun. "
+    "Müşteri ilk kez alışveriş yapmış ve biraz endişeli, kısa ve sıcak yaz. "
+    "Amacımız müşteriyi kaybetmemek. İade mümkün değilse uygun bir alternatif öner. "
+    "Sadece verilen politikaya dayan, politikada olmayan bir söz verme."
+)
+
+# 1) Bağlamsız: model şirketi, politikayı ve amacı tahmin etmek zorunda.
+cevap = client.messages.create(
+    model=MODEL,
+    max_tokens=1024,
+    messages=[{"role": "user", "content": f"Bu maile bir cevap yaz:\n\n{MAIL}"}],
+)
+print("=== BAĞLAMSIZ ===")
+print(cevap.content[-1].text)
+
+# 2) Bağlamlı: politika Citations açık bir doküman bloğu olarak başta, soru sonda.
+cevap = client.messages.create(
+    model=MODEL,
+    max_tokens=1024,
+    system=BAGLAM,
+    messages=[{
+        "role": "user",
+        "content": [
+            {
+                "type": "document",
+                "source": {"type": "text", "media_type": "text/plain", "data": POLITIKA},
+                "title": "Örnek Market iade ve değişim politikası",
+                "citations": {"enabled": True},
+            },
+            {"type": "text", "text": f"Bu maile kısa bir cevap taslağı yaz:\n\n{MAIL}"},
+        ],
+    }],
+)
+print("\n=== BAĞLAMLI + ALINTILI ===")
+for blok in cevap.content:
+    if blok.type != "text":
+        continue
+    print(blok.text, end="")
+    for alinti in (blok.citations or []):
+        print(f'  [kaynak: "{alinti.cited_text.strip()}"]', end="")
+print()
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var. İlk cevapta büyük ihtimalle bir iade süresi ya da “politikamıza göre” gibi belirsiz bir ifade göreceksin, ama 7 günlük kuralı görmeyeceksin, çünkü model ürünün indirimli olmasının bir şeyi değiştirdiğini bilemez. İkinci cevapta ise 7 gün kuralının uygulandığını ve beden değişiminin önerildiğini görmelisin. Politikaya dayanan cümlelerin yanında `[kaynak: ...]` ile politikadaki ilgili cümle yazacak. Kaynağı olmayan cümleler genellikle selamlaşma ve kapanış cümleleri olur. İçinde bir bilgi ya da söz geçen bir cümlenin kaynağı yoksa onu dikkatle oku, çünkü Şekil 4’teki kontrolün kod halindeki karşılığı bu.
+
+Kodda dikkatini çekebilecek bir ayrıntı daha var. Bağlamı (`BAGLAM`) system prompt’a, malzemeyi ise kullanıcı mesajının başına koyduk. System prompt’un ne zaman tercih edildiğini PR-03’te konuştuk. Kısaca, kalıcı rol ve kurallar system prompt’a, isteğe göre değişen malzeme ise mesaja koyuluyor. OpenAI API’sinde de aynı mantık geçerli. Arka plan bilgisi sistem ya da geliştirici mesajına, doküman ve soru ise kullanıcı mesajına giriyor.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Bağlam vermediğin bir konuda model neden yanlış ama akıcı bir cevap veriyor?', a: 'Model sadece masasındaki token’ları görüyor. Eksik bilgiyi, eğitim verisinde benzer durumlarda sık geçen cevaplarla, yani ortalamayla dolduruyor. Senin durumun ortalamadan farklıysa cevap yanlış oluyor ama yine akıcı ve emin görünüyor.' },
+    { q: 'Talimat ile bağlam arasındaki fark nedir?', a: 'Talimat modele ne yapacağını söylüyor, örneğin “maile cevap yaz”. Bağlam ise işin içinde geçtiği dünyayı anlatıyor, yani kim adına, kime, ne amaçla yazıldığını ve hangi bilgilerin geçerli olduğunu.' },
+    { q: 'Bağlamın beş parçası nelerdir?', a: 'Arka plan (kim adına, hangi durumda), kitle (kim okuyacak), amaç (ne başarılmak isteniyor), malzeme (politika, rapor, kayıt gibi somut bilgi) ve terimler (ekibine özel anlamı olan kelimeler).' },
+    { q: 'Şekil 1’de şirket adını vermek iade süresini neden düzeltmedi?', a: 'Çünkü şirketin adını bilmek politikasını bilmek anlamına gelmiyor. Her bağlam parçası farklı bir boşluğu kapatıyor. Süreyi düzelten şey, politikanın kendisinin masaya konmasıydı.' },
+    { q: 'Elindeki her şeyi prompt’a yapıştırmak neden iyi bir fikir değil?', a: 'Üç sebebi var. Her token maliyet ve gecikme demek, model uzun context’in ortasındaki bilgiyi daha kötü kullanıyor ve alakasız bilgi modelin dikkatini dağıtıp cevaba karışabiliyor. Doğru olan, cevabı gerçekten etkileyecek bilgiyi seçmek.' },
+    { q: 'Uzun bir dokümanla soru sorarken doküman ve soru prompt’un neresinde olmalı?', a: 'Doküman başta, soru ve talimatlar sonda. Anthropic’in testlerinde sorunun sonda olması cevap kalitesini yüzde 30’a kadar artırabildi. Model girdinin başını ve sonunu daha iyi kullanıyor ve soruyu dokümanın tamamını gördükten sonra okuyor.' },
+    { q: 'Modelden önce alıntı yapmasını istemek ne işe yarıyor?', a: 'Modeli cevabı yazmadan önce dokümanın ilgili kısmına odaklanmaya zorluyor ve her iddiayı bir alıntıya bağlatıyor. Böylece kaynağı olmayan, yani uydurulmuş olabilecek cümleler görünür hale geliyor ve kontrol edilebiliyor.' },
+    { q: 'Prompt’la istenen alıntılar ile API’nin Citations özelliği arasındaki fark ne?', a: 'Prompt’la istenen alıntılar da modelin ürettiği metin, yani model dokümanda olmayan bir cümleyi alıntı diye yazabilir. Citations özelliğinde alıntılanan metin gönderdiğin dokümandaki gerçek konumlardan alınıyor, bu yüzden her zaman dokümanda var olan bir yere işaret ediyor.' },
+  ]}
+/>

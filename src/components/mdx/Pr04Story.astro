@@ -1,0 +1,119 @@
+---
+// PR-04: kart kart açılan anlatım. Her adımda bir kart açılır ve vurgulanır, önceki kartlar açık kalır,
+// sonraki kartlar soluk yer tutucu olarak görünür. Kartın altında o adımın tam cümlelik anlatımı var.
+//   cards[i]: { tag, title, body, chip?, chipKind?: 'up' | 'flat' | 'down' | 'mix', say }
+//   head: kartların üstünde isteğe bağlı mono satır (ör. rol cümlesi)
+//   text: { prev, play, next } düğme etiketleri (TR/EN MDX’ten gelir)
+import Figure from './Figure.astro';
+
+interface Card { tag: string; title: string; body: string; chip?: string; chipKind?: 'up' | 'flat' | 'down' | 'mix'; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  head?: string;
+  headLabel?: string;
+  cards: Card[];
+  text: { prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, head, headLabel, cards, text, note } = Astro.props;
+const data = JSON.stringify({ says: cards.map((c) => c.say) });
+---
+
+<pr04-story data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p4s-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    {head && (
+      <div class="p4s-head">
+        {headLabel && <span class="p4s-k">{headLabel}</span>}
+        <pre>{head}</pre>
+      </div>
+    )}
+    <ol class="p4s-cards" data-cards>
+      {cards.map((c) => (
+        <li class="is-wait">
+          <div class="p4s-top">
+            <span class="p4s-tag">{c.tag}</span>
+            {c.chip && <span class={`p4s-chip c-${c.chipKind ?? 'flat'}`}>{c.chip}</span>}
+          </div>
+          <strong class="p4s-title">{c.title}</strong>
+          <p class="p4s-body">{c.body}</p>
+        </li>
+      ))}
+    </ol>
+    <div class="p4s-foot">
+      <span class="p4s-dots" data-dots>{cards.map(() => <i></i>)}</span>
+      <p class="p4s-cap" data-cap aria-live="polite">{cards[0].say}</p>
+    </div>
+    {note && <p class="p4s-note">{note}</p>}
+  </Figure>
+</pr04-story>
+
+<script>
+  class Pr04Story extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const says: string[] = JSON.parse(this.dataset.demo!).says;
+      const lis = [...this.querySelectorAll<HTMLElement>('[data-cards] > li')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        lis.forEach((li, k) => { li.className = k < i ? 'is-done' : k === i ? 'is-on' : 'is-wait'; });
+        cap.textContent = says[i];
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(says.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= says.length - 1 ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr04-story', Pr04Story);
+</script>
+
+<style>
+  .p4s-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p4s-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p4s-ctl .go { background: var(--ink); color: var(--cream); }
+  .p4s-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 6px; }
+  .p4s-head pre { margin: 0; padding: 10px 12px; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; background: var(--lavender); color: var(--ink); border: 2px dashed var(--ink); }
+  .p4s-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .p4s-cards > li { margin: 0; padding: 12px 14px; background: var(--paper); border: 2px solid var(--ink); display: flex; flex-direction: column; gap: 6px; transition: opacity 0.4s, border-color 0.4s; }
+  .p4s-cards > li.is-wait { opacity: 0.28; border-style: dashed; }
+  .p4s-cards > li.is-on { border-color: var(--ll); box-shadow: 4px 4px 0 var(--ll); }
+  .p4s-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .p4s-tag { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .p4s-chip { font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 2px 7px; border: 2px solid var(--ink); white-space: nowrap; }
+  .p4s-chip.c-up { background: #2C7A51; border-color: #2C7A51; color: #fff; }
+  .p4s-chip.c-flat { background: var(--paper); }
+  .p4s-chip.c-down { background: #6A3FA3; border-color: #6A3FA3; color: #fff; }
+  .p4s-chip.c-mix { background: var(--lavender); }
+  .p4s-title { font-size: 15px; line-height: 1.35; }
+  .p4s-body { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+  .p4s-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p4s-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p4s-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p4s-dots :global(i.on) { background: var(--ll); }
+  .p4s-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p4s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p4s-foot { flex-direction: column; gap: 8px; }
+    .p4s-cards { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p4s-cards > li { transition: none; } }
+</style>

@@ -1,0 +1,94 @@
+---
+// PR-08 · Şablon sürüm geçmişi. Bir sürüme tıklayınca bir öncekine göre farkı (diff),
+// sürüm notu ve (temsili) test sonucu görünüyor.
+//   versions: [{ v, label?, note, score?, diff: [{ t, st: 'add' | 'del' | 'ctx' }] }]
+import Figure from './Figure.astro';
+
+interface DiffLine { t: string; st: 'add' | 'del' | 'ctx' }
+interface Ver { v: string; label?: string; note: string; score?: string; diff: DiffLine[] }
+interface Props {
+  n?: number;
+  label?: string;
+  versions: Ver[];
+  text: { pick: string; diff: string; note: string; score: string };
+  note?: string;
+}
+const { n, label, versions, text, note } = Astro.props;
+const last = versions.length - 1;
+---
+
+<pr08-versions>
+  <Figure n={n} label={label}>
+    <div class="p8v-top">
+      <span class="p8v-k">{text.pick}</span>
+      <ol class="p8v-line" role="tablist">
+        {versions.map((v, i) => (
+          <li>
+            <button type="button" role="tab" class={i === last ? 'on' : ''} aria-selected={i === last ? 'true' : 'false'} data-i={i}>
+              <b>{v.v}</b>{v.label && <span>{v.label}</span>}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </div>
+    {versions.map((v, i) => (
+      <div class="p8v-pane" data-pane={i} hidden={i !== last}>
+        <div class="p8v-diffbox">
+          <span class="p8v-k">{text.diff}</span>
+          <pre class="p8v-diff">{v.diff.map((d) => (
+            <span class={`d-${d.st}`}><i>{d.st === 'add' ? '+' : d.st === 'del' ? '−' : ' '}</i>{d.t}</span>
+          ))}</pre>
+        </div>
+        <div class="p8v-meta">
+          <div><span class="p8v-k">{text.note}</span><p>{v.note}</p></div>
+          {v.score && <div><span class="p8v-k">{text.score}</span><p class="p8v-score">{v.score}</p></div>}
+        </div>
+      </div>
+    ))}
+    {note && <p class="p8v-note">{note}</p>}
+  </Figure>
+</pr08-versions>
+
+<script>
+  class Pr08Versions extends HTMLElement {
+    connectedCallback() {
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-i]')];
+      const panes = [...this.querySelectorAll<HTMLElement>('[data-pane]')];
+      btns.forEach((b) =>
+        b.addEventListener('click', () => {
+          btns.forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
+          panes.forEach((p) => (p.hidden = p.dataset.pane !== b.dataset.i));
+        }),
+      );
+    }
+  }
+  customElements.define('pr08-versions', Pr08Versions);
+</script>
+
+<style>
+  .p8v-top { display: flex; flex-direction: column; gap: 8px; }
+  .p8v-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p8v-line { list-style: none; margin: 0; padding: 0; display: flex; gap: 0; flex-wrap: wrap; }
+  .p8v-line li { margin: 0; display: flex; align-items: center; }
+  .p8v-line li + li::before { content: ''; width: 18px; height: 2px; background: var(--ink); display: inline-block; }
+  .p8v-line button { border: 2px solid var(--ink); background: var(--paper); min-height: 40px; padding: 4px 10px; font-family: var(--font-mono); font-size: 12px; cursor: pointer; color: var(--ink); display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
+  .p8v-line button span { font-size: 10px; color: var(--ink-2); }
+  .p8v-line button.on { background: var(--pr, #2C7A51); color: var(--paper); }
+  .p8v-line button.on span { color: var(--paper); }
+  .p8v-pane { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; }
+  .p8v-pane[hidden] { display: none; }
+  .p8v-diffbox, .p8v-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .p8v-meta { gap: 14px; }
+  .p8v-meta p { margin: 4px 0 0; font-size: 15px; line-height: 1.55; }
+  .p8v-score { font-family: var(--font-mono); font-weight: 700; }
+  .p8v-diff { margin: 0; padding: 10px 0; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p8v-diff span { display: grid; grid-template-columns: 22px minmax(0, 1fr); padding: 0 10px 0 0; }
+  .p8v-diff i { font-style: normal; display: inline-block; width: 22px; text-align: center; color: var(--ink-2); }
+  .p8v-diff .d-add { background: rgba(44, 122, 81, 0.16); }
+  .p8v-diff .d-add i { color: var(--pr, #2C7A51); font-weight: 700; }
+  .p8v-diff .d-del { background: rgba(179, 38, 30, 0.1); text-decoration: line-through; text-decoration-color: rgba(179, 38, 30, 0.6); }
+  .p8v-diff .d-del i { color: #B3261E; font-weight: 700; }
+  .p8v-diff .d-ctx { color: var(--ink-2); }
+  .p8v-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 760px) { .p8v-pane { grid-template-columns: minmax(0, 1fr); } }
+</style>

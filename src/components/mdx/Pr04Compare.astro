@@ -1,0 +1,119 @@
+---
+// PR-04: aynı görev, farklı prompt seçenekleri. Bir seçenek seçilince o seçeneğin prompt satırı,
+// temsili çıktısı, neyin değişip neyin aynı kaldığını gösteren etiketler ve tam cümlelik bir anlatım görünür.
+//   options[i]: { key, prompt, output, tags: [{ t, k: 'changed' | 'same' }], say }
+//   text: { pick, prompt, output, prev, next } (TR/EN MDX’ten gelir)
+import Figure from './Figure.astro';
+
+interface Tag { t: string; k: 'changed' | 'same' }
+interface Option { key: string; prompt: string; output: string; tags: Tag[]; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  task: string;
+  options: Option[];
+  text: { pick: string; task: string; prompt: string; output: string; prev: string; next: string };
+  note?: string;
+}
+const { n, label, task, options, text, note } = Astro.props;
+const data = JSON.stringify({ options });
+---
+
+<pr04-compare data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p4c-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p4c-task">
+      <span class="p4c-k">{text.task}</span>
+      <p>{task}</p>
+    </div>
+    <div class="p4c-pick">
+      <span class="p4c-k">{text.pick}</span>
+      <div class="p4c-opts" role="group">
+        {options.map((o, i) => (
+          <button type="button" data-opt={i} aria-pressed={i === 0 ? 'true' : 'false'}>{o.key}</button>
+        ))}
+      </div>
+    </div>
+    <div class="p4c-grid">
+      <div class="p4c-box">
+        <span class="p4c-k">{text.prompt}</span>
+        <pre class="p4c-prompt" data-prompt>{options[0].prompt}</pre>
+      </div>
+      <div class="p4c-box p4c-out">
+        <span class="p4c-k">{text.output}</span>
+        <p class="p4c-text" data-output>{options[0].output}</p>
+      </div>
+    </div>
+    <ul class="p4c-tags" data-tags>
+      {options[0].tags.map((t) => <li class={`k-${t.k}`}>{t.t}</li>)}
+    </ul>
+    <p class="p4c-say" data-say aria-live="polite">{options[0].say}</p>
+    {note && <p class="p4c-note">{note}</p>}
+  </Figure>
+</pr04-compare>
+
+<script>
+  type Tag = { t: string; k: string };
+  type Option = { key: string; prompt: string; output: string; tags: Tag[]; say: string };
+
+  class Pr04Compare extends HTMLElement {
+    i = 0;
+    connectedCallback() {
+      const options: Option[] = JSON.parse(this.dataset.demo!).options;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-opt]')];
+      const prompt = this.querySelector('[data-prompt]')!;
+      const output = this.querySelector('[data-output]')!;
+      const tags = this.querySelector('[data-tags]')!;
+      const say = this.querySelector('[data-say]')!;
+      const show = (i: number) => {
+        this.i = i;
+        const o = options[i];
+        btns.forEach((b, j) => b.setAttribute('aria-pressed', j === i ? 'true' : 'false'));
+        prompt.textContent = o.prompt;
+        output.textContent = o.output;
+        tags.replaceChildren(
+          ...o.tags.map((t) => {
+            const li = document.createElement('li');
+            li.className = `k-${t.k}`;
+            li.textContent = t.t;
+            return li;
+          }),
+        );
+        say.textContent = o.say;
+      };
+      btns.forEach((b, j) => b.addEventListener('click', () => show(j)));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => show(Math.max(0, this.i - 1)));
+      this.querySelector('[data-next]')!.addEventListener('click', () => show(Math.min(options.length - 1, this.i + 1)));
+      show(0);
+    }
+  }
+  customElements.define('pr04-compare', Pr04Compare);
+</script>
+
+<style>
+  .p4c-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p4c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p4c-ctl .go { background: var(--ink); color: var(--cream); }
+  .p4c-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 6px; }
+  .p4c-task p { margin: 0; font-size: 15px; line-height: 1.55; padding: 10px 12px; background: var(--paper); border: 2px solid var(--ink); }
+  .p4c-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p4c-opts button { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); min-height: 36px; padding: 4px 10px; font-family: var(--font-mono); font-size: 12px; cursor: pointer; text-align: left; }
+  .p4c-opts button[aria-pressed='true'] { background: var(--ll); color: #fff; border-color: var(--ll); font-weight: 700; }
+  .p4c-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px; }
+  .p4c-prompt { margin: 0; padding: 10px 12px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; background: var(--lavender); color: var(--ink); border: 2px dashed var(--ink); min-height: 5em; }
+  .p4c-text { margin: 0; padding: 10px 12px; font-size: 15px; line-height: 1.6; background: var(--paper); border: 2px solid var(--ink); min-height: 9em; white-space: pre-line; }
+  .p4c-tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .p4c-tags :global(li) { margin: 0; font-family: var(--font-mono); font-size: 11px; padding: 3px 8px; border: 2px solid var(--ink); }
+  .p4c-tags :global(li.k-changed) { background: var(--ll); color: #fff; border-color: var(--ll); }
+  .p4c-tags :global(li.k-same) { background: var(--paper); color: var(--ink-2); border-style: dashed; }
+  .p4c-say { margin: 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 14px; min-height: 4.8em; }
+  .p4c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p4c-grid { grid-template-columns: 1fr; }
+    .p4c-text { min-height: 0; font-size: 14px; }
+    .p4c-prompt { min-height: 0; }
+  }
+</style>

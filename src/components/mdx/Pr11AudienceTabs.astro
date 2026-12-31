@@ -1,0 +1,76 @@
+---
+// PR-11 · Aynı malzeme, farklı okur. Sekmeyle okur seçilir; prompt’a eklenen kitle cümlesi, temsili çıktı ve neyin değiştiği görünür.
+// Bütün metinler props’tan gelir.
+import Figure from './Figure.astro';
+
+interface Tab { k: string; ctx: string; out: string; why: string }
+interface Props {
+  n?: number;
+  label?: string;
+  facts: string;
+  tabs: Tab[];
+  text: { facts: string; pick: string; ctx: string; out: string; why: string };
+  note?: string;
+}
+const { n, label, facts, tabs, text, note } = Astro.props;
+---
+
+<air-p11-aud>
+  <Figure n={n} label={label}>
+    <div class="p11a-facts">
+      <span class="p11a-k">{text.facts}</span>
+      <p>{facts}</p>
+    </div>
+    <div class="p11a-pick" role="tablist" aria-label={text.pick}>
+      <span class="p11a-k">{text.pick}</span>
+      <div class="p11a-btns">
+        {tabs.map((t, i) => <button type="button" role="tab" data-tab={i} aria-selected={i === 0 ? 'true' : 'false'}>{t.k}</button>)}
+      </div>
+    </div>
+    {tabs.map((t, i) => (
+      <div class="p11a-panel" data-panel={i} hidden={i !== 0}>
+        <div class="p11a-ctx">
+          <span class="p11a-k">{text.ctx}</span>
+          <p>{t.ctx}</p>
+        </div>
+        <div class="p11a-out">
+          <span class="p11a-k">{text.out}</span>
+          <p>{t.out}</p>
+        </div>
+        <p class="p11a-why"><b>{text.why}</b> {t.why}</p>
+      </div>
+    ))}
+    {note && <p class="p11a-note">{note}</p>}
+  </Figure>
+</air-p11-aud>
+
+<script>
+  class AirP11Aud extends HTMLElement {
+    connectedCallback() {
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const panels = [...this.querySelectorAll<HTMLElement>('[data-panel]')];
+      btns.forEach((b) => b.addEventListener('click', () => {
+        const k = b.dataset.tab;
+        btns.forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+        panels.forEach((p) => { p.hidden = p.dataset.panel !== k; });
+      }));
+    }
+  }
+  customElements.define('air-p11-aud', AirP11Aud);
+</script>
+
+<style>
+  .p11a-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 6px; }
+  .p11a-facts { border: 2px dashed var(--ink); padding: 10px 14px; }
+  .p11a-facts p { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; }
+  .p11a-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p11a-btns button { border: 2px solid var(--ink); min-height: 38px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .p11a-btns button[aria-selected='true'] { background: #2C7A51; color: #FBF8F2; }
+  .p11a-panel { display: flex; flex-direction: column; gap: 12px; }
+  .p11a-panel[hidden] { display: none; }
+  .p11a-ctx p { margin: 0; font-size: 14px; line-height: 1.5; border-left: 4px solid #2C7A51; padding-left: 10px; }
+  .p11a-out { border: 2px solid var(--ink); background: var(--paper); padding: 12px 14px; }
+  .p11a-out p { margin: 0; font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
+  .p11a-why { margin: 0; font-size: 14px; line-height: 1.55; background: rgba(106, 63, 163, 0.12); padding: 8px 10px; }
+  .p11a-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

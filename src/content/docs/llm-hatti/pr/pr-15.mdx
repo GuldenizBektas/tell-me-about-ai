@@ -5,4 +5,479 @@ line: "pr"
 order: 15
 shortName: "ReAct"
 transfer: ["AG-03"]
+subtitle: Model bilmediği bir şeyi tahmin etmek yerine gidip bakabilir mi? Düşün, yap, gözle döngüsü.
+description: "ReAct (Yao ve ark. 2022): Thought → Action → Observation döngüsü, düşünmeyle araç kullanmayı aynı izde birleştirmek, stop sequence ile modeli durdurup gerçek gözlemi eklemek, makalenin sonuçları, metin içi ReAct prompt’u ve bugün native tool use ile aynı döngünün nasıl kurulduğu. Etkileşimli örneklerle."
+why: "Araç kullanan her asistanın ve agent’ın altında aynı küçük döngü var. Kalıbı bir kez görünce tool use’un neden öyle tasarlandığı yerine oturuyor."
+quip: "Düşün, yap, bak. Sonra yeniden düşün."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: BLOG
+    title: "ReAct: Synergizing Reasoning and Acting in Language Models"
+    source: Google Research · blog
+    note: Makalenin yazarlarından kısa ve görsel bir özet. 2. ve 4. bölümlerle birlikte oku.
+    url: https://research.google/blog/react-synergizing-reasoning-and-acting-in-language-models/
+  - kind: KURS
+    title: "Thought: Internal Reasoning and the ReAct Approach"
+    source: Hugging Face · Agents Course
+    note: Thought → Action → Observation döngüsünü agent kursunun ilk ünitesinde anlatıyor. Bu istasyondan sonra AG hattına geçerken iyi bir köprü.
+    url: https://huggingface.co/learn/agents-course/unit1/thoughts
+  - kind: DOCS
+    title: Tool use with Claude
+    source: Anthropic · docs
+    note: Araç tanımlamak, tool_use ve tool_result block’ları, stop_reason ve döngünün resmî anlatımı. 6. ve 7. bölümlerle birlikte oku.
+    url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview
+  - kind: REPO
+    title: ysymyth/ReAct
+    source: GitHub · kod
+    note: Makalenin orijinal prompt’ları ve HotpotQA, FEVER, ALFWorld deneylerinin not defterleri. Gerçek few-shot örneklerini burada görebilirsin.
+    url: https://github.com/ysymyth/ReAct
+  - kind: REHBER
+    title: ReAct Prompting
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Kalıbın kısa bir özeti ve örnek prompt’lar.
+    url: https://www.promptingguide.ai/techniques/react
+papers:
+  - title: "ReAct: Synergizing Reasoning and Acting in Language Models"
+    authors: Yao ve ark.
+    year: 2022
+    note: Bu istasyonun makalesi, ICLR 2023’te yayımlandı. 2. bölümdeki fikir ve 3. bölümdeki tablolar yarım saatte okunuyor.
+    url: https://arxiv.org/abs/2210.03629
+  - title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
+    authors: Wei ve ark.
+    year: 2022
+    note: ReAct’teki “Thought” kısmının geldiği yer. PR-07 ve LL-19’da anlatıldı.
+    url: https://arxiv.org/abs/2201.11903
+sideNote: ReAct’teki “Re”, reasoning (akıl yürütme), “Act” ise acting (eylem) demek. İsim React adlı JavaScript kütüphanesiyle aynı yazılıyor ama aralarında hiçbir bağ yok.
+seeAlso: [PR-07, PR-13, PR-14, PR-17, LL-12, LL-19, AG-03]
 ---
+
+import { Steps, Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr15Trace from '../../../../components/mdx/Pr15Trace.astro';
+import Pr15Compare from '../../../../components/mdx/Pr15Compare.astro';
+import Pr15Native from '../../../../components/mdx/Pr15Native.astro';
+
+PR-07’de modele cevaptan önce adım adım düşündürmenin neden işe yaradığını gördük. Ara adımlar modele fazladan hesap alanı veriyor ve çok adımlı sorularda doğruluğu belirgin şekilde artırıyor. Ama o istasyonda bir şeyi bilerek açıkta bıraktık. Model ne kadar uzun düşünürse düşünsün, düşünce zinciri yine modelin kendi kafasının içinde dönüyor. Bir siparişin şu an nerede olduğunu, dünkü döviz kurunu ya da şirketinin veritabanındaki bir müşteriyi düşünerek bulamıyor, çünkü bu bilgiler onun ağırlıklarında yok. LL-12’de gördüğümüz gibi böyle bir durumda model çoğu zaman susmuyor ve makul görünen bir cevap uyduruyor.
+
+Bu istasyon bu boşluğu dolduran fikri anlatıyor. 2022’de Princeton ve Google’dan bir ekip, modelin düşünmesiyle dış dünyada bir şey yapmasını aynı metnin içinde sırayla ilerletmeyi önerdi ve bu kalıba *ReAct* adını verdi. İstasyonun sonunda şu sorulara cevap verebiliyor olacaksın. Thought, Action ve Observation satırlarını kim yazıyor ve döngü nasıl dönüyor? Model kendi gözlemini uydurmasın diye ne yapılıyor? ReAct sadece düşünmekten ya da sadece araç çağırmaktan neden daha iyi? Bugün Claude ya da GPT ile çalışırken aynı döngü nasıl kuruluyor?
+
+## 1. Düşünmek yetmiyor, bakmak lazım
+
+Hat boyunca kullandığımız müşteri maili örneğine dönelim. Bir e-ticaret şirketinin destek ekibine şu mail geliyor: “Merhaba, 4817 numaralı siparişim nerede? Cumartesi bir doğum günü hediyesi olarak verecektim, yetişir mi?” Bu maili bir modele verip cevap yazmasını istersen iki ayrı sorunla karşılaşırsın.
+
+İlk sorun, modelin bu siparişi hiç görmemiş olması. Ne kadar güçlü olursa olsun model 4817 numaralı siparişin kargoya verilip verilmediğini bilemez. Eğer ona sadece “adım adım düşün” dersen kibar ve kendinden emin bir paragraf yazar. “Siparişler genellikle bir iki gün içinde kargoya veriliyor, kargo da iki üç gün sürüyor, o yüzden cumartesiye yetişmesi muhtemel.” Bu cümlelerin hepsi genel bilgi olarak makul, ama hiçbiri bu siparişle ilgili değil. Yani düşünce zinciri burada bir şey kazandırmıyor ve uydurmayı sadece daha ikna edici hale getiriyor.
+
+İkinci sorun tam tersi yönden geliyor. Diyelim ki modele bir sipariş sorgulama aracı verdin ve ona hiçbir şey düşünmeden araç çağırmasını söyledin. Model siparişi bulur, “kargoya verildi” cevabını alır, ama sonra ne yapacağını planlamadığı için ya burada durur ya da yanlış aracı çağırır. Müşterinin asıl sorusu olan “cumartesiye yetişir mi?” sorusu cevapsız kalır. Çünkü bir sonraki adımı seçmek, elde edilen bilgiyi yorumlamak ve ne zaman duracağına karar vermek de bir akıl yürütme işi.
+
+ReAct bu iki yarımı birleştiriyor. Model önce ne yapması gerektiğini düşünüyor, sonra bir araç çağırıyor, sonucu okuyor ve okuduğuna göre yeniden düşünüyor. Düşünce bir sonraki eylemi seçmeye, eylemden dönen gözlem ise bir sonraki düşünceyi gerçeğe bağlamaya yarıyor.
+
+## 2. Döngü: Thought → Action → Observation
+
+ReAct’te model bir problemi çözerken metne üç tür satır yazıyor ve bunlar sırayla tekrar ediyor. *Thought* satırında model durumu kendi kendine özetliyor ve sıradaki adımı seçiyor. *Action* satırında belirli bir aracı belirli bir argümanla çağırıyor. *Observation* satırında ise o aracın döndürdüğü sonuç yer alıyor. Döngü, model bir Thought satırında yeterli bilgiye ulaştığına karar verip son cevabı yazana kadar devam ediyor. Aşağıdaki animasyonda müşteri mailimizi bu döngüyle adım adım çözüyoruz. Üstteki üç kutu döngünün hangi aşamasında olduğumuzu, altlarındaki etiket ise o satırı kimin yazdığını gösteriyor.
+
+<Pr15Trace
+  n={1}
+  label="BİR REACT İZİ, ADIM ADIM"
+  text={{ nodes: ['THOUGHT', 'ACTION', 'OBSERVATION'], model: 'BU SATIRI MODEL YAZIYOR', tool: 'BU SATIRI PROGRAM YAZIYOR', cut: 'KESİLDİ' }}
+  lines={[
+    { id: 'q', k: 'Q', tag: 'MAİL', t: '“4817 numaralı siparişim nerede? Cumartesi doğum günü hediyesi, yetişir mi?”' },
+    { id: 't1', k: 'T', tag: 'THOUGHT 1', t: 'Önce siparişin durumunu öğrenmem lazım. Siparişi numarasıyla arayayım.' },
+    { id: 'a1', k: 'A', tag: 'ACTION 1', t: 'siparis_bul[4817]' },
+    { id: 'o1', k: 'O', tag: 'OBSERVATION 1', t: '{"durum": "kargoya verildi", "takip_no": "TR55102"}' },
+    { id: 't2', k: 'T', tag: 'THOUGHT 2', t: 'Kargoya verilmiş. Cumartesiye yetişip yetişmeyeceğini anlamak için kargonun nerede olduğuna bakmalıyım.' },
+    { id: 'a2', k: 'A', tag: 'ACTION 2', t: 'kargo_takip[TR55102]' },
+    { id: 'o2', k: 'O', tag: 'OBSERVATION 2', t: '{"konum": "İzmir aktarma merkezi", "tahmini_teslim": "Cuma"}' },
+    { id: 't3', k: 'T', tag: 'THOUGHT 3', t: 'Tahmini teslim cuma, yani cumartesiden bir gün önce. Artık cevap yazabilirim.' },
+    { id: 'f', k: 'F', tag: 'CEVAP', t: 'Siparişiniz kargoya verildi (takip no TR55102) ve şu an İzmir aktarma merkezinde. Tahmini teslim cuma, yani doğum gününe yetişmesi bekleniyor.' },
+  ]}
+  frames={[
+    { caption: 'Her şey müşterinin mailiyle başlıyor. Modelin elinde iki araç var, siparis_bul ve kargo_takip, ama henüz hiçbirini çağırmadı. Soluk satırlar birazdan dolacak olan izi gösteriyor.', show: ['q'] },
+    { caption: 'Model doğrudan cevap yazmak yerine önce bir Thought satırı yazıyor. Bu satırda neyi bilmediğini fark ediyor ve ilk adım olarak siparişin durumuna bakmaya karar veriyor.', phase: 't', show: ['q', 't1'], hot: ['t1'] },
+    { caption: 'Thought’un hemen ardından model bir Action satırı yazıyor. Bu satır belirli bir kalıpla yazıldığı için bir program onu okuyup hangi aracın hangi argümanla çağrılacağını anlayabiliyor.', phase: 'a', show: ['q', 't1', 'a1'], hot: ['a1'] },
+    { caption: 'Şimdi model susuyor ve sıra programa geçiyor. Program siparis_bul aracını 4817 ile gerçekten çalıştırıyor ve dönen sonucu Observation satırı olarak metne ekliyor. Bu satırdaki bilgi doğrudan veritabanından geliyor.', phase: 'o', show: ['q', 't1', 'a1', 'o1'], hot: ['o1'] },
+    { caption: 'Model, gözlem eklenmiş metnin tamamını yeniden okuyor ve ikinci Thought’u yazıyor. Siparişin kargoya verildiğini artık biliyor ve sorunun ikinci yarısı için kargonun nerede olduğuna bakması gerektiğini çıkarıyor.', phase: 't', show: ['q', 't1', 'a1', 'o1', 't2'], hot: ['t2'] },
+    { caption: 'İkinci Action’da model, ilk gözlemden öğrendiği takip numarasını kullanıyor. Bu numarayı kendisi uyduramazdı, çünkü bir önceki adımda araçtan geldi.', phase: 'a', show: ['q', 't1', 'a1', 'o1', 't2', 'a2'], hot: ['a2', 'o1'] },
+    { caption: 'Program kargo_takip aracını çalıştırıyor ve sonucu ikinci Observation olarak ekliyor. Tahmini teslim günü artık metnin içinde duruyor.', phase: 'o', show: ['q', 't1', 'a1', 'o1', 't2', 'a2', 'o2'], hot: ['o2'] },
+    { caption: 'Üçüncü Thought’ta model, cuma gününün cumartesiden önce geldiğini fark ediyor ve yeni bir araca ihtiyacı olmadığına karar veriyor. Döngüyü bitiren şey bu karar.', phase: 't', show: ['q', 't1', 'a1', 'o1', 't2', 'a2', 'o2', 't3'], hot: ['t3'] },
+    { caption: 'Son cevap iki gözleme dayanıyor ve içindeki her bilgi, yani durum, takip numarası, konum ve gün, izde bir Observation satırına karşılık geliyor. Model iki tur döndü ve iki araç çağrısıyla soruyu cevapladı.', show: ['q', 't1', 'a1', 'o1', 't2', 'a2', 'o2', 't3', 'f'], hot: ['f', 'o1', 'o2'] },
+  ]}
+  note="Sipariş, takip numarası ve araç adları bu örnek için uyduruldu. Thought ve Action satırları temsili, Observation satırları ise 9. bölümdeki küçük script’in gerçek çıktısıyla aynı."
+/>
+
+Animasyonda dikkat etmeni istediğim üç şey var. Birincisi, her Action bir önceki Thought’tan çıkıyor. Model “kargonun nerede olduğuna bakmalıyım” diye düşünmeseydi kargo_takip aracını çağırmak için bir sebebi olmazdı. İkincisi, her Thought bir önceki Observation’a dayanıyor. Takip numarası TR55102 modelin aklından çıkmadı, bir önceki adımda araçtan geldi. Üçüncüsü, döngünün ne zaman biteceğine de model karar veriyor. Üçüncü Thought’ta elindeki bilginin yeterli olduğunu söylediği anda yeni bir Action yazmıyor ve cevaba geçiyor.
+
+ReAct makalesi bu iç içe geçmeyi “reasoning to act” ve “acting to reason” diye iki yönlü bir ilişki olarak anlatıyor. Düşünmek doğru eylemi seçmeye yarıyor, eylemden dönen bilgi de düşünmeyi gerçeğe bağlıyor. Bence ReAct’i akılda tutmanın en kolay yolu da bu. Model hâlâ düşünüyor, ama düşünürken arada bir dışarı bakıyor.
+
+<PullQuote>Düşün, yap, bak. Sonra yeniden düşün.</PullQuote>
+
+## 3. Modeli durdurmak: Observation’ı kim yazıyor?
+
+Birinci şekilde bir ayrıntıyı hızlı geçtik. Bir dil modeli LL-06’da gördüğümüz gibi sadece sıradaki token’ı tahmin edip metni uzatıyor. Hiçbir aracı kendisi çalıştıramıyor, internete ya da veritabanına bağlanamıyor. O halde Action satırını yazan modelin, aracın sonucunu beklemesini sağlayan şey ne?
+
+Cevap, modelin etrafında çalışan küçük bir program. Bu programa bugün çoğu zaman *harness* ya da *agent döngüsü* deniyor. Program modelin çıktısını takip ediyor ve model “Observation:” yazmaya başladığı anda üretimi kesiyor. Bunun için API’lerdeki *stop sequence* özelliği kullanılıyor. Ona “Observation:” dizisini verdiğinde model bu diziyi üretmeye kalktığı anda üretim duruyor. Ardından program Action satırını okuyor, aracı gerçekten çalıştırıyor, sonucu Observation satırı olarak metne ekliyor ve uzayan metni modele geri veriyor. Model de kaldığı yerden bir sonraki Thought’u yazmaya devam ediyor.
+
+Bu durdurma adımı küçük bir teknik ayrıntı gibi görünebilir, ama atlandığında ne olduğunu görmek öğretici. Aşağıdaki şekilde aynı ilk adımı iki kez oynatıyoruz. İlkinde kimse modeli durdurmuyor.
+
+<Pr15Trace
+  n={2}
+  label="STOP SEQUENCE OLMADAN VE OLUNCA"
+  text={{ nodes: ['THOUGHT', 'ACTION', 'OBSERVATION'], model: 'BU SATIRI MODEL YAZIYOR', tool: 'BU SATIRI PROGRAM YAZIYOR', cut: 'KESİLDİ' }}
+  lines={[
+    { id: 'q', k: 'Q', tag: 'MAİL', t: '“4817 numaralı siparişim nerede? Cumartesiye yetişir mi?”' },
+    { id: 't1', k: 'T', tag: 'THOUGHT 1', t: 'Önce siparişin durumunu öğrenmem lazım.' },
+    { id: 'a1', k: 'A', tag: 'ACTION 1', t: 'siparis_bul[4817]' },
+    { id: 'fake', k: 'O', tag: 'OBSERVATION 1', t: '{"durum": "teslim edildi"}' },
+    { id: 'fakef', k: 'T', tag: 'THOUGHT 2', t: 'Sipariş teslim edilmiş, müşteriye kapısına bakmasını söyleyeyim.' },
+    { id: 'real', k: 'O', tag: 'OBSERVATION 1', t: '{"durum": "kargoya verildi", "takip_no": "TR55102"}' },
+  ]}
+  frames={[
+    { caption: 'Model ilk Thought ile Action satırını yazdı. Buraya kadar her şey birinci şekildeki gibi.', phase: 'a', show: ['q', 't1', 'a1'], hot: ['a1'] },
+    { caption: 'Kimse modeli durdurmadığı için model yazmaya devam ediyor. Few-shot örneklerinde her Action’dan sonra bir Observation geldiğini gördüğü için Observation satırını da kendisi yazıyor. Ama siparişi hiç görmediği için bu satır tamamen uydurma.', phase: 'o', who: 'model', show: ['q', 't1', 'a1', 'fake'], hot: ['fake'] },
+    { caption: 'Model kendi uydurduğu gözleme inanıp ona göre düşünmeye devam ediyor. Araç hiç çalışmadı, ama iz dışarıdan bakınca gerçek bir sorgu yapılmış gibi görünüyor. Bu, LL-12’deki halüsinasyonun en sinsi hallerinden biri.', phase: 't', show: ['q', 't1', 'a1', 'fake', 'fakef'], hot: ['fake', 'fakef'] },
+    { caption: 'Şimdi aynı adımı stop sequence ile tekrar oynatalım. Model “Observation:” yazmaya kalktığı anda program üretimi kesiyor, yani uydurma satır ve ondan sonraki her şey atılıyor.', phase: 'a', show: ['q', 't1', 'a1', 'fake', 'fakef'], cut: ['fake', 'fakef'] },
+    { caption: 'Program siparis_bul aracını gerçekten çalıştırıyor ve gerçek sonucu Observation olarak ekliyor. Model bundan sonraki Thought’u bu gerçek bilgiye dayanarak yazacak.', phase: 'o', show: ['q', 't1', 'a1', 'real'], hot: ['real'] },
+  ]}
+  note="Temsili. Bir modelin gözlemi uydurup uydurmayacağı ve ne uyduracağı, prompt’a ve modele göre değişiyor."
+/>
+
+Buradaki ders ReAct’in tamamını özetliyor. Thought ve Action satırlarını model yazıyor, Observation satırını ise her zaman program yazıyor. Bu iş bölümü bozulursa ReAct’in bütün faydası kayboluyor, çünkü model yine kendi kafasındaki bilgiyle çalışmış oluyor. 6. bölümde göreceğimiz native tool use, bu iş bölümünü API’nin kendisine yerleştirerek stop sequence’e duyulan ihtiyacı ortadan kaldırıyor.
+
+## 4. Makale ne gösterdi?
+
+ReAct, Shunyu Yao ve arkadaşlarının Ekim 2022’de arXiv’e koyduğu ve ICLR 2023’te yayımlanan bir makale. Deneylerde model ince ayar yapılmadan, yalnızca prompt’a konan birkaç örnekle yönlendirildi. PR-06’da gördüğümüz few-shot yönteminin aynısı bu. Ana deneylerde PaLM-540B modeli kullanıldı.
+
+En bilinen deney Wikipedia üzerinde soru cevaplama. HotpotQA veri setindeki sorular birden fazla Wikipedia sayfasındaki bilgiyi birleştirmeyi gerektiriyor, FEVER ise bir iddianın doğru mu yanlış mı olduğunu soruyor. Modelin elinde üç basit eylemden oluşan bir “Wikipedia API’si” vardı. `search[varlık]` bir sayfanın ilk beş cümlesini getiriyor, sayfa yoksa benzer beş başlık öneriyordu. `lookup[kelime]` açık sayfada o kelimenin geçtiği bir sonraki cümleyi buluyordu, yani tarayıcıdaki Ctrl+F gibi çalışıyordu. `finish[cevap]` ise görevi bitiriyordu. Prompt’a HotpotQA için 6, FEVER için 3 elle yazılmış örnek iz konuldu ve yazarlar daha fazla örneğin sonucu iyileştirmediğini not ediyor.
+
+Aşağıdaki şekilde makaledeki dört yaklaşımı müşteri örneğimiz üzerinde karşılaştırabilirsin. Her sekme, aynı maile o yaklaşımın nasıl cevap vereceğini gösteriyor.
+
+<Pr15Compare
+  n={3}
+  label="Aynı mail, dört yaklaşım"
+  question="“4817 numaralı siparişim nerede? Cumartesi doğum günü hediyesi, yetişir mi?”"
+  text={{ q: 'MÜŞTERİ MAİLİ', pick: 'YAKLAŞIM SEÇ', ok: 'DOĞRU', bad: 'SORUNLU' }}
+  modes={[
+    { k: 'STANDARD', t: 'Model maili okuyup doğrudan cevap yazıyor. Ne düşünce adımı var ne de araç.',
+      lines: [{ tag: 'CEVAP', t: 'Siparişiniz yola çıktı ve 2-3 iş günü içinde elinizde olacak.' }],
+      ok: false, verdict: 'Cevap akıcı ama tamamen uydurma. Model siparişi hiç görmedi, “yola çıktı” ve “2-3 gün” bilgilerini genel bir kalıptan üretti.' },
+    { k: 'COT', t: 'Model önce adım adım düşünüyor (PR-07), ama elinde araç yok.',
+      lines: [
+        { kind: 'T', tag: 'THOUGHT', t: 'Siparişler genellikle 1-2 gün içinde kargoya verilir. Kargo da 2-3 gün sürer. Bugün çarşamba olduğuna göre…' },
+        { tag: 'CEVAP', t: 'Siparişiniz büyük ihtimalle cuma ya da cumartesi teslim edilir.' },
+      ],
+      ok: false, verdict: 'Akıl yürütme düzgün görünüyor ama dayandığı her bilgi tahmin. Makaledeki hata analizinde CoT’nin başarısız olduğu durumların %56’sının sebebi tam olarak bu tür uydurmaydı.' },
+    { k: 'ACT', t: 'Model araç çağırabiliyor ama arada hiç düşünmüyor.',
+      lines: [
+        { kind: 'A', tag: 'ACTION 1', t: 'siparis_bul[4817]' },
+        { kind: 'O', tag: 'OBSERVATION 1', t: '{"durum": "kargoya verildi", "takip_no": "TR55102"}' },
+        { kind: 'A', tag: 'ACTION 2', t: 'siparis_bul[TR55102]' },
+        { kind: 'O', tag: 'OBSERVATION 2', t: '{"hata": "sipariş bulunamadı"}' },
+        { tag: 'CEVAP', t: 'Siparişiniz kargoya verildi.' },
+      ],
+      ok: false, verdict: 'Model gerçek bilgiye ulaştı ama bir plan yapmadığı için takip numarasını yanlış araca verdi ve müşterinin asıl sorusu olan “cumartesiye yetişir mi?” kısmını cevapsız bıraktı.' },
+    { k: 'REACT', t: 'Model düşünüyor, araç çağırıyor, sonucu okuyup yeniden düşünüyor.',
+      lines: [
+        { kind: 'T', tag: 'THOUGHT 1', t: 'Önce siparişin durumunu öğrenmem lazım.' },
+        { kind: 'A', tag: 'ACTION 1', t: 'siparis_bul[4817]' },
+        { kind: 'O', tag: 'OBSERVATION 1', t: '{"durum": "kargoya verildi", "takip_no": "TR55102"}' },
+        { kind: 'T', tag: 'THOUGHT 2', t: 'Cumartesi sorusu için kargonun nerede olduğuna bakmalıyım.' },
+        { kind: 'A', tag: 'ACTION 2', t: 'kargo_takip[TR55102]' },
+        { kind: 'O', tag: 'OBSERVATION 2', t: '{"konum": "İzmir aktarma merkezi", "tahmini_teslim": "Cuma"}' },
+        { tag: 'CEVAP', t: 'Siparişiniz kargoda ve şu an İzmir aktarma merkezinde. Tahmini teslim cuma, yani cumartesiye yetişmesi bekleniyor.' },
+      ],
+      ok: true, verdict: 'Her bilgi bir gözleme dayanıyor ve iki adım bir plana göre ilerliyor. Cevabın neden böyle olduğunu izi okuyarak kontrol edebiliyorsun.' },
+  ]}
+  note="İzler temsili ve bu örnek için yazıldı. Yüzde 56 değeri makalenin HotpotQA hata analizinden (Tablo 2)."
+/>
+
+Makalenin sayıları tablonun biraz daha karışık olduğunu gösteriyor ve bence bunu bilmek önemli. Aşağıdaki tablo PaLM-540B ile elde edilen sonuçları özetliyor. HotpotQA’da tam eşleşme oranı (EM), FEVER’de doğruluk ölçülüyor.
+
+| Yöntem | HotpotQA (EM) | FEVER (doğruluk) |
+|---|---|---|
+| Standard | 28,7 | 57,1 |
+| CoT | 29,4 | 56,3 |
+| Act (sadece eylem) | 25,7 | 58,9 |
+| ReAct | 27,4 | 60,9 |
+| CoT-SC → ReAct | 34,2 | 64,6 |
+| ReAct → CoT-SC | 35,1 | 62,0 |
+
+Tablonun ilk dersi, ReAct’in her zaman kazanmadığı. HotpotQA’da tek başına ReAct (27,4), düz CoT’nin (29,4) biraz gerisinde kaldı. Yazarların hata analizi bunun sebebini de gösteriyor. ReAct’in başarısız olduğu durumların %23’ünde arama işe yaramaz bir sonuç döndürmüştü ve model buradan toparlanamamıştı. %47’sinde ise model akıl yürütmede hata yapmış, örneğin aynı aramayı tekrar tekrar yapan bir döngüye takılmıştı. Buna karşılık ReAct’in başarısızlıkları arasında uydurmadan kaynaklanan hiçbir vaka yoktu, CoT’de ise başarısızlıkların %56’sı uydurmaydı. Yani ReAct cevabı gerçeğe bağlıyor, ama gerçeği getiren araç kötüyse ya da model planını şaşırırsa takılabiliyor.
+
+İkinci ders, en iyi sonucun iki yöntemin birleşiminden geldiği. Makalede ReAct belirli sayıda adımda cevaba ulaşamazsa PR-14’te gördüğümüz self-consistency ile çalışan CoT’ye geçiliyor (ReAct → CoT-SC), ya da tersine CoT-SC örneklerinde net bir çoğunluk çıkmazsa ReAct devreye giriyor (CoT-SC → ReAct). Her iki veri setinde de en yüksek skorlar bu birleşimlerden geldi. Pratikte de iyi bir sistem tek bir kalıba bağlı kalmıyor ve modelin kendi bilgisini dışarıdan getirilen bilgiyle birlikte kullanıyor.
+
+Makalenin en çarpıcı sonuçları ise etkileşimli görevlerden geldi. ALFWorld metin tabanlı bir ev simülasyonu ve modelden “soğutulmuş bir domatesi tezgâha koy” gibi çok adımlı görevleri yapması isteniyor. Burada ReAct %71 başarıya ulaştı, sadece eylem kullanan Act %45’te, çok sayıda örnekle eğitilmiş bir taklit öğrenmesi yöntemi olan BUTLER ise %37’de kaldı. Bir alışveriş sitesi simülasyonu olan WebShop’ta da ReAct %40 başarıya ulaştı ve önceki en iyi yöntemleri yaklaşık 10 puan geçti. Üstelik bu sonuçlar prompt’a konan yalnızca bir iki örnekle elde edildi. Uzun görevlerde Thought satırları modelin hedefi akılda tutmasını ve alt görevleri takip etmesini sağlıyor ve ReAct’in Act’e karşı farkı büyük ölçüde buradan geliyor.
+
+## 5. Bir prompt kalıbı olarak ReAct
+
+ReAct’i ilginç yapan, ilk ortaya çıktığında tamamen bir prompt kalıbı olması. Modelde özel bir mimari, ayrı bir eğitim ya da yeni bir API yoktu. Sadece iyi kurulmuş bir prompt ve onu çalıştıran birkaç satır kod vardı. Bu yüzden 2022 sonu ve 2023’te LangChain gibi kütüphanelerin ilk agent’ları büyük ölçüde bu kalıbın üzerine kuruldu. Aşağıda metin içi bir ReAct prompt’unun iskeletini görüyorsun. Her parçası bu hatta daha önce gördüğümüz bir tekniğe karşılık geliyor.
+
+```text
+Bir e-ticaret şirketinin müşteri destek asistanısın. Müşterinin sorusunu
+aşağıdaki araçları kullanarak cevapla.
+
+Araçlar:
+  siparis_bul[siparis_no]   Siparişin durumunu ve takip numarasını döndürür.
+  kargo_takip[takip_no]     Kargonun konumunu ve tahmini teslim gününü döndürür.
+
+Şu formatı kullan:
+Question: cevaplanacak soru
+Thought: ne yapman gerektiğini düşün
+Action: araç_adı[argüman]
+Observation: aracın sonucu (bunu sen yazma, sana verilecek)
+... (Thought / Action / Observation gerektiği kadar tekrar edebilir)
+Thought: Artık cevabı biliyorum.
+Final Answer: müşteriye yazılacak cevap
+
+Sadece Observation satırlarındaki bilgilere dayan. Bir bilgi araçlardan
+gelmediyse uydurma, müşteriye kontrol edeceğini söyle.
+
+Question: {musteri_maili}
+```
+
+İlk satır PR-03 ve PR-04’te gördüğümüz rol ve görev tanımı. Araç listesi, modelin hangi eylemleri yapabileceğini ve her eylemin ne döndürdüğünü anlatıyor. Bunu PR-11’deki bağlam vermenin bir türü gibi düşünebilirsin. Format bölümü PR-10’daki gibi çıktıyı bir programın okuyabileceği bir kalıba sokuyor, çünkü Action satırı sıkı bir biçimde yazılmazsa program onu ayrıştıramıyor. “Bunu sen yazma” notu stop sequence’in işini kolaylaştırıyor ve son talimat da PR-12’deki kısıtlara ve LL-12’deki “bilmiyorsan söyle” iznine karşılık geliyor. Makaledeki asıl prompt’larda bunlara ek olarak elle yazılmış birkaç tam iz bulunuyordu ve PR-06’daki few-shot örnekleri gibi modelin formatı ve düşünme tarzını bu örneklerden kopyalaması bekleniyordu.
+
+<Callout type="ipucu">
+Bu kalıbı hiç kod yazmadan bir sohbet ekranında deneyebilirsin. 9. bölümde nasıl yapılacağını anlattım. Aracı sen oynuyorsun, yani model bir Action yazdığında Observation satırını sen elle yazıp gönderiyorsun. Birkaç turdan sonra döngünün mantığı çok netleşiyor.
+</Callout>
+
+## 6. Bugün: native tool use
+
+Metin içi ReAct iyi çalıştı ama kırılgan bir yanı vardı. Model Action satırını biraz farklı yazdığında, örneğin köşeli parantez yerine normal parantez kullandığında, program onu ayrıştıramıyordu. Model bazen formatın dışına çıkabiliyor ya da gözlemi kendisi yazmaya kalkabiliyordu. Bu yüzden model sağlayıcıları aynı döngüyü API’nin kendisine taşıdı. OpenAI 2023 ortasında *function calling* özelliğini, Anthropic de 2024’te *tool use* özelliğini yayımladı. Bugünkü modeller ayrıca araç çağırmak için özel olarak eğitiliyor, yani kalıp artık prompt’un yanında modelin eğitiminin de bir parçası.
+
+Native tool use’ta araçlar prompt’un içine düz metin olarak yazılmıyor. Her aracın adı, açıklaması ve argümanlarının JSON şeması API isteğinde ayrı bir `tools` alanıyla gönderiliyor. Model bir araç çağırmak istediğinde düz metin bir Action satırı yazmak yerine yapılandırılmış bir `tool_use` block’u üretiyor ve cevabı `stop_reason: "tool_use"` ile bitiyor. Program aracı çalıştırıyor ve sonucu bir sonraki kullanıcı mesajında `tool_result` block’u olarak geri gönderiyor. Aşağıdaki şekil aynı ilk adımı iki biçimde yan yana gösteriyor.
+
+<Pr15Native
+  n={4}
+  label="Aynı adım, iki biçim"
+  a={{ title: '2022 · METİN İÇİNDE REACT', rows: [
+    { id: 'tools', t: 'Prompt içinde:\nAraçlar: siparis_bul[siparis_no] …' },
+    { id: 'thought', t: 'Thought: Önce siparişin durumunu öğrenmem lazım.' },
+    { id: 'action', t: 'Action: siparis_bul[4817]' },
+    { id: 'stop', t: 'Program “Observation:” görünce üretimi keser.' },
+    { id: 'obs', t: 'Observation: {"durum": "kargoya verildi", …}' },
+  ] }}
+  b={{ title: 'BUGÜN · NATIVE TOOL USE', rows: [
+    { id: 'tools', t: 'tools=[{"name": "siparis_bul",\n  "description": "…",\n  "input_schema": {…}}]' },
+    { id: 'thought', t: 'assistant · thinking / text:\n“Önce siparişin durumunu öğrenmem lazım.”' },
+    { id: 'action', t: 'assistant · tool_use\n{"name": "siparis_bul",\n "input": {"siparis_no": "4817"}}' },
+    { id: 'stop', t: 'stop_reason: "tool_use"' },
+    { id: 'obs', t: 'user · tool_result\n{"tool_use_id": "…",\n "content": "{\\"durum\\": …}"}' },
+  ] }}
+  frames={[
+    { caption: 'Araçların tanımı. Metin içi ReAct’te araç listesi prompt’ta düz metin olarak duruyordu. Native tool use’ta her araç, argümanlarının JSON şemasıyla birlikte API isteğindeki ayrı bir tools alanında gönderiliyor.', hot: ['tools'] },
+    { caption: 'Düşünce. Eskiden model bunu “Thought:” diye başlayan bir satıra yazıyordu. Bugünkü modellerde bu düşünme ya aracı çağırmadan önceki kısa bir metinde ya da LL-19’da gördüğümüz thinking block’larında oluyor.', hot: ['thought'] },
+    { caption: 'Eylem. Model düz metin bir Action satırı yerine yapılandırılmış bir tool_use block’u üretiyor. Argümanlar şemaya uygun bir JSON nesnesi olarak geldiği için program artık köşeli parantezleri ayrıştırmak zorunda kalmıyor.', hot: ['action'] },
+    { caption: 'Durma. Eskiden modeli durdurmak için stop sequence gerekiyordu. Şimdi model araç çağırdığında cevabı kendisi bitiriyor ve API bunu stop_reason alanında “tool_use” diye bildiriyor.', hot: ['stop'] },
+    { caption: 'Gözlem. Program aracı çalıştırıp sonucu bir sonraki kullanıcı mesajında tool_result block’u olarak gönderiyor. tool_use_id alanı, sonucun hangi çağrıya ait olduğunu belirtiyor ve döngü buradan bir sonraki tura geçiyor.', hot: ['obs'] },
+  ]}
+  note="İkinci paneldeki satırlar Anthropic Messages API’sinin alan adlarını kullanıyor (Aralık 2026’da kontrol edildi). OpenAI API’sinde aynı yapı tool_calls alanı ve role: “tool” mesajlarıyla kuruluyor."
+/>
+
+Şekle bakınca native tool use’un ReAct’i daha sağlam bir zemine taşıdığını görüyorsun. Döngünün mantığı tamamen aynı. Model bir sonraki adımı seçiyor, program aracı çalıştırıyor, sonuç modele geri dönüyor ve model ona göre devam ediyor. Değişen, satırların düz metin yerine yapılandırılmış block’lar olması ve durma kararının API’nin kendisine bırakılması.
+
+Düşünce adımında bir incelik var. Claude’un güncel modellerinde (Aralık 2026) düşünme varsayılan olarak açık ve model araç çağrıları arasında da düşünebiliyor. Bu düşünce LL-19’da anlattığımız thinking block’larında oluyor ve API düşüncenin ham metnini hiçbir zaman döndürmüyor. Varsayılan ayarda thinking block’u metinsiz geliyor, `display: "summarized"` ayarıyla da ancak bir özetini görebiliyorsun. Yani bugün “Thought” satırı çoğu durumda izde açıkça görünmüyor, ama modelin içinde aynı işi yapıyor. Modelin ne yapmaya çalıştığını izde görmek istiyorsan system prompt’ta ondan her araç çağrısından önce kısa bir cümleyle ne yapacağını yazmasını isteyebilirsin. Yalnız LL-19’daki uyarıyı unutma, bu cümleler modelin kararını nasıl verdiğinin güvenilir bir kaydı sayılmaz.
+
+## 7. Basit bir döngü
+
+Şimdi aynı döngüyü Anthropic Python SDK’si ile kuralım. Kodun iskeleti aşağıdaki beş adımdan oluşuyor ve bu beş adım, birinci şekilde izlediğimiz döngünün koddaki karşılığı.
+
+<Steps
+  n={5}
+  caption="Native tool use ile ReAct döngüsü"
+  steps={[
+    { label: '1 · Tanımla', code: 'tools=[…]', note: 'Her araç için ad, açıklama ve argümanların JSON şeması.' },
+    { label: '2 · Sor', code: 'messages.create', note: 'Mesaj geçmişini ve araçları modele gönder.' },
+    { label: '3 · Kontrol et', code: 'stop_reason', note: '“tool_use” değilse model işini bitirdi, döngüden çık.' },
+    { label: '4 · Çalıştır', code: 'tool_result', note: 'Her tool_use block’u için aracı çalıştır, sonuçları tek bir user mesajında geri gönder.' },
+    { label: '5 · Sınırla', code: 'MAKS_ADIM', note: 'Model döngüye takılırsa diye tur sayısına bir üst sınır koy.' },
+  ]}
+/>
+
+```python title="react_native.py"
+# pip install anthropic
+import json
+import anthropic
+
+client = anthropic.Anthropic()   # ANTHROPIC_API_KEY ortam değişkenini okur
+MODEL = "claude-sonnet-5-6"      # Aralık 2026’da güncel; tek satırdan değiştirilebilir
+
+def siparis_bul(siparis_no):
+    return {"4817": {"durum": "kargoya verildi", "takip_no": "TR55102"}}.get(
+        siparis_no, {"hata": "sipariş bulunamadı"})
+
+def kargo_takip(takip_no):
+    return {"TR55102": {"konum": "İzmir aktarma merkezi", "tahmini_teslim": "Cuma"}}.get(
+        takip_no, {"hata": "takip numarası bulunamadı"})
+
+ARACLAR = {"siparis_bul": siparis_bul, "kargo_takip": kargo_takip}
+TOOLS = [
+    {"name": "siparis_bul",
+     "description": "Sipariş numarasıyla siparişin durumunu ve kargo takip numarasını döndürür.",
+     "input_schema": {"type": "object",
+                      "properties": {"siparis_no": {"type": "string"}},
+                      "required": ["siparis_no"]}},
+    {"name": "kargo_takip",
+     "description": "Kargo takip numarasıyla kargonun konumunu ve tahmini teslim gününü döndürür.",
+     "input_schema": {"type": "object",
+                      "properties": {"takip_no": {"type": "string"}},
+                      "required": ["takip_no"]}},
+]
+SYSTEM = ("Bir e-ticaret şirketinin müşteri destek asistanısın. Bilgiyi araçlardan al, "
+          "araçlardan gelmeyen bir bilgiyi uydurma. Her araç çağrısından önce ne yapacağını "
+          "tek cümleyle yaz.")
+
+messages = [{"role": "user", "content": "4817 numaralı siparişim nerede? "
+                                        "Cumartesi doğum günü hediyesi, yetişir mi?"}]
+MAKS_ADIM = 6
+for adim in range(MAKS_ADIM):
+    yanit = client.messages.create(model=MODEL, max_tokens=4000, system=SYSTEM,
+                                   tools=TOOLS, messages=messages)
+    messages.append({"role": "assistant", "content": yanit.content})
+    for block in yanit.content:
+        if block.type == "text":
+            print("Model:", block.text)
+        elif block.type == "tool_use":
+            print("Action:", block.name, block.input)
+    if yanit.stop_reason != "tool_use":       # end_turn, max_tokens, refusal…
+        break
+    sonuclar = []
+    for block in yanit.content:
+        if block.type == "tool_use":
+            gozlem = ARACLAR[block.name](**block.input)
+            print("Observation:", gozlem)
+            sonuclar.append({"type": "tool_result", "tool_use_id": block.id,
+                             "content": json.dumps(gozlem, ensure_ascii=False)})
+    messages.append({"role": "user", "content": sonuclar})
+else:
+    print(f"{MAKS_ADIM} turda bitmedi, döngü durduruldu.")
+```
+
+Kodda birkaç noktaya dikkat etmeni isterim. Modelin cevabını (`yanit.content`) metne çevirmeden, olduğu gibi geçmişe ekliyoruz, çünkü içinde tool_use ve thinking block’ları var ve bir sonraki istekte model bunları görmek zorunda. Model bir turda birden fazla aracı aynı anda çağırabildiği için bütün tool_use block’larını dolaşıyor ve sonuçların hepsini tek bir user mesajında geri gönderiyoruz. Döngüden çıkma koşulu olarak sadece `end_turn`’e bakmıyoruz, `tool_use` dışındaki her durumda çıkıyoruz. Böylece cevap uzunluk sınırına takıldığında (`max_tokens`) ya da model isteği reddettiğinde (`refusal`) döngü boşuna dönmüyor. Son olarak `MAKS_ADIM` ile tur sayısına bir üst sınır koyuyoruz.
+
+Anthropic SDK’sinde bu döngüyü senin yerine çalıştıran bir yardımcı da var (*tool runner*). Gerçek bir projede onu kullanmak daha az kod demek, ama döngüyü bir kez elle yazmak neyin neden olduğunu görmek için çok öğretici. Bu döngünün ne zaman bir agent’a dönüştüğünü ve modelin kendi planını yaptığı daha uzun görevleri AG-03’te konuşacağız.
+
+## 8. Nerede tökezliyor?
+
+ReAct döngüsü basit, ama gerçek kullanımda sık görülen birkaç sorun var. Makaledeki hata analizinde gördüklerimizle bugünkü sistemlerde karşılaşılanlar büyük ölçüde örtüşüyor.
+
+<KeyList
+  items={[
+    { k: 'DÖNGÜ', t: 'Aynı adımı tekrarlamak.', d: 'Model işe yaramayan bir aramayı küçük değişikliklerle tekrar tekrar yapabiliyor. Makalede ReAct hatalarının en büyük grubu bu tür akıl yürütme hatalarıydı. Tur sayısına üst sınır koymak ve aynı çağrıyı tekrar edenleri yakalamak işe yarıyor.' },
+    { k: 'ARAÇ', t: 'Kötü gözlem, kötü cevap.', d: 'Arama boş ya da alakasız dönerse model buradan toparlanamayabiliyor. Araç açıklamalarını net yazmak ve hata durumunda “bulunamadı, şunu dene” gibi yol gösteren mesajlar döndürmek modelin işini kolaylaştırıyor.' },
+    { k: 'GÜVEN', t: 'Gözlem de bir girdi.', d: 'Bir web sayfasından ya da e-postadan gelen gözlem talimat içerebilir ve model bunu uygulamaya kalkabilir. Bu dolaylı prompt injection, LL-21’de gördüğümüz ve PR-17’de ayrıntılı açacağımız konu.' },
+    { k: 'BEDEL', t: 'Her tur context’i büyütüyor.', d: 'Her Thought, Action ve Observation bir sonraki istekte tekrar gönderiliyor. Uzun bir döngüde context window hızla doluyor ve maliyet artıyor (LL-10). Bunu yönetmek PR-20’nin konusu.' },
+  ]}
+/>
+
+<Callout type="hata">
+Sık yapılan hata, modelin izde yazdığı açıklamayı aracın gerçek sonucuyla karıştırmak. Bir izde “siparişi kontrol ettim, teslim edilmiş” diye bir cümle görmen, o aracın gerçekten çağrıldığını göstermez. 2. şekildeki gibi model bir sonucu kendisi uydurmuş olabilir. Bu yüzden loglarında modelin metnini esas alma, programının çalıştırdığı tool_use ve tool_result kayıtlarına bak.
+</Callout>
+
+## 9. Kendin dene
+
+Bu bölümde üç deney var. İlki API anahtarı gerektirmiyor ve döngünün iskeletini, özellikle de stop sequence’in neyi kesip attığını kendi bilgisayarında görmeni sağlıyor. İkincisi aynı metin içi döngüyü gerçek bir modelle çalıştırıyor. Üçüncüsü ise hiç kod yazmadan bir sohbet ekranında yapılabiliyor.
+
+### 9.1. Modelsiz bir ReAct döngüsü
+
+Bu script’te gerçek bir model yerine önceden yazılmış çıktılar kullanıyoruz. Bu sahte “model” her seferinde kendi Observation satırını da uyduruyor, tıpkı 2. şekildeki gibi. Döngü bu kısmı kesip atıyor ve yerine aracın gerçek sonucunu koyuyor.
+
+```python title="react_oyuncak.py"
+# Ek paket gerekmez, sadece Python 3.
+import json
+import re
+
+# İki sahte araç: gerçekte bunlar bir veritabanı ya da kargo API’si olurdu.
+SIPARISLER = {"4817": {"durum": "kargoya verildi", "takip_no": "TR55102"}}
+KARGOLAR = {"TR55102": {"konum": "İzmir aktarma merkezi", "tahmini_teslim": "Cuma"}}
+
+def siparis_bul(no):
+    return SIPARISLER.get(no, {"hata": "sipariş bulunamadı"})
+
+def kargo_takip(no):
+    return KARGOLAR.get(no, {"hata": "takip numarası bulunamadı"})
+
+ARACLAR = {"siparis_bul": siparis_bul, "kargo_takip": kargo_takip}
+
+# Gerçek bir LLM yerine önceden yazılmış çıktılar. Dikkat et: "model" her seferinde
+# kendi Observation satırını da uyduruyor. Döngü bu kısmı kesip atacak.
+SAHTE_MODEL = [
+    'Thought: Önce siparişin durumuna bakmalıyım.\n'
+    'Action: siparis_bul[4817]\n'
+    'Observation: {"durum": "teslim edildi"}',
+    'Thought: Sipariş kargoya verilmiş. Kargonun nerede olduğuna bakayım.\n'
+    'Action: kargo_takip[TR55102]\n'
+    'Observation: {"konum": "dağıtımda"}',
+    'Thought: Tahmini teslim cuma, yani cumartesiden bir gün önce.\n'
+    'Final Answer: Siparişiniz kargoda (takip no TR55102) ve şu an İzmir aktarma '
+    'merkezinde. Tahmini teslim cuma, yani cumartesiye yetişmesi bekleniyor.',
+]
+
+def model(prompt, adim):
+    metin = SAHTE_MODEL[adim]
+    return metin.split("\nObservation:")[0]  # stop sequence’in yaptığı iş
+
+prompt = "Question: 4817 numaralı siparişim cumartesiye yetişir mi?\n"
+MAKS_ADIM = 5  # sonsuz döngüye karşı üst sınır
+for adim in range(MAKS_ADIM):
+    cikti = model(prompt, adim)
+    prompt += cikti + "\n"
+    print(cikti)
+    if "Final Answer:" in cikti:
+        break
+    eslesme = re.search(r"Action: (\w+)\[(.*?)\]", cikti)
+    if not eslesme:
+        gozlem = {"hata": "Action satırı okunamadı"}
+    else:
+        ad, arguman = eslesme.groups()
+        arac = ARACLAR.get(ad)
+        gozlem = arac(arguman) if arac else {"hata": f"{ad} diye bir araç yok"}
+    satir = "Observation: " + json.dumps(gozlem, ensure_ascii=False)
+    prompt += satir + "\n"
+    print(satir)
+else:
+    print(f"{MAKS_ADIM} adımda cevap çıkmadı, döngü durduruldu.")
+```
+
+Script’i çalıştırdığında ekranda birinci şekildeki izin aynısını görmelisin. Uydurma `"teslim edildi"` ve `"dağıtımda"` gözlemleri hiçbir yerde görünmüyor, onların yerine araçlardan gelen gerçek sonuçlar duruyor. Sonra şunu dene. `model()` fonksiyonundaki `split` satırını silip sadece `return metin` yaz ve script’i tekrar çalıştır. Uydurma gözlemlerin metne karıştığını, gerçek gözlemlerin de onların arkasına eklendiğini göreceksin. İkinci olarak `SAHTE_MODEL`’in ilk elemanındaki aracı `siparis_ara[4817]` diye değiştir ve programın modele “böyle bir araç yok” gözlemini nasıl döndürdüğüne bak.
+
+### 9.2. Aynı döngü, gerçek bir modelle
+
+9.1’deki `model()` fonksiyonunu gerçek bir API çağrısıyla değiştirmek için 5. bölümdeki prompt’u system prompt olarak kullanabilir ve `stop_sequences` parametresiyle modeli “Observation:” dizisinde durdurabilirsin. Bu çağrı bir API anahtarı gerektiriyor.
+
+```python title="react_metin.py"
+# pip install anthropic
+import anthropic
+
+client = anthropic.Anthropic()
+REACT_PROMPT = "..."  # 5. bölümdeki prompt, son satırdaki Question kısmı olmadan
+
+def model(prompt, adim):
+    yanit = client.messages.create(
+        model="claude-sonnet-5-6", max_tokens=4000,  # düşünme token’ları da bu sınıra dahil
+        system=REACT_PROMPT,
+        stop_sequences=["Observation:"],
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return "".join(b.text for b in yanit.content if b.type == "text").strip()
+```
+
+Bu sürümde iz bir user mesajının içinde büyüyor ve model her turda metnin tamamını yeniden görüyor. Çalıştığını gördükten sonra 7. bölümdeki native sürümle karşılaştır. İkisi aynı işi yapıyor, ama native sürümde ne regex’e ne de stop sequence’e ihtiyaç var.
+
+### 9.3. Sohbet ekranında araç sen ol
+
+Kod yazmadan da döngüyü hissedebilirsin. Claude ya da ChatGPT’de yeni bir sohbet aç ve 5. bölümdeki prompt’u yapıştır, `{musteri_maili}` yerine de kendi uydurduğun bir müşteri sorusunu yaz. Prompt’un sonuna “Her Action satırından sonra dur ve Observation’ı benim yazmamı bekle.” cümlesini ekle. Model bir Action yazdığında aracı sen oynuyorsun ve Observation satırını elle yazıp gönderiyorsun. Bir turda bilerek kötü bir sonuç ver, örneğin “sipariş bulunamadı” yaz. Modelin bir sonraki Thought’ta buna nasıl tepki verdiğine, müşteriden sipariş numarasını tekrar mı istediğine yoksa bir şey mi uydurduğuna bak. Bence bu deney, ReAct’te Observation satırının neden bu kadar önemli olduğunu en hızlı gösteren yol.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Sadece chain-of-thought kullanan bir model, bir siparişin nerede olduğu sorusunda neden yanılabilir?', a: 'Çünkü düşünce zinciri modelin kendi bilgisiyle sınırlı. Model bu siparişi hiç görmediği için düşünürken genel kalıplara dayanıyor ve makul görünen bir durum uyduruyor. Düşünmek var olan bilgiyi işliyor ama yeni bilgi getirmiyor.' },
+    { q: 'ReAct’te Thought, Action ve Observation satırlarını kim yazıyor?', a: 'Thought ve Action satırlarını model yazıyor. Observation satırını ise her zaman modelin etrafındaki program, aracı gerçekten çalıştırdıktan sonra yazıyor.' },
+    { q: 'Metin içi ReAct’te stop sequence neden gerekli?', a: 'Durdurulmazsa model Action’dan sonra yazmaya devam ediyor ve Observation satırını da kendisi uyduruyor. Stop sequence, model “Observation:” yazmaya başladığı anda üretimi kesiyor ve böylece program gerçek sonucu ekleyebiliyor.' },
+    { q: 'Makalede HotpotQA’da tek başına ReAct, CoT’nin biraz gerisinde kaldı. Bu ReAct’in işe yaramadığı anlamına mı geliyor?', a: 'Hayır. ReAct’in hataları çoğunlukla işe yaramayan arama sonuçlarından ve tekrara düşen akıl yürütmeden geldi ve hiçbiri uydurma değildi. CoT’nin hatalarının %56’sı ise uydurmaydı. İki yöntemin birleşimi her iki veri setinde de en iyi sonucu verdi.' },
+    { q: 'Act (düşünmeden araç çağırmak) neden ReAct kadar iyi çalışmıyor?', a: 'Çünkü bir sonraki adımı seçmek, gözlemi yorumlamak ve ne zaman duracağına karar vermek de akıl yürütme gerektiriyor. Thought satırları olmadan model hedefi kaybedebiliyor, yanlış aracı çağırabiliyor ya da sorunun bir kısmını cevapsız bırakabiliyor. ALFWorld’de ReAct %71, Act %45 başarı elde etti.' },
+    { q: 'Native tool use’ta Action ve Observation satırlarının karşılığı ne?', a: 'Action’ın karşılığı modelin ürettiği tool_use block’u, Observation’ın karşılığı ise programın bir sonraki user mesajında gönderdiği tool_result block’u. Durma kararını stop sequence yerine API’nin stop_reason: “tool_use” alanı bildiriyor.' },
+    { q: 'Tool use döngüsünde neden sadece end_turn’e bakmak yerine “tool_use değilse çık” koşulu kullanılıyor?', a: 'Çünkü cevap max_tokens sınırına takılabilir ya da model isteği reddedebilir (refusal). Bu durumlarda tool_use block’u yok ve sadece end_turn’e bakan bir döngü boşuna dönmeye devam eder.' },
+    { q: 'Bir web sayfasından gelen Observation neden risk taşıyabilir?', a: 'Gözlem de modelin okuduğu bir metin ve içine gizlenmiş talimatlar barındırabilir. Model bunları kullanıcının isteği sanıp uygulayabilir. Bu dolaylı prompt injection ve PR-17’nin konusu.' },
+  ]}
+/>

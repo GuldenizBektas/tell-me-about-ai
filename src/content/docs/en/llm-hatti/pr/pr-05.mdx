@@ -4,4 +4,319 @@ code: "PR-05"
 line: "pr"
 order: 5
 shortName: "Zero-shot"
+subtitle: Asking for a task without a single example. Why can the model do it, and when isn’t it enough?
+description: "What zero-shot prompting is, how it differs from one-shot and few-shot, how instruction tuning lets a model do a task without examples (FLAN, InstructGPT), which parts a good example-free prompt has, and when zero-shot is enough and when it isn’t. With a customer email classification example and interactive figures."
+why: "Most of the prompts you write every day are already zero-shot. If you know when that’s enough you won’t write examples you don’t need, and if you notice early that it isn’t, you’ll switch to the right tool."
+quip: "Before you add examples, check whether you actually need them."
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · Claude docs
+    note: The official prompting guide for current Claude models. The “Be clear and direct” and “Add context” sections describe a good example-free prompt, and “Use examples effectively” covers what to do when zero-shot isn’t enough.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: GUIDE
+    title: Zero-Shot Prompting
+    source: DAIR.AI · Prompt Engineering Guide
+    note: A short page. It sums up zero-shot and its link to instruction tuning with a sentiment classification example.
+    url: https://www.promptingguide.ai/techniques/zeroshot
+  - kind: COURSE
+    title: Prompt Engineering Interactive Tutorial
+    source: Anthropic · GitHub course
+    note: Exercises on clear instructions and output format. It was written for the now-retired Claude 3 models and is no longer maintained (it is being archived in December 2026), so use it for practice and follow the current guide where the two differ.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown et al.
+    year: 2020
+    note: The GPT-3 paper. It defines zero-shot, one-shot and few-shot as the number of examples in the prompt and compares all three.
+    url: https://arxiv.org/abs/2005.14165
+  - title: Finetuned Language Models Are Zero-Shot Learners
+    authors: Wei et al.
+    year: 2021
+    note: FLAN. Training a 137B-parameter model on more than 60 tasks phrased as instructions clearly improved its zero-shot performance on tasks it had never seen.
+    url: https://arxiv.org/abs/2109.01652
+  - title: Training language models to follow instructions with human feedback
+    authors: Ouyang et al.
+    year: 2022
+    note: InstructGPT. The SFT and RLHF pipeline behind today’s assistants understanding an instruction from a single sentence.
+    url: https://arxiv.org/abs/2203.02155
+  - title: Large Language Models are Zero-Shot Reasoners
+    authors: Kojima et al.
+    year: 2022
+    note: Zero-shot chain-of-thought with the sentence “Let’s think step by step”. Details in PR-07.
+    url: https://arxiv.org/abs/2205.11916
+sideNote: In this station “zero-shot” means the prompt contains no worked examples. The prompt can still hold instructions, context and rules; what’s missing is an example shown as “this input, this answer”. Prompts with examples are the topic of PR-06, and step-by-step reasoning is the topic of PR-07.
+seeAlso: [PR-04, PR-06, PR-07, LL-08]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr05ShotCount from '../../../../../components/mdx/Pr05ShotCount.astro';
+import Ll08BeforeAfter from '../../../../../components/mdx/Ll08BeforeAfter.astro';
+import Pr05Builder from '../../../../../components/mdx/Pr05Builder.astro';
+import Pr05Tester from '../../../../../components/mdx/Pr05Tester.astro';
+import Pr05Decide from '../../../../../components/mdx/Pr05Decide.astro';
+
+In PR-01 we took a prompt apart and said one of its parts was “examples”. In PR-02 we sharpened the instruction, in PR-03 we looked at the system prompt, and in PR-04 we gave the model a role. In this station we’ll take a step back and ask a very simple question: what happens if we leave the examples out entirely? Almost every request you type into a chat window, like “summarize this text” or “translate this email into Spanish”, already has no examples in it. In other words, you’ve been writing zero-shot prompts every day without noticing.
+
+By the end of this station you’ll be able to answer three questions. First, what exactly does zero-shot mean, and how is it different from one-shot and few-shot? Second, how can a model do a task without seeing a single example, and where does that ability come from? Third, when is an example-free prompt enough, and when do you need to add examples, give context or make room for the model to think? Throughout the station we’ll use the running example of this line and try to sort the emails a company receives from customers into four categories.
+
+## 1. What does zero-shot mean?
+
+“Shot” here means a try or an attempt, and it refers to the number of worked examples shown to the model in the prompt. The 2020 GPT-3 paper is what made these terms common in their current sense. Its authors tested the model in three ways. In the *few-shot* setting they gave the model a description of the task along with a few worked examples, in the *one-shot* setting they gave it a single example, and in the *zero-shot* setting they gave it only the description and no examples at all. In all three cases the model’s weights were left untouched, and the only thing that changed was the content of the prompt.
+
+The figure below shows the same task in all three settings. Use the buttons at the top to change the number of examples, and watch how the prompt grows and what does and doesn’t change in the boxes underneath.
+
+<Pr05ShotCount
+  n={1}
+  label="Same task, different numbers of examples"
+  task="Sort the customer email into one of these categories: billing, tech_support, return_exchange, other. Write only the label."
+  examples={[
+    { i: 'Email: The address on my invoice is wrong.', o: 'billing' },
+    { i: 'Email: The app freezes when it starts.', o: 'tech_support' },
+    { i: 'Email: I don’t like the color of the sweater and want to return it.', o: 'return_exchange' },
+  ]}
+  input="Email: The shoes are too small, can I swap them for a size up?"
+  answer="return_exchange"
+  modes={[
+    { k: 0, title: 'ZERO-SHOT · 0 EXAMPLES', caption: 'In the zero-shot setting the prompt holds only the instruction and the new email to classify. The model gives the answer “return_exchange” without ever seeing a worked example, just by reading the instruction.' },
+    { k: 1, title: 'ONE-SHOT · 1 EXAMPLE', caption: 'In the one-shot setting we added a single worked example under the instruction. From it the model sees the shape of the answer once more, namely that only the label should be written. The prompt got a little longer, but nothing changed in the model itself.' },
+    { k: 3, title: 'FEW-SHOT · 3 EXAMPLES', caption: 'In the few-shot setting there are three examples. They start to show the model where the boundaries between categories lie, but the prompt grew again and these tokens have to be sent with every request. In all three settings the weights stayed the same, and the only thing that changed was the text the model reads.' },
+  ]}
+  text={{ task: 'INSTRUCTION', example: 'EXAMPLE', input: 'NEW INPUT', answer: 'EXPECTED ANSWER', weights: 'MODEL WEIGHTS', same: 'unchanged', tokens: 'PROMPT LENGTH (TOKENS)' }}
+  note="The token count is a rough estimate of a quarter of the character count, so it’s approximate. The real number depends on the model’s tokenizer (LL-02)."
+/>
+
+The most important box in the figure is the one in the middle, the one that says the weights didn’t change. In fine-tuning the model’s parameters are updated and the model changes permanently, as we saw in LL-08 and LL-13. With zero-shot, one-shot and few-shot the model learns nothing. It just looks at the text in front of it and produces the most fitting continuation. As you may remember from LL-10, to the model a prompt is nothing more than the tokens in its context window. Adding examples means adding a few more lines to those tokens, and once the request is over the model forgets the examples completely.
+
+The word zero-shot also has an older meaning in machine learning. A model recognizing a class it never saw during training is called zero-shot as well, and CLIP, which we met in LL-G4, classifying photos without using any of ImageNet’s labeled training examples is a famous case of it. What the two meanings share is not needing examples prepared specifically for the task. In this station I’ll use the word in the prompting sense, meaning there are no worked examples in the prompt.
+
+## 2. How does the model know what to do?
+
+At first glance zero-shot looks completely natural, because you don’t have to show a person an example when you ask them to “put this email in the right category”. For the base model we met in LL-07, though, things are very different. The base model was trained to predict the continuation of text on the internet, and it reads anything you give it as the beginning of a document. In the figure below we give the same example-free prompt to a base model and to a model that went through instruction tuning. You can step through with NEXT or press PLAY to watch it from start to finish.
+
+<Ll08BeforeAfter
+  n={2}
+  label="Same zero-shot prompt, two models"
+  prompt={'Sort the customer email below into one of these categories: billing, tech_support, return_exchange, other.\n\nEmail: The shoes are too small, can I swap them for a size up?'}
+  base={{ title: 'BASE MODEL', sub: 'pre-training only', out: '\n\nEmail: My order still hasn’t arrived, when will it ship?\n\nEmail: The same charge shows up twice on my invoice.\n\nEmail: I forgot my password, how do I reset it?\n\nSort the customer email below into one of these' }}
+  sft={{ title: 'INSTRUCT MODEL', sub: 'pre-training + instruction tuning', pre: '<|start_header_id|>user<|end_header_id|>\n\n', post: '<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n', out: 'return_exchange', stop: '<|eot_id|>' }}
+  frames={[
+    { caption: 'We give both models the same example-free prompt. It has an instruction and an email to classify, and no worked examples at all. The two models know almost exactly the same things, because both went through the same pre-training.', base: 0, sft: 0 },
+    { caption: 'The base model doesn’t see the instruction as a task. It reads the text as the top of a worksheet or a dataset, and decides the most likely continuation of that document is more emails. So it starts adding new emails to the list.', base: 0.45, sft: 0, focus: 'base' },
+    { caption: 'The base model doesn’t stop, because on a worksheet one question is followed by the next. It probably knows what the categories mean, but it never learned to treat an instruction as a request it should carry out.', base: 1, sft: 0, focus: 'base' },
+    { caption: 'The text going to the instruct model is wrapped in a chat template. The purple tokens mean “the user is speaking now” and “it’s the assistant’s turn”. During instruction tuning the model saw thousands of examples where this pattern was followed by an answer that carried out the instruction.', base: 1, sft: 0, tpl: true, focus: 'sft' },
+    { caption: 'The instruct model writes a single label and stops. We never showed it an example of this task, but because it learned the behavior “read the instruction and carry it out” during training, it can do a new task without examples too. That is exactly what makes zero-shot possible.', base: 1, sft: 1, tpl: true },
+  ]}
+  note="The outputs are illustrative. The chat template tokens come from the Llama 3 family; section 4 of LL-08 explains them in detail."
+/>
+
+The difference in the figure shows that zero-shot is really a product of training. The base model also has the knowledge it needs for the task, so it probably knows that “can I swap them” is an exchange request. What it lacks is the ability to recognize the instruction as a request. Instruction tuning, which we covered in LL-08, teaches exactly this behavior by showing the model thousands of different “instruction and good answer” examples. The model doesn’t memorize individual tasks during training. It generalizes the pattern “when an instruction arrives, carry it out”, and it can apply that pattern to tasks it has never seen before.
+
+The first work to test this idea systematically was the FLAN paper, published in 2021 by Wei and colleagues at Google. Its title is the topic of this very station: *Finetuned Language Models Are Zero-Shot Learners*. The team trained a 137-billion-parameter base model on more than 60 NLP tasks rewritten as instructions, and then tested it on kinds of tasks it had never seen in training. The instruction-tuned model beat the zero-shot result of the 175-billion-parameter GPT-3 on 20 of the 25 tasks they evaluated. In other words, a smaller model did better on example-free tasks simply because it had learned to follow instructions. The InstructGPT paper a year later pushed the same path further with human feedback (LL-09), and every chat model you use today has gone through this pipeline.
+
+<Callout type="not">
+Even before instruction tuning there was a way to get zero-shot work out of a base model, and that was to disguise the request as the natural continuation of a document. In the GPT-2 paper, for example, the authors got summaries by writing “TL;DR:” after an article, because on the internet that phrase is usually followed by a short summary. The trick worked, but it was fragile and you had to find the right disguise for every task. Instruct models made it possible to write the request as a plain instruction.
+</Callout>
+
+## 3. How do you build a good zero-shot prompt?
+
+A zero-shot prompt having no examples doesn’t mean it should be short or careless. Since there are no examples, the model has to work out what the task is, which answers are acceptable and what to do in edge cases from your instruction alone. So a good zero-shot prompt is one that puts into words everything examples would otherwise show.
+
+Let’s build one. In the figure below we try to classify an email from a customer whose headphones broke and whose invoice also has a mistake on it. At this company, if a customer wants a product replaced, the email goes to the returns and exchanges team even when the product is faulty. At each step we add one piece to the prompt and watch how the model’s answer changes. The faded lines are the pieces we haven’t added yet.
+
+<Pr05Builder
+  n={3}
+  label="Building an example-free prompt step by step"
+  lines={[
+    { t: 'Classify this email.', step: 0 },
+    { t: 'Categories: billing, tech_support, return_exchange, other.', step: 1 },
+    { t: 'Answer with a single label only and write nothing else.', step: 2 },
+    { t: 'If the customer wants to send the product back, swap it or get their money back, choose return_exchange, even if the product is faulty.', step: 3 },
+    { t: 'If the email covers more than one topic, choose based on the action the customer mainly wants. If none fit, write other.', step: 3 },
+  ]}
+  input="The right side of the headphones doesn’t work, can you swap them for a new pair? Also, my address is wrong on the invoice."
+  frames={[
+    { verdict: 'bad', out: 'This email is a negative-toned complaint from a customer unhappy with a product they bought. The customer raises two issues: faulty headphones and a wrong address on the invoice. Urgency: medium.', caption: 'When we only said “classify”, the model had to guess what to classify by, and it wrote something about tone, topic and urgency. The model did its job, but it had no way of knowing the categories we had in mind.' },
+    { verdict: 'mid', out: 'This email fits two categories. The headphones not working falls under tech_support, and the address mistake under billing. Since the customer wants to replace the product, return_exchange could also be considered. The best category is probably tech_support.', caption: 'Once we listed the categories, the model started thinking within the right set of labels, but it answered with a long explanation. A person can read that answer, but a program that routes the email to the right team automatically can’t.' },
+    { verdict: 'mid', out: 'tech_support', caption: 'We described the output format, and now a single label comes back. But by our company’s rule this label is wrong, because the customer wants a replacement and that job goes to the returns team. The model had no way of knowing this internal rule.' },
+    { verdict: 'ok', out: 'return_exchange', caption: 'We added two rules for edge cases. The first ties replacing a faulty product to the returns team, and the second says what to look at when there is more than one topic and what to do when no category fits. Now the model gives the label we want.' },
+    { verdict: 'ok', out: 'return_exchange', caption: 'Look at the finished prompt as a whole. There isn’t a single worked example in it, so it is still a zero-shot prompt. But it spells out the task, the list of labels, the output format and the edge-case rules. We’ve put into words everything examples would have shown.' },
+  ]}
+  text={{ prev: '← BACK', next: 'NEXT →', play: 'PLAY ▶', prompt: 'PROMPT', input: 'EMAIL', output: 'MODEL ANSWER (ILLUSTRATIVE)', verdicts: { bad: 'USELESS', mid: 'INCOMPLETE', ok: 'CORRECT' } }}
+  note="The model answers are illustrative, but each kind of mistake is a common behavior in real models. You can try it yourself with the code in section 7."
+/>
+
+The four steps in the figure match the four parts of a good zero-shot prompt. The first is the task itself. “Classify” on its own is a vague word, because an email can be classified by topic, sentiment, urgency or language. The second is the list of acceptable answers, the label space. Without seeing that list the model can’t know which categories we use. The third is the output format. If a program is going to read the answer, you need to say exactly what shape it will come in, and we’ll see sturdier ways to do this in PR-10. The fourth is the edge-case rules, meaning what to do when two categories overlap or none of them fit.
+
+What these four parts have in common is that they all move knowledge from your head into the model. That’s why Anthropic’s prompting guide compares Claude to a brilliant but new employee. Someone like that knows the job in general, but can’t know the company’s internal rules or what you mean. We saw this as the new-hire test in PR-02, and it matters even more in a zero-shot prompt, because the model doesn’t get to infer anything from examples either. The guide makes one more suggestion. If you also write the reason behind a rule, the model can generalize it better. For example, when you say “send faulty product replacements to the returns team, because they ship the new product”, the model can also make the right call in a similar case the rule doesn’t mention.
+
+<PullQuote>Before you add examples, check whether you actually need them.</PullQuote>
+
+## 4. When is zero-shot enough?
+
+With today’s assistant models zero-shot is a good starting point for most tasks, and I think starting every prompt without examples is the right habit. There’s a practical reason for this. Because examples are tokens sent again with every request, they add cost and latency, and they can also pull the model toward the style and length of the examples. We’ll look at this copying effect in detail in PR-06. So trying without examples first, and adding examples only once they actually solve a problem, is the cheaper and cleaner path.
+
+The tasks where zero-shot is usually enough have something in common. They are tasks the model saw very often in pre-training and instruction tuning, and that a person would understand from a one-sentence instruction. Summarizing text, translating from one language to another, rewriting a paragraph to be more formal or simpler, pulling standard details such as names, dates and amounts out of a text, classifying with labels everyone understands the same way, such as “positive, negative, neutral”, and general knowledge questions all belong here. In these tasks the model doesn’t have to guess what you mean, because the definition of the task already rests on a shared understanding.
+
+There’s a second condition too. All the rules of the task should fit into a short instruction. In the example in section 3, four categories and two edge-case rules were enough, because the rules were few and clear. As the number of categories grows and the boundaries between them blur, the instruction gets longer, and at some point the rules start to contradict each other.
+
+## 5. When isn’t zero-shot enough?
+
+We can group the cases where zero-shot falls short into four. In the figure below we classify six realistic customer emails with two different zero-shot prompts. The first version has only the label names, and in the second we also wrote what each label means. Switch versions with the buttons at the top, then click an email to read why the model got it right or wrong.
+
+<Pr05Tester
+  n={4}
+  label="Two zero-shot versions, six emails"
+  versions={[
+    { title: 'VERSION 1 · LABELS ONLY', prompt: 'Sort the customer email into one of these categories: billing, tech_support, return_exchange, other. Write only the label.' },
+    { title: 'VERSION 2 · LABEL DEFINITIONS', prompt: 'Sort the customer email into one of these categories. Write only the label.\nbilling: payment, charges, double charges and invoice details.\ntech_support: app, account and login problems.\nreturn_exchange: a request to send back, swap or get a refund for a product, even if it is faulty.\nother: sales, quotes and anything that doesn’t fit the above.' },
+  ]}
+  items={[
+    { t: 'My card was charged twice for the same order, can you refund one of them?', gold: 'billing', preds: ['return_exchange', 'billing'], why: ['The model saw the word “refund” and chose return_exchange. At this company, though, double charges belong to the accounting team, and the label names alone weren’t enough to draw that line.', 'Since the definition puts “double charges” explicitly under billing, the model gave the right label. This is an example of telling the model an internal rule it couldn’t have known.'] },
+    { t: 'I can’t log in to the app and the password reset email never arrives.', gold: 'tech_support', preds: ['tech_support', 'tech_support'], why: ['This email needs no definition, because “I can’t log in” is something everyone reads as tech support. Clear cases like this are exactly where zero-shot works most comfortably.', 'Both versions got it right. In clear cases adding a definition doesn’t change the result, it only makes the prompt a little longer.'] },
+    { t: 'The shoes I bought are too small, I’d like to swap them for a size up.', gold: 'return_exchange', preds: ['return_exchange', 'return_exchange'], why: ['“I’d like to swap them” points straight at return_exchange, and the model got it right without examples.', 'Both versions got it right, because the case follows the same way from the label name and from the definition.'] },
+    { t: 'The right side of the headphones doesn’t work, can you send me a new pair?', gold: 'return_exchange', preds: ['tech_support', 'return_exchange'], why: ['The model looked at “doesn’t work” and said tech_support. That’s a reasonable guess, but by the company’s rule a customer asking for a new product goes to the returns team.', 'The phrase “even if it is faulty” in the definition drew this line, and the model gave the right label.'] },
+    { t: 'We’d like to add 40 more users to our business account, can we get a quote?', gold: 'other', preds: ['billing', 'other'], why: ['The model saw money and accounts and chose billing. Where sales requests go can’t be worked out from the label names.', 'Since the definition puts sales and quote requests under other, the model gave the right label.'] },
+    { t: 'This is the third faulty product you’ve sent. Enough, close my account.', gold: 'other', preds: ['return_exchange', 'return_exchange'], why: ['The model latched on to “faulty product” and said return_exchange. What the customer mainly wants, though, is to close their account, and that job goes to the customer relations team, in other words to other.', 'Even the definitions didn’t solve this case, because “faulty” is tied to return_exchange in the definition. You could write a new rule for it, but every new edge case makes you add another rule to the prompt. Past a certain point it’s easier to show two or three boundary examples, and that’s the topic of PR-06.'] },
+  ]}
+  text={{ gold: 'CORRECT LABEL', pred: 'MODEL', score: '{c}/{n} correct', hint: 'Click an email and the reason the model chose its label will appear here.', prompt: 'PROMPT' }}
+  note="The model answers and scores are illustrative. Six emails is far too few for a test set; use at least twenty examples for a real comparison (PR-19, PR-21)."
+/>
+
+The mistakes in the figure show the first group, which is company-specific rules and blurry boundaries. Not every email containing the word “refund” goes to the returns team, and where sales requests land can’t be worked out from the label names. The model falls back on its general knowledge of the world here, and makes decisions that are sensible in general but wrong for your company. The definitions in the second version fixed most of these mistakes, and that version is still zero-shot, because we added no examples to the prompt, only rules. But the last email shows that trying to write down every edge case in words becomes inefficient after a while. The shortest way to show edge cases is often a few well-chosen examples.
+
+The second group is imitating a format or style. If you want the output to follow a particular template, your company’s own voice or the tone of a particular writer, that’s hard to describe in words. “Write in a friendly but professional way” brings something different to mind for every reader. Anthropic’s guide also describes examples as one of the most reliable ways to steer the format, tone and structure of the output, and recommends 3–5 examples for the best results. In that situation it makes more sense to move on to PR-06 than to insist on zero-shot.
+
+The third group is multi-step reasoning. In tasks that require a calculation, checking several conditions in order or following a chain of logic, asking the model for the answer directly often leads to mistakes. The fix isn’t always to add examples. In 2022 Kojima and colleagues showed that just adding the sentence “Let’s think step by step” to an example-free prompt greatly improved accuracy on arithmetic tests, and the method was named *zero-shot chain-of-thought*. We saw its numbers in LL-19. In most of today’s models the thinking feature already does this inside the model, and we’ll talk about all of it in PR-07.
+
+The fourth group is knowledge the model doesn’t have. If the task depends on the company’s current price list, a customer’s order history or an event after the model’s knowledge cutoff, neither an example-free nor an example-based prompt will solve it. The model can invent the missing information in a confident voice, and we saw why in LL-12. The job here is to put the information into the prompt. We’ll cover that in PR-11, and fetching the information automatically in the RAG line.
+
+<KeyList
+  items={[
+    { k: 'ENOUGH', t: 'Common, clear tasks.', d: 'Summaries, translation, rewriting, extracting standard details and classifying with labels everyone reads the same way. A clear instruction and output format are usually enough.' },
+    { k: 'RULES', t: 'Company-specific boundaries.', d: 'First write label definitions and edge-case rules, which is still zero-shot. If the rules multiply and start to conflict, show a few boundary examples (PR-06).' },
+    { k: 'EXAMPLES', t: 'Format and style.', d: 'If you want a template or tone that’s hard to describe, showing examples is more reliable (PR-06).' },
+    { k: 'THINK', t: 'Multi-step reasoning.', d: 'Make room for the model to think, using chain-of-thought or the thinking feature (PR-07).' },
+    { k: 'KNOWLEDGE', t: 'Knowledge the model lacks.', d: 'Examples don’t help either. Give the information it needs as context (PR-11, the RAG line).' },
+  ]}
+/>
+
+<Callout type="hata">
+A common mistake is to try a zero-shot prompt on a single input and decide it works. The first version in figure 4 works perfectly on the shoe and password emails, and if you had only tried those two you’d think the prompt was ready. The weak spots of zero-shot always show up in edge cases. So test your prompt with a few hard and confusing inputs alongside the easy ones. We’ll make this systematic in PR-18 and PR-19.
+</Callout>
+
+## 6. Which method should you start with?
+
+Let’s collect what we’ve covered into a small decision flow. Answer the questions below with your own task in mind. The flow will tell you whether starting with zero-shot is enough, and if it isn’t, which station to look at.
+
+<Pr05Decide
+  n={5}
+  label="Is zero-shot enough?"
+  start="q1"
+  nodes={{
+    q1: { q: 'Is the task a common one that a person would understand from a one-sentence instruction? For example a summary, a translation, a rewrite or classification with labels everyone reads the same way.', yes: 'q2', no: 'q3' },
+    q2: { q: 'Can the format and tone of the output you want be fully described in a few sentences?', yes: 'zero', no: 'few' },
+    q3: { q: 'Is the knowledge needed for the task, such as company rules, current data or documents, in the prompt?', yes: 'q4', no: 'ctx' },
+    q4: { q: 'Does the task require a multi-step calculation or chain of reasoning?', yes: 'cot', no: 'q5' },
+    q5: { q: 'Can you write the rules and edge cases as a short instruction without contradictions?', yes: 'zero', no: 'few2' },
+    zero: { tag: 'ZERO-SHOT', r: 'Start with zero-shot. Spell out the task, the labels, the output format and the edge-case rules (section 3), then test with a few hard inputs.' },
+    few: { tag: 'PR-06', r: 'If the format or style is hard to put into words, show a few examples. Few-shot prompting is in PR-06.' },
+    ctx: { tag: 'PR-11', r: 'Give context first. The model can invent knowledge it lacks with or without examples (LL-12). Giving context is in PR-11, fetching it automatically in the RAG line.' },
+    cot: { tag: 'PR-07', r: 'Make room for the model to think. Zero-shot chain-of-thought and the thinking feature are in PR-07.' },
+    few2: { tag: 'PR-06', r: 'If the boundaries are blurry, show a few boundary examples (PR-06). If you still can’t get consistent results even with hundreds of examples, fine-tuning may be worth considering (LL-13).' },
+  }}
+  text={{ yes: 'YES', no: 'NO', restart: 'START OVER', result: 'SUGGESTION' }}
+  note="This flow is a starting guide. In the end, the numbers on your test set decide which method is better (PR-19)."
+/>
+
+The logic behind the flow is to always start with the simplest method and move to the next step only when you need to. Zero-shot is the shortest and cheapest prompt, few-shot asks for a slightly longer and more careful setup, and fine-tuning means collecting data, training and maintaining a model. So it makes sense to take each step only after you’ve seen that the previous one isn’t enough.
+
+## 7. Try it yourself
+
+Try it in a chat window first, because that needs no setup at all. Open a new conversation in Claude or whichever assistant you use and paste the prompt below. Then replace the email on the last line with the other emails from figure 4, try again, and see which emails get a different label from the one you expected.
+
+```text title="chat_window.txt"
+Sort the customer email into one of these categories. Write only the label.
+billing: payment, charges, double charges and invoice details.
+tech_support: app, account and login problems.
+return_exchange: a request to send back, swap or get a refund for a product, even if it is faulty.
+other: sales, quotes and anything that doesn't fit the above.
+
+Email: This is the third faulty product you've sent. Enough, close my account.
+```
+
+If you’d like to run the same experiment in code, the script below runs both prompt versions on the six emails and counts how many each version gets right. It uses Anthropic’s Python SDK, and to run it you need an API key or to be signed in with `ant auth login`. The model name was checked in December 2026, and you can change it in a single line. As we saw in LL-11, current Claude models don’t accept the temperature parameter, so I left it out of the code.
+
+```python title="zero_shot_email.py"
+# pip install anthropic
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # checked in December 2026
+client = anthropic.Anthropic()  # needs ANTHROPIC_API_KEY or `ant auth login`
+
+VERSION_1 = """Sort the customer email into one of these categories: billing, tech_support, return_exchange, other. Write only the label.
+
+Email: {email}"""
+
+VERSION_2 = """Sort the customer email into one of these categories. Write only the label.
+billing: payment, charges, double charges and invoice details.
+tech_support: app, account and login problems.
+return_exchange: a request to send back, swap or get a refund for a product, even if it is faulty.
+other: sales, quotes and anything that doesn't fit the above.
+
+Email: {email}"""
+
+TEST = [
+    ("My card was charged twice for the same order, can you refund one of them?", "billing"),
+    ("I can't log in to the app and the password reset email never arrives.", "tech_support"),
+    ("The shoes I bought are too small, I'd like to swap them for a size up.", "return_exchange"),
+    ("The right side of the headphones doesn't work, can you send me a new pair?", "return_exchange"),
+    ("We'd like to add 40 more users to our business account, can we get a quote?", "other"),
+    ("This is the third faulty product you've sent. Enough, close my account.", "other"),
+]
+
+def classify(template: str, email: str) -> str:
+    response = client.messages.create(
+        model=MODEL,
+        max_tokens=1024,
+        output_config={"effort": "low"},   # a simple classification, no need for deep thinking
+        messages=[{"role": "user", "content": template.format(email=email)}],
+    )
+    # The response can include thinking blocks too, so we take only the text block.
+    text = next(b.text for b in response.content if b.type == "text")
+    return text.strip().lower()
+
+for name, template in [("Version 1", VERSION_1), ("Version 2", VERSION_2)]:
+    correct = 0
+    print(f"\n{name}")
+    for email, expected in TEST:
+        guess = classify(template, email)
+        mark = "✓" if guess == expected else "✗"
+        correct += guess == expected
+        print(f"  {mark} expected={expected:<16} model={guess:<16} {email[:45]}…")
+    print(f"  {correct}/{len(TEST)} correct")
+```
+
+There are a few things to watch for when you run it.
+
+First, your results may not match figure 4 exactly. The answers in the figure are illustrative, and current models can get some edge cases right even with the first version. What matters is the direction of the difference between the two versions, that is, whether the label definitions help, especially at the company-specific boundaries. Second, the model may sometimes add a period or a short explanation next to the label, and then the `guess == expected` check fails. That is itself a zero-shot lesson, because how clearly you describe the output format directly affects your score. We’ll see sturdier ways to tie the output to a schema in PR-10. Third, six emails is far too few to evaluate a prompt. You can use this script as a starting point for the mini project in PR-21, growing the test set to twenty emails and adding a third version.
+
+If you use OpenAI’s API the same idea applies one to one. Only the client and the call lines change, and the prompt itself stays the same.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What is the difference between zero-shot, one-shot and few-shot?', a: 'The difference is the number of worked examples in the prompt. Zero-shot has none, one-shot has one and few-shot has a few. In all three the model’s weights don’t change, only the text the model reads does.' },
+    { q: 'Does adding examples to a prompt change the model permanently?', a: 'No. The examples are just tokens in the context of that request. When the request ends the model forgets them, and you have to send them again with the next request. Permanent change comes from fine-tuning.' },
+    { q: 'Why do you usually not get the answer you want when you give the same example-free instruction to a base model?', a: 'The base model was trained to predict the continuation of text and reads the instruction as the beginning of a document. So it continues the document, for example by adding new questions or emails to the list. The behavior of carrying out instructions comes from instruction tuning.' },
+    { q: 'What did the FLAN paper show about zero-shot?', a: 'It showed that training a base model on many tasks rewritten as instructions improves its example-free performance on tasks it never saw in training. The 137-billion-parameter FLAN beat the zero-shot result of the 175-billion-parameter GPT-3 on 20 of the 25 tasks evaluated.' },
+    { q: 'What are the four parts a good zero-shot prompt should have?', a: 'A clear definition of the task, the list of acceptable answers, the output format and the edge-case rules. Since there are no examples, everything examples would show has to be put into words.' },
+    { q: 'If you add label definitions and rules to a prompt, does it still count as zero-shot?', a: 'Yes. Zero-shot means there are no worked “input and answer” examples in the prompt. Definitions and rules count as part of the instruction.' },
+    { q: 'What are the four cases where zero-shot isn’t enough, and which station should you look at for each?', a: 'For company-specific and blurry boundaries you first write rules, and if that isn’t enough you show boundary examples (PR-06). Formats and styles that are hard to describe also call for examples (PR-06). Multi-step reasoning needs chain-of-thought or thinking (PR-07). Knowledge the model lacks calls for giving context (PR-11) or using RAG.' },
+    { q: 'You tried a zero-shot prompt on two easy inputs and both came out right. Is the prompt ready?', a: 'You can’t say it is. The weak spots of zero-shot show up in edge cases. You need to try the prompt on a few hard and confusing inputs, ideally on a test set of twenty examples.' },
+  ]}
+/>

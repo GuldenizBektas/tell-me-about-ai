@@ -4,4 +4,378 @@ code: "PR-07"
 line: "pr"
 order: 7
 shortName: "Chain-of-thought"
+subtitle: Modele cevaptan önce adımlarını yazdırmak neden işe yarıyor, prompt’a nasıl yazılır ve reasoning modeller çağında ne zaman gereksiz?
+description: "Chain-of-thought prompting’in pratik tarafı: zero-shot CoT (“adım adım düşün”), few-shot CoT, yönlendirilmiş ve yapılandırılmış CoT, düşünceyi cevaptan etiketlerle ayırmak, extended/adaptive thinking ile ilişkisi, reasoning modellerde elle CoT’nin neden gereksizleştiği, maliyet ve gecikme, CoT’nin işe yaramadığı ve zarar verdiği işler. Etkileşimli örneklerle."
+why: "Bazı sorular tek nefeste cevaplanmıyor. Modele düşünecek yer açmayı ve o düşünceyi kullanıcıya göstermeden sonucu almayı bilmek, doğru cevapla yanlış cevap arasındaki fark olabiliyor."
+quip: "Düşünce modelin karalama kâğıdı. Müşteriye kâğıdı değil, sonucu verirsin."
+readingMinutes: 30
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices · Thinking and reasoning
+    source: Anthropic · docs
+    note: Güncel Claude modellerinde düşünmeyi yönlendirmek, “adım adım plan yerine genel talimat” önerisi, kendi kendini kontrol ettirmek ve thinking kapalıyken CoT’ye dönmek. Bu istasyonun 3. ve 5. bölümleriyle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: DOCS
+    title: Thinking (adaptive thinking)
+    source: Anthropic · docs
+    note: Claude’da thinking’i açmak, effort ayarı, thinking block’larının yapısı ve özet gösterimi.
+    url: https://platform.claude.com/docs/en/build-with-claude/thinking
+  - kind: DOCS
+    title: Reasoning best practices
+    source: OpenAI · docs
+    note: OpenAI’ın reasoning modelleri için prompt önerileri. Hedefi, kısıtları ve çıktı formatını ver, ara adımları modele bırak.
+    url: https://developers.openai.com/api/docs/guides/reasoning-best-practices
+  - kind: REHBER
+    title: Chain-of-Thought Prompting
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Few-shot CoT, zero-shot CoT ve otomatik CoT için kısa örnekler.
+    url: https://www.promptingguide.ai/techniques/cot
+papers:
+  - title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
+    authors: Wei ve ark.
+    year: 2022
+    note: Prompt’a adım adım çözülmüş örnekler koymanın büyük modellerde matematik başarısını sıçrattığını gösteren makale.
+    url: https://arxiv.org/abs/2201.11903
+  - title: Large Language Models are Zero-Shot Reasoners
+    authors: Kojima ve ark.
+    year: 2022
+    note: “Let’s think step by step” cümlesi ve düşünceyi cevaptan ayıran iki aşamalı prompt.
+    url: https://arxiv.org/abs/2205.11916
+  - title: "To CoT or not to CoT? Chain-of-thought helps mainly on math and symbolic reasoning"
+    authors: Sprague ve ark.
+    year: 2024
+    note: 100’den fazla makalenin meta analizi ve 14 modelde 20 veri seti. CoT’nin kazancı büyük ölçüde matematik ve mantık işlerinde.
+    url: https://arxiv.org/abs/2409.12183
+  - title: "Mind Your Step (by Step): Chain-of-Thought can Reduce Performance on Tasks where Thinking Makes Humans Worse"
+    authors: Liu ve ark.
+    year: 2024
+    note: CoT’nin doğruluğu düşürdüğü görev türleri.
+    url: https://arxiv.org/abs/2410.21333
+  - title: "Language Models Don’t Always Say What They Think: Unfaithful Explanations in Chain-of-Thought Prompting"
+    authors: Turpin ve ark.
+    year: 2023
+    note: Yazılan düşünce zincirinin modelin gerçek gerekçesini her zaman yansıtmadığını gösteriyor.
+    url: https://arxiv.org/abs/2305.04388
+sideNote: Bu istasyonda “düşünmek” kelimesini kolaylık olsun diye kullanıyorum. Teknik olarak olan şey, modelin cevaptan önce fazladan token üretmesi. Mekanizmanın ayrıntısı ve reasoning modellerin nasıl eğitildiği LL-19’da; burada işin prompt tarafına bakıyoruz.
+seeAlso: [LL-19, PR-05, PR-06, PR-09, PR-14]
 ---
+
+import { PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Pr07PromptLadder from '../../../../components/mdx/Pr07PromptLadder.astro';
+import Pr07SplitOutput from '../../../../components/mdx/Pr07SplitOutput.astro';
+import Pr07ThreeWays from '../../../../components/mdx/Pr07ThreeWays.astro';
+import Pr07TaskSorter from '../../../../components/mdx/Pr07TaskSorter.astro';
+
+PR-05’te modele hiç örnek vermeden iş yaptırdık, PR-06’da ise prompt’a birkaç örnek koyup modelin o örneklerin biçimini kopyaladığını gördük. İkisinde de modelden doğrudan cevabı istedik. Bu istasyonda tek bir şeyi değiştiriyoruz ve modelden cevabı yazmadan önce oraya nasıl vardığını yazmasını istiyoruz. Bu tekniğin adı *chain-of-thought*, kısaca CoT, Türkçesiyle düşünce zinciri.
+
+LL-19’u okuduysan CoT’nin neden işe yaradığını ve reasoning modellerin bu alışkanlığı nasıl kazandığını zaten biliyorsun. Burada o mekanizmayı kısaca hatırlatıp işin pratik tarafına geçeceğiz. İstasyonun sonunda dört soruya cevap verebiliyor olacaksın. CoT’yi bir prompt’a hangi biçimlerde yazabilirsin? Modelin düşüncesini, kullanıcıya gidecek cevaptan nasıl ayırırsın? Extended thinking açık bir modelde “adım adım düşün” demenin hâlâ bir anlamı var mı? Son olarak, CoT hangi işte paranı ve zamanını boşa harcatır, hangi işte doğruluğu düşürür?
+
+## 1. Bir iade maili
+
+Hattın genelinde müşteri mailleriyle çalışıyoruz, bu istasyonda da öyle yapalım. Bir e-ticaret sitesinin müşteri hizmetlerinde çalıştığını ve gelen iade taleplerini bir modelle ön değerlendirmeden geçirdiğini düşün. Sitenin iade politikası üç kuraldan oluşuyor.
+
+```text
+1. İade süresi, ürünün teslim edildiği günden itibaren 14 gün.
+2. Ambalajı açılmış ama kusursuz ürünlerde ürün bedelinden %15 kesinti yapılır.
+3. Kargo ücreti (49 TL) yalnızca ürün kusurluysa iade edilir.
+```
+
+Gelen mail de şöyle:
+
+> Merhaba, 3 Aralık’ta kablosuz kulaklık sipariş ettim, 5 Aralık’ta elime ulaştı. Kutuyu açıp denedim, bir sorunu yok ama sesi bana göre değil. Bugün 17 Aralık. Kargo dahil 1.200 TL ödedim. İade edebilir miyim, ne kadar geri alırım?
+
+Bu soruyu bir insan cevaplarken kafasında birkaç adım atıyor. Önce süreyi sayıyor ve teslimattan bugüne 12 gün geçtiğini, yani müşterinin 14 günlük sürenin içinde olduğunu görüyor. Sonra ürünün kusurlu olmadığını fark ediyor, bu yüzden 49 TL’lik kargo ücreti iade edilmiyor ve ürünün bedeli 1.200 − 49 = 1.151 TL kalıyor. Son olarak ürün açıldığı için bu tutardan %15 düşüyor.
+
+```text
+geçen süre   = 17 Aralık − 5 Aralık = 12 gün      → 14 günün içinde, iade hakkı var
+ürün bedeli  = 1.200 − 49           = 1.151 TL    → ürün kusursuz, kargo iade edilmez
+kesinti      = 1.151 × 0,15         = 172,65 TL   → ambalaj açılmış
+iade tutarı  = 1.151 − 172,65       = 978,35 TL
+```
+
+Hesabın hiçbir adımı zor değil, ama adımların sırası ve hangi kuralın hangi sayıya uygulanacağı önemli. Bir adımı atlarsan ya da yüzdeyi yanlış sayıya uygularsan cevap tamamen değişiyor. Örneğin %15’i kargo dahil 1.200 TL’ye uygularsan 1.020 TL bulursun, süreyi sipariş tarihinden sayarsan da müşteriyi tam sınırda sanırsın. Bir dil modeli de bu tür hataları tam olarak bu yüzden yapıyor.
+
+## 2. Neden işe yarıyor? Kısa bir hatırlatma
+
+LL-19’da gördüğümüz iki fikri burada tek paragrafta toparlayalım, çünkü bu istasyondaki her öneri onlara dayanıyor.
+
+Birincisi, model her token’ı üretmek için katmanlarından bir kez geçiyor ve bir geçişte yapabildiği hesap miktarı sorunun zorluğuna bakmıyor. “Evet, 1.020 TL” gibi on beş token’lık bir cevap veren model, bütün iade hesabını o on beş geçişin içine sığdırmak zorunda kalıyor. Adımları yazan model ise yüzlerce token üretiyor, yani soruya yüzlerce geçişlik hesap ayırıyor. İkincisi, yazılan her ara sonuç metnin içinde kalıyor ve model sonraki token’ları üretirken attention ile ona doğrudan bakabiliyor. “12 gün geçmiş” cümlesini yazdığı anda o bilgiyi bir yerde gizlice tutmak zorunda kalmıyor. Yani ara token’lar modelin hesap alanı ve karalama kâğıdı gibi çalışıyor.
+
+<PullQuote>Düşünce modelin karalama kâğıdı. Müşteriye kâğıdı değil, sonucu verirsin.</PullQuote>
+
+Bu iki fikirden pratik bir kural çıkıyor. CoT, cevabı birkaç ara adıma bağlı olan sorularda işe yarıyor ve modele yeni bir bilgi kazandırmıyor. Model iade politikasını bilmiyorsa adım adım düşünmek onu icat etmiyor, bu yüzden politikayı prompt’a koymak hâlâ senin işin (bunu PR-11’de, bağlam verirken konuşacağız).
+
+## 3. CoT’yi prompt’a yazmanın dört yolu
+
+Aynı iade mailini modele dört farklı prompt’la soralım. Aşağıdaki şekilde her sekme bir prompt’u gösteriyor. Sekmelere tıklayarak ya da İLERİ düğmesiyle sırayla gezebilirsin. Her sekmede prompt’un kendisini, modelin çıktısını, kaç token üretildiğini ve bu prompt’u günde 10.000 mail için çalıştırmanın output tarafındaki maliyetini görüyorsun. Mailin ve politikanın tam metnini en üstteki satıra tıklayarak açabilirsin.
+
+<Pr07PromptLadder
+  n={1}
+  label="Aynı mail, dört prompt"
+  task={{ k: 'İade politikası (3 kural) + müşteri maili', body: 'Politika: 1) İade süresi teslimattan itibaren 14 gün. 2) Ambalajı açılmış, kusursuz ürünlerde ürün bedelinden %15 kesinti. 3) Kargo ücreti (49 TL) yalnızca ürün kusurluysa iade edilir.\n\nMail: 3 Aralık’ta kablosuz kulaklık sipariş ettim, 5 Aralık’ta elime ulaştı. Kutuyu açıp denedim, bir sorunu yok ama sesi bana göre değil. Bugün 17 Aralık. Kargo dahil 1.200 TL ödedim. İade edebilir miyim, ne kadar geri alırım?' }}
+  variants={[
+    { tab: 'DOĞRUDAN', prompt: '[politika]\n[mail]\n\nMüşterinin iade hakkı var mı, kaç TL geri alır? Sadece cevabı yaz.', out: 'Evet, iade hakkınız var. 1.020 TL geri alırsınız.', ok: false, tokens: 18,
+      say: 'Model cevabı tek nefeste yazdı ve %15 kesintiyi kargo dahil 1.200 TL’ye uyguladı. Kargonun kusursuz üründe iade edilmeyeceği kuralı hesaba hiç girmedi. Ucuz ve hızlı bir cevap, ama yanlış, üstelik kendinden çok emin görünüyor.' },
+    { tab: 'ADIM ADIM DÜŞÜN', prompt: '[politika]\n[mail]\n\nMüşterinin iade hakkı var mı, kaç TL geri alır? Adım adım düşün.', out: 'Önce süreye bakalım. Ürün 5 Aralık’ta teslim edilmiş, bugün 17 Aralık, yani 12 gün geçmiş. Bu 14 günlük sürenin içinde.\nÜrün kusurlu değil, bu yüzden 49 TL kargo iade edilmez: 1.200 − 49 = 1.151 TL.\nAmbalaj açıldığı için %15 kesinti var: 1.151 × 0,15 = 172,65 TL.\n1.151 − 172,65 = 978,35 TL.\nSonuç olarak iade hakkınız var ve 978,35 TL geri alırsınız.', ok: true, tokens: 160,
+      say: 'Sona eklenen tek bir cümle, modeli önce adımları yazmaya itti ve cevap düzeldi. Bu, Kojima ve arkadaşlarının 2022’de gösterdiği zero-shot CoT. Ancak iki sorun var. Bütün hesap müşteriye gidecek metnin içinde duruyor ve model adımları hangi sırayla atacağına kendisi karar veriyor, yani başka bir mailde başka bir sıra izleyebilir.' },
+    { tab: 'YÖNLENDİRİLMİŞ', prompt: '[politika]\n[mail]\n\nCevap vermeden önce şu adımları sırayla izle:\n1. Teslim tarihinden bugüne kaç gün geçtiğini hesapla.\n2. Ürünün kusurlu olup olmadığına karar ver.\n3. Kargonun iade edilip edilmeyeceğini belirle.\n4. Kesinti varsa ürün bedeline uygula.\n5. Sonucu tek cümleyle yaz.', out: '1. 5 Aralık → 17 Aralık: 12 gün. Süre içinde.\n2. Müşteri “bir sorunu yok” diyor, ürün kusursuz.\n3. Kusursuz ürün, kargo (49 TL) iade edilmez. Ürün bedeli 1.151 TL.\n4. Ambalaj açık, %15 kesinti: 1.151 × 0,85 = 978,35 TL.\n5. İade hakkınız var, 978,35 TL geri alırsınız.', ok: true, tokens: 190,
+      say: 'Bu kez adımları biz yazdık. Model her mailde aynı sırayı izliyor ve hangi adımda yanıldığını görmek kolaylaşıyor, çünkü her adım numaralı ve kontrol edilebilir. Bu yöntem, şirketin zaten belirlenmiş bir prosedürü olduğunda çok işe yarıyor. Yalnız çıktı hâlâ hesapla cevabı aynı metinde karıştırıyor.' },
+    { tab: 'YAPILANDIRILMIŞ', prompt: '[politika]\n[mail]\n\nÖnce hesabını <hesap> etiketinin içinde, yukarıdaki kuralları sırayla uygulayarak yap. Sonra müşteriye gidecek tek cümlelik cevabı <cevap> etiketinin içine yaz.', think: '<hesap>\nTeslim 5 Aralık, bugün 17 Aralık: 12 gün, süre içinde.\nÜrün kusursuz → kargo iade yok: 1.200 − 49 = 1.151 TL.\nAmbalaj açık → %15 kesinti: 1.151 × 0,85 = 978,35 TL.\n</hesap>', out: '<cevap>İade hakkınız var, ürün bedelinden %15 kesinti ve kargo düşüldükten sonra 978,35 TL geri alırsınız.</cevap>', ok: true, tokens: 210,
+      say: 'Son adımda hesabı ve cevabı iki ayrı etikete koyduk. Hesap kesikli kutuda, yani senin kodunun okuyup sakladığı ama müşterinin görmediği yerde duruyor. Müşteriye sadece <cevap> etiketinin içi gidiyor. Token sayısı en yüksek olan prompt bu, ama doğru, tutarlı ve kodla ayrıştırılabilir tek prompt da bu.' },
+  ]}
+  price={10}
+  per={10000}
+  text={{ task: 'GİRDİ', prompt: 'PROMPT', output: 'MODELİN ÇIKTISI', think: 'HESAP · MÜŞTERİ GÖRMÜYOR', tokens: 'ÜRETİLEN TOKEN', cost: 'GÜNDE 10.000 MAİL', costTpl: '{v} $', ok: 'DOĞRU', bad: 'YANLIŞ', prev: '← GERİ', next: 'İLERİ →' }}
+  note="Temsili: çıktıları ve token sayılarını ben yazdım, gerçek bir modelin cevabı her seferinde biraz farklı olur. Maliyet sadece output token’ları için, 1 milyon output token’ı 10 $ (Aralık 2026’da Claude Sonnet 5.6 fiyatı) varsayılarak hesaplandı."
+/>
+
+Şekildeki dört prompt, CoT’yi bir prompt’a yazmanın dört yaygın biçimine karşılık geliyor. Şimdi her birini biraz daha açalım.
+
+**Zero-shot CoT.** Kojima ve arkadaşları 2022’de hiç örnek kullanmadan, cevabın başına sadece “Let’s think step by step”, yani “Adım adım düşünelim” cümlesini eklediler. Bu tek cümle, OpenAI’ın text-davinci-002 modelinde MultiArith adlı aritmetik testindeki doğruluğu %17,7’den %78,7’ye çıkardı. Yöntemin güzelliği hiçbir hazırlık gerektirmemesi. Zayıf yanı ise modelin adımları kendi bildiği gibi atması ve çıktının biçimini senin kontrol edememen.
+
+**Few-shot CoT.** Wei ve arkadaşlarının asıl yaptığı buydu. Prompt’a birkaç soru ve her birinin adım adım yazılmış çözümünü koyuyorsun, en sona da kendi sorunu ekliyorsun. PR-06’da gördüğümüz gibi model örneklerin biçimini kopyalıyor, bu yüzden kendi sorusunda da önce adımları yazıyor. İade örneğinde bu, iki ya da üç eski maili çözümüyle birlikte prompt’a koymak anlamına geliyor. Örnek seçerken PR-06’daki kurallar burada da geçerli. Örnekler gerçek maillerin çeşitliliğini yansıtmalı, yani en az bir kusurlu ürün, bir süresi geçmiş talep ve bir açılmamış ürün içermeli. Aksi halde model, örneklerde hep aynı sonuç çıktığı için yeni maillerde de o sonuca kayabiliyor.
+
+**Yönlendirilmiş CoT.** Modelden adım adım düşünmesini istemekle yetinmeyip hangi adımları atacağını da sen yazıyorsun. Bu, arkasında yazılı bir prosedür olan işlerde çok değerli, çünkü modelin her talepte şirketin kurallarını aynı sırayla uyguladığından emin oluyorsun ve hata ayıklarken hangi adımın bozulduğunu görebiliyorsun. Ama 5. bölümde göreceğimiz gibi, thinking açık güncel modellerde adımları tek tek dikte etmek bazen modelin kendi bulacağı yoldan daha kötü sonuç veriyor.
+
+**Yapılandırılmış CoT.** Düşünceyi ve cevabı XML etiketleri gibi ayraçlarla birbirinden ayırıyorsun. Ayraçların genel olarak neden işe yaradığını PR-09’da konuşacağız. CoT açısından önemli olan, etiketler sayesinde kodunun düşünceyi kenara ayırıp sadece cevabı kullanıcıya iletebilmesi. Bir sonraki bölüm tam olarak bunun hakkında.
+
+<Callout type="ipucu">
+Sohbet ekranında çalışıyorsan dördüncü biçimin sade bir versiyonu da iş görür. Modele “Önce hesabını göster, en sona da tek satırlık sonucu SONUÇ diye başlayan bir satıra yaz” dersen uzun hesabı okumak zorunda kalmadan sonuca bakabilir, emin olmadığında da hesaba dönüp hangi adımda hata olduğunu kontrol edebilirsin.
+</Callout>
+
+## 4. Düşünceyi cevaptan ayırmak
+
+Şekil 1’in ikinci sekmesinde model doğru cevabı buldu, ama müşteriye gidecek metin “Önce süreye bakalım…” diye başlıyordu. Bir müşteri temsilcisinin ekranına ya da doğrudan müşteriye bu metni göndermek istemezsin. Hesap uzun, iç kuralları ifşa ediyor ve bazen model yolda bir şey deneyip vazgeçtiği için kafa karıştırıcı oluyor. Bu yüzden CoT’yi bir uygulamada kullanmanın neredeyse her zaman iki parçası var. Model düşüncesini ve cevabını ayrı yerlere yazıyor, senin kodun da bu ikisini birbirinden ayırıyor.
+
+Bu fikir aslında Kojima ve arkadaşlarının makalesinde de vardı. Onlar modeli iki kez çağırıyordu. İlk çağrıda “Adım adım düşünelim” diyerek akıl yürütmeyi aldılar, ikinci çağrıda bu akıl yürütmeyi prompt’a ekleyip “Bu yüzden cevap (rakamla)” cümlesiyle sadece sayıyı çektiler. Bugün aynı işi tek çağrıda, etiketlerle yapıyoruz. Aşağıdaki animasyonda Şekil 1’in son sekmesindeki çıktının bir uygulamanın içinde nereye gittiğini adım adım izleyebilirsin.
+
+<Pr07SplitOutput
+  n={2}
+  label="Düşünce bir yere, cevap başka yere"
+  raw={{ think: 'Teslim 5 Aralık, bugün 17 Aralık: 12 gün, süre içinde.\nÜrün kusursuz → kargo iade yok: 1.200 − 49 = 1.151 TL.\nAmbalaj açık → %15 kesinti: 1.151 × 0,85 = 978,35 TL.', answer: 'İade hakkınız var, kesinti ve kargo düşüldükten sonra 978,35 TL geri alırsınız.', tagT: ['<hesap>', '</hesap>'], tagA: ['<cevap>', '</cevap>'] }}
+  parse={'cevap = re.search(r"<cevap>(.*?)</cevap>", metin)\nhesap = re.search(r"<hesap>(.*?)</hesap>", metin)'}
+  user="İade hakkınız var, kesinti ve kargo düşüldükten sonra 978,35 TL geri alırsınız."
+  log={'talep #48213\nhesap: 12 gün · kusursuz · 1.151 × 0,85\nsonuç: 978,35 TL'}
+  err={'<cevap> etiketi yok\n→ bir kez yeniden dene\n→ yine yoksa insana devret'}
+  stages={[
+    { caption: 'Modelin ürettiği ham metin bu. İçinde iki bölüm var: hesabın yapıldığı <hesap> bölümü ve müşteriye gidecek <cevap> bölümü. Model ikisini de tek seferde, aynı çıktının içinde yazdı.', on: ['raw'] },
+    { caption: 'Önce hesap bölümü yazıldı. Model cevabı yazmadan önce bütün ara sonuçları metne döktü, bu yüzden cevabı üretirken bu sayılara bakabildi. Hesabın faydası tam burada, yani cevaptan önce gelmesinde.', on: ['raw'], hl: 'think' },
+    { caption: 'Senin kodun ham metni alıyor ve iki küçük düzenli ifadeyle etiketlerin içini ayırıyor. Etiket adlarını prompt’ta sen belirlediğin için kod onları güvenle arayabiliyor.', on: ['raw', 'parse'] },
+    { caption: 'Müşteri temsilcisinin ekranına yalnızca <cevap> etiketinin içi gidiyor. Hesap, iç kurallar ve modelin yoldaki denemeleri ekrana hiç yansımıyor.', on: ['raw', 'parse', 'user'], hl: 'answer' },
+    { caption: 'Hesap bölümü çöpe gitmiyor, talep numarasıyla birlikte kayda yazılıyor. Bir müşteri itiraz ettiğinde ya da prompt’u iyileştirmek için hataları incelerken (PR-18) bu kayıt çok işe yarıyor.', on: ['raw', 'parse', 'log'], hl: 'think' },
+    { caption: 'Model bazen etiketi unutuyor ya da yarım bırakıyor. Kodun bu durumu sessizce geçiştirmemeli. En güvenli yol bir kez yeniden denemek, yine olmazsa talebi bir insana devretmek.', on: ['parse', 'err'] },
+  ]}
+  text={{ raw: 'MODELİN HAM ÇIKTISI', parse: 'SENİN KODUN', user: 'TEMSİLCİNİN EKRANI', log: 'KAYIT (LOG)', err: 'HATA YOLU', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  note="Etiket adları serbest: <hesap>/<cevap> yerine <analiz>/<sonuç> da olur. Önemli olan prompt’ta ve kodda aynı adı kullanmak."
+/>
+
+Burada iki ayrıntıya dikkat etmeni isterim. Birincisi, sıra önemli. Hesap cevaptan önce gelmeli, çünkü model cevabı yazarken ancak daha önce ürettiği token’lara bakabiliyor. “Önce cevabı ver, sonra açıkla” dersen açıklama cevaba yardım etmiyor, sadece verilmiş bir cevabı sonradan gerekçelendiriyor. Çıktıyı JSON olarak alıyorsan aynı kural alanların sırası için de geçerli, yani `gerekce` alanını `iade_tutari` alanından önce koymalısın. Yalnız güncel Claude modellerinde bu tür bir gerekçe alanı reddedilmeye yol açabiliyor, orada düşünmeyi thinking’e bırakmak daha doğru (5. bölüm). JSON çıktıyı ayrıntısıyla PR-10’da göreceğiz.
+
+İkincisi, ayırdığın düşünceyi bir kanıt gibi okumamalısın. LL-19’un son bölümünde gördüğümüz gibi Turpin ve arkadaşları, modelin yazdığı düşünce zincirinin gerçek gerekçesini her zaman yansıtmadığını gösterdi. Model bir ipucuna dayanıp bunu hiç yazmamış olabilir ya da önce cevaba karar verip gerekçeyi sonra kurmuş olabilir. Bu yüzden önemli sayılarda düşünceye güvenmek yerine sonucu doğrulamak daha sağlam bir yol. İade örneğinde bu çok kolay, çünkü politika üç satırlık bir kural ve onu koda dökebilirsin. 7. bölümdeki ilk script tam olarak bunu yapıyor.
+
+## 5. Reasoning modeller ve extended thinking
+
+Buraya kadar anlattığım her şey, modelin cevaptan önce kendiliğinden düşünmediği varsayımına dayanıyordu. 2024’ten bu yana bu varsayım giderek daha az geçerli. OpenAI’ın o-serisi, DeepSeek-R1 ve thinking açık Claude modelleri cevaptan önce bir düşünme bölümü üretmek üzere RL ile eğitildi. Bu modellerin nasıl eğitildiğini LL-19’da anlattım. Prompt yazan biri açısından önemli olan, düşüncenin artık senin prompt’una bağlı olmaması. Model düşünme bölümünü kendiliğinden üretiyor, API bu bölümü cevaptan ayrı bir blok olarak döndürüyor ve ne kadar düşüneceğini bir ayarla kontrol ediyorsun.
+
+Anthropic bu özelliğe ilk çıktığında *extended thinking* adını verdi ve düşünme için sabit bir token bütçesi istiyordu. Güncel Claude modellerinde bunun yerini *adaptive thinking* aldı. Model ne kadar düşüneceğine sorunun zorluğuna bakarak kendisi karar veriyor, sen de `effort` ayarıyla (`low`, `medium`, `high`, `xhigh`, `max`) ne kadar özenli olmasını istediğini söylüyorsun. Bu istasyonun kod örneklerinde kullandığımız Claude Sonnet 5.6’da thinking her zaman açık ve kapatılamıyor, effort’un varsayılan değeri de `medium`. Aşağıdaki şekilde aynı iade sorusunu üç farklı yoldan soruyoruz. Her sekmede isteğin ilgili kısmını, cevabın hangi bloklardan oluştuğunu ve düşüncenin nerede durduğunu görebilirsin.
+
+<Pr07ThreeWays
+  n={3}
+  label="Aynı soruyu düşündürmenin üç yolu"
+  modes={[
+    { tab: 'ELLE CoT', req: 'client.messages.create(\n  # eski model, thinking varsayılan olarak kapalı\n  model="claude-haiku-4-5",\n  system="Önce hesabını <hesap> içinde yap,\n          sonra cevabı <cevap> içine yaz.",\n  messages=[...],\n)',
+      blocks: [{ kind: 'text', title: 'text', body: '<hesap>12 gün, süre içinde. Kusursuz → kargo iade yok. 1.151 × 0,85 = 978,35</hesap>\n<cevap>İade hakkınız var, 978,35 TL geri alırsınız.</cevap>' }],
+      facts: [{ k: 'DÜŞÜNCE NEREDE', v: 'Cevap metninin içinde, senin etiketlerinde' }, { k: 'KİM BAŞLATIYOR', v: 'Sen, prompt’taki talimatla' }, { k: 'AYIRMA İŞİ', v: 'Senin kodunda (Şekil 2)' }],
+      say: 'Thinking kapalıyken düşünceyi prompt’la istiyorsun ve model onu normal cevap metninin içine yazıyor. Bu, 2022’den beri kullanılan klasik yöntem. Örnekte thinking’i varsayılan olarak kapalı olan eski bir Claude modeli var, çünkü Sonnet 5.6’da thinking kapatılamıyor. Yöntem açık ağırlıklı modellerde, eski modellerde ve başka sağlayıcılarda hâlâ işine yarıyor.' },
+    { tab: 'ADAPTIVE THINKING', req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  thinking={"type": "adaptive"},\n  output_config={"effort": "medium"},\n  messages=[...],\n)',
+      blocks: [{ kind: 'thinking', title: 'thinking (metni boş)', body: 'Model burada düşündü ve bu token’ların ücretini ödedin, ama düşüncenin metni varsayılan olarak döndürülmüyor.' }, { kind: 'text', title: 'text', body: 'İade hakkınız var, kesinti ve kargo düşüldükten sonra 978,35 TL geri alırsınız.' }],
+      facts: [{ k: 'DÜŞÜNCE NEREDE', v: 'Ayrı bir thinking bloğunda' }, { k: 'KİM BAŞLATIYOR', v: 'Model, effort ayarına göre' }, { k: 'AYIRMA İŞİ', v: 'API yapıyor, etiket gerekmiyor' }],
+      say: 'Thinking açıkken düşünme, modelin eğitiminin bir parçası. “Adım adım düşün” demene ya da etiket istemene gerek yok, çünkü API düşünceyi zaten ayrı bir blokta döndürüyor ve text bloğunda sadece cevap kalıyor. Kaç token düşüneceğini effort ayarıyla yönlendiriyorsun.' },
+    { tab: 'THINKING + ÖZET', req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  thinking={"type": "adaptive",\n            "display": "summarized"},\n  output_config={"effort": "medium"},\n  messages=[...],\n)',
+      blocks: [{ kind: 'thinking', title: 'thinking (özet)', body: 'Teslim tarihinden bugüne geçen süreyi hesapladım, ürün kusursuz olduğu için kargoyu düştüm ve kalan bedele %15 kesinti uyguladım.' }, { kind: 'text', title: 'text', body: 'İade hakkınız var, kesinti ve kargo düşüldükten sonra 978,35 TL geri alırsınız.' }],
+      facts: [{ k: 'DÜŞÜNCE NEREDE', v: 'Thinking bloğunda, özet halinde' }, { k: 'HAM DÜŞÜNCE', v: 'Hiçbir modelde gösterilmiyor' }, { k: 'NE İŞE YARAR', v: 'Beklerken ilerleme göstermek, hata ayıklamak' }],
+      say: '“summarized” ile düşüncenin okunabilir bir özetini alıyorsun. Bu özet, ham düşüncenin kısaltılmış bir anlatımı. Ürününde “modelin düşüncesi” diye bir şey göstereceksen göstereceğin şey bu özet olacak. Sonnet 5.6’da özet akış halinde gelmiyor, düşünme bittikten sonra tek parça olarak geliyor.' },
+  ]}
+  text={{ req: 'İSTEK (ÖZET)', res: 'CEVABIN BLOKLARI', prev: '← GERİ', next: 'İLERİ →' }}
+  note="Parametreler Aralık 2026’da Anthropic dokümanından kontrol edildi ve model sürümüne göre değişiyor. Claude Sonnet 5.6 ve Opus 5.6’da thinking hiç kapatılamıyor (disabled ve between_tools 400 hatası veriyor), bir önceki Sonnet 5.5’te between_tools ile kapatılabiliyordu, Haiku 4.5 gibi eski modellerde ise thinking varsayılan olarak kapalı. Blok içerikleri temsili."
+/>
+
+Şekildeki ikinci ve üçüncü sekmeden önemli bir sonuç çıkıyor. Thinking açık bir modelde elle CoT büyük ölçüde gereksizleşiyor. Model zaten düşünüyor ve sona eklediğin “adım adım düşün” cümlesi ona yeni bir şey söylemiyor. Sadece görünür cevabın da uzamasına, yani aynı hesabın iki kez, bir kez thinking bloğunda bir kez de cevapta yapılmasına yol açabiliyor. LL-19’da da her düşünme token’ının bir output token’ı olarak faturalandığını görmüştük, yani bu tekrar doğrudan faturaya yansıyor.
+
+Bu, düşünen modellere prompt yazmanın tamamen değiştiği anlamına gelmiyor, ama vurgu kayıyor. Anthropic’in güncel önerileri üç noktada toplanıyor.
+
+<KeyList
+  items={[
+    { k: 'GENEL', t: 'Adımları dikte etme, hedefi söyle.', d: 'Anthropic’in dokümanına göre “derinlemesine düşün” gibi genel bir talimat, elle yazılmış adım adım bir plandan çoğu zaman daha iyi akıl yürütme üretiyor, çünkü modelin bulduğu yol bir insanın yazacağından daha iyi olabiliyor. OpenAI da reasoning modelleri için hedefi, kısıtları ve çıktı formatını verip ara adımları modele bırakmayı öneriyor. İade örneğinde politikayı ve beklediğin çıktıyı net yazmak, beş numaralı adım listesinden daha önemli.' },
+    { k: 'ÖRNEK', t: 'Çözülmüş örnekler hâlâ işe yarıyor.', d: 'Prompt’a koyduğun çözülmüş örnekler, modelin kendi thinking bloğunda benzer sorulara nasıl yaklaştığını şekillendiriyor. Her örneği problem, uygulanacak yöntem ve beklenen cevap olarak vermek öneriliyor. Yani PR-06’daki few-shot tekniği reasoning modellerde de geçerli, sadece örnekler artık modelin düşüncesine yön veriyor.' },
+    { k: 'KONTROL', t: 'Bitirmeden önce kontrol ettir.', d: '“Bitirmeden önce cevabını şu ölçütlere göre kontrol et” gibi bir talimat, özellikle matematik ve kodda hataları yakalıyor. Ancak bazı yeni modeller kendi işini zaten iyi kontrol ettiği için bu talimat gereksiz yere fazla kontrole ve fazladan token’a yol açabiliyor. Kendi örneklerinde ölçmeden ekleme.' },
+  ]}
+/>
+
+Yönlendirilmiş CoT ile bu öneri ilk bakışta çelişiyor gibi görünebilir, ama iki durum farklı. Bir şirket prosedürünü uygulatıyorsan, yani adımların sırası bir iş kuralıysa, o adımları yazmak doğru, çünkü modelden beklediğin şey senin kuralını izlemesi. Açık uçlu bir problemde ise, örneğin bir hatanın sebebini bulmak ya da bir planı tasarlamakta, adımları dikte etmek modeli senin aklına gelen yolla sınırlıyor.
+
+<Callout type="uyari">
+Güncel Claude modellerinde Anthropic, thinking kapalıyken elle CoT’ye dönmek yerine adaptive thinking’i düşük bir effort ile kullanmayı öneriyor. Sonnet 5.6 gibi thinking’i hiç kapanmayan modellerde zaten başka seçenek yok. Dokümana göre bu modeller, akıl yürütmesini cevaptan önce örneğin `<thinking>` etiketlerinin içine ya da JSON’daki bir `reasoning` alanına yazmasını isteyen prompt’ları `reasoning_extraction` gerekçesiyle reddedebiliyor. Bu yüzden elle CoT’yi bugün en çok açık ağırlıklı modellerde, eski modellerde ya da başka sağlayıcılarda kullanacaksın. Claude ile çalışıyorsan önce thinking’i açıp effort ile oynamayı dene.
+</Callout>
+
+## 6. Ne zaman CoT, ne zaman değil?
+
+CoT’nin bir bedeli var ve bunu Şekil 1’in alt satırında gördün. Doğrudan cevap 18 token tuttu, yapılandırılmış CoT ise 210 token. Bu yaklaşık 12 kat fazla output token’ı demek ve LL-16’da gördüğümüz gibi output token’ları tek tek üretildiği için süre de aşağı yukarı aynı oranda uzuyor. Saniyede 60 token üreten bir model için hesap şöyle:
+
+```text
+                 token   süre (60 token/sn)   günde 10.000 mail (10 $ / 1M output token)
+doğrudan            18        0,3 sn                1,80 $
+yapılandırılmış    210        3,5 sn               21,00 $
+reasoning model  2.000       33,3 sn              200,00 $   (temsili 2.000 düşünme token’ı)
+```
+
+İade örneğinde bu fiyat çok ucuz, çünkü yanlış bir iade tutarı ya müşteriyi kızdırıyor ya da şirkete para kaybettiriyor. Ama her iş böyle değil. Sprague ve arkadaşları 2024’te 100’den fazla makaleyi taradı ve 14 model üzerinde 20 veri seti denedi. Vardıkları sonuç, CoT’nin kazancının büyük ölçüde matematik ve sembolik mantık işlerinde toplandığı, diğer işlerde ise çok daha küçük kaldığıydı. MMLU sorularında ilginç bir ayrıntı da buldular. Soruda ya da modelin cevabında bir eşittir işareti yoksa, yani ortada bir hesap yoksa, doğrudan cevap CoT ile neredeyse aynı doğrulukta çıkıyordu.
+
+Daha da ilginç bir bulgu Liu ve arkadaşlarından geldi. Psikoloji literatüründe, üzerine uzun uzun düşünmenin insanların performansını düşürdüğü görevler var. Örneğin sözle ifade edilemeyen bir kalıbı örneklerden sezgisel olarak öğrenmek bunlardan biri. Araştırmacılar bu görevlerden altısını modellere uyarladı ve üçünde CoT’nin doğruluğu belirgin şekilde düşürdüğünü gördü. En büyük düşüşte OpenAI o1-preview, GPT-4o’ya göre mutlak doğrulukta %36,3’e varan bir kayıp yaşadı. Yani CoT bazı işlerde sadece gereksiz kalmıyor, zarar da verebiliyor.
+
+Aşağıdaki şekilde sekiz gerçekçi iş var. Her biri için önce kendi tahminini seç, sonra cevabın ve gerekçenin açılmasına bak.
+
+<Pr07TaskSorter
+  n={4}
+  label="Bu işte CoT işe yarar mı?"
+  tasks={[
+    { t: 'Bir iade talebini üç kurallık politikaya göre değerlendirip geri ödenecek tutarı hesaplamak.', v: 'help', why: 'Cevap birbirine bağlı birkaç adıma dayanıyor: süreyi saymak, kuralı seçmek, yüzdeyi doğru sayıya uygulamak. Bir adımı atlamak sonucu değiştiriyor, bu yüzden ara sonuçları yazmak hatayı belirgin şekilde azaltıyor.' },
+    { t: 'Gelen bir müşteri mailini “iade, şikâyet, soru, öneri, diğer” kategorilerinden birine ayırmak.', v: 'same', why: 'Burada çözülecek bir ara adım yok, model maili okuyup hemen bir etiket seçiyor. CoT genellikle doğruluğu pek değiştirmiyor ama her maili birkaç kat daha pahalı ve yavaş yapıyor. Bu işte net kategori tanımları ve PR-06’daki gibi iyi seçilmiş örnekler çok daha fazla fark yaratır.' },
+    { t: 'Bir saatlik toplantının notlarını beş maddelik bir özete çevirmek.', v: 'same', why: 'Özetleme bir dönüşüm işi ve doğru cevaba giden bir hesap zinciri yok. CoT cevabı uzatıyor ama özeti belirgin şekilde iyileştirmiyor. Kalite için kitleyi, uzunluğu ve neyin önemli olduğunu net söylemek daha etkili.' },
+    { t: 'Dört kişinin takvimindeki boşluklara ve “Ayşe salı çalışmıyor” gibi kısıtlara bakarak ortak bir toplantı saati bulmak.', v: 'help', why: 'Birden fazla kısıtı aynı anda tutmak ve seçenekleri tek tek elemek gerekiyor. Doğrudan cevap veren model kısıtlardan birini kolayca gözden kaçırıyor, adım adım eleme yaptığında ya da thinking açıkken ise çok daha güvenilir sonuç veriyor.' },
+    { t: 'Yanlış sonuç döndüren bir SQL sorgusundaki hatayı bulmak.', v: 'help', why: 'Hata ayıklamak birbirine bağlı ara kararlar gerektiriyor: sorgu ne yapmaya çalışıyor, hangi koşul fazladan satır getiriyor, JOIN satırları nerede çoğaltıyor. Reasoning modellerin tam da kod üzerinde RL ile eğitilmesinin sebebi bu.' },
+    { t: '“Türkiye’nin en uzun nehri hangisi?” gibi bir bilgi sorusunu cevaplamak.', v: 'same', why: 'Model bu bilgiyi ya biliyor ya bilmiyor. Adım adım düşünmek bilgiyi üretmiyor. LL-12’de gördüğümüz gibi model yanılıyorsa CoT ona sadece daha ikna edici görünen bir gerekçe yazdırıyor.' },
+    { t: 'Kuralı sözle tarif edilemeyen, istisnalarla dolu bir etiketleme kalıbını yüzlerce örnekten sezgisel olarak yakalamak.', v: 'hurt', why: 'Liu ve arkadaşlarının bulgusuna göre insanların da üzerine düşündükçe kötüleştiği bu tür örtük öğrenme işlerinde CoT doğruluğu belirgin şekilde düşürebiliyor. Model kalıbı sözel bir kurala dökmeye çalışıyor, kural istisnaları kaçırıyor ve sezgisel olarak daha iyi yapacağı işi bozuyor.' },
+    { t: 'Thinking’i zaten açık olan bir modelin prompt’una “Adım adım düşün.” cümlesini eklemek.', v: 'same', why: 'Model cevaptan önce zaten düşünüyor ve bu cümle ona yeni bir şey söylemiyor. En iyi ihtimalle hiçbir şey değişmiyor, en kötü ihtimalle görünür cevap da uzuyor. Düşünce miktarını cümleyle değil effort ayarıyla yönetmek daha doğru.' },
+  ]}
+  text={{ task: 'İŞ', help: 'CoT YARAR', same: 'FARK ETMEZ', hurt: 'ZARAR VEREBİLİR', right: 'DOĞRU TAHMİN', wrong: 'BİR DAHA BAK', pending: 'Önce tahminini seç, cevap ve gerekçe burada açılacak.', score: '{c} / {n} doğru tahmin', prev: '← GERİ', next: 'İLERİ →' }}
+  note="Bu kararlar genel eğilimleri yansıtıyor ve kesin kurallar gibi okunmamalı. Kendi işinde emin olmanın yolu, aynı test setinde CoT’li ve CoT’siz prompt’u karşılaştırmak (PR-19)."
+/>
+
+Şekildeki kararları tek bir soruya indirebiliriz. Bu işi bir insan yapsaydı kâğıt kalem ister miydi? İade hesabı, takvim ayarlamak ve hata ayıklamak için çoğumuz kâğıda bir şeyler karalarız. Bir maili kategorize etmek, bir metni özetlemek ya da bir bilgiyi hatırlamak için kâğıda ihtiyaç duymayız. Modeller için de durum kabaca böyle ve CoT tam olarak o kâğıdın yerini tutuyor.
+
+Bir de güvenilirlik meselesi var. Aynı CoT prompt’u aynı soruya bazen farklı yollardan gidip farklı cevaplar verebiliyor. Bunu bir zayıflık olmaktan çıkarıp avantaja çeviren yöntemin adı self-consistency. Aynı soruyu birkaç kez sorup çoğunluk cevabını seçiyorsun ve bunu PR-14’te ayrıntısıyla göreceğiz. Modelin düşünürken araç da kullanması, yani düşünce ile eylemin iç içe geçmesi ise PR-15’in, ReAct’in konusu.
+
+<Callout type="hata">
+Sık yapılan hata, CoT’yi bütün prompt’lara varsayılan olarak eklemek. “Adım adım düşün” zararsız görünüyor, ama günde binlerce kez çalışan bir sınıflandırma prompt’unda faturayı ve gecikmeyi birkaç katına çıkarıyor, çıktıyı ayrıştırmayı zorlaştırıyor ve çoğu zaman doğruluğa hiçbir şey katmıyor. CoT’yi bir ilaç gibi düşün. Sadece ihtiyacı olan işe, ölçülü bir dozda ve etkisini ölçerek ver.
+</Callout>
+
+## 7. Kendin dene
+
+Bu bölümde biri sohbet ekranında, ikisi Python’da olmak üzere üç küçük deney var.
+
+**Sohbet ekranında.** 1. bölümdeki politikayı ve maili kullandığın sohbet uygulamasına yapıştır ve Şekil 1’deki dört prompt’u sırayla dene. Doğrudan cevabın yanılıp yanılmadığına, “adım adım düşün” eklediğinde cevabın nasıl uzadığına ve yapılandırılmış prompt’ta sonucu bulmanın ne kadar kolaylaştığına bak. Uygulamanda düşünme ya da extended thinking seçeneği varsa onu açıp doğrudan prompt’u tekrar dene. Büyük ihtimalle bu kez doğru cevabı alacaksın, çünkü model düşünmeyi kendiliğinden yapıyor. Sonra aynı denemeyi bir maili kategorize etme işiyle tekrarla ve farkın kaybolduğunu gör.
+
+**Python’da, kurulum gerektirmeyen script.** İlk script iade politikasını koda döküyor ve doğru tutarı hesaplıyor, sonra modelden gelebilecek üç farklı çıktıdan `<cevap>` etiketinin içini ayıklayıp tutarı bu doğru cevapla karşılaştırıyor. 4. bölümde söylediğim “düşünceye değil, sonuca güven” fikrinin en basit hali bu.
+
+```python title="cot_ayikla.py"
+# Kurulum gerekmiyor, Python 3.8+ yeterli
+import re
+from datetime import date
+
+# 1) Politikayı kodla hesapla: modelin cevabını kontrol edeceğimiz "doğru cevap"
+def iade_tutari(teslim, bugun, odenen, kargo, acildi, kusurlu):
+    gun = (bugun - teslim).days
+    if gun > 14:
+        return gun, 0.0
+    if kusurlu:
+        return gun, odenen                     # kusurlu: kargo dahil hepsi
+    urun = odenen - kargo                      # kusursuz: kargo iade edilmez
+    if acildi:
+        urun = urun * (1 - 0.15)               # açılmış: %15 kesinti
+    return gun, round(urun, 2)
+
+gun, tutar = iade_tutari(date(2026, 12, 5), date(2026, 12, 17), 1200, 49, acildi=True, kusurlu=False)
+print(f"geçen gün: {gun}, iade: {tutar} TL")
+
+# 2) Modelin çıktısından sadece <cevap> etiketinin içini al
+def cevabi_ayikla(metin):
+    m = re.search(r"<cevap>(.*?)</cevap>", metin, re.DOTALL)
+    return m.group(1).strip() if m else None
+
+ornekler = [
+    "<hesap>12 gün geçmiş, süre içinde. 1.151 × 0,85 = 978,35</hesap>\n<cevap>İade hakkınız var, 978,35 TL.</cevap>",
+    "Adım adım bakalım... sonuç olarak 978,35 TL alırsınız.",   # etiket unutulmuş
+    "<hesap>...</hesap><cevap>İade hakkınız var, 1.020 TL.</cevap>",
+]
+for o in ornekler:
+    cevap = cevabi_ayikla(o)
+    if cevap is None:
+        print("ETİKET YOK → yeniden dene ya da insana devret")
+        continue
+    sayilar = re.findall(r"\d[\d.]*(?:,\d+)?", cevap)
+    dogru = any(abs(float(s.replace(".", "").replace(",", ".")) - tutar) < 0.01 for s in sayilar)
+    print(f"{cevap!r:45} → {'tutar doğru' if dogru else 'TUTAR YANLIŞ'}")
+```
+
+**Python’da, Claude API ile.** İkinci script aynı maili Claude Sonnet 5.6’ya dört şekilde soruyor. Bu modelde thinking her zaman açık olduğu için deneyleri effort ayarıyla ve prompt’la ayırıyoruz: düşük effort ile doğrudan, düşük effort ile elle CoT, orta effort ile doğrudan ve yüksek effort ile doğrudan. Her seferinde kaç output token’ı harcandığını, ne kadar sürdüğünü ve cevabı yazdırıyor. Gerçek bir istek gönderdiği için küçük de olsa ücretli.
+
+```python title="cot_karsilastir.py"
+# pip install anthropic
+# Kimlik için terminalde: ant auth login   (ya da ANTHROPIC_API_KEY ortam değişkeni)
+import re
+import time
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # Aralık 2026’da kontrol edildi; tek satırdan değiştirebilirsin
+client = anthropic.Anthropic()
+
+POLITIKA = """1. İade süresi, ürünün teslim edildiği günden itibaren 14 gün.
+2. Ambalajı açılmış ama kusursuz ürünlerde ürün bedelinden %15 kesinti yapılır.
+3. Kargo ücreti (49 TL) yalnızca ürün kusurluysa iade edilir."""
+MAIL = ("3 Aralık’ta kablosuz kulaklık sipariş ettim, 5 Aralık’ta elime ulaştı. Kutuyu açıp "
+        "denedim, bir sorunu yok ama sesi bana göre değil. Bugün 17 Aralık. Kargo dahil "
+        "1.200 TL ödedim. İade edebilir miyim, ne kadar geri alırım?")
+girdi = f"<politika>\n{POLITIKA}\n</politika>\n<mail>\n{MAIL}\n</mail>\n\n"
+
+DOGRUDAN = "İade hakkı var mı, kaç TL geri alır? Sadece cevabı <cevap> içine yaz."
+ELLE_COT = ("Önce kuralları sırayla uygulayarak hesabını yaz, sonra müşteriye gidecek "
+            "tek cümlelik cevabı <cevap> içine yaz.")
+
+# Sonnet 5.6’da thinking hep açık (adaptive), bu yüzden thinking parametresi göndermiyoruz.
+denemeler = {
+    "doğrudan low":  ("low", DOGRUDAN),
+    "elle CoT low":  ("low", ELLE_COT),
+    "doğrudan med":  ("medium", DOGRUDAN),
+    "doğrudan high": ("high", DOGRUDAN),
+}
+
+for ad, (effort, talimat) in denemeler.items():
+    t0 = time.time()
+    r = client.messages.create(
+        model=MODEL,
+        max_tokens=16000,
+        output_config={"effort": effort},
+        messages=[{"role": "user", "content": girdi + talimat}],
+    )
+    if r.stop_reason == "refusal":
+        print(f"{ad:>13}: model isteği reddetti ({r.stop_details})")
+        continue
+    metin = "".join(b.text for b in r.content if b.type == "text")
+    m = re.search(r"<cevap>(.*?)</cevap>", metin, re.DOTALL)
+    cevap = m.group(1).strip() if m else "(etiket yok) " + metin[:80]
+    print(f"{ad:>13}: {r.usage.output_tokens:>5} output token, {time.time() - t0:4.1f} sn → {cevap}")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk script’in çıktısında geçen gün sayısı 12 ve iade tutarı 978,35 TL çıkıyor, yani 1. bölümdeki elle hesapla aynı. Üç örnek çıktıdan ilki “tutar doğru”, ikincisi “ETİKET YOK”, üçüncüsü ise “TUTAR YANLIŞ” olarak işaretleniyor. Üçüncü satır, modelin kendinden emin bir cevabının bile kodla kontrol edilmeden kullanıcıya gitmemesi gerektiğini gösteriyor. `acildi=False` ya da `kusurlu=True` yazarak politikanın diğer dallarını da dene.
+
+İkinci script’te güncel bir modelin doğrudan prompt’ta bile doğru cevabı bulma ihtimali yüksek, çünkü bu tür sorularda eskisinden çok daha iyiler. Asıl bakman gereken output token sütunu, çünkü bu sayıya thinking token’ları da dahil. Yüksek effort satırı muhtemelen düşük effort satırından kat kat fazla token harcayacak, elle CoT satırı ise aynı hesabı bir de görünür cevapta yaptığı için doğrudan satırdan daha uzun çıkacak. Elle CoT satırı bir reddetme mesajı döndürürse 5. bölümdeki uyarıyı hatırla, hesabı yazdırma talimatını çıkar ve düşünmeyi thinking’e bırak. Başka bir modelde çalıştırırken thinking ve effort ayarlarını o modelin dokümanından kontrol et, çünkü bazı modellerde thinking kapatılabiliyor ve effort’un varsayılanı farklı. Son olarak soruyu daha zor bir şeyle, örneğin üç ürünlük ve biri kusurlu bir siparişle değiştir ve doğrudan cevabın ne zaman bozulmaya başladığını izle.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'CoT bir modele neden daha doğru cevap verdirebiliyor? İki sebep say.', a: 'Birincisi, her token için modelin katmanlarından bir kez geçiliyor ve adımları yazan model soruya çok daha fazla hesap ayırıyor. İkincisi, yazılan ara sonuçlar metinde kalıyor ve model sonraki token’ları üretirken onlara attention ile bakabiliyor, yani metin bir karalama kâğıdı gibi çalışıyor.' },
+    { q: 'Zero-shot CoT ile few-shot CoT arasındaki fark ne?', a: 'Zero-shot CoT’de hiç örnek yok, prompt’a sadece “Adım adım düşün” gibi bir cümle ekleniyor (Kojima ve ark.). Few-shot CoT’de prompt’a birkaç soru ve adım adım yazılmış çözümleri konuyor ve model bu biçimi kopyalıyor (Wei ve ark.).' },
+    { q: 'Yönlendirilmiş CoT hangi durumda özellikle değerli, hangi durumda dezavantajlı olabilir?', a: 'Adımların sırası bir iş kuralı olduğunda, örneğin bir iade politikasını her talepte aynı sırayla uygulatmak istediğinde değerli, çünkü tutarlılık ve hata ayıklama kolaylaşıyor. Açık uçlu problemlerde ve thinking açık güncel modellerde ise adımları dikte etmek modeli senin yolunla sınırlayabiliyor. Anthropic bu durumda genel bir talimatın çoğu zaman daha iyi sonuç verdiğini söylüyor.' },
+    { q: 'Prompt’ta “Önce cevabı ver, sonra açıkla” demek neden CoT’nin faydasını ortadan kaldırır?', a: 'Model bir token’ı üretirken ancak daha önce üretilmiş token’lara bakabiliyor. Cevap önce yazılırsa sonradan gelen açıklama cevaba hiçbir hesap katmıyor, sadece verilmiş bir cevabı gerekçelendiriyor. Aynı sebeple JSON çıktıda gerekçe alanı sonuç alanından önce gelmeli.' },
+    { q: 'Bir uygulamada modelin düşüncesini cevaptan nasıl ayırırsın ve ayırdığın düşünceyle ne yaparsın?', a: 'Prompt’ta düşünce ve cevap için ayrı etiketler (ör. <hesap> ve <cevap>) istersin, kodun da bu etiketlerin içini ayıklar. Kullanıcıya sadece cevap gider, düşünce kayda yazılır ve hata ayıklarken ya da itirazlarda kullanılır. Etiket yoksa bir kez yeniden denersin, yine olmazsa talebi insana devredersin.' },
+    { q: 'Thinking açık bir modelin prompt’una “Adım adım düşün” eklemek neden genellikle gereksizdir?', a: 'Model cevaptan önce zaten düşünüyor ve API bu düşünceyi ayrı bir thinking bloğunda döndürüyor. Cümle modele yeni bir şey söylemiyor, en fazla görünür cevabın da uzamasına yol açıyor. Düşünce miktarını effort ayarıyla yönetmek daha doğru.' },
+    { q: 'Doğrudan cevap 18, yapılandırılmış CoT 210 output token’ı tutuyor. 1 milyon output token’ı 10 $ ise günde 10.000 istek için fark ne?', a: '18 × 10.000 = 180.000 token, yani 1,80 $. 210 × 10.000 = 2.100.000 token, yani 21 $. Fark günde yaklaşık 19 $ ve 12 kat. Süre de saniyede 60 token’la 0,3 saniyeden 3,5 saniyeye çıkıyor.' },
+    { q: 'Sprague ve ark. ile Liu ve ark.’ın bulguları CoT’yi ne zaman kullanman gerektiği konusunda ne söylüyor?', a: 'Sprague ve ark. CoT’nin kazancının büyük ölçüde matematik ve sembolik mantık işlerinde toplandığını, diğer işlerde küçük kaldığını gösterdi. Liu ve ark. ise insanların da üzerine düşündükçe kötüleştiği bazı örtük öğrenme işlerinde CoT’nin doğruluğu belirgin şekilde düşürebildiğini buldu. Yani CoT’yi varsayılan olarak değil, ara adım gerektiren işlerde ve etkisini ölçerek kullanmalısın.' },
+  ]}
+/>

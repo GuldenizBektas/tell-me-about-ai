@@ -1,0 +1,167 @@
+---
+// PR-18: Hata analizi, kare kare. Başarısız test girdileri önce ham haliyle, sonra açık notlarla,
+// sonra hata kümesi etiketleriyle görünür; son karede kümeler sayılıp çubuk olarak sıralanır.
+// Son karede bir çubuğa tıklayınca sadece o kümenin satırları vurgulanır.
+//   rows: { id, mail, exp, got, note, tag }   tag: buckets dizisindeki sıra
+//   frames: { show: 0 ham | 1 not | 2 etiket | 3 sayım, caption }
+//   text: { prev, play, next, exp, got, note, all, pick }
+import Figure from './Figure.astro';
+
+interface Row { id: number; mail: string; exp: string; got: string; note: string; tag: number }
+interface Props {
+  n?: number;
+  label?: string;
+  rows: Row[];
+  buckets: string[];
+  frames: { show: number; caption: string }[];
+  text: { prev: string; play: string; next: string; exp: string; got: string; note: string; all: string; pick: string };
+  note?: string;
+}
+const { n, label, rows, buckets, frames, text, note } = Astro.props;
+const data = JSON.stringify({ rows, buckets, frames, text });
+const counts = buckets.map((_, b) => rows.filter((r) => r.tag === b).length);
+const order = buckets.map((_, b) => b).sort((a, b) => counts[b] - counts[a]);
+const max = Math.max(...counts);
+---
+
+<pr18-error-sort data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p18e-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="p18e-bars" data-bars>
+      {order.map((b) => (
+        <button type="button" class="p18e-bar" data-b={b} data-tone={b}>
+          <span class="p18e-bl">{buckets[b]}</span>
+          <span class="p18e-track"><span class="p18e-fill" style={`width:${(counts[b] / max) * 100}%`}></span></span>
+          <span class="p18e-bn">{counts[b]}</span>
+        </button>
+      ))}
+      <button type="button" class="p18e-all" data-allbtn>{text.all}</button>
+    </div>
+    <ul class="p18e-rows">
+      {rows.map((r) => (
+        <li class="p18e-row" data-tag={r.tag}>
+          <div class="p18e-top">
+            <span class="p18e-id">#{r.id}</span>
+            <span class="p18e-mail">{r.mail}</span>
+          </div>
+          <div class="p18e-io">
+            <span><b>{text.exp}</b> {r.exp}</span>
+            <span class="p18e-got"><b>{text.got}</b> {r.got}</span>
+          </div>
+          <div class="p18e-note"><b>{text.note}</b> {r.note}</div>
+          <span class="p18e-chip" data-tone={r.tag}>{buckets[r.tag]}</span>
+        </li>
+      ))}
+    </ul>
+    <div class="p18e-foot">
+      <span class="p18e-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p18e-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p18e-note2">{note}</p>}
+  </Figure>
+</pr18-error-sort>
+
+<script>
+  type F = { show: number; caption: string };
+  class Pr18ErrorSort extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, text } = JSON.parse(this.dataset.demo!) as { frames: F[]; text: Record<string, string> };
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const rows = [...this.querySelectorAll<HTMLElement>('.p18e-row')];
+      const bars = [...this.querySelectorAll<HTMLButtonElement>('.p18e-bar')];
+      const cap = this.querySelector<HTMLElement>('[data-cap]')!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const pick = (b: number | null) => {
+        rows.forEach((r) => r.classList.toggle('dim', b !== null && Number(r.dataset.tag) !== b));
+        bars.forEach((x) => x.classList.toggle('sel', b !== null && Number(x.dataset.b) === b));
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        this.dataset.show = String(f.show);
+        pick(null);
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = text.play; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => { if (this.i >= frames.length - 1) return stop(); show(this.i + 1); }, 6500);
+      });
+      bars.forEach((b) => b.addEventListener('click', () => {
+        if (this.dataset.show !== '3') return;
+        const k = Number(b.dataset.b);
+        pick(k);
+        cap.textContent = text.pick.replace('{b}', b.querySelector('.p18e-bl')!.textContent || '').replace('{n}', b.querySelector('.p18e-bn')!.textContent || '');
+      }));
+      this.querySelector('[data-allbtn]')!.addEventListener('click', () => { pick(null); cap.textContent = frames[this.i].caption; });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr18-error-sort', Pr18ErrorSort);
+</script>
+
+<style>
+  .p18e-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p18e-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p18e-ctl .go { background: var(--ink); color: var(--cream); }
+  /* Sayım paneli: sayım karesine kadar soluk önizleme */
+  .p18e-bars { display: flex; flex-direction: column; gap: 6px; border: 2px solid var(--ink); background: var(--paper); padding: 10px 12px; opacity: 0.3; transition: opacity 0.5s; }
+  pr18-error-sort[data-show="3"] .p18e-bars { opacity: 1; }
+  .p18e-bar { display: grid; grid-template-columns: minmax(0, 13em) minmax(0, 1fr) 2em; gap: 10px; align-items: center; border: 0; background: transparent; padding: 3px 0; cursor: pointer; text-align: left; color: var(--ink); }
+  .p18e-bl { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.03em; overflow-wrap: anywhere; }
+  .p18e-track { height: 16px; border: 2px solid var(--ink); background: var(--cream); display: block; }
+  .p18e-fill { display: block; height: 100%; background: var(--ink-2); width: 0; transition: width 0.7s; }
+  pr18-error-sort:not([data-show="3"]) .p18e-fill { width: 0 !important; }
+  .p18e-bar[data-tone="0"] .p18e-fill { background: #B8323F; }
+  .p18e-bar[data-tone="1"] .p18e-fill { background: #D9731F; }
+  .p18e-bar[data-tone="2"] .p18e-fill { background: #6A3FA3; }
+  .p18e-bar[data-tone="3"] .p18e-fill { background: #2A5BA8; }
+  .p18e-bn { font-family: var(--font-mono); font-size: 14px; font-weight: 700; text-align: right; }
+  .p18e-bars :global(.p18e-bar.sel) { outline: 2px solid var(--ll); outline-offset: 2px; }
+  .p18e-all { align-self: flex-end; border: 0; background: var(--lavender); font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; padding: 6px 10px; cursor: pointer; color: var(--ink); }
+  pr18-error-sort:not([data-show="3"]) .p18e-all { visibility: hidden; }
+  .p18e-rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 8px; }
+  .p18e-row { margin: 0; border: 2px solid var(--ink); background: var(--paper); padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45; transition: opacity 0.4s, border-color 0.4s; position: relative; }
+  .p18e-rows :global(.p18e-row.dim) { opacity: 0.25; }
+  .p18e-top { display: flex; gap: 8px; }
+  .p18e-id { font-family: var(--font-mono); font-size: 11px; font-weight: 700; flex-shrink: 0; padding-top: 1px; }
+  .p18e-mail { font-weight: 600; }
+  .p18e-io { display: flex; flex-direction: column; gap: 2px; font-family: var(--font-mono); font-size: 11.5px; overflow-wrap: anywhere; }
+  .p18e-io b, .p18e-note b { font-size: 9.5px; letter-spacing: 0.05em; color: var(--ink-2); margin-right: 4px; }
+  .p18e-got { color: #B8323F; }
+  .p18e-note { font-size: 12.5px; font-style: italic; border-left: 3px solid var(--rule); padding-left: 8px; opacity: 0; max-height: 0; overflow: hidden; transition: opacity 0.5s, max-height 0.5s; }
+  pr18-error-sort:not([data-show="0"]) .p18e-note { opacity: 1; max-height: 8em; }
+  .p18e-chip { align-self: flex-start; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.04em; padding: 2px 7px; color: #FBF8F2; background: var(--ink-2); opacity: 0; transition: opacity 0.5s; }
+  pr18-error-sort[data-show="2"] .p18e-chip, pr18-error-sort[data-show="3"] .p18e-chip { opacity: 1; }
+  pr18-error-sort[data-show="0"] .p18e-chip, pr18-error-sort[data-show="1"] .p18e-chip { display: none; }
+  pr18-error-sort[data-show="0"] .p18e-note { display: none; }
+  .p18e-chip[data-tone="0"] { background: #B8323F; }
+  .p18e-chip[data-tone="1"] { background: #D9731F; color: #1E1726; }
+  .p18e-chip[data-tone="2"] { background: #6A3FA3; }
+  .p18e-chip[data-tone="3"] { background: #2A5BA8; }
+  .p18e-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p18e-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p18e-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p18e-dots :global(i.on) { background: var(--ll); }
+  .p18e-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p18e-note2 { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .p18e-bar { grid-template-columns: minmax(0, 1fr) 2em; grid-template-areas: 'l n' 't t'; gap: 4px 8px; }
+    .p18e-bl { grid-area: l; }
+    .p18e-bn { grid-area: n; }
+    .p18e-track { grid-area: t; }
+    .p18e-foot { flex-direction: column; gap: 8px; }
+  }
+</style>

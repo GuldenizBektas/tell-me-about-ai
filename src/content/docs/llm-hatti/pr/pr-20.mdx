@@ -5,4 +5,425 @@ line: "pr"
 order: 20
 shortName: "Context engineering"
 transfer: ["LL-10"]
+subtitle: Tek bir prompt’u iyi yazmak yetmediğinde, modelin masasına her adımda ne koyacağına nasıl karar veriyorsun?
+description: "Prompt engineering’den context engineering’e geçiş: context window’u bir bütçe gibi yönetmek, context’e neyin girmeyi hak ettiğine karar vermek, context rot ve context’in bozulma biçimleri, just-in-time getirme, uzun işlerde araç çıktılarını temizleme, not tutma, compaction ve alt agent’lar, prompt caching ile uyumlu bir context düzeni. Etkileşimli örneklerle."
+why: "Prompt hattının son durağı. Tek bir talimatı iyi yazmaktan, modelin her adımda gördüğü bütün masayı tasarlamaya geçiyoruz."
+quip: "Masaya ne koyduğun kadar, neyi koymadığın da önemli."
+readingMinutes: 35
+practiceMinutes: 30
+updated: 2026-12-30
+resources:
+  - kind: BLOG
+    title: Effective context engineering for AI agents
+    source: Anthropic · engineering blog
+    note: Bu istasyonun omurgası. “Attention budget”, sistem prompt’unun doğru yüksekliği, just-in-time getirme, compaction, not tutma ve alt agent’lar buradan geliyor. 3. bölümden sonra baştan sona oku.
+    url: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
+  - kind: BLOG
+    title: Context Engineering for Agents
+    source: LangChain · blog
+    note: Context yönetimi tekniklerini write, select, compress ve isolate diye dört gruba ayırıyor. 6. bölümdeki dört hamle bu ayrımdan geliyor.
+    url: https://www.langchain.com/blog/context-engineering-for-agents
+  - kind: BLOG
+    title: How Long Contexts Fail
+    source: Drew Breunig · blog
+    note: Context’in bozulduğu dört yolu (poisoning, distraction, confusion, clash) örneklerle anlatıyor. 3. bölümle birlikte oku.
+    url: https://www.dbreunig.com/2025/06/22/how-contexts-fail-and-how-to-fix-them.html
+  - kind: DOCS
+    title: Context editing
+    source: Anthropic · Claude dokümantasyonu
+    note: Eski araç sonuçlarını API tarafında temizlemek (clear_tool_uses), varsayılan eşikler ve temizliğin prompt cache’ini nasıl etkilediği. 6. ve 7. bölümlerle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/context-editing
+  - kind: DOCS
+    title: Compaction
+    source: Anthropic · Claude dokümantasyonu
+    note: Uzun konuşmalarda eski kısmı sunucu tarafında özetleyen compaction özelliği. 6. bölümle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/compaction
+  - kind: DOCS
+    title: Memory tool
+    source: Anthropic · Claude dokümantasyonu
+    note: Agent’ın notlarını context dışındaki dosyalara yazıp gerektiğinde geri okumasını sağlayan araç. Uzun hafızanın ayrıntısı AG-07’de.
+    url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool
+  - kind: DOCS
+    title: Prompt caching
+    source: Anthropic · Claude dokümantasyonu
+    note: cache_control, cache ömrü ve faturalandırma. Mekanizmanın kendisi LL-15’te; 7. bölümden sonra oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+papers:
+  - title: "Lost in the Middle: How Language Models Use Long Contexts"
+    authors: Liu ve ark.
+    year: 2023
+    note: LL-10’daki U eğrisinin kaynağı. Bu istasyonda context’i neden seçerek doldurduğumuzun deneysel dayanağı.
+    url: https://arxiv.org/abs/2307.03172
+  - title: "MemGPT: Towards LLMs as Operating Systems"
+    authors: Packer ve ark.
+    year: 2023
+    note: Context window’u işletim sistemindeki ana bellek gibi ele alıp bilgiyi dış belleğe yazan ve geri çağıran ilk sistemlerden biri. 6. bölümdeki not tutma fikrinin akademik atası.
+    url: https://arxiv.org/abs/2310.08560
+sideNote: Bu istasyondaki API özellikleri (context editing, compaction, memory tool) Aralık 2026’da Anthropic dokümantasyonundan kontrol edildi. Bir kısmı beta ve adları ya da varsayılanları değişebilir, bu yüzden kod yazmadan önce kaynaklardaki sayfalara bak.
+seeAlso: [LL-10, LL-15, PR-09, PR-11, PR-13, RG-09, AG-06, AG-07, AG-09]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr20Composer from '../../../../components/mdx/Pr20Composer.astro';
+import Ll10ContextDesk from '../../../../components/mdx/Ll10ContextDesk.astro';
+import Ll15PrefixCache from '../../../../components/mdx/Ll15PrefixCache.astro';
+
+PR-01’de bir prompt’un model için aslında context’e konmuş token’lardan ibaret olduğunu söylemiştik. Hattın geri kalanında o token’ları daha iyi yazmanın yollarını konuştuk, yani net talimatı, system prompt’u, örnekleri, ayraçları, JSON çıktıyı ve bağlam vermeyi. LL-10’da ise context window’u bir çalışma masasına benzetmiş, masanın sınırlı olduğunu ve üstündeki her şeyin eşit dikkatle okunmadığını görmüştük. Bu final istasyonunda iki fikri birleştireceğiz, çünkü model bir uygulamanın içinde çalışmaya başladığında asıl soru tek bir talimatın nasıl yazılacağı olmaktan çıkıyor ve masanın tamamının nasıl kurulacağına dönüşüyor.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, prompt engineering ile context engineering arasındaki fark ne ve neden bugün daha çok ikincisinden söz ediliyor? İkincisi, saatlerce çalışan ve her adımda yeni araç çıktısı biriktiren bir agent, masası dolmadan işini nasıl bitirebiliyor? Üçüncüsü, context’i düzenlerken prompt caching’i nasıl bozmadan, hatta ondan yararlanarak çalışırsın? Her fikri önce bir şekille göstereceğim, sonra düz bir dille anlatacağım ve en sonda çalışan bir kodla bitireceğiz.
+
+## 1. Prompt’tan context’e
+
+Sohbet ekranında bir modelle konuşurken genellikle tek bir şeyi kontrol ediyorsun, o da yazdığın mesaj. Bu yüzden hattın ilk istasyonlarında hep o mesajı, yani prompt’u iyileştirmeye çalıştık. Modeli bir uygulamanın içine koyduğunda ise tablo değişiyor. Her istekte modele giden şey senin mesajından çok daha büyük bir paket oluyor ve içinde system prompt, araç tanımları, örnekler, sohbet geçmişi, araçlardan dönen sonuçlar, getirilen dokümanlar ve bazen modelin kendi tuttuğu notlar bulunuyor. LL-10’da gördüğümüz gibi model bu paketin dışındaki hiçbir şeyi bilmiyor. Bir sonraki token’ı üretirken elinde sadece o anda masada duranlar var.
+
+Andrej Karpathy 2025 ortasında bu durumu, her ciddi LLM uygulamasındaki asıl işin context window’u bir sonraki adım için tam gereken bilgiyle doldurma sanatı olduğunu söyleyerek tarif etti ve “context engineering” terimi o dönemde hızla yayıldı. Anthropic’in Eylül 2025 tarihli yazısı da context engineering’i, model çalışırken context’teki en uygun token kümesini seçmek ve korumak için kullanılan stratejilerin bütünü olarak tanımlıyor. İki tanımın ortak noktası, odağın tek bir metni iyi yazmaktan, her adımda masaya neyin konacağına karar veren bir sistem kurmaya kaymış olması.
+
+| | Prompt engineering | Context engineering |
+|---|---|---|
+| Neyi tasarlıyorsun? | Tek bir talimat metnini | Her istekte modele giden bütün paketi |
+| Ne zaman yapılıyor? | Bir kez, yazarken | Her adımda, çalışırken |
+| Kim yazıyor? | Sen | Senin kodun, araçlar ve bazen modelin kendisi |
+| Tipik soru | “Bunu nasıl söylesem daha iyi anlar?” | “Bu adımda masada ne olmalı, ne olmamalı?” |
+
+İkincisi birincisini içine alıyor. İyi yazılmış bir system prompt’a (PR-03), iyi seçilmiş örneklere (PR-06) ve düzgün ayraçlara (PR-09) context engineering’de de ihtiyacın var. Fark, bunların artık her adımda yeniden kurulan bir masanın parçaları olması. Konunun bugün bu kadar konuşulmasının sebebi de agent’lar. Bir agent döngü içinde çalışıyor ve her turda masaya yeni bir araç çıktısı ekliyor. Masayı kimse yönetmezse birkaç düzine tur sonra masa ya taşıyor ya da LL-10’da gördüğümüz gibi o kadar kalabalıklaşıyor ki önemli bilgi gözden kaçıyor.
+
+## 2. Masaya ne girmeyi hak ediyor?
+
+LL-10’da masaya konan kalemleri saymış ve bir bütçe hesabı yapmıştık. Orada soru “toplam pencereye sığıyor mu?” idi. Context engineering bir adım daha ileri gidiyor ve sığsa bile bir parçanın masada olmayı hak edip etmediğini soruyor. Çünkü masaya konan her token iki bedel ödetiyor. Biri faturada ve gecikmede görünüyor, diğeri ise daha sinsi, çünkü her fazladan token asıl bilginin dikkat payını biraz daha küçültüyor.
+
+Bunu hattın ortak örneklerinden biriyle deneyelim. Bir e-ticaret şirketinin destek asistanı, iade isteyen bir müşterinin mailine cevap yazacak. Aşağıdaki şekilde masaya koyabileceğin aday parçalar listeleniyor. Başlangıçta “ne olur ne olmaz, hepsini koyalım” diyen birinin kurduğu masa açık. Parçalara tıklayarak masaya ekleyip çıkarabilir, göstergelerde toplam token’ı, bu token’ların ne kadarının bu iş için gerçekten işe yaradığını ve işin ihtiyaç duyduğu bilgilerin karşılanıp karşılanmadığını izleyebilirsin. Önce kendi masanı kurmayı dene, sonra İYİ BİR MASA düğmesiyle karşılaştır.
+
+<Pr20Composer
+  n={1}
+  label="Masayı elle kurmak"
+  task="Müşteri yazıyor: “Kahve makinesi hâlâ çok ses yapıyor, iade etmek istiyorum. Nasıl yapabilirim?” Asistan, şirket politikasına uygun ve bu siparişe özel bir cevap yazacak."
+  needs={[
+    { id: 'rules', name: 'Rol ve kurallar', critical: true },
+    { id: 'policy', name: 'İade politikası', critical: true },
+    { id: 'order', name: 'Bu siparişin bilgisi', critical: true },
+    { id: 'memory', name: 'Önceki yazışmalar', critical: false },
+    { id: 'tone', name: 'Cevap tonu örneği', critical: false },
+  ]}
+  items={[
+    { id: 'sys', t: 'System prompt: rol, ton ve kurallar', tok: 600, useful: 600, covers: 'rules', on: true },
+    { id: 'handbook', t: 'Şirketin bütün politika el kitabı (40 sayfa)', tok: 24000, useful: 900, covers: 'policy', on: true },
+    { id: 'policy', t: 'El kitabından sadece iade bölümü', tok: 900, useful: 900, covers: 'policy' },
+    { id: 'orders', t: 'Müşterinin iki yıllık bütün sipariş geçmişi', tok: 8000, useful: 300, covers: 'order', on: true },
+    { id: 'order', t: 'Sadece bu siparişin kaydı', tok: 300, useful: 300, covers: 'order' },
+    { id: 'transcript', t: 'Müşteriyle önceki bütün yazışmaların tam dökümü', tok: 12000, useful: 400, covers: 'memory', on: true },
+    { id: 'summary', t: 'Önceki yazışmaların kısa özeti', tok: 400, useful: 400, covers: 'memory' },
+    { id: 'catalog', t: 'Bütün ürün kataloğu', tok: 15000, useful: 0, on: true },
+    { id: 'examples', t: 'İyi cevaplanmış 3 örnek mail', tok: 1500, useful: 1500, covers: 'tone' },
+  ]}
+  ideal={['sys', 'policy', 'order', 'summary', 'examples']}
+  text={{
+    task: 'GÖREV', pick: 'ADAY PARÇALAR · TIKLA, MASAYA EKLE YA DA ÇIKAR', total: 'MASADAKİ TOPLAM', signal: 'İŞE YARAYAN TOKEN PAYI', tok: 'token',
+    useful: 'işe yarayan', noise: 'gürültü', needs: 'İŞİN İHTİYAÇLARI', reset: 'BAŞTAKİ MASA', ideal: 'İYİ BİR MASA',
+    sayMissing: 'Masada şu bilgi eksik: {names}. Model bu bilgiyi görmeden cevap yazmak zorunda kalacak ve boşluğu tahminle dolduracak. LL-12’de gördüğümüz halüsinasyonun en kolay yolu tam olarak bu.',
+    sayNoisy: 'Gereken her şey masada, ama {total} token’ın sadece %{pct} kadarı bu işe yarıyor. Asıl bilgi, büyük ve alakasız blokların arasında kalıyor. Hem fatura kabarıyor hem de modelin önemli satırı gözden kaçırma ihtimali artıyor.',
+    sayLean: 'Kritik bilgiler masada ve gürültü az, yani model doğru bir cevap yazabilir. Ama şu bilgi eksik: {names}. Bu yüzden cevap doğru olsa bile müşteriye özel ya da şirketin tonunda olmayabilir.',
+    sayGood: 'Masada {total} token var ve bunların %{pct} kadarı doğrudan bu işe yarıyor. İşin ihtiyaç duyduğu her bilgi masada, üstelik her biri en küçük haliyle. Context engineering’in hedefi tam olarak bu tür bir masa.',
+  }}
+  note="Token sayıları ve “işe yarayan” payları temsili. Aynı ihtiyacı karşılayan iki parça birlikte açıksa işe yarayan kısım bir kez sayılıyor; örneğin el kitabının içindeki iade bölümü, ayrıca eklenen iade bölümüyle aynı bilgi."
+/>
+
+Şekilde başlangıçtaki masa yaklaşık 60.000 token tutuyor ve bunun yalnızca %4 kadarı bu mail için gerçekten gerekli. Üstelik bu masada hiçbir şey eksik değil. Gereken her bilgi bir yerlerde duruyor, ama kalabalığın içinde kayboluyor. İyi masada ise toplam 3.700 token var ve neredeyse hepsi işe yarıyor. Burada dikkat etmeni istediğim iki hamle var. Birincisi, büyük bir kaynağın tamamı yerine ilgili parçasını koymak, yani el kitabı yerine iade bölümü, iki yıllık geçmiş yerine bu sipariş. İkincisi, uzun bir dökümü özetiyle değiştirmek. Bu istasyonun geri kalanı aslında bu iki hamlenin, seçmenin ve sıkıştırmanın, farklı ölçeklerde nasıl yapıldığını anlatıyor.
+
+Bir de ters yöne dikkat et. İade bölümünü ya da sipariş kaydını masadan çıkarırsan toplam token düşüyor ve işe yarayan pay iyi görünebiliyor, ama model artık politikayı görmeden cevap yazıyor. Yani amaç, işin ihtiyaç duyduğu her şeyi en az gürültüyle masaya koymak ve masanın küçülmesi bunun sadece bir yan etkisi. Anthropic’in yazısı bu hedefi, istenen sonucu elde etme ihtimalini en yükseğe çıkaran, mümkün olan en küçük ve sinyali en yüksek token kümesini bulmak diye özetliyor.
+
+## 3. Neden fazlası daha iyi değil?
+
+Bir milyon token’lık pencereler varken neden bu kadar titiz davranıyoruz? LL-10’da bunun iki sebebini görmüştük. Birincisi maliyet, çünkü attention’ın hesabı token sayısının karesiyle büyüyor ve her turda bütün geçmiş yeniden gönderiliyor. İkincisi dikkat, çünkü “Lost in the Middle” deneyinde modeller ortadaki bilgiyi baştaki ve sondakinden belirgin şekilde kötü kullanıyordu ve Anthropic dokümantasyonu token sayısı arttıkça doğruluğun düşmesine *context rot* diyordu. Bu sayıları burada tekrar etmeyeceğim, bize lazım olan oradan çıkan sonuç.
+
+Anthropic’in yazısı bu sonucu bir benzetmeyle anlatıyor. İnsanların aynı anda aklında tutabildiği şeylerin bir sınırı olduğu gibi, LLM’lerin de uzun bir context’i okurken harcadıkları bir “dikkat bütçesi” (attention budget) var. Masaya eklenen her yeni token bu bütçeden pay alıyor. Bu yüzden context’i, pencere ne kadar büyük olursa olsun, getirisi giderek azalan sınırlı bir kaynak gibi yönetmek gerekiyor.
+
+Bütçenin tükenmesi tek sorun değil. Masaya yanlış türden bilgi girdiğinde de işler bozuluyor. Drew Breunig 2025’te yazdığı bir yazıda uzun context’lerin bozulduğu dört yolu sıraladı ve bu ayrım agent geliştirenler arasında hızla yaygınlaştı.
+
+<KeyList
+  items={[
+    { k: 'ZEHİR', t: 'Context poisoning.', d: 'Bir halüsinasyon ya da hatalı bir araç çıktısı masaya giriyor ve model sonraki her adımda ona gerçekmiş gibi dayanıyor. Hata masada durdukça kendini tekrar ediyor. Kötü niyetli içerikle yapılan versiyonu PR-17’deki prompt injection.' },
+    { k: 'DAĞIN', t: 'Context distraction.', d: 'Geçmiş o kadar uzuyor ki model eğitimde öğrendiklerinden çok masadaki geçmişe bakmaya başlıyor ve yeni bir plan kurmak yerine eski adımlarını tekrar ediyor.' },
+    { k: 'KARIŞ', t: 'Context confusion.', d: 'Gereksiz bilgi cevabı etkiliyor. Örneğin işle ilgisiz onlarca araç tanımı masadayken model yanlış aracı çağırabiliyor.' },
+    { k: 'ÇATIŞ', t: 'Context clash.', d: 'Masadaki parçalar birbiriyle çelişiyor. Eski bir taslak ile yeni bir talimat, ya da iki farklı sürümüyle aynı politika yan yana duruyor ve model hangisine uyacağını bilemiyor.' },
+  ]}
+/>
+
+Bu dört durumun hiçbiri pencerenin dolmasını gerektirmiyor ve hepsi pencere rahatça yetiyorken de yaşanabiliyor. Context engineering’in ilk kuralı bu yüzden “sığıyor mu?” sorusunu “masadaki her şey hâlâ doğru, gerekli ve tutarlı mı?” sorusuyla birlikte sormak.
+
+<PullQuote>Masaya ne koyduğun kadar, neyi koymadığın da önemli.</PullQuote>
+
+## 4. Masanın sabit kısmı: talimatlar, araçlar, örnekler
+
+Masanın bir kısmı her istekte aynı kalıyor. System prompt, araç tanımları ve örnekler bu sabit kısmı oluşturuyor ve her istekte yeniden okunuyor. Bu yüzden buradaki her fazlalık, işin her adımında yeniden ödeniyor.
+
+System prompt için Anthropic’in yazısı “doğru yükseklik” diye bir ölçüt öneriyor. Bir uçta, modelin davranışını her ihtimal için ayrı bir kuralla elle kodlamaya çalışan, uzun ve kırılgan prompt’lar var. Öbür uçta ise modele somut bir yön vermeyen, ortak bir anlayışın olduğunu varsayan belirsiz cümleler. İyi bir system prompt bu ikisinin arasında duruyor, yani davranışı yönlendirecek kadar spesifik, ama modelin kendi muhakemesine yer bırakacak kadar esnek. PR-02 ve PR-03’te konuştuğumuz net talimat ve system prompt kuralları burada da geçerli. Ek olarak, prompt’u XML etiketleri ya da markdown başlıklarıyla bölümlere ayırmak (PR-09) hem modelin hem de senin hangi bilginin nerede durduğunu görmeni kolaylaştırıyor.
+
+Araç tanımları sık gözden kaçan bir kalem, çünkü her araç için ad, açıklama ve parametre şeması masaya giriyor. Bir agent’a ne olur ne olmaz diye otuz araç verdiğinde, hem bu tanımlar her istekte binlerce token tutuyor hem de birbirine benzeyen araçlar yukarıdaki “confusion” durumuna yol açıyor. Yazının önerisi, kendi içinde tutarlı, işlevleri birbiriyle örtüşmeyen ve ne işe yaradığı açıkça belli olan küçük bir araç seti. Bir insan mühendis bir durumda hangi aracı kullanacağını kesin olarak söyleyemiyorsa, modelden bunu beklememek gerekiyor.
+
+Örnekler için de benzer bir kural geçerli. PR-06’da few-shot örneklerin modele bir kalıp gösterdiğini görmüştük. Context engineering açısından önemli olan, her kenar durumu için bir örnek ekleyip uzun bir liste oluşturmak yerine, beklenen davranışı en iyi temsil eden az sayıda ve çeşitli örnek seçmek.
+
+## 5. Seçmek: her şeyi baştan yüklemek yerine gerektiğinde getirmek
+
+Masanın değişen kısmı, yani o işe özel bilgiler için iki yol var. Birincisi, işe başlamadan önce ilgili olabilecek her şeyi bulup masaya koymak. Klasik bir RAG sistemi büyük ölçüde böyle çalışıyor ve sorudan önce en benzer parçaları getiriyor (RG-09). İkincisi, masaya sadece bilginin nerede olduğunu gösteren hafif işaretler koymak ve modelin ihtiyaç duyduğu anda bir araçla gidip getirmesine izin vermek. Anthropic’in yazısı buna *just-in-time* getirme diyor. Bu yaklaşımda agent dosya yolları, kayıtlı sorgular ya da web bağlantıları gibi hafif tanımlayıcıları elinde tutuyor ve veriyi çalışma sırasında araçlarla yüklüyor.
+
+Aşağıdaki animasyonda aynı işi iki yolla yapan bir agent’ın masasını izleyebilirsin. Agent’a bu ay gelen 40 müşteri mailinden iade isteyenleri bulup özetleme görevi verildi ve oyuncak masamız 20.000 token’lık.
+
+<Ll10ContextDesk
+  n={2}
+  label="Baştan yüklemek ve gerektiğinde getirmek"
+  capacity={20000}
+  kinds={{
+    sys: { name: 'System prompt ve araç tanımları', color: '#6A3FA3', ink: '#FBF8F2' },
+    user: { name: 'Görev ve çalışma talimatı', color: '#DCD3EE' },
+    docs: { name: 'Mailler (tam metin)', color: '#2A5BA8', ink: '#FBF8F2' },
+    ids: { name: 'Hafif işaretler (kimlik ve konu satırı)', color: '#9FC5B0' },
+    tool: { name: 'Araç çıktısı', color: '#F2C79E' },
+    fixed: { name: 'Baştan konan sabit bilgi', color: '#2C7A51', ink: '#FBF8F2' },
+  }}
+  frames={[
+    { caption: 'Birinci yol, her şeyi baştan yüklemek. System prompt, araç tanımları ve görevin yanına 40 mailin tam metni konuyor. Her mail ortalama 450 token tuttuğu için mailler tek başına 18.000 token ediyor ve masa daha model tek kelime yazmadan 1.500 token taşıyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: iade isteyenleri bul' }, { id: 'm1', k: 'docs', tok: 4500, t: 'Mail 1–10' }, { id: 'm2', k: 'docs', tok: 4500, t: 'Mail 11–20' }, { id: 'm3', k: 'docs', tok: 4500, t: 'Mail 21–30' }, { id: 'm4', k: 'docs', tok: 4500, t: 'Mail 31–40' }] },
+    { caption: 'İkinci yol, just-in-time getirme. Masaya mailler yerine sadece 40 mailin kimliği ve konu satırından oluşan kısa bir liste konuyor. Bu liste 1.200 token tutuyor ve agent’a hangi bilginin nerede olduğunu söylüyor, ama içeriği henüz masada değil.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: iade isteyenleri bul' }, { id: 'ids', k: 'ids', tok: 1200, t: 'Liste: 40 kimlik + konu satırı' }] },
+    { caption: 'Agent bir arama aracıyla “iade” geçen mailleri arıyor. Araçtan dönen sonuç sadece eşleşen 9 mailin kimliği, yani 300 token. Agent hangi maillere bakması gerektiğini artık biliyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: iade isteyenleri bul' }, { id: 'ids', k: 'ids', tok: 1200, t: 'Liste: 40 kimlik + konu satırı' }, { id: 'search', k: 'tool', tok: 300, t: 'Arama sonucu: 9 kimlik' }] },
+    { caption: 'Agent sadece bu 9 maili açıyor ve tam metinleri masaya geliyor. Toplam 9.050 token ile birinci yolun yarısından az yer kaplıyor ve masadaki maillerin hepsi işle ilgili. İlgisiz 31 mail hiç masaya girmediği için asıl bilgiyi ortaya itemiyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: iade isteyenleri bul' }, { id: 'ids', k: 'ids', tok: 1200, t: 'Liste: 40 kimlik + konu satırı' }, { id: 'search', k: 'tool', tok: 300, t: 'Arama sonucu: 9 kimlik' }, { id: 'nine', k: 'docs', tok: 4050, t: '9 iade maili (tam metin)' }] },
+    { caption: 'Bu yolun da bir bedeli var. Her getirme ayrı bir araç turu demek, yani iş daha yavaş ilerliyor. Ayrıca “iade” yerine “geri göndermek istiyorum” yazan bir mail aramada çıkmayabilir. Bu yüzden çoğu sistem iki yolu karıştırıyor. Her işte gereken küçük ve sabit bilgi (burada iade politikasının 900 token’lık özeti) baştan masaya konuyor, gerisi gerektiğinde getiriliyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'fixed', k: 'fixed', tok: 900, t: 'İade politikası özeti (baştan)' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: iade isteyenleri bul' }, { id: 'ids', k: 'ids', tok: 1200, t: 'Liste: 40 kimlik + konu satırı' }, { id: 'search', k: 'tool', tok: 300, t: 'Arama sonucu: 9 kimlik' }, { id: 'nine', k: 'docs', tok: 4050, t: '9 iade maili (tam metin)' }] },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', used: 'MASADA KULLANILAN', limit: 'SINIR', over: '{n} token taşıyor', free: '{n} token boş', out: 'MASADAN ATILANLAR', tok: 'token' }}
+  note="Token sayıları temsili ve okunabilsin diye yuvarlak seçildi. Masa 20.000 token’lık oyuncak bir pencere; gerçek pencereler çok daha büyük, ama oran aynı kalıyor."
+/>
+
+Son karedeki karışık yaklaşımın en bilinen örneklerinden biri Claude Code. Anthropic’in yazısına göre Claude Code, projedeki CLAUDE.md dosyalarını baştan context’e koyuyor, kod tabanının geri kalanını ise glob ve grep gibi araçlarla gerektiğinde buluyor. Yani proje kuralları gibi her adımda gereken küçük bilgi sabit duruyor, binlerce dosyalık kod tabanı ise just-in-time geliyor.
+
+Hangi bilginin baştan, hangisinin gerektiğinde geleceğine karar verirken kendine şunu sorabilirsin. Bu bilgi işin neredeyse her adımında mı gerekiyor, yoksa sadece bazı adımlarda mı? Her adımda gerekiyor ve küçükse baştan koy. Büyükse ya da sadece bazen gerekiyorsa, masaya nerede olduğunu gösteren bir işaret koy ve modelin getirmesine izin ver. Getirmenin kendisi, yani parçalama, arama ve sıralama ayrıntıları RAG hattının konusu ve agent’ın aramayı kendi yönettiği versiyonunu RG-23’te göreceğiz.
+
+## 6. Uzun işler: dört hamle
+
+Buraya kadar tek bir adımın masasını kurduk. Agent’lar ise onlarca, bazen yüzlerce adım boyunca çalışıyor ve her adım masaya yeni bir şey ekliyor. LL-10’da pencere dolunca kırpma ve özetleme yapılabildiğini görmüştük. Uzun süre çalışan agent’larda bu fikirler daha incelikli hamlelere dönüşüyor. LangChain ekibinin 2025’teki yazısı bu hamleleri dört gruba ayırıyor ve bu ayrım akılda tutmak için çok kullanışlı.
+
+<KeyList
+  items={[
+    { k: 'YAZ', t: 'Write.', d: 'Bilgiyi context’in dışına, bir dosyaya ya da belleğe yazmak. Agent ilerledikçe notlar tutuyor ve masadan kalkan bilgi kaybolmuyor.' },
+    { k: 'SEÇ', t: 'Select.', d: 'Gereken bilgiyi context’e çekmek. 5. bölümdeki just-in-time getirme, yazılmış notları geri okumak ve ilgili aracı seçmek bu gruba giriyor.' },
+    { k: 'SIKIŞ', t: 'Compress.', d: 'Sadece iş için gereken token’ları tutmak. Eski araç çıktılarını temizlemek ve uzun geçmişi özetlemek (compaction) bu gruba giriyor.' },
+    { k: 'AYIR', t: 'Isolate.', d: 'Context’i bölmek. Bir alt işi kendi temiz masasında çalışan ayrı bir agent’a vermek ve sadece sonucunu geri almak.' },
+  ]}
+/>
+
+Aşağıdaki animasyonda aynı 40 maili bu kez tek tek sınıflandıran bir agent’ı izleyeceğiz. Agent her maili bir araçla okuyor, yani her mail masaya bir araç çıktısı olarak giriyor. Bu dört hamlenin masayı nasıl değiştirdiğine adım adım bak.
+
+<Ll10ContextDesk
+  n={3}
+  label="Uzun bir işte masayı yönetmek"
+  capacity={20000}
+  kinds={{
+    sys: { name: 'System prompt ve araç tanımları', color: '#6A3FA3', ink: '#FBF8F2' },
+    user: { name: 'Görev ve çalışma talimatı', color: '#DCD3EE' },
+    tool: { name: 'Araç çıktıları (okunan mailler)', color: '#2A5BA8', ink: '#FBF8F2' },
+    asst: { name: 'Agent’ın ara cevapları', color: '#F2C79E' },
+    note: { name: 'Not dosyası', color: '#2C7A51', ink: '#FBF8F2' },
+    sum: { name: 'Özet (compaction)', color: '#C9A227' },
+    sub: { name: 'Alt agent’ın raporu', color: '#9FC5B0' },
+  }}
+  frames={[
+    { caption: 'Agent göreve başlıyor. Masada sadece system prompt, araç tanımları ve “40 maili kategorilere ayır” görevi ile çalışma talimatı var, toplam 3.500 token.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: 40 maili sınıflandır' }] },
+    { caption: 'İlk 10 mail okundu. Her okuma masaya 450 token’lık bir araç çıktısı ekliyor ve agent her mailin kategorisini yazarken kendi cevaplarını da masaya bırakıyor. Masa 8.800 token’a çıktı.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: 40 maili sınıflandır' }, { id: 't1', k: 'tool', tok: 4500, t: 'Okunan mailler 1–10' }, { id: 'a1', k: 'asst', tok: 800, t: 'Kararlar 1–10' }] },
+    { caption: '30 mail okunduğunda masa 19.400 token’a ulaştı. Son 10 mail için 5.300 token daha gerekiyor ve bu masaya sığmıyor. Üstelik masanın yarısından fazlası, işi çoktan bitmiş maillerin tam metinlerinden oluşuyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: 40 maili sınıflandır' }, { id: 't1', k: 'tool', tok: 4500, t: 'Okunan mailler 1–10' }, { id: 'a1', k: 'asst', tok: 800, t: 'Kararlar 1–10' }, { id: 't2', k: 'tool', tok: 4500, t: 'Okunan mailler 11–20' }, { id: 'a2', k: 'asst', tok: 800, t: 'Kararlar 11–20' }, { id: 't3', k: 'tool', tok: 4500, t: 'Okunan mailler 21–30' }, { id: 'a3', k: 'asst', tok: 800, t: 'Kararlar 21–30' }] },
+    { caption: 'Yaz. Masa temizlenmeden önce agent, şimdiye kadarki sonuçları bir not dosyasına yazıyor. Dosyada hangi mailin hangi kategoride olduğu ve hangi müşterinin acil bir sorunu olduğu duruyor. Not dosyası context’in dışında saklanıyor, burada masadaki 500 token’lık kopyası görünüyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: 40 maili sınıflandır' }, { id: 't1', k: 'tool', tok: 4500, t: 'Okunan mailler 1–10' }, { id: 'a1', k: 'asst', tok: 800, t: 'Kararlar 1–10' }, { id: 't2', k: 'tool', tok: 4500, t: 'Okunan mailler 11–20' }, { id: 'a2', k: 'asst', tok: 800, t: 'Kararlar 11–20' }, { id: 't3', k: 'tool', tok: 4500, t: 'Okunan mailler 21–30' }, { id: 'a3', k: 'asst', tok: 800, t: 'Kararlar 21–30' }, { id: 'note', k: 'note', tok: 500, t: 'Not dosyası: 1–30 tablosu' }] },
+    { caption: 'Sıkıştır, birinci yol. Eski araç çıktıları masadan temizleniyor ve yerlerine “bu sonuç silindi” diyen kısa bir işaret kalıyor. Son okunan 10 mail duruyor. Masa 10.900 token’a indi ve kararlar not dosyasında olduğu için hiçbir şey kaybolmadı.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: 40 maili sınıflandır' }, { id: 't1', k: 'tool', tok: 4500, t: 'Okunan mailler 1–10', st: 'drop' }, { id: 'a1', k: 'asst', tok: 800, t: 'Kararlar 1–10' }, { id: 't2', k: 'tool', tok: 4500, t: 'Okunan mailler 11–20', st: 'drop' }, { id: 'a2', k: 'asst', tok: 800, t: 'Kararlar 11–20' }, { id: 't3', k: 'tool', tok: 4500, t: 'Okunan mailler 21–30' }, { id: 'a3', k: 'asst', tok: 800, t: 'Kararlar 21–30' }, { id: 'note', k: 'note', tok: 500, t: 'Not dosyası: 1–30 tablosu' }] },
+    { caption: 'Sıkıştır, ikinci yol. Bu kez geçmişin tamamı 800 token’lık bir özete çevriliyor (compaction). Özet, alınan kararları ve yarım kalan işi tutuyor, tekrar eden araç çıktılarını atıyor. Masa 4.800 token’a indi ve son 10 mail için bol yer açıldı.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: 40 maili sınıflandır' }, { id: 'note', k: 'note', tok: 500, t: 'Not dosyası: 1–30 tablosu' }, { id: 'sum', k: 'sum', tok: 800, t: 'Özet: 1–30, yarım kalan iş', st: 'sum' }] },
+    { caption: 'Ayır. Aynı işi baştan farklı da kurgulayabilirdik. Ana agent 40 maili okuma işini, kendi temiz masasında çalışan bir alt agent’a veriyor. Alt agent belki on binlerce token harcıyor, ama ana masaya sadece 1.500 token’lık bir rapor dönüyor ve ana agent bu raporla bir sonraki işe geçiyor.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + araçlar' }, { id: 'task', k: 'user', tok: 1000, t: 'Görev ve talimat: 40 maili sınıflandır' }, { id: 'subr', k: 'sub', tok: 1500, t: 'Alt agent raporu: 40 mailin tablosu' }] },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', used: 'MASADA KULLANILAN', limit: 'SINIR', over: '{n} token taşıyor', free: '{n} token boş', out: 'MASADAN ATILANLAR', tok: 'token' }}
+  note="Token sayıları temsili. Gerçek bir agent’ta bu hamleler birlikte kullanılıyor; burada her birini ayrı görebilmek için sırayla gösterdim."
+/>
+
+Şimdi bu hamleleri tek tek açalım, çünkü her birinin ne zaman işe yaradığı ve neye mal olduğu farklı.
+
+**Araç çıktılarını temizlemek** en hafif müdahale. Agent bir dosyayı okuyup ondan ne çıkaracağına karar verdikten sonra, o dosyanın tam metnini her turda yeniden görmesine çoğu zaman gerek kalmıyor. Anthropic’in yazısı bunu en güvenli ve en hafif sıkıştırma biçimi olarak tanımlıyor ve Claude API’sinde bu iş için bir *context editing* özelliği var. Dokümantasyona göre bu özellik varsayılan olarak girdi 100.000 token’ı geçtiğinde devreye giriyor, en eski araç sonuçlarını siliyor, yerlerine silindiklerini belirten kısa bir metin koyuyor ve son 3 araç kullanımını olduğu gibi bırakıyor. Bu eşikleri kendin de ayarlayabiliyorsun.
+
+**Not tutmak** bilginin masadan kalkmasını kayıpsız hale getiriyor. Agent ilerledikçe önemli kararları, yapılacaklar listesini ve yarım kalan işleri context dışındaki bir dosyaya yazıyor, gerektiğinde geri okuyor. Claude Code’un tuttuğu yapılacaklar listesi ya da bir agent’ın tuttuğu NOTES.md dosyası bunun örnekleri. Anthropic, Claude’un Pokémon oynadığı deneyde modelin bu tür notlar sayesinde binlerce oyun adımı boyunca hedeflerini ve ilerlemesini takip edebildiğini anlatıyor. Claude API’sinde bunun için bir *memory tool* var ve dokümantasyon onu context editing ile birlikte kullanmayı öneriyor, çünkü agent silinecek bir araç sonucundaki önemli ayrıntıyı önce belleğe yazıp sonra oradan okuyabiliyor. Bu belleğin konuşmalar arasında nasıl kalıcı hale getirildiğini AG-07’de konuşacağız.
+
+**Compaction**, yani geçmişi özetlemek, LL-10’da gördüğümüz özetleme stratejisinin agent’lardaki karşılığı. Buradaki asıl zanaat neyin özette kalacağına karar vermek. Anthropic’in anlattığına göre Claude Code geçmişi özetlerken mimari kararları, çözülmemiş hataları ve uygulama ayrıntılarını tutuyor, tekrar eden araç çıktılarını atıyor ve özetin yanına en son erişilen beş dosyayı ekleyerek devam ediyor. Claude API’sinde de uzun konuşmalarda eski kısmı sunucu tarafında otomatik özetleyen bir compaction özelliği bulunuyor.
+
+**Alt agent’lar** ise sorunu kaynağında çözüyor. Çok okuma gerektiren bir alt iş, örneğin yüzlerce dokümanı taramak, ana agent’ın masasında yapılmıyor. Ayrı bir agent bu işi kendi temiz masasında yapıyor ve ana agent’a sadece damıtılmış bir sonuç döndürüyor. Anthropic’in yazısına göre bu sonuç çoğu zaman 1.000 ile 2.000 token arasında. Bedeli, toplam token harcamasının artması ve agent’lar arasında koordinasyon gerekmesi. Çok agent’lı mimarilerin ayrıntısı AG-09’un konusu.
+
+<Callout type="uyari">
+Sıkıştırmanın her türü bilgi kaybı demek ve en tehlikelisi yanlış bir özet. Özet bir ayrıntıyı yanlış aktarırsa, o yanlış artık masada “gerçek” olarak duruyor ve 3. bölümdeki context poisoning’e dönüşüyor. Bu yüzden özetleme prompt’unu da diğer prompt’lar gibi test etmen gerekiyor. Uzun bir agent çalışmasını kaydedip özetleme adımının sonraki adımlarda gerekecek her şeyi tutup tutmadığına bakmak iyi bir başlangıç. Önce hiçbir önemli bilgiyi kaçırmayan bir özet yazmaya odaklan, sonra gereksiz kısımları atarak kısalt.
+</Callout>
+
+## 7. Düzen ve prompt caching
+
+Masaya neyin gireceği kadar, neyin hangi sırayla duracağı da önemli. PR-09’da uzun dokümanları başa, asıl soruyu sona koymanın genellikle daha iyi sonuç verdiğini görmüştük. İkinci sebep maliyet. LL-15’te prompt caching’in sadece baştan itibaren birebir aynı olan kısımda çalıştığını, başa tek bir token eklemenin bile arkasındaki bütün cache’i geçersiz kıldığını görmüştük. Agent’ların döngü içinde çalıştığını düşünürsen bu kural masanın düzenini doğrudan belirliyor. Aşağıdaki animasyonda bir agent’ın art arda gelen turlarını izleyebilirsin.
+
+<Ll15PrefixCache
+  n={4}
+  label="AGENT DÖNGÜSÜNDE CACHE DOSTU DÜZEN"
+  text={{ computed: 'HESAPLANDI', reused: 'CACHE’TEN OKUNDU', tok: 'token' }}
+  frames={[
+    { caption: 'Birinci tur. Araç tanımları ve system prompt’tan oluşan 2.500 token’lık sabit kısım ile 200 token’lık görev ilk kez hesaplanıyor. Sabit kısım masanın en başında duruyor.',
+      rows: [{ label: 'TUR 1', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'new' }, { t: 'Görev', len: 200, st: 'new' }] }] },
+    { caption: 'İkinci tur. Agent bir araç çağırdı ve sonuç masanın sonuna eklendi. Masanın başı bir önceki turla birebir aynı olduğu için 2.700 token cache’ten okunuyor ve sadece yeni araç sonucu hesaplanıyor.',
+      rows: [
+        { label: 'TUR 1', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'new' }, { t: 'Görev', len: 200, st: 'new' }] },
+        { label: 'TUR 2', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'hit' }, { t: 'Görev', len: 200, st: 'hit' }, { t: 'Sonuç 1', len: 600, st: 'new' }] },
+      ] },
+    { caption: 'Üçüncü tur. Yeni sonuç yine sona eklendi ve önceki her şey cache’ten geldi. Masa sadece sonuna eklenerek büyüdüğü sürece her tur yalnızca kendi yeni parçasının hesabını ödüyor.',
+      rows: [
+        { label: 'TUR 1', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'new' }, { t: 'Görev', len: 200, st: 'new' }] },
+        { label: 'TUR 2', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'hit' }, { t: 'Görev', len: 200, st: 'hit' }, { t: 'Sonuç 1', len: 600, st: 'new' }] },
+        { label: 'TUR 3', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'hit' }, { t: 'Görev', len: 200, st: 'hit' }, { t: 'Sonuç 1', len: 600, st: 'hit' }, { t: 'Sonuç 2', len: 600, st: 'new' }] },
+      ] },
+    { caption: 'Dördüncü turda geliştirici system prompt’un en başına o anki saati ve getirilen yeni bir dokümanı ekledi. Masanın daha ilk token’ı değiştiği için 4.510 token’ın tamamı yeniden hesaplandı. Değişen bilgiyi başa koymak yerine sona yeni bir mesaj olarak eklemek gerekiyordu.',
+      rows: [
+        { label: 'TUR 2', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'hit' }, { t: 'Görev', len: 200, st: 'hit' }, { t: 'Sonuç 1', len: 600, st: 'new' }] },
+        { label: 'TUR 3', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'hit' }, { t: 'Görev', len: 200, st: 'hit' }, { t: 'Sonuç 1', len: 600, st: 'hit' }, { t: 'Sonuç 2', len: 600, st: 'new' }] },
+        { label: 'TUR 4 · YANLIŞ', segs: [{ t: 'Saat + doküman + system prompt', len: 2510, st: 'new' }, { t: 'Görev', len: 200, st: 'new' }, { t: 'Sonuç 1–2', len: 1200, st: 'new' }, { t: 'Sonuç 3', len: 600, st: 'new' }] },
+      ] },
+    { caption: 'Araç çıktılarını temizlemek de masanın ortasını değiştiriyor. Burada en eski sonuç silindi, bu yüzden silinen yerden sonraki her şey yeniden hesaplanıyor. Temizliğin cache’e mal olduğunu unutma ve her seferinde buna değecek kadar büyük bir parça temizle.',
+      rows: [
+        { label: 'TUR 2', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'hit' }, { t: 'Görev', len: 200, st: 'hit' }, { t: 'Sonuç 1', len: 600, st: 'new' }] },
+        { label: 'TUR 3', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'hit' }, { t: 'Görev', len: 200, st: 'hit' }, { t: 'Sonuç 1', len: 600, st: 'hit' }, { t: 'Sonuç 2', len: 600, st: 'new' }] },
+        { label: 'TUR 4 · TEMİZLİK', segs: [{ t: 'Araçlar + system prompt', len: 2500, st: 'hit' }, { t: 'Görev', len: 200, st: 'hit' }, { t: 'Sonuç 1 silindi', len: 20, st: 'new' }, { t: 'Sonuç 2', len: 600, st: 'new' }, { t: 'Sonuç 3', len: 600, st: 'new' }] },
+      ] },
+  ]}
+  note="Token sayıları temsili. Gerçek API’lerde bir prefix’in cache’lenebilmesi için modele göre değişen bir en küçük uzunluk gerekiyor ve cache belli bir süre sonra düşüyor; ayrıntısı LL-15’te."
+/>
+
+Animasyondan iki kural çıkıyor. Birincisi, masanın başına sabit olanı, sonuna değişeni koy. Araç tanımları, system prompt ve her istekte aynı kalan dokümanlar başta dursun, kullanıcıya ya da o ana özgü bilgiler sona gelsin. Bu kural PR-09’daki “uzun doküman başa, soru sona” kuralıyla da çelişmiyor, çünkü sabit dokümanlar zaten başta, değişen soru ise sonda duruyor. İkincisi, masayı mümkün olduğunca sadece sonuna ekleyerek büyüt. Geçmişteki bir mesajı düzenlemek, araç tanımlarını değiştirmek ya da sıralarını karıştırmak cache’i o noktadan itibaren bozuyor.
+
+Bu iki kural, 6. bölümdeki temizlik ve özetleme hamleleriyle bir gerilim içinde. Her temizlik masanın ortasını değiştirdiği için cache’i bozuyor, ama temizlemezsen masa büyümeye ve dikkat dağılmaya devam ediyor. Claude API’sindeki context editing bu yüzden `clear_at_least` diye bir ayar sunuyor. Bu ayarla temizlik, ancak belirlediğin miktardan fazla token kazandıracaksa yapılıyor. Dokümantasyonun da belirttiği gibi amaç, cache’i bozmaya değecek kadar büyük parçaları seyrek aralıklarla temizlemek.
+
+## 8. Kendin dene
+
+Bu bölümde iki küçük deney var. İlki API anahtarı gerektirmiyor ve 2. bölümdeki fikri kodla uyguluyor. Aday parçaları önceliklerine göre bir bütçeye yerleştiriyor, sonra sabit olanları başa, değişenleri sona diziyor.
+
+```python title="context_kur.py"
+# pip install tiktoken
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")   # yaklaşık sayım için (LL-02, LL-10)
+def say(metin): return len(enc.encode(metin))
+
+BUTCE = 1_000   # oyuncak bir bütçe; gerçekte pencerenin küçük bir kısmı
+
+# (ad, öncelik: küçük olan önce, sabit mi?, metin)
+parcalar = [
+    ("system prompt", 0, True,
+     "Sen bir e-ticaret şirketinin müşteri destek asistanısın. Kısa, nazik ve net yaz. "
+     "Politikada olmayan bir söz verme; emin değilsen müşteriyi temsilciye yönlendir."),
+    ("iade politikası (ilgili bölüm)", 1, True,
+     "İade: Ürün teslimattan sonra 14 gün içinde, kullanılmamış ve orijinal ambalajındaysa iade edilebilir. "
+     "Kargo ücretini şirket karşılar. Para iadesi ürün depoya ulaştıktan sonra 3 iş günü içinde yapılır. " * 2),
+    ("bu siparişin kaydı", 1, False,
+     "Sipariş 48213 · Kahve makinesi · Teslim: 18 Aralık · Durum: teslim edildi · Ödeme: kredi kartı"),
+    ("önceki yazışmaların özeti", 2, False,
+     "Müşteri 20 Aralık'ta makinenin gürültülü çalıştığını yazdı; temsilci değişim önerdi, müşteri iade istediğini söyledi."),
+    ("örnek cevap (1 tane)", 3, True,
+     "Örnek: 'Merhaba Ayşe Hanım, iade talebinizi aldık. Kargo kodunuz: ... Ürün bize ulaştıktan sonra "
+     "3 iş günü içinde ödemeniz iade edilecek.'" * 2),
+    ("ürün kataloğu", 9, True,
+     "Kahve makinesi, süt köpürtücü, öğütücü, filtre, kapsül, temizlik tableti, termos, kupa ... " * 40),
+    ("müşterinin mesajı", 0, False,
+     "Merhaba, makine hâlâ çok ses yapıyor. İade etmek istiyorum, nasıl yapabilirim?"),
+]
+
+# 1) Seç: öncelik sırasıyla bütçeye sığanı al.
+secilen, kullanilan = [], 0
+for ad, oncelik, sabit, metin in sorted(parcalar, key=lambda p: p[1]):
+    n = say(metin)
+    if kullanilan + n <= BUTCE:
+        secilen.append((ad, sabit, n))
+        kullanilan += n
+    else:
+        print(f"dışarıda kaldı: {ad} ({n} token)")
+
+# 2) Diz: sabit parçalar başa (cache dostu), değişenler sona, müşterinin mesajı en sona.
+secilen.sort(key=lambda p: (not p[1], p[0] == "müşterinin mesajı"))
+for ad, sabit, n in secilen:
+    print(f"{'SABİT   ' if sabit else 'DEĞİŞKEN'}  {n:>4} token  {ad}")
+print("toplam:", kullanilan, "/", BUTCE)
+```
+
+Kodu çalıştırdığında ürün kataloğunun tek başına 1.200 token civarında tuttuğunu ve bütçeye sığmadığı için dışarıda kaldığını göreceksin. Geriye kalan altı parça toplam yaklaşık 350 token ediyor, yani bütçenin yarısından azı yetiyor. Script’in İngilizce sürümünde aynı içerik belirgin şekilde daha az token tutuyor, çünkü LL-02’de gördüğümüz gibi tokenizer Türkçe metni daha fazla parçaya bölüyor. Çıktıdaki sıraya da bak. Önce üç sabit parça geliyor, sonra sipariş kaydı ve özet, en sonda da müşterinin mesajı. Ardından `BUTCE` değerini 300’e indir ve hangi parçanın önce feda edildiğine bak. Öncelikleri değiştirerek, örneğin örnek cevabı 1’e çekerek, aynı bütçede masanın nasıl değiştiğini de deneyebilirsin.
+
+İkinci deney aynı masayı gerçek bir Claude isteğine çeviriyor. Göndermeden önce token’ları sağlayıcının kendi sayacıyla ölçüyor, sabit kısma bir cache noktası koyuyor ve uzun agent döngüleri için eski araç sonuçlarını otomatik temizleyen ayarı gösteriyor. API anahtarı ya da `ant auth login` ile giriş gerektirdiği için bu kodu ben çalıştırmadım.
+
+```python title="claude_context.py"
+# pip install anthropic
+import anthropic
+
+client = anthropic.Anthropic()        # ANTHROPIC_API_KEY ya da `ant auth login`
+MODEL = "claude-sonnet-5-6"           # Aralık 2026’da kontrol edildi; tek satırdan değiştir
+
+SABIT = """Sen bir e-ticaret şirketinin müşteri destek asistanısın. Kısa, nazik ve net yaz.
+Politikada olmayan bir söz verme; emin değilsen müşteriyi temsilciye yönlendir.
+<iade_politikasi>
+Ürün teslimattan sonra 14 gün içinde, kullanılmamışsa iade edilebilir. Kargo ücretini şirket karşılar.
+</iade_politikasi>"""
+
+system = [{"type": "text", "text": SABIT, "cache_control": {"type": "ephemeral"}}]  # sabit kısım cache’lenir
+messages = [{
+    "role": "user",
+    "content": "<siparis>48213 · Kahve makinesi · Teslim: 18 Aralık</siparis>\n"
+               "<ozet>Müşteri gürültü şikâyeti etti, değişim yerine iade istiyor.</ozet>\n"
+               "Müşterinin mesajı: Makine hâlâ çok ses yapıyor, nasıl iade ederim?",
+}]
+
+# 1) Göndermeden önce say (LL-10: önce say, sonra gönder)
+n = client.messages.count_tokens(model=MODEL, system=system, messages=messages).input_tokens
+print("girdi token’ı:", n)
+
+# 2) Gönder ve cache’in tutup tutmadığına bak
+cevap = client.messages.create(model=MODEL, max_tokens=1000, system=system, messages=messages)
+print(next(b.text for b in cevap.content if b.type == "text"))
+u = cevap.usage
+print("cache’e yazılan:", u.cache_creation_input_tokens, "· cache’ten okunan:", u.cache_read_input_tokens)
+
+# 3) Uzun bir agent döngüsünde eski araç sonuçlarını API tarafında temizlemek (beta):
+# client.beta.messages.create(
+#     model=MODEL, max_tokens=4000, tools=araclar, messages=gecmis,
+#     betas=["context-management-2025-06-27"],
+#     context_management={"edits": [{
+#         "type": "clear_tool_uses_20250919",
+#         "trigger": {"type": "input_tokens", "value": 30000},      # bu eşiği geçince temizle
+#         "keep": {"type": "tool_uses", "value": 3},                # son 3 araç kullanımını tut
+#         "clear_at_least": {"type": "input_tokens", "value": 5000} # cache’i bozmaya değsin
+#     }]},
+# )
+```
+
+Bu örnekte sabit metin kısa olduğu için büyük ihtimalle cache’lenmeyecek ve iki cache alanı da 0 çıkacak, çünkü LL-15’te gördüğümüz gibi cache için modele göre değişen bir en küçük uzunluk gerekiyor. Gerçek bir uygulamada `SABIT`’in yerine birkaç bin token’lık politika metnini koyup isteği iki kez gönderdiğinde, ikinci istekte `cache_read_input_tokens` alanının dolduğunu görmen gerekiyor. OpenAI tarafında da aynı fikirler geçerli. Orada prompt caching desteklenen modellerde kendiliğinden devreye giriyor ve yine sadece birebir aynı başlangıçlarda çalışıyor.
+
+Kod yazmadan da bu istasyonu sohbet ekranında deneyebilirsin. Uzun bir sohbetin sonunda modelden “bu konuşmada aldığımız kararları, açık kalan soruları ve önemli ayrıntıları kısa bir özet olarak yaz” diye iste. Sonra yeni bir sohbet açıp sadece bu özeti yapıştır ve işine devam et. Böylece elle bir compaction yapmış oluyorsun. Yeni sohbette modelin işi ne kadar iyi sürdürdüğüne ve neyi unuttuğuna bak, özet prompt’unu da buna göre düzelt. Claude Projects gibi her sohbette sabit dosyalar tutan özellikler de masanın sabit kısmını yönetmenin sohbet ekranındaki karşılığı. Projeye sadece her konuşmada gerçekten gereken dosyaları koymaya özen göster.
+
+<Callout type="hata">
+Sık yapılan hata, context engineering’i tek seferlik bir prompt düzenlemesi gibi görmek. Masanın içeriği uygulama çalıştıkça değişiyor, bu yüzden asıl test tek bir istekte değil, uzun bir çalışmanın sonunda yapılıyor. Agent’ının 50. turundaki masayı kaydet ve oku. Masada artık işe yaramayan araç çıktıları, birbiriyle çelişen eski talimatlar ya da hatalı bir ara sonuç duruyorsa, sorun büyük ihtimalle masanın yönetiminde. Bunu ölçmenin yolu da PR-19’daki gibi bir eval seti kurmak, ama bu kez uzun çalışmaları da içeren bir set.
+</Callout>
+
+Bu istasyonla Prompt & Context hattının sonuna geldik. Hattın başında prompt’u tek bir talimat olarak ele almıştık, burada ise her adımda yeniden kurulan bir masa olarak bitiriyoruz. Sıradaki PR-21, öğrendiklerini küçük bir projede birleştirmeni istiyor. Masayı getirilen dokümanlarla doldurmanın ayrıntıları da RAG hattında seni bekliyor.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Prompt engineering ile context engineering arasındaki temel fark ne?', a: 'Prompt engineering tek bir talimat metnini iyi yazmaya odaklanıyor. Context engineering ise her istekte modele giden bütün paketi, yani system prompt’u, araçları, örnekleri, geçmişi, araç çıktılarını ve dokümanları, her adımda neyin masada olacağına karar vererek tasarlıyor. İkincisi birincisini de içine alıyor.' },
+    { q: 'Pencere 1M token’sa ve her şey sığıyorsa, neden hepsini masaya koymuyoruz?', a: 'Çünkü her token hem maliyet ve gecikme ekliyor hem de modelin dikkat bütçesinden pay alıyor. LL-10’daki lost in the middle ve context rot bulgularına göre model kalabalık bir masada önemli bilgiyi daha kolay kaçırıyor. Bir şeyin masaya sığması, iyi kullanılacağı anlamına gelmiyor.' },
+    { q: 'Context poisoning nedir ve neden tehlikelidir?', a: 'Bir halüsinasyonun, hatalı bir araç çıktısının ya da yanlış bir özetin masaya girmesi. Model sonraki adımlarda ona gerçekmiş gibi dayandığı için hata masada durdukça kendini tekrar ediyor ve büyüyor.' },
+    { q: 'Just-in-time getirme nasıl çalışır ve bedeli nedir?', a: 'Masaya bilginin kendisi yerine dosya yolu, kimlik ya da bağlantı gibi hafif işaretler konuyor ve model gerektiğinde bir araçla içeriği getiriyor. Masa küçük ve ilgili kalıyor, ama her getirme ek bir araç turu olduğu için iş yavaşlıyor ve arama doğru parçayı kaçırabiliyor. Bu yüzden genellikle sabit ve küçük bilgi baştan konuyor, gerisi gerektiğinde getiriliyor.' },
+    { q: 'Uzun çalışan bir agent’ta write, select, compress ve isolate hamlelerine birer örnek ver.', a: 'Write, kararları bir not dosyasına yazmak. Select, o notları ya da ilgili dosyayı gerektiğinde geri getirmek. Compress, eski araç çıktılarını temizlemek ya da geçmişi özetlemek. Isolate, çok okuma gerektiren bir alt işi kendi temiz context’inde çalışan bir alt agent’a verip sadece kısa raporunu almak.' },
+    { q: 'Araç çıktılarını temizlemek ile compaction arasındaki fark ne?', a: 'Temizlemek, eski araç sonuçlarını silip yerlerine kısa bir işaret koyuyor ve geri kalan her şeye dokunmuyor, bu yüzden en hafif müdahale. Compaction ise geçmişin tamamını bir özete çeviriyor. Daha çok yer açıyor, ama hangi ayrıntının kalacağına özet karar verdiği için bilgi kaybı riski daha yüksek.' },
+    { q: 'Agent döngüsünde prompt caching’den yararlanmak için masayı nasıl düzenlemelisin?', a: 'Araç tanımları, system prompt ve sabit dokümanlar gibi değişmeyen kısmı başa, kullanıcıya ya da o ana özgü bilgiyi sona koymalısın ve masayı mümkün olduğunca sadece sonuna ekleyerek büyütmelisin. Başa saat gibi değişen bir şey eklemek ya da geçmişteki bir mesajı düzenlemek cache’i o noktadan itibaren bozuyor.' },
+    { q: 'Araç çıktılarını temizlemek neden prompt cache’ini bozar ve bu nasıl dengelenir?', a: 'Temizlik masanın ortasındaki içeriği değiştiriyor ve prompt caching sadece baştan itibaren birebir aynı olan kısımda çalıştığı için o noktadan sonraki her şey yeniden hesaplanıyor. Bunu dengelemek için temizliği seyrek ve büyük parçalar halinde yapmak gerekiyor. Claude API’sindeki clear_at_least ayarı temizliği ancak yeterince token kazandıracaksa uyguluyor.' },
+  ]}
+/>

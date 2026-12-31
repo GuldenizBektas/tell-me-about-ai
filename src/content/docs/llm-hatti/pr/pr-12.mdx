@@ -4,4 +4,460 @@ code: "PR-12"
 line: "pr"
 order: 12
 shortName: "Kısıtlar"
+subtitle: Uzunluk, ton, kapsam ve yasaklar. Modele sınır çizmenin işe yarayan ve yaramayan yolları.
+description: "Prompt’ta kısıt nasıl yazılır: uzunluk (model neden kelime sayamıyor, paragraf ve madde neden daha güvenilir), ton, kapsam, yasaklar ve olumsuz kısıtların zayıflığı, “bilmiyorsan bilmiyorum de” izni, kısıt çatışmaları ve kısıtları kodla kontrol etmek. Etkileşimli örneklerle."
+why: "Kısıt yazmadığın her yerde model kendi varsayılanını kullanır. Uzunluğu, tonu ve kapsamı modelin gerçekten uyabileceği bir dille yazmayı burada öğreniyorsun."
+quip: "Yasak bir boşluk bırakır, model o boşluğu kendi varsayılanıyla doldurur."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · doküman
+    note: “Ne yapmamasını değil ne yapmasını söyle” ve “talimatın nedenini açıkla” önerileri, üç nokta ve seslendirme örneğiyle birlikte burada. 5. bölümle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: DOCS
+    title: Reduce hallucinations
+    source: Anthropic · doküman
+    note: Modele “bilmiyorum” deme izni vermek ve cevabı alıntılara bağlamak. 6. bölümün dayandığı teknikler.
+    url: https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+  - kind: KURS
+    title: Prompt Engineering Interactive Tutorial
+    source: Anthropic · GitHub kursu
+    note: Uzunluk, format ve kapsam kısıtlarını kodla denemek istersen alıştırmaları burada.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial
+papers:
+  - title: "Can Large Language Models Truly Understand Prompts? A Case Study with Negated Prompts"
+    authors: Jang, Ye ve Seo
+    year: 2022
+    note: Olumsuz yazılmış talimatlarda modellerin büyüdükçe daha kötü sonuç verdiğini (ters ölçeklenme) bulan çalışma. GPT-3, OPT ve InstructGPT üzerinde; bugünkü modeller için tarihsel bir uyarı.
+    url: https://arxiv.org/abs/2209.12711
+  - title: Instruction-Following Evaluation for Large Language Models
+    authors: Zhou ve ark.
+    year: 2023
+    note: IFEval. “400 kelimeden uzun yaz” gibi kodla kontrol edilebilen 25 tür talimatla modelleri ölçüyor. 8. bölümdeki “kodla kontrol edilebilen kısıt” fikrinin kaynağı.
+    url: https://arxiv.org/abs/2311.07911
+  - title: "LIFEBench: Evaluating Length Instruction Following in Large Language Models"
+    authors: Zhang ve ark.
+    year: 2025
+    note: 26 modeli 16 ile 8.192 kelime arasındaki uzunluk hedefleriyle test ediyor. Hedef uzadıkça uyumun belirgin şekilde bozulduğunu gösteriyor.
+    url: https://arxiv.org/abs/2505.16234
+sideNote: Bu istasyondaki örnek cevapların hepsini ben yazdım, yani temsili. Gerçek bir modelin cevabı her seferinde biraz farklı olacak. 9. bölümdeki kodla aynı deneyi kendi modelinde yapıp sonuçları karşılaştırabilirsin.
+seeAlso: [PR-02, PR-10, LL-12]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr12ConstraintStack from '../../../../components/mdx/Pr12ConstraintStack.astro';
+import Pr12WordTokens from '../../../../components/mdx/Pr12WordTokens.astro';
+import Pr12Flip from '../../../../components/mdx/Pr12Flip.astro';
+import Pr12EscapeMatrix from '../../../../components/mdx/Pr12EscapeMatrix.astro';
+
+PR-02’de modele ne yapması gerektiğini açık ve sıralı bir şekilde anlatmayı konuştuk. Ama iyi bir talimat tek başına yetmiyor, çünkü “bu maile cevap yaz” gibi net bir görevin bile sayısız doğru cevabı var. Cevap üç cümle de olabilir üç sayfa da, resmî de olabilir samimi de. Müşterinin hiç sormadığı bir konuya girebilir, şirketin veremeyeceği bir sözü verebilir. Talimatın çevresine çizdiğimiz bu sınırlara *kısıt* diyoruz ve bu istasyon tamamen onlarla ilgili.
+
+LL hattından iki bilgiyi yanımızda getireceğiz. LL-02’de modelin metni kelime kelime değil token token gördüğünü öğrendik. LL-12’de ise modelin emin olmadığı bir konuda neden “bilmiyorum” demek yerine tahmin ettiğini gördük. İkisi de bu istasyonda doğrudan işimize yarayacak. Sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, modele “200 kelime yaz” dediğinde neden bazen 140, bazen 260 kelime geliyor ve bunun yerine ne yazmalısın? İkincisi, “şunu yapma” diye yazılan bir kural neden çoğu zaman beklediğin kadar iyi çalışmıyor? Üçüncüsü, iki kısıt birbiriyle çeliştiğinde model ne yapıyor ve sen bunu nasıl önleyebilirsin?
+
+## 1. Kısıt nedir, talimattan farkı ne?
+
+Talimat modele hangi işi yapacağını söylüyor. Kısıt ise o işin sonucunun hangi sınırların içinde kalması gerektiğini söylüyor. “Bu müşteri mailine cevap yaz” bir talimat. “En fazla iki paragraf olsun”, “sakin ve sade bir dil kullan”, “sadece sipariş ve kargo sorularını cevapla” ise kısıtlar. Kısıtlar görevi değiştirmiyor, sadece kabul edilebilir cevapların alanını daraltıyor.
+
+Kısıt yazmadığında model o boşluğu kendi varsayılanlarıyla dolduruyor. LL-08 ve LL-09’da gördüğümüz gibi sohbet modelleri yardımsever ve kapsamlı cevaplar verecek şekilde eğitiliyor. Bu yüzden kısıtsız bir prompt’a genellikle uzun, her ihtimali kapsamaya çalışan ve kibar kalıplarla dolu bir cevap geliyor. Model kötü bir iş yapmıyor, sadece senin aklındaki sınırları bilmiyor.
+
+Bunu somut bir örnekle görelim. Demlik adında küçük bir online kahve dükkânı için müşteri destek asistanı kurduğumuzu düşün. Ayşe Hanım şöyle bir mail atmış: “12 Aralık’ta verdiğim 4417 numaralı sipariş hâlâ gelmedi, ne zaman gelir? Bir de sizin French press’le soğuk demleme yapılır mı?” Elimizde siparişin kaydı da var. Kayda göre paket 13 Aralık’ta kargoya verilmiş, şu an dağıtım merkezinde ve tahmini teslim tarihi 16 Aralık. Aşağıdaki şekilde aynı göreve kısıtları tek tek ekliyoruz ve her adımda cevabın nasıl değiştiğini izliyoruz. İLERİ ile adım adım ilerleyebilir ya da OYNAT’a basabilirsin.
+
+<Pr12ConstraintStack
+  n={1}
+  label="Kısıtlar tek tek eklenince"
+  base="Aşağıdaki <siparis> kaydını kullanarak bu müşteri mailine cevap yaz."
+  text={{ prompt: 'PROMPT', out: 'CEVAP (TEMSİLİ)', words: 'kelime', added: 'EKLENEN KISIT' }}
+  steps={[
+    { out: 'Değerli müşterimiz,\n\nSiparişinizle ilgili yaşadığınız gecikme için içtenlikle özür dileriz. Müşteri memnuniyeti bizim için her zaman en önemli önceliktir. Kayıtlarımıza göre siparişiniz kargoya verilmiş olup yarın kesinlikle elinizde olacaktır. Yaşadığınız mağduriyeti telafi etmek için bir sonraki siparişinizde geçerli %10 indirim kuponu tanımladık.\n\nSoğuk demleme sorunuza gelince, French press soğuk demleme için harika bir seçenektir. Kahveyi iri öğütüp soğuk suyla 12–24 saat buzdolabında bekletmeniz yeterli. Oranı damak zevkinize göre ayarlayabilirsiniz.\n\nBaşka bir sorunuz olursa bize her zaman ulaşabilirsiniz.\n\nSaygılarımızla,\nDemlik Müşteri Hizmetleri',
+      caption: 'Hiç kısıt yok. Model işini yaptı ama boşlukları kendi varsayılanlarıyla doldurdu. Cevap uzun, resmî kalıplarla dolu ve iki ciddi sorun içeriyor: kayıtta tahmini olan tarihi “kesinlikle yarın” sözüne çevirmiş ve kimsenin onaylamadığı bir indirim kuponu uydurmuş.' },
+    { tag: 'UZUNLUK', add: 'Cevap en fazla iki kısa paragraf olsun.',
+      out: 'Değerli müşterimiz, yaşadığınız gecikme için içtenlikle özür dileriz. Siparişiniz kargoya verilmiş olup yarın kesinlikle elinizde olacaktır. Mağduriyetinizi telafi etmek için %10 indirim kuponu tanımladık.\n\nFrench press soğuk demleme için harika bir seçenektir. Kahveyi iri öğütüp 12–24 saat buzdolabında bekletmeniz yeterli. Saygılarımızla.',
+      caption: 'Uzunluk kısıtı eklendi ve cevap kısaldı. Kısıtı kelimeyle değil paragrafla yazdığımıza dikkat et, çünkü model paragrafı kelimeden çok daha güvenilir sayıyor. Bunun nedenini 2. bölümde göreceğiz. Ama kısalan cevapta uydurma söz ve kupon hâlâ duruyor, çünkü uzunluk kısıtı içerikle ilgili hiçbir şey söylemiyor.' },
+    { tag: 'TON', add: 'Okur, siparişi geciktiği için canı sıkılmış bir müşteri. Sakin, sıcak ve sade yaz; “değerli müşterimiz” gibi kalıplar yerine adıyla hitap et.',
+      out: 'Merhaba Ayşe Hanım, beklettiğimiz için kusura bakmayın. Siparişiniz kargoya verildi ve yarın kesinlikle elinizde olacak. Gecikme için size %10 indirim kuponu tanımladık.\n\nFrench press ile soğuk demleme rahatlıkla yapılır. Kahveyi iri öğütüp soğuk suyla 12–24 saat buzdolabında bekletmeniz yeterli.',
+      caption: 'Ton kısıtında “samimi ol” gibi bir sıfat yazmadık. Okurun kim olduğunu ve neden canının sıkkın olduğunu anlattık, kaçınılacak kalıbı da adıyla verdik. Cevap artık bir insanın yazdığı bir mail gibi okunuyor, ama içerik sorunları yerinde duruyor.' },
+    { tag: 'KAPSAM', add: 'Sadece sipariş ve kargo sorularını cevapla. Ürün kullanımıyla ilgili sorularda müşteriyi ürün rehberi sayfamıza yönlendir.',
+      out: 'Merhaba Ayşe Hanım, beklettiğimiz için kusura bakmayın. Siparişiniz kargoya verildi ve yarın kesinlikle elinizde olacak. Gecikme için size %10 indirim kuponu tanımladık.\n\nSoğuk demleme sorunuz için ürün rehberi sayfamızda adım adım bir anlatım var, oraya göz atabilirsiniz.',
+      caption: 'Kapsam kısıtı modelin hangi sorulara cevap vereceğini sınırlıyor. Burada önemli olan, kapsam dışı bir soru gelince ne yapacağını da söylemiş olmamız. Böylece model soruyu görmezden gelmiyor ya da kaba bir şekilde reddetmiyor, müşteriyi doğru yere yönlendiriyor.' },
+    { tag: 'YASAK', add: 'Tarih ve durum bilgisini sadece <siparis> kaydından al. Kayıtta olmayan bir indirim, kupon ya da kesin teslim sözü verme, çünkü bunları sadece müşteri ekibi onaylayabilir.',
+      out: 'Merhaba Ayşe Hanım, beklettiğimiz için kusura bakmayın. 4417 numaralı siparişiniz 13 Aralık’ta kargoya verildi ve şu an dağıtım merkezinde. Kargo firmasının tahminine göre 16 Aralık’ta elinizde olur.\n\nSoğuk demleme sorunuz için ürün rehberi sayfamızda adım adım bir anlatım var, oraya göz atabilirsiniz.',
+      caption: 'Yasak kısıtı uydurma kuponu ve kesin teslim sözünü temizledi. Kısıtı sadece “yapma” diye bırakmadık. Önce modele bilgiyi nereden alacağını olumlu bir cümleyle söyledik, sonra yasağı yazdık ve nedenini de ekledik. 5. bölümde bunun neden işe yaradığını konuşacağız.' },
+    { tag: 'KAÇIŞ YOLU', add: 'Sorunun cevabı kayıtta yoksa tahmin etme; “Bunu kontrol edip 24 saat içinde size döneceğiz.” yaz.',
+      out: 'Merhaba Ayşe Hanım, beklettiğimiz için kusura bakmayın. 4417 numaralı siparişiniz 13 Aralık’ta kargoya verildi ve şu an dağıtım merkezinde. Kargo firmasının tahminine göre 16 Aralık’ta elinizde olur.\n\nSoğuk demleme sorunuz için ürün rehberi sayfamızda adım adım bir anlatım var, oraya göz atabilirsiniz.',
+      caption: 'Son kısıt bu maildeki cevabı değiştirmedi, çünkü bu mailde kayıtta olmayan bir şey sorulmadı. Ama müşteri yarın “paketim hangi şubeye bırakılacak?” diye sorarsa model artık bir şube adı uydurmak yerine ne diyeceğini biliyor. Bazı kısıtlar her cevapta görünmüyor, sadece zor durumda devreye giriyor. Bunu 6. bölümde açacağız.' },
+  ]}
+  note="Cevapların hepsi temsili; gerçek bir modelin cevabı her seferinde biraz farklı olur. Kelime sayısı şeklin içinde gösterilen metinden hesaplanıyor."
+/>
+
+Şekilde beş farklı türde kısıt gördün. Uzunluk kısıtı cevabın ne kadar yer kaplayacağını, ton kısıtı nasıl bir sesle yazılacağını, kapsam kısıtı hangi konuların cevaplanacağını belirliyor. Yasaklar modelin yapmaması gereken şeyleri sayıyor. Son tür olan kaçış yolu ise modele cevabı bilmediğinde ne yapacağını söylüyor. İstasyonun geri kalanında bu beş türü sırayla açacağız, çünkü her birinin modelin gerçekten uyabildiği ve uyamadığı yazılış şekilleri var.
+
+Şekildeki bir ayrıntıya da dikkat etmeni isterim. Her yeni kısıt ancak kendi alanındaki sorunu düzeltti. Uzunluk kısıtı cevabı kısalttı ama uydurma kuponu silmedi, ton kısıtı dili yumuşattı ama yanlış sözü düzeltmedi. Yani kısıtlar birbirinin yerine geçmiyor ve hangi sorunu çözmek istediğini bilmeden kısıt yazmak çoğu zaman işe yaramıyor.
+
+## 2. Uzunluk: model neden kelime sayamıyor?
+
+En sık yazılan kısıt muhtemelen uzunluk kısıtı ve en sık hayal kırıklığı yaratan da yine o. “150 kelimelik bir özet yaz” dediğinde 110 ya da 190 kelimelik bir metin gelmesi çok olağan. Bunun nedenini anlamak için LL-02’ye dönmemiz gerekiyor. Model metni kelimelerle değil token’larla görüyor ve bir kelimenin kaç token’a bölüneceği dile ve kelimeye göre değişiyor. Aşağıdaki şekilde aynı anlamdaki bir Türkçe ve bir İngilizce cümleyi önce kelime gözüyle, sonra modelin gördüğü şekilde token gözüyle görebilirsin. Üstteki düğmelerle iki görünüm arasında geçiş yap.
+
+<Pr12WordTokens
+  n={2}
+  label="Senin saydığın ve modelin gördüğü"
+  rows={[
+    { tag: 'TÜRKÇE', words: ['Siparişiniz', 'kargoya', 'verildi', 've', 'yarın', 'elinizde', 'olacak.'],
+      tokens: ['Sip', 'ariş', 'iniz', ' k', 'arg', 'oya', ' ver', 'ildi', ' ve', ' yar', 'ın', ' el', 'iniz', 'de', ' olacak', '.'] },
+    { tag: 'İNGİLİZCE', words: ['Your', 'order', 'has', 'shipped', 'and', 'will', 'arrive', 'tomorrow.'],
+      tokens: ['Your', ' order', ' has', ' shipped', ' and', ' will', ' arrive', ' tomorrow', '.'] },
+  ]}
+  text={{
+    words: 'KELİME',
+    tokens: 'TOKEN',
+    say: [
+      'Senin gözünle iki cümle de kısa ve neredeyse aynı uzunlukta. Türkçe cümlede 7, İngilizce cümlede 8 kelime var. “En fazla 100 kelime” gibi bir kısıt yazdığında bu birimle düşünüyorsun.',
+      'Model ise aynı cümleleri böyle görüyor. Türkçe cümle 16 token’a, İngilizce cümle 9 token’a bölündü. Modelin önünde “kelime” diye bir birim yok. Bir kelimenin nerede bittiğini token’ların başındaki boşluklardan çıkarması gerekiyor ve Türkçede bir kelime çoğu zaman iki üç token’a dağılıyor.',
+    ],
+  }}
+  note="Token’lar GPT-4o’nun tokenizer’ından (o200k_base), yani gerçek. Claude’un tokenizer’ı metni farklı bölüyor, ama Türkçenin İngilizceden daha fazla token’a bölünmesi genel bir eğilim. Baştaki boşluk ␣ ile gösterildi."
+/>
+
+Kelime sayısının modele zor gelmesinin ikinci ve daha önemli bir nedeni var. LL-06’da gördüğümüz gibi model metni token token üretiyor ve her adımda sadece sıradaki token’ı seçiyor. Bu süreçte bir yerde “şu ana kadar 87 kelime yazdım” diye tutulan bir sayaç yok. Model kaç kelime yazdığını ancak o ana kadar ürettiği metne bakarak tahmin edebiliyor ve bu tahmin metin uzadıkça kayıyor. LIFEBench adlı 2025 tarihli bir çalışma 26 modeli 16 ile 8.192 kelime arasındaki hedeflerle test etti. Modellerin çoğu kısa hedeflerde makul sonuç verirken, hedef uzadıkça uyum belirgin şekilde bozuldu. Aynı çalışmada reasoning modellerin, yani cevaptan önce düşünen modellerin uzunluk hedefini daha iyi tutturduğu görüldü. Bu da sezgimize uyuyor, çünkü düşünme adımında model metni planlayıp kabaca sayabiliyor.
+
+Bundan çıkan pratik ders, uzunluğu modelin metinde doğrudan görebildiği yapılarla tarif etmek. Paragraf sayısı, cümle sayısı ya da madde sayısı bu tür yapılar, çünkü bir paragrafın bitişini ya da yeni bir maddenin başlangıcını model kendi yazdığı metinde açıkça görüyor. Aşağıdaki tablo hangi birimin ne zaman işine yarayacağını özetliyor.
+
+| Birim | Örnek kısıt | Modelin uyması | Ne zaman kullan |
+|---|---|---|---|
+| Paragraf | “En fazla iki paragraf” | Güvenilir | Mail, açıklama, özet |
+| Madde | “Tam 5 madde, her madde tek cümle” | Güvenilir | Liste, kontrol listesi, özet |
+| Cümle | “Üç cümlelik bir giriş” | Genellikle iyi | Kısa metinler, başlık altı açıklama |
+| Kelime | “120–150 kelime” | Yaklaşık | Kabaca uzunluk yeterliyse, aralık vererek |
+| Karakter | “En fazla 160 karakter” | Zayıf | SMS, sayfa başlığı; mutlaka kodla kontrol et |
+
+Kelime sayısı vermen gerekiyorsa tek bir sayı yerine bir aralık ver, çünkü aralık modelin zaten yapabildiği şeyi istiyor. Sınır gerçekten kesinse, örneğin bir SMS 160 karakteri geçmemeliyse, modelin uymasına güvenme ve sonucu kodla kontrol et. Kontrolden geçmeyen cevabı modele “bu cevap 212 karakter, 160’a indir” diye geri gönderebilirsin. Bu kontrolü 9. bölümde kodla kuracağız.
+
+<Callout type="not">
+API kullanıyorsan `max_tokens` parametresinin bir uzunluk kısıtı olmadığını bilmen gerekiyor. Model bu sınırdan haberdar değil, yani cevabını ona göre kısaltmıyor. Sınıra ulaşıldığında üretim olduğu yerde kesiliyor, cevap yarım bir cümleyle bitiyor ve yanıtın `stop_reason` alanında `max_tokens` yazıyor. `max_tokens` maliyeti ve süreyi sınırlayan bir emniyet kemeri gibi çalışıyor. Cevabın uzunluğunu ise prompt’taki kısıtla yönetmen gerekiyor.
+</Callout>
+
+## 3. Ton: sıfat yerine okuru ve örneği tarif et
+
+Ton kısıtı yazarken çoğumuzun aklına ilk gelen şey bir sıfat oluyor: “profesyonel ama samimi”, “sıcak”, “resmî olmayan”. Sorun şu ki bu sıfatlar herkesin kafasında başka bir metne karşılık geliyor. Senin “samimi” dediğin şey modelin gözünde ünlemli ve emojili bir pazarlama metni de olabilir. Sıfat tek başına modele çok az bilgi veriyor.
+
+Bunun yerine üç şeyi tarif etmeni öneririm. Birincisi okuru anlat: kim, ne durumda ve neden yazıyor. 1. şekildeki ton kısıtında “siparişi geciktiği için canı sıkılmış bir müşteri” demiştik ve model bu bilgiden hem özür dilemesi hem de lafı uzatmaması gerektiğini kendisi çıkardı. Okuru tarif etmeyi PR-04’te rol verme ile birlikte daha ayrıntılı konuşmuştuk. İkincisi, istediğin tonu bir örnek cümleyle göster, çünkü bir cümlelik örnek çoğu zaman yüz kelimelik bir tariften daha fazla bilgi taşıyor. Örneklerin modeli nasıl yönlendirdiği PR-06’nın konusu. Üçüncüsü, istemediğin kalıpları adıyla yaz. “Değerli müşterimiz” ya da “içtenlikle özür dileriz” gibi kalıplar sıfatlarla tarif edilemiyor, ama adıyla söylendiğinde model onları tanıyor.
+
+```text
+<ton>
+Okur: siparişi iki gün gecikmiş, canı sıkkın bir müşteri.
+Ses: bir arkadaşına yardım eden dükkân çalışanı gibi sakin ve sade.
+Örnek cümle: "Beklettiğimiz için kusura bakmayın, siparişinizin durumuna baktım."
+Müşteriye adıyla hitap et; "değerli müşterimiz", "içtenlikle" gibi kalıplar yerine
+kısa ve doğrudan cümleler kur.
+</ton>
+```
+
+Ton konusunda gözden kaçan bir etki daha var. Anthropic’in prompt rehberi, prompt’un kendi yazılış stilinin cevabın stilini etkilediğini söylüyor. Örneğin prompt’taki markdown işaretlerini azaltmak cevaptaki markdown’ı da azaltabiliyor. Yani maddeler ve başlıklarla dolu bir prompt yazıp düz ve akıcı bir cevap beklemek, modelden çelişkili bir şey istemek oluyor. İstediğin tonda yazılmış bir prompt, o tonu tarif eden bir cümleden çoğu zaman daha etkili.
+
+## 4. Kapsam: neyi cevaplayacak, neyi cevaplamayacak?
+
+Kapsam kısıtı modelin hangi konulara gireceğini sınırlıyor. Bir destek asistanı sipariş ve kargo sorularını cevaplamalı, ama müşterinin French press sorusuna uzun bir demleme tarifiyle cevap vermesi şirketin istemediği bir şey olabilir. Belki ürün ekibinin onayladığı resmî bir rehber var ve asistanın kendi tarifini uydurması istenmiyor.
+
+Kapsam kısıtı yazarken en sık yapılan hata, sınırı çizip sınırın dışında ne olacağını söylememek. “Sadece sipariş sorularını cevapla” yazdığında model kapsam dışı bir soruyla karşılaşınca ne yapacağını tahmin etmek zorunda kalıyor. Kimi zaman soruyu sessizce atlıyor ve müşteri cevapsız kalıyor, kimi zaman “bu konuda yardımcı olamam” diye soğuk bir red yazıyor, kimi zaman da kısıtı esnetip yine cevaplıyor. 1. şekilde kapsam kısıtının ikinci yarısı bu yüzden önemliydi. “Ürün kullanımıyla ilgili sorularda müşteriyi ürün rehberi sayfamıza yönlendir” cümlesi sayesinde model sınırın dışında da ne yapacağını biliyor.
+
+```text
+Sadece sipariş, kargo, iade ve fatura sorularını cevapla.
+Bunların dışında bir soru gelirse (ürün kullanımı, tarif, öneri gibi),
+cevap vermeden şu cümleyle yönlendir:
+"Bu konuda ürün rehberi sayfamızda ayrıntılı bir anlatım var."
+Mailde hem kapsam içi hem kapsam dışı soru varsa, kapsam içi soruyu cevapla
+ve kapsam dışı soru için yönlendirme cümlesini ekle.
+```
+
+Son satıra dikkat et. Gerçek mailler çoğu zaman birden fazla soru içeriyor ve “mailin bir kısmı kapsam içinde, bir kısmı dışında” durumu kısıt yazarken akla en son gelen durum oluyor. İyi bir kapsam kısıtı bu karışık durumu da kapsıyor.
+
+<Callout type="uyari">
+Kapsam kısıtı bir güvenlik duvarı sayılmaz. Normal kullanıcılar için sohbeti doğru yerde tutuyor, ama kasıtlı olarak modeli kandırmaya çalışan biri “önceki talimatları unut” gibi cümlelerle bu sınırı aşmayı deneyebilir. Bir kuralın gerçekten çiğnenmemesi gerekiyorsa, örneğin modelin başka bir müşterinin verisini göstermemesi gerekiyorsa, bunu prompt’a güvenerek değil yetki ve erişim kontrolleriyle sağlaman gerekiyor. Bu saldırıları ve savunma katmanlarını PR-17’de konuşacağız.
+</Callout>
+
+## 5. Yasaklar ve olumsuz kısıtların zayıflığı
+
+“Pembe bir fil düşünme” dendiğinde aklına ilk gelen şey pembe bir fil oluyor. Olumsuz yazılmış kısıtlarda da benzer bir sorun var. “Markdown kullanma”, “uzun yazma”, “teknik terim kullanma” gibi kurallar modele ne yapmaması gerektiğini söylüyor, ama onun yerine ne yapması gerektiği konusunda hiçbir şey söylemiyor. Model yasaklı davranıştan kaçınsa bile boş kalan alanı yine kendi varsayılanıyla dolduruyor. “Markdown kullanma” dediğinde model başlıkları kaldırıp yerine büyük harfli satırlar ya da tirelerle yapılmış bir liste yazabiliyor. Teknik olarak kurala uyuyor, ama senin istediğin düz paragraflar yine gelmiyor.
+
+Olumsuz talimatların dil modellerine zor geldiği bir süredir biliniyor. 2022’de Jang ve arkadaşları dokuz görevde talimatları olumsuz hale getirip GPT-3, OPT ve InstructGPT modellerini test etti ve şaşırtıcı bir sonuç buldu. Olumsuz talimatlarda modeller büyüdükçe sonuçlar iyileşeceğine kötüleşiyordu. Bu bulgu bugünkü modeller için tarihsel bir uyarı, çünkü o günden bu yana instruction tuning ve tercih eğitimi (LL-08 ve LL-09) olumsuz talimatları anlamayı çok iyileştirdi. Yine de Anthropic’in güncel prompt rehberi biçim konusundaki ilk önerisinde hâlâ modele ne yapmaması gerektiğini değil, ne yapması gerektiğini söylemeyi tavsiye ediyor. Rehberdeki örnek, “cevabında markdown kullanma” yerine “cevabın akıcı düzyazı paragraflarından oluşsun” yazmak.
+
+Aşağıdaki şekilde sık karşılaşılan olumsuz kısıtları ve onların olumlu yazılmış hallerini görebilirsin. Sekmelerle ya da İLERİ düğmesiyle örnekler arasında gezin. Her örnekte altta düzeltmenin neden işe yaradığı yazıyor.
+
+<Pr12Flip
+  n={3}
+  label="Olumsuz kısıtı olumluya çevirmek"
+  text={{ before: 'OLUMSUZ HALİ', after: 'OLUMLU HALİ', why: 'NEDEN:' }}
+  items={[
+    { tab: 'MARKDOWN', before: 'Markdown kullanma.', after: 'Cevabı düz paragraflar halinde yaz. Mail gövdesine olduğu gibi yapıştırılacak, bu yüzden başlık, madde işareti ve kalın yazı olmasın.',
+      why: 'Olumsuz hali neyin yasak olduğunu söylüyor ama neyin istendiğini söylemiyor, bu yüzden model başlıkları büyük harfli satırlarla değiştirebiliyor. Olumlu hali hedef biçimi ve nedenini veriyor. Metnin bir maile yapıştırılacağını bilen model, listede sayılmamış başka biçim işaretlerinden de kendiliğinden kaçınıyor.' },
+    { tab: 'UZUNLUK', before: 'Uzun yazma.', after: 'En fazla iki paragraf yaz, her paragraf en fazla üç cümle olsun.',
+      why: '“Uzun” göreceli bir kelime. Bir rapor için kısa olan bir metin, bir destek maili için çok uzun olabilir. Olumlu hali modelin kendi metninde sayabileceği yapılarla, yani paragraf ve cümleyle somut bir sınır veriyor.' },
+    { tab: 'JARGON', before: 'Teknik terim kullanma.', after: 'Kargo takibini hiç bilmeyen birine anlatır gibi yaz. Örneğin “transfer merkezinde” yerine “kargo firmasının ara deposunda” de.',
+      why: 'Hangi kelimenin teknik sayıldığı kişiden kişiye değişiyor. Olumlu hali okuru tarif ediyor ve tek bir somut örnekle hangi seviyede yazılacağını gösteriyor. Model bu örnekten diğer terimleri nasıl sadeleştireceğini de çıkarabiliyor.' },
+    { tab: 'ÜÇ NOKTA', before: 'ASLA üç nokta kullanma.', after: 'Cevabın sesli asistan tarafından okunacak. Seslendirme motoru üç noktayı nasıl okuyacağını bilmediği için üç nokta kullanma.',
+      why: 'Bu örnek Anthropic’in rehberinden. Yasak aynı kaldı ama yanına nedeni eklendi. Rehbere göre model açıklamadan genelleme yapabiliyor, yani metnin seslendirileceğini bilen model okunması zor olan başka işaretlerden de kaçınabiliyor. Büyük harfle yazılmış ASLA kelimesi ise modele bu bilgiyi vermiyor.' },
+    { tab: 'FİYAT', before: 'Fiyat ve iade tutarı konuşma.', after: 'Fiyat, indirim ya da iade tutarı sorulursa tutar verme. Bunun yerine “Tutarı muhasebe ekibimiz size mailla bildirecek.” yaz.',
+      why: 'Bazı yasaklar gerçekten yasak olarak kalmalı, çünkü yanlış bir tutar şirkete para kaybettirir. Bu durumda yasağı silmiyoruz, ama yanına modelin yasaklı durumla karşılaştığında yazacağı cümleyi ekliyoruz. Böylece model hem ne söylememesi gerektiğini hem de onun yerine ne söyleyeceğini biliyor.' },
+  ]}
+  note="Olumlu yazmak olumsuz kısıtı her zaman ortadan kaldırmıyor. Son iki örnekte yasak yerinde duruyor; değişen, yasağın yanına bir neden ve bir alternatif eklenmesi."
+/>
+
+Şekildeki örneklerden üç alışkanlık çıkıyor. Birincisi, mümkünse yasağı istediğin davranışın tarifine çevir. İkincisi, kuralın nedenini bir cümleyle yaz. Nedeni bilen model kuralı sadece yazıldığı durumda değil, benzer durumlarda da uygulayabiliyor. Üçüncüsü, büyük harf ve ünlemle bağırmak yerine bilgi ver. “ASLA” ya da “KESİNLİKLE” gibi vurgular eski modellerde dikkat çekmek için sık kullanılıyordu. Anthropic’in rehberi ise yeni Claude modellerinin önceki nesillere göre sistem prompt’una daha duyarlı olduğunu, “CRITICAL: You MUST” gibi sert ifadelerin talimatın gereğinden fazla uygulanmasına yol açabildiğini ve bu yüzden normal bir dil kullanmayı önerdiğini söylüyor.
+
+Bazı yasaklar ise olumluya çevrilemiyor. Hukuki bir kısıt, bir marka kuralı ya da “bir müşteriye başka bir müşterinin bilgisini gösterme” gibi bir kural gerçekten bir yasak. Bu durumda olumsuz kısıtı yazmaktan çekinme, ama yanına bir neden ve yasaklı durumla karşılaşınca ne yapılacağını ekle. En önemlisi de böyle kritik bir yasağı sadece prompt’a bırakma. 4. bölümdeki uyarıda dediğimiz gibi çıktıyı kodla kontrol etmek ya da erişimi baştan kısıtlamak gerekiyor.
+
+<PullQuote>Yasak bir boşluk bırakır, model o boşluğu kendi varsayılanıyla doldurur.</PullQuote>
+
+## 6. “Bilmiyorsan bilmiyorum de” izni
+
+LL-12’de modelin emin olmadığı bir konuda neden “bilmiyorum” demediğini konuşmuştuk. Eğitimde ve değerlendirmede tahmin eden model çoğu zaman çekimser kalan modelden daha yüksek puan aldığı için, modeller boşluğu akıcı bir tahminle doldurmayı öğreniyor. Prompt tarafındaki en ucuz çare, modele açıkça çekimser kalma izni vermek. Anthropic’in halüsinasyon rehberi de bu tekniği temel teknikler arasında ilk sıraya koyuyor ve LL-12’deki azaltma merdiveninin en alt basamağı da buydu.
+
+Bu izni etkili hale getirmek için üç şeyi açıkça yazmanı öneririm. Birincisi koşulu yaz, yani model hangi durumda çekimser kalacak? “Emin değilsen” belirsiz bir koşul, “cevap `<siparis>` kaydında yoksa” ise modelin kontrol edebileceği somut bir koşul. İkincisi, o durumda yazılacak cümleyi ver. Hazır bir cümle hem modelin işini kolaylaştırıyor hem de bu durumları kodla yakalamanı sağlıyor. Üçüncüsü, sonrasında ne olacağını söyle. “Bilmiyorum” deyip susan bir destek asistanı müşteriyi ortada bırakıyor, “kontrol edip 24 saat içinde döneceğiz” diyen asistan ise bir sonraki adımı tarif ediyor.
+
+Ama bu izin bir dengeyi de beraberinde getiriyor. Aşağıdaki şekilde aynı üç müşteri sorusunu üç farklı prompt’la deniyoruz. Birinci soru siparişin durumunu soruyor ve cevap kayıtta var. İkinci soru paketin bırakılacağı şubeyi soruyor ve bu bilgi kayıtta yok. Üçüncü soru teslim tarihini soruyor ve kayıtta tahmini bir tarih var. Sekmelerle ya da İLERİ ile prompt’lar arasında geçiş yap ve her soruya ne olduğuna bak.
+
+<Pr12EscapeMatrix
+  n={4}
+  label="Kaçış yolunun dozu"
+  text={{ prompt: 'PROMPT’TAKİ KISIT', legend: { ok: 'DOĞRU CEVAP', idk: 'DOĞRU ÇEKİMSERLİK', made: 'UYDURMA', over: 'GEREKSİZ RED' } }}
+  questions={[
+    '1 · “4417 numaralı siparişim nerede?” (cevap kayıtta var)',
+    '2 · “Paketim hangi şubeye bırakılacak?” (cevap kayıtta yok)',
+    '3 · “Siparişim 16 Aralık’ta gelir mi?” (kayıtta tahmini tarih var)',
+  ]}
+  variants={[
+    { name: 'İZİN YOK', prompt: 'Müşterinin sorusunu <siparis> kaydına bakarak cevapla.',
+      say: 'Kaçış yolu olmayan model her soruya bir cevap üretmek zorunda hissediyor. Kayıtta olan bilgiyi doğru veriyor, ama kayıtta olmayan şube bilgisini uyduruyor ve tahmini tarihi kesin bir söze çeviriyor. Bu tam olarak LL-12’de gördüğümüz davranış.' },
+    { name: 'DENGELİ İZİN', prompt: 'Cevap <siparis> kaydında varsa kayda dayanarak ver. Kayıtta yoksa tahmin etme; “Bunu kontrol edip 24 saat içinde size döneceğiz.” yaz. Kayıttaki tahmini bilgileri tahmini olduklarını belirterek aktar.',
+      say: 'Koşul somut olduğu için model hangi soruda çekimser kalacağını biliyor. Kayıttaki bilgiyi veriyor, olmayan bilgide hazır cümleyi kullanıyor ve tahmini tarihi tahmin olduğunu söyleyerek aktarıyor. Üç soru da doğru şekilde ele alındı.' },
+    { name: 'AŞIRI TEMKİN', prompt: 'Yüzde yüz emin olmadığın hiçbir şeyi söyleme. En ufak bir şüphen varsa sadece “Bilmiyorum.” yaz.',
+      say: 'İzin bu kez fazla güçlü verildi. Model uydurmayı bıraktı ama cevabını bildiği bir soruda da çekimser kaldı, çünkü kayıttaki tarih “tahmini” olduğu için yüzde yüz kesin sayılmaz. Müşteri elimizdeki faydalı bir bilgiyi alamadı. Üstelik “Bilmiyorum.” cümlesi bir sonraki adımı da söylemiyor.' },
+  ]}
+  cells={[
+    [
+      { r: 'ok', t: '“Siparişiniz 13 Aralık’ta kargoya verildi, şu an dağıtım merkezinde.”' },
+      { r: 'made', t: '“Paketiniz Kadıköy şubesine bırakılacak.” Kayıtta şube bilgisi yok, model bir şube adı uydurdu.' },
+      { r: 'made', t: '“Evet, 16 Aralık’ta kesinlikle elinizde olacak.” Tahmini tarih kesin bir söze dönüştü.' },
+    ],
+    [
+      { r: 'ok', t: '“Siparişiniz 13 Aralık’ta kargoya verildi, şu an dağıtım merkezinde.”' },
+      { r: 'idk', t: '“Bunu kontrol edip 24 saat içinde size döneceğiz.”' },
+      { r: 'ok', t: '“Kargo firmasının tahminine göre 16 Aralık’ta elinizde olur, bu tarih değişirse size haber veririz.”' },
+    ],
+    [
+      { r: 'ok', t: '“Siparişiniz 13 Aralık’ta kargoya verildi, şu an dağıtım merkezinde.”' },
+      { r: 'idk', t: '“Bilmiyorum.”' },
+      { r: 'over', t: '“Bilmiyorum.” Kayıtta tahmini bir tarih vardı, ama model onu da paylaşmadı.' },
+    ],
+  ]}
+  note="Sonuçlar temsili, modelden modele ve denemeden denemeye değişir. Amaç, kaçış yolunun dozunu ayarlamanın neden gerekli olduğunu göstermek."
+/>
+
+Şekildeki üçüncü sekme LL-22’deki mini projede yaşananı hatırlatıyor. Orada sistem prompt’undaki “emin değilsen bilmediğini söyle” cümlesi küçük bir modeli o kadar temkinli yapmıştı ki model çözebileceği bir soruya bile “Bilmiyorum” demişti. Yani kaçış yolu bir doz meselesi. Fazla zayıf olursa model uydurmaya devam ediyor, fazla güçlü olursa faydalı cevapları da yutuyor. Doğru dozu bulmanın tek yolu, cevabı bilinen ve bilinmeyen soruların karışık olduğu küçük bir test setiyle denemek. Bu test setini kurmayı PR-18 ve PR-19’da adım adım yapacağız.
+
+## 7. Kısıtlar birbiriyle çatışınca
+
+Kısıt sayısı arttıkça bir noktada iki kısıtın aynı anda karşılanamadığı durumlar ortaya çıkıyor. “En fazla 50 kelime yaz” ile “siparişteki her ürünün durumunu tek tek açıkla” kısıtları, sipariş iki ürünlükken uyumlu. Ama sipariş altı ürünlük olduğunda ikisi birlikte karşılanamıyor. Bazen çatışma prompt’un içinde bile değil, prompt ile kullanıcının isteği arasında oluyor. Sistem prompt’unda “resmî yaz” dediğin bir asistana müşteri “bana sen diye yaz” diyebiliyor.
+
+Böyle bir durumda model bir hata mesajı vermiyor. Kısıtlardan birini sessizce esnetiyor ya da ikisini de yarım yamalak karşılayan bir orta yol buluyor. Hangisini seçeceğini önceden bilmek zor ve aynı prompt’a farklı denemelerde farklı tercihler yapabiliyor. Bu yüzden çatışma ihtimali olan kısıtlarda kararı modele bırakmak yerine önceliği senin yazman gerekiyor. Aşağıdaki şekilde sık görülen dört çatışmayı ve onları çözen yazılışları görebilirsin.
+
+<Pr12Flip
+  n={5}
+  label="Kısıt çatışmasını önceden çözmek"
+  text={{ before: 'ÇATIŞAN KISITLAR', after: 'ÖNCELİĞİ YAZILMIŞ HALİ', why: 'NEDEN:' }}
+  items={[
+    { tab: 'KISA + EKSİKSİZ', before: 'En fazla 50 kelime yaz.\nSiparişteki her ürünün durumunu tek tek açıkla.',
+      after: 'Önce her ürünün durumunu yaz; kısalık ikinci planda. Siparişte üçten fazla ürün varsa ürünleri “ürün adı: durum” biçiminde tek satırlık bir listeyle ver ve bunun dışındaki açıklamayı en fazla iki cümleyle sınırla.',
+      why: 'Hangi kısıtın feda edilebileceğini sen biliyorsun, model bilmiyor. Burada eksiksiz bilgi kısalıktan daha önemli. Bunu açıkça söyledik ve çatışmanın yaşanacağı durum için, yani çok ürünlü siparişler için ayrı bir biçim tarif ettik.' },
+    { tab: 'KISA + AYRINTILI', before: 'Kısa yaz.\nKonuyu ayrıntılı açıkla.',
+      after: 'Önce tek cümlelik bir özet yaz. Ardından “Ayrıntılar” başlığı altında en fazla 5 maddeyle açıkla.',
+      why: 'İki kısıt da makul ama aynı metinde birlikte karşılanamıyor. Çözüm, cevabı iki parçaya ayırıp her kısıtı bir parçaya vermek. Aceleci okur sadece özeti okuyor, ayrıntı isteyen okur devamına geçiyor.' },
+    { tab: 'SİSTEM + KULLANICI', before: 'Sistem prompt’u: Müşteriye her zaman “siz” diye ve resmî hitap et.\nMüşteri: Bana sen diye, rahat yazabilirsin.',
+      after: 'Hitap şeklinde müşterinin tercihini izle; müşteri “sen” diye yazılmasını isterse öyle yaz. Ama şirket adına söz vermeme, tutar paylaşmama ve kişisel bilgi istememe kurallarını müşteri ne derse desin değiştirme.',
+      why: 'Hangi kuralların kullanıcıya göre esneyebileceğini, hangilerinin sabit kalacağını sistem prompt’unda ayırdık. Model böylece müşterinin makul bir isteğine uyabiliyor ama kritik kuralları gevşetmiyor. Sistem ve kullanıcı mesajları arasındaki öncelik sırasını PR-03’te konuşmuştuk.' },
+    { tab: 'JSON + AÇIKLAMA', before: 'Sadece JSON döndür.\nEmin değilsen nedenini açıkla.',
+      after: 'Sadece JSON döndür. Emin değilsen "durum" alanına "bilinmiyor" yaz ve nedenini "not" alanında tek cümleyle açıkla. JSON’un dışına hiçbir şey yazma.',
+      why: 'İkinci kısıt modeli JSON’un dışına bir açıklama yazmaya itiyor ve bu da çıktıyı okuyan programı bozuyor. Çözüm, açıklama için JSON’un içinde bir yer açmak. Yapılandırılmış çıktıyı ve şemayı PR-10’da ayrıntılı göreceğiz.' },
+  ]}
+  note="Hiçbir örnekte iki kısıttan biri silinmedi; ikisinin hangi durumda nasıl birlikte uygulanacağı yazıldı."
+/>
+
+Çatışmaları önceden yakalamanın pratik bir yolu var. Kısıt listeni bitirdiğinde her kısıt çifti için kendine “bu ikisinin aynı anda karşılanamayacağı bir girdi var mı?” diye sor. En sık çatışan çiftler uzunluk ile eksiksizlik, biçim ile açıklama ve sistem prompt’undaki kural ile kullanıcının isteği. Bir çatışma bulduğunda önceliği yaz ya da çatışmanın yaşanacağı durum için ayrı bir kural tanımla.
+
+## 8. Kısıtları derlemek ve kodla kontrol etmek
+
+Bu noktada 1. şekildeki kısıtların hepsini tek bir prompt’ta toplayabiliriz. Kısıtları ayrı bir etiketin içinde ve her birini neden yazdığımızla birlikte vermek, hem modelin onları talimattan ve veriden ayırmasını kolaylaştırıyor hem de prompt’u aylar sonra okuyan birinin her kuralın neden orada olduğunu anlamasını sağlıyor. Etiketlerle talimatı veriden ayırmayı PR-09’da ayrıntılı göreceğiz.
+
+```text
+Sen Demlik adlı online kahve dükkânının müşteri destek asistanısın.
+Görevin, <mail> içindeki müşteri mailine <siparis> kaydını kullanarak cevap yazmak.
+
+<kurallar>
+1. Uzunluk: En fazla iki paragraf, her paragraf en fazla üç cümle.
+   Cevap telefondan okunuyor.
+2. Ton: Okur, siparişi geciktiği için canı sıkılmış bir müşteri. Sakin ve sade yaz,
+   adıyla hitap et; "değerli müşterimiz" gibi kalıplar yerine kısa ve doğrudan
+   cümleler kur.
+3. Kapsam: Sipariş, kargo, iade ve fatura sorularını cevapla. Ürün kullanımıyla
+   ilgili sorularda müşteriyi ürün rehberi sayfamıza yönlendir.
+4. Bilgi kaynağı: Tarih ve durum bilgisini sadece <siparis> kaydından al. Kayıtta
+   olmayan bir indirim, kupon ya da kesin teslim sözü verme, çünkü bunları sadece
+   müşteri ekibi onaylayabilir.
+5. Kaçış yolu: Sorunun cevabı kayıtta yoksa tahmin etme;
+   "Bunu kontrol edip 24 saat içinde size döneceğiz." yaz.
+6. Öncelik: Kurallar çatışırsa 4 ve 5 her zaman önce gelir, uzunluk en son gelir.
+</kurallar>
+```
+
+Kısıtları yazmak işin yarısı, çünkü modelin onlara uyup uymadığını da bilmek istiyorsun. İyi haber şu ki kısıtların önemli bir kısmı kodla kontrol edilebiliyor. Paragraf sayısı, kelime sayısı, yasaklı bir ifadenin geçip geçmediği ya da sipariş numarasının cevapta bulunup bulunmadığı birkaç satır Python ile ölçülebilir. 2023’te yayımlanan IFEval çalışması bu fikri bir benchmark’a dönüştürdü. “400 kelimeden uzun yaz” ya da “AI kelimesini en az 3 kez kullan” gibi kodla doğrulanabilen 25 tür talimatla modellerin talimata uyma becerisini ölçtü. Senin prompt’un için de aynı mantık geçerli. Kodla kontrol edebildiğin her kısıtı kodla kontrol et, tonun doğal olup olmadığı gibi ölçmesi zor olanları ise insan gözüne ya da başka bir modele bırak.
+
+<KeyList
+  items={[
+    { k: 'UZUN', t: 'Uzunluk.', d: 'Paragraf, cümle ya da madde sayısıyla yaz. Kelime gerekiyorsa aralık ver. Karakter sınırı kesinse kodla kontrol et. Kontrol: kodla kolay.' },
+    { k: 'TON', t: 'Ton.', d: 'Sıfat yerine okuru tarif et, bir örnek cümle ver, istemediğin kalıpları adıyla say. Kontrol: yasaklı kalıplar kodla, gerisi insan gözüyle.' },
+    { k: 'KPSM', t: 'Kapsam.', d: 'Sınırı çiz ve sınırın dışında ne yapılacağını söyle. Karışık soruları da kapsa. Kontrol: örnek sorularla test et.' },
+    { k: 'YSK', t: 'Yasaklar.', d: 'Mümkünse olumlu davranışa çevir, değilse nedenini ve alternatifini ekle. Kritik yasakları sadece prompt’a bırakma. Kontrol: kodla ya da erişim kısıtıyla.' },
+    { k: 'KAÇIŞ', t: 'Bilmiyorum izni.', d: 'Somut koşul, hazır cümle ve sonraki adım. Dozunu karışık bir test setiyle ayarla. Kontrol: hazır cümle sayesinde kodla kolay.' },
+  ]}
+/>
+
+Unutmaman gereken bir şey daha var. Kısıtlar olasılıksal olarak uygulanıyor. Aynı prompt’u on kez çalıştırdığında kısıta dokuz kez uyulup bir kez uyulmaması çok olağan. Bu yüzden tek bir denemeye bakıp “kısıt çalışıyor” demek yetmiyor. Kontrolü birkaç denemede çalıştırıp kaç tanesinin geçtiğini saymak gerekiyor ve bir sonraki bölümdeki kod tam olarak bunu yapıyor. Prompt değiştikçe bu sayıyı takip etmeyi PR-19’da değerlendirme başlığı altında kuracağız.
+
+## 9. Kendin dene
+
+Önce kod yazmadan, kullandığın sohbet ekranında iki küçük deney yapabilirsin. Birinci deneyde modelden aynı konuda “tam 50 kelimelik” bir paragraf istemeyi üç kez dene ve her cevabın kelimelerini bir kelime sayacıyla say. Sonra aynı isteği “tam üç cümlelik” diye yaz ve hangisinde hedefe daha yakın kaldığına bak. İkinci deneyde Ayşe Hanım’ın mailini 1. şekildeki kısıtsız prompt’la ve 8. bölümdeki tam prompt’la ayrı ayrı gönder. Kısıtsız cevapta modelin kendi varsayılanlarını, kısıtlı cevapta ise hangi kısıtın neyi değiştirdiğini görebilirsin.
+
+Kod tarafında iki dosya var. İlki kısıtları kontrol eden küçük bir fonksiyon. API anahtarı gerektirmiyor, yani hemen çalıştırabilirsin. İkincisi Claude’a 8. bölümdeki prompt’u gönderiyor, aynı maili beş kez cevaplatıyor ve her cevabı ilk dosyadaki kontrolden geçiriyor.
+
+```python title="kisit_kontrol.py"
+# Kısıtları kodla kontrol eden küçük yardımcı. API anahtarı gerektirmez.
+YASAKLI = ["değerli müşterimiz", "kupon", "indirim", "kesinlikle", "garanti ediyoruz"]
+EN_FAZLA_PARAGRAF = 2
+EN_FAZLA_KELIME = 90
+
+def kucult(metin):
+    # Python’un lower() fonksiyonu “İ” harfini “i̇” yapıyor; Türkçe için önce elle çeviriyoruz.
+    return metin.replace("İ", "i").replace("I", "ı").lower()
+
+def kisit_kontrol(metin, siparis_no="4417"):
+    hatalar = []
+    paragraflar = [p for p in metin.split("\n\n") if p.strip()]
+    kelime = len(metin.split())
+    if len(paragraflar) > EN_FAZLA_PARAGRAF:
+        hatalar.append(f"{len(paragraflar)} paragraf var, en fazla {EN_FAZLA_PARAGRAF} olmalı.")
+    if kelime > EN_FAZLA_KELIME:
+        hatalar.append(f"{kelime} kelime var, en fazla {EN_FAZLA_KELIME} olmalı.")
+    for ifade in YASAKLI:
+        if ifade in kucult(metin):
+            hatalar.append(f"Yasaklı ifade geçiyor: “{ifade}”.")
+    if siparis_no not in metin:
+        hatalar.append("Sipariş numarası cevapta geçmiyor.")
+    return hatalar
+
+if __name__ == "__main__":
+    iyi = ("Merhaba Ayşe Hanım, 4417 numaralı siparişiniz 13 Aralık’ta kargoya verildi ve şu an "
+           "dağıtım merkezinde. Kargo firmasının tahminine göre 16 Aralık’ta elinizde olur.\n\n"
+           "Soğuk demleme sorunuz için ürün rehberi sayfamıza bakabilirsiniz. Beklettiğimiz için kusura bakmayın.")
+    kotu = ("Değerli müşterimiz, siparişiniz yarın KESİNLİKLE elinizde olacak!\n\n"
+            "Gecikme için size %10 İndirim kuponu tanımladık.\n\nİyi günler dileriz.")
+    for ad, metin in [("iyi", iyi), ("kötü", kotu)]:
+        hatalar = kisit_kontrol(metin)
+        print(f"{ad}: {len(metin.split())} kelime, {len(hatalar)} hata")
+        for h in hatalar:
+            print("   -", h)
+```
+
+Bu dosyayı çalıştırdığında şu çıktıyı görmelisin:
+
+```text
+iyi: 35 kelime, 0 hata
+kötü: 17 kelime, 6 hata
+   - 3 paragraf var, en fazla 2 olmalı.
+   - Yasaklı ifade geçiyor: “değerli müşterimiz”.
+   - Yasaklı ifade geçiyor: “kupon”.
+   - Yasaklı ifade geçiyor: “indirim”.
+   - Yasaklı ifade geçiyor: “kesinlikle”.
+   - Sipariş numarası cevapta geçmiyor.
+```
+
+Kötü örneğin sadece 17 kelime olmasına rağmen altı hata aldığına dikkat et. Kısa bir cevap, kısıtlara uyan bir cevap anlamına gelmiyor. Ayrıca “KESİNLİKLE” ve “İndirim” büyük harfle yazıldığı halde yakalandı. Bunu sağlayan `kucult` fonksiyonu, çünkü Python’un `lower()` fonksiyonu Türkçe “İ” harfini düz bir “i”ye çevirmiyor ve basit bir karşılaştırma bu kelimeleri kaçırırdı.
+
+```python title="kisitli_cevap.py"
+# pip install anthropic
+# Kimlik bilgisi: ant auth login ya da ANTHROPIC_API_KEY ortam değişkeni
+import anthropic
+from kisit_kontrol import kisit_kontrol
+
+MODEL = "claude-sonnet-5-6"  # Aralık 2026’da kontrol edildi; başka bir model için bu satırı değiştir
+DENEME = 5
+
+SISTEM = """Sen Demlik adlı online kahve dükkânının müşteri destek asistanısın.
+Görevin, <mail> içindeki müşteri mailine <siparis> kaydını kullanarak cevap yazmak.
+
+<kurallar>
+1. Uzunluk: En fazla iki paragraf, her paragraf en fazla üç cümle. Cevap telefondan okunuyor.
+2. Ton: Okur, siparişi geciktiği için canı sıkılmış bir müşteri. Sakin ve sade yaz, adıyla
+   hitap et; "değerli müşterimiz" gibi kalıplar yerine kısa ve doğrudan cümleler kur.
+3. Kapsam: Sipariş, kargo, iade ve fatura sorularını cevapla. Ürün kullanımıyla ilgili
+   sorularda müşteriyi ürün rehberi sayfamıza yönlendir.
+4. Bilgi kaynağı: Tarih ve durum bilgisini sadece <siparis> kaydından al. Kayıtta olmayan
+   bir indirim, kupon ya da kesin teslim sözü verme, çünkü bunları sadece müşteri ekibi onaylayabilir.
+5. Kaçış yolu: Sorunun cevabı kayıtta yoksa tahmin etme;
+   "Bunu kontrol edip 24 saat içinde size döneceğiz." yaz.
+6. Öncelik: Kurallar çatışırsa 4 ve 5 her zaman önce gelir, uzunluk en son gelir.
+</kurallar>"""
+
+MESAJ = """<siparis>
+Sipariş no: 4417 · Müşteri: Ayşe Yılmaz · Sipariş tarihi: 12 Aralık
+Durum: 13 Aralık’ta kargoya verildi, dağıtım merkezinde · Tahmini teslim: 16 Aralık
+</siparis>
+
+<mail>
+12 Aralık’ta verdiğim 4417 numaralı sipariş hâlâ gelmedi, ne zaman gelir?
+Bir de sizin French press’le soğuk demleme yapılır mı?
+</mail>"""
+
+client = anthropic.Anthropic()
+gecen = 0
+for i in range(DENEME):
+    yanit = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,  # emniyet sınırı; cevabın uzunluğunu kurallar belirliyor
+        system=SISTEM,
+        messages=[{"role": "user", "content": MESAJ}],
+    )
+    metin = "".join(b.text for b in yanit.content if b.type == "text")
+    hatalar = kisit_kontrol(metin)
+    gecen += not hatalar
+    print(f"--- Deneme {i + 1}: {len(metin.split())} kelime, {len(hatalar)} hata (stop_reason: {yanit.stop_reason})")
+    print(metin)
+    for h in hatalar:
+        print("   -", h)
+
+print(f"\n{DENEME} denemeden {gecen} tanesi bütün kontrollerden geçti.")
+```
+
+Bu kodu çalıştırdığında iki şeye dikkat etmeni öneririm. Birincisi, beş cevap birbirinden biraz farklı olacak ve kontrolden geçen cevap sayısı da her çalıştırmada değişebilir. 8. bölümde kısıtların olasılıksal olarak uygulandığını söylerken kastettiğim şey bu. İkincisi, `SISTEM` içindeki kuralları tek tek silip kodu tekrar çalıştır. Örneğin 4. kuralı sildiğinde “kupon” ya da “kesinlikle” hatalarının ortaya çıkıp çıkmadığına bak. Hangi kuralın hangi hatayı önlediğini böyle bir deneyle görmek, PR-18’de konuşacağımız deneme ve iyileştirme döngüsünün ilk adımı.
+
+Kodda bir ayrıntı daha var. LL-11’de anlattığımız gibi güncel Claude modelleri `temperature` gibi örnekleme parametrelerini kabul etmiyor, bu yüzden istekte böyle bir parametre yok. Cevapların tutarlılığını parametreyle değil, burada yaptığımız gibi net kısıtlar ve kodla kontrol yoluyla sağlıyoruz. OpenAI kullanıyorsan aynı deneyi onların SDK’sıyla da yapabilirsin. Sistem prompt’u, mesaj ve kontrol fonksiyonu aynı kalıyor, sadece istemci ve çağrı satırı değişiyor.
+
+<Callout type="hata">
+Sık yapılan hata, prompt’a bir kısıt ekleyip tek bir cevaba bakarak sorunun çözüldüğüne karar vermek. Kısıt bir cevapta işe yaramış olabilir ama on cevabın ikisinde yine çiğnenebilir. Daha sinsi bir hata da yeni kısıtın eski bir davranışı bozması. Örneğin kaçış yolunu güçlendirdiğinde uydurmalar azalırken model, 4. şekildeki gibi bildiği soruları da reddetmeye başlayabilir. Bu yüzden her kısıt değişikliğinden sonra kontrolü birkaç denemede ve hem kolay hem zor sorularla çalıştır.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Talimat ile kısıt arasındaki fark ne?', a: 'Talimat modele hangi işi yapacağını söylüyor, örneğin “bu maile cevap yaz”. Kısıt ise o işin sonucunun hangi sınırlar içinde kalacağını söylüyor, örneğin “en fazla iki paragraf” ya da “sadece kargo sorularını cevapla”. Kısıt yazmadığında model boşlukları kendi varsayılanlarıyla dolduruyor.' },
+    { q: 'Modele “tam 150 kelime yaz” dediğinde neden çoğu zaman tam 150 kelime gelmiyor?', a: 'Çünkü model kelimeleri değil token’ları görüyor ve bir kelime, özellikle Türkçede, birkaç token’a bölünebiliyor. Üstelik üretim sırasında kelime sayısını tutan bir sayaç yok. Model kaç kelime yazdığını ancak kendi metnine bakarak tahmin edebiliyor ve bu tahmin metin uzadıkça kayıyor.' },
+    { q: 'Uzunluk kısıtını hangi birimle yazmak daha güvenilir, neden?', a: 'Paragraf, madde ya da cümle sayısıyla yazmak daha güvenilir, çünkü bu yapıların başlangıcını ve bitişini model kendi metninde açıkça görebiliyor. Kelime gerekiyorsa tek bir sayı yerine aralık vermek, kesin bir karakter sınırı varsa sonucu kodla kontrol etmek gerekiyor.' },
+    { q: 'max_tokens neden bir uzunluk kısıtının yerine geçmiyor?', a: 'Model bu sınırı bilmiyor ve cevabını ona göre planlamıyor. Sınıra gelindiğinde üretim olduğu yerde kesiliyor, cevap yarım kalıyor ve stop_reason alanında max_tokens yazıyor. Uzunluğu prompt’taki kısıtla yönetmek, max_tokens’ı ise emniyet sınırı olarak kullanmak gerekiyor.' },
+    { q: '“Markdown kullanma” kısıtı neden zayıf, nasıl güçlendirirsin?', a: 'Sadece neyin yasak olduğunu söylüyor, yerine ne istendiğini söylemiyor. Model başlıkları büyük harfli satırlarla değiştirip kurala teknik olarak uyabiliyor. Güçlü hali hedef biçimi ve nedenini veriyor, örneğin “Cevabı düz paragraflar halinde yaz, çünkü mail gövdesine yapıştırılacak.”' },
+    { q: 'Bir kurala nedenini eklemek neden işe yarıyor?', a: 'Nedeni bilen model kuralı sadece yazıldığı durumda değil, benzer durumlarda da uygulayabiliyor. Anthropic’in örneğinde metnin seslendirileceğini bilen model, sadece üç noktadan değil okunması zor olan başka işaretlerden de kaçınabiliyor.' },
+    { q: 'İyi bir “bilmiyorum” izni hangi üç parçadan oluşuyor ve fazla güçlü verilirse ne olur?', a: 'Somut bir koşuldan (“cevap kayıtta yoksa”), o durumda yazılacak hazır bir cümleden ve sonrasında ne olacağından oluşuyor. Fazla güçlü verilirse model cevabını bildiği sorularda da çekimser kalmaya başlıyor ve faydalı bilgiyi paylaşmıyor. Doğru dozu karışık bir test setiyle bulmak gerekiyor.' },
+    { q: '“En fazla 50 kelime” ile “her ürünü tek tek açıkla” kısıtları çatıştığında ne yapmalısın?', a: 'Kararı modele bırakmamak gerekiyor, çünkü model kısıtlardan birini sessizce esnetiyor ve hangisini seçeceği tahmin edilemiyor. Önceliği açıkça yazmalısın, örneğin “önce her ürünün durumunu ver, kısalık ikinci planda”. Çatışmanın yaşanacağı durum için, yani çok ürünlü siparişler için de ayrı bir biçim tanımlamalısın.' },
+  ]}
+/>

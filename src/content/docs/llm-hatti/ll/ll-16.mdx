@@ -215,7 +215,7 @@ Bu sorunun çözümü 2022’de Orca adlı sistemle önerilen *iterasyon düzeyi
 
 <Ll16Batching
   n={3}
-  label="Statik ve sürekli batching"
+  label="STATİK VE SÜREKLİ BATCHING"
   slots={3}
   requests={[{ id: 'A', len: 3 }, { id: 'B', len: 8 }, { id: 'C', len: 4 }, { id: 'D', len: 5 }, { id: 'E', len: 3 }, { id: 'F', len: 6 }, { id: 'G', len: 4 }]}
   text={{ static: 'STATİK BATCHING', continuous: 'SÜREKLİ (CONTINUOUS) BATCHING', slot: 'SLOT', step: 'ADIM', waiting: 'KUYRUKTA:', done: 'BİTEN', idle: 'BOŞ HÜCRE', none: 'kimse yok' }}
@@ -268,7 +268,7 @@ Fikir şöyle işliyor. Yanına aynı tokenizer’ı kullanan çok daha küçük
 
 <Ll16SpecDecode
   n={4}
-  label="Speculative decoding: taslak ve doğrulama"
+  label="SPECULATIVE DECODING: TASLAK VE DOĞRULAMA"
   text={{ text: 'METİN', draft: 'TASLAK MODELİN TAHMİNLERİ', verify: 'BÜYÜK MODELİN KONTROLÜ (TEK GEÇİŞ)', calls: 'BÜYÜK MODEL ÇAĞRISI', made: 'ÜRETİLEN TOKEN', small: 'TASLAK MODEL ÇAĞRISI', ok: 'aynı', no: 'farklı', fix: 'büyük modelin token’ı' }}
   controls={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
   frames={[

@@ -1,0 +1,85 @@
+---
+// PR-15 · Aynı soruya dört yaklaşım (Standard, CoT, Act, ReAct). Sekmeye tıklayınca o yaklaşımın izi ve sonucu görünür.
+//   modes: { k: sekme etiketi, t: kısa açıklama, lines: { tag, t, kind?: 'T'|'A'|'O'|'F' }[], verdict, ok: boolean }
+//   text:  { pick: 'YAKLAŞIM SEÇ', ok: 'DOĞRU', bad: 'SORUNLU' }
+import Figure from './Figure.astro';
+
+interface L { tag: string; t: string; kind?: 'T' | 'A' | 'O' | 'F' }
+interface Mode { k: string; t: string; lines: L[]; verdict: string; ok: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  question: string;
+  modes: Mode[];
+  text: { pick: string; ok: string; bad: string; q: string };
+  note?: string;
+}
+const { n, label, question, modes, text, note } = Astro.props;
+---
+
+<pr15-compare>
+  <Figure n={n} label={label}>
+    <div class="p15c-q"><span class="p15c-k">{text.q}</span><span>{question}</span></div>
+    <div class="p15c-pick">
+      <span class="p15c-k">{text.pick}</span>
+      <div class="p15c-tabs" role="tablist">
+        {modes.map((m, i) => (
+          <button type="button" role="tab" data-tab={i} aria-selected={i === 0 ? 'true' : 'false'}>{m.k}</button>
+        ))}
+      </div>
+    </div>
+    {modes.map((m, i) => (
+      <div class="p15c-panel" data-panel={i} hidden={i !== 0}>
+        <p class="p15c-t">{m.t}</p>
+        <ol class="p15c-list">
+          {m.lines.map((l) => (
+            <li class={`k-${l.kind ?? 'F'}`}><span class="p15c-tag">{l.tag}</span><span class="p15c-txt">{l.t}</span></li>
+          ))}
+        </ol>
+        <p class={`p15c-verdict ${m.ok ? 'ok' : 'bad'}`}><b>{m.ok ? text.ok : text.bad}</b> {m.verdict}</p>
+      </div>
+    ))}
+    {note && <p class="p15c-note">{note}</p>}
+  </Figure>
+</pr15-compare>
+
+<script>
+  class Pr15Compare extends HTMLElement {
+    connectedCallback() {
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const panels = [...this.querySelectorAll<HTMLElement>('[data-panel]')];
+      tabs.forEach((b) => b.addEventListener('click', () => {
+        tabs.forEach((x) => x.setAttribute('aria-selected', x === b ? 'true' : 'false'));
+        panels.forEach((p) => (p.hidden = p.dataset.panel !== b.dataset.tab));
+      }));
+    }
+  }
+  customElements.define('pr15-compare', Pr15Compare);
+</script>
+
+<style>
+  .p15c-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p15c-q { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); font-size: 15px; line-height: 1.5; }
+  .p15c-pick { display: flex; flex-direction: column; gap: 8px; }
+  .p15c-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p15c-tabs button { border: 2px solid var(--ink); min-height: 38px; padding: 0 14px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .p15c-tabs button[aria-selected='true'] { background: var(--ink); color: var(--cream); }
+  .p15c-panel { display: flex; flex-direction: column; gap: 10px; }
+  .p15c-panel[hidden] { display: none; }
+  .p15c-t { margin: 0; font-size: 15px; line-height: 1.55; }
+  .p15c-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p15c-list li { margin: 0; display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; padding: 7px 10px; border: 2px solid var(--ink); background: var(--paper); line-height: 1.45; }
+  .p15c-list li.k-T { background: #F1ECFA; }
+  .p15c-list li.k-A { border-left: 8px solid var(--ll); }
+  .p15c-list li.k-O { background: #E8F3EC; border-style: dashed; }
+  .p15c-tag { font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .p15c-txt { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+  .p15c-verdict { margin: 0; padding: 10px 12px; font-size: 15px; line-height: 1.55; border: 2px solid var(--ink); }
+  .p15c-verdict b { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; padding: 2px 6px; margin-right: 6px; }
+  .p15c-verdict.ok { background: #E8F3EC; }
+  .p15c-verdict.ok b { background: #2C7A51; color: #fff; }
+  .p15c-verdict.bad { background: #FBEBDD; }
+  .p15c-verdict.bad b { background: #6A3FA3; color: #fff; }
+  .p15c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .p15c-list li { grid-template-columns: 1fr; gap: 4px; } }
+</style>

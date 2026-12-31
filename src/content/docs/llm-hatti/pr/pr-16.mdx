@@ -4,5 +4,358 @@ code: "PR-16"
 line: "pr"
 order: 16
 shortName: "Temperature"
+subtitle: Aynı prompt’a neden farklı cevap geliyor, hangi işte bu iyi, hangisinde kötü ve temperature düğmesi elinden alındığında ne yapıyorsun?
+description: "Temperature’ın pratik tarafı: tek doğru cevaplı ve çok doğru cevaplı işler, işe göre başlangıç ayarları, deterministiklik ve seed, aynı cevabı gerçekten tekrar almanın yolları, güncel Claude modellerinde sampling parametrelerinin kaldırılması ve tutarlılığı ya da çeşitliliği prompt’la yönetmek. Etkileşimli örneklerle."
+why: "Temperature’ı ayarlamayı ve ayarlayamadığında aynı sonucu prompt’la almayı öğreniyorsun. Bir sınıflandırıcının neden her seferinde aynı etiketi vermesi, bir beyin fırtınasının ise neden her seferinde farklı fikir getirmesi gerektiğini burada ayırıyoruz."
+quip: "Zarın ağırlığını ayarlayamıyorsan, zarı atacağın masayı ayarlarsın."
 transfer: ["LL-11"]
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: "Migrating to API version 2026-10-21"
+    source: Anthropic · doküman
+    note: Sampling parametrelerinin (temperature, top_p, top_k) yeni API sürümünde nasıl kaldırıldığını ve parametreyi silen bir çağrının neyi kaybettiğini anlatan resmî rehber. 4. bölümle birlikte oku.
+    url: https://platform.claude.com/docs/en/api/migration-2026-10-21
+  - kind: DOCS
+    title: Models overview
+    source: Anthropic · doküman
+    note: Güncel Claude modellerinin kimlikleri, varsayılan effort değerleri ve model kimliklerinin sabit sürümleri (snapshot) nasıl gösterdiği. 3. bölümdeki “modeli sabitle” önerisinin kaynağı.
+    url: https://platform.claude.com/docs/en/about-claude/models/overview
+  - kind: BLOG
+    title: Defeating Nondeterminism in LLM Inference
+    source: Horace He · Thinking Machines Lab
+    note: Temperature 0’da bile cevapların neden değiştiğini sunucu düzeyinde açıklıyor. LL-11’in 8. bölümünde özetlemiştik; burada 3. bölümle birlikte oku.
+    url: https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/
+  - kind: DOCS
+    title: Generation strategies
+    source: Hugging Face Transformers · docs
+    note: Kendi bilgisayarında çalıştırdığın açık modellerde temperature, top-p ve örneklemeyi nasıl ayarlayacağın.
+    url: https://huggingface.co/docs/transformers/generation_strategies
+papers:
+  - title: The Effect of Sampling Temperature on Problem Solving in Large Language Models
+    authors: Renze ve Guven
+    year: 2024
+    note: Problem çözme sorularında temperature 0 ile 1 arasında değiştiğinde başarının istatistiksel olarak anlamlı biçimde değişmediğini bulan çalışma. “Düşük temperature daha doğru cevap verir” inancını sınamak için iyi bir okuma.
+    url: https://arxiv.org/abs/2402.05201
+  - title: The Curious Case of Neural Text Degeneration
+    authors: Holtzman ve ark.
+    year: 2019
+    note: En olası kelimeleri art arda dizmenin neden sıkıcı ve tekrarlı metin ürettiğini gösteren makale. Yaratıcı işlerde neden temperature istediğimizin arka planı.
+    url: https://arxiv.org/abs/1904.09751
+sideNote: Bu istasyondaki örnek çıktılar temsili, yani gerçek bir modelden kopyalanmadı. Hepsi gerçek modellerde sık gördüğümüz davranışlara göre yazıldı ve 6. bölümdeki script’le aynı deneyi kendi modelinde tekrarlayabilirsin. API davranışları Aralık 2026’da kontrol edildi.
+seeAlso: [LL-11, LL-12, PR-14, PR-19]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr16RunGrid from '../../../../components/mdx/Pr16RunGrid.astro';
+import Pr16Picker from '../../../../components/mdx/Pr16Picker.astro';
+import Pr16Determinism from '../../../../components/mdx/Pr16Determinism.astro';
+import Pr16ApiStory from '../../../../components/mdx/Pr16ApiStory.astro';
+
+LL-11’de temperature’ın matematiğini açmıştık. Model her adımda bir logit listesi üretiyor, temperature bu logit’leri softmax’tan önce aynı sayıya bölüyor ve düşük değerler listeyi sivriltirken yüksek değerler düzleştiriyor. Top-k, top-p ve min-p de listenin kuyruğunu kesiyor. O istasyonu okumadıysan önce ona bakmanı öneririm, çünkü burada formülleri tekrar etmeyeceğim. Bu istasyon işin pratik tarafına bakıyor, yani prompt yazan ya da bir uygulamanın içinde model çağıran biri olarak temperature’la ne yapacağına.
+
+Bu istasyonun sonunda dört soruya cevap verebiliyor olacaksın. Aynı prompt’a farklı cevap gelmesi hangi işte bir hata, hangi işte istediğin bir şey? Bir iş için temperature’ı kaça ayarlamalısın ve bunu nasıl sınarsın? Aynı cevabı gerçekten her seferinde almak istiyorsan neleri sabitlemen gerekiyor ve seed bunun neresinde duruyor? Ve güncel Claude modelleri gibi temperature’ı kabul etmeyen bir modelle çalışıyorsan tutarlılığı ve çeşitliliği nasıl yönetirsin?
+
+## 1. Aynı prompt, beş cevap
+
+Hat boyunca kullandığımız örneğe dönelim. Bir e-ticaret şirketinin destek ekibine gelen mailleri dört etikete ayırıyoruz: iade, kargo, fatura ve teknik. Bir de aynı maile yazacağımız cevap için konu satırı öneriyoruz. İki iş de aynı maile bakıyor, ama birbirinden çok farklı iki şey istiyor. Sınıflandırmada doğru cevap bir tane ve aynı maile bugün “iade”, yarın “teknik” diyen bir sistem güvenilmez. Konu satırında ise tek bir doğru cevap yok, iyi cevaplar bir yelpaze oluşturuyor ve beş seçenek görüp aralarından seçmek çoğu zaman tek bir seçenekten daha işe yarıyor.
+
+Aşağıdaki şekilde aynı maili iki işte, üç farklı temperature ile beşer kez modele gönderdiğimizi düşün. Önce bir iş, sonra bir temperature seç ve beş denemenin nasıl değiştiğine bak. Sınıflandırmada en sık cevaptan farklı çıkan denemeler turuncu çerçeveyle işaretleniyor, çünkü orada her farklılık bir sapma demek.
+
+<Pr16RunGrid
+  n={1}
+  label="Aynı mail, beş deneme"
+  text={{ task: 'İŞ', temp: 'TEMPERATURE', prompt: 'PROMPT', run: 'DENEME', distinct: 'FARKLI CEVAP', legendLabel: 'Turuncu çerçeve: en sık cevaptan farklı çıkan deneme, yani sınıflandırmada bir sapma.', legendFree: 'Burada doğru tek bir cevap olmadığı için her farklı cevap yeni bir seçenek demek.' }}
+  tasks={[
+    { name: 'Sınıflandırma', kind: 'label',
+      prompt: 'Maili şu etiketlerden biriyle etiketle: iade, kargo, fatura, teknik. Sadece etiketi yaz. Mail: “Geçen hafta aldığım kulaklığın sağ tarafı çalışmıyor. Parasını geri alabilir miyim?”',
+      temps: [
+        { T: 'T = 0', outs: ['iade', 'iade', 'iade', 'iade', 'iade'], say: 'Beş denemenin beşinde de “iade” geldi, çünkü temperature 0’da model her adımda en olası token’ı alıyor. Bu tutarlılık iyi, ama doğru olduğu anlamına gelmiyor. Mailde hem bir arıza hem bir para iadesi isteği var ve model “teknik” etiketini de hak eden bir maili hep aynı şekilde etiketliyor. Etiketlerin sınırını çizmek prompt’un işi (PR-02).' },
+        { T: 'T = 0,7', outs: ['iade', 'iade', 'teknik', 'iade', 'iade'], say: 'Temperature 0,7’de beş denemeden biri “teknik” çıktı. Model iki etiket arasında gerçekten kararsız olduğu için zar arada bir ikinci adayı getiriyor. Bir sınıflandırıcıda bu, aynı mailin bir gün bir kuyruğa, ertesi gün başka bir kuyruğa düşmesi demek.' },
+        { T: 'T = 1', outs: ['iade', 'teknik', 'iade', 'teknik', 'iade (ürün arızalı)'], say: 'Temperature 1’de beş denemede üç farklı cevap var. Etiketler iki yana dağıldı, üstüne bir deneme “sadece etiketi yaz” talimatını da çiğneyip parantez içinde açıklama ekledi. Yüksek temperature yalnızca etiketi değil formatı da bozabiliyor ve bu da çıktıyı okuyan kodun kırılmasına yol açıyor.' },
+      ] },
+    { name: 'Konu satırı', kind: 'free',
+      prompt: 'Bu maile yazacağımız cevap için tek bir konu satırı öner. Sadece konu satırını yaz. Mail: “Geçen hafta aldığım kulaklığın sağ tarafı çalışmıyor. Parasını geri alabilir miyim?”',
+      temps: [
+        { T: 'T = 0', outs: ['Kulaklık iade talebiniz hakkında', 'Kulaklık iade talebiniz hakkında', 'Kulaklık iade talebiniz hakkında', 'Kulaklık iade talebiniz hakkında', 'Kulaklık iade talebiniz hakkında'], say: 'Temperature 0’da beş deneme de aynı konu satırını verdi. Satır fena değil, ama beş seçenek görmek için modeli beş kez çağırdıysan elinde yine tek bir seçenek var. Doğru cevabın bir yelpaze olduğu işlerde düşük temperature bu yelpazeyi tek bir noktaya indiriyor.' },
+        { T: 'T = 0,7', outs: ['Kulaklık iade talebiniz hakkında', 'Arızalı kulaklığınız için çözüm', 'Kulaklık iade talebiniz hakkında', 'İade talebinizi aldık', 'Sağ kulaklık sorunu ve iade adımları'], say: 'Temperature 0,7’de beş denemede dört farklı konu satırı çıktı ve hepsi kullanılabilir. Bu işte farklılık bir hata sayılmıyor, tam olarak istediğimiz şey, çünkü ekip arkadaşın aralarından en uygun olanı seçebiliyor.' },
+        { T: 'T = 1', outs: ['Arızalı kulaklığınız için hızlı çözüm', 'İade talebinizi aldık, sıradaki adımlar', 'Müziğiniz yarım kalmasın!', 'Kulaklığınızla ilgili talebiniz', 'Sağ kulaklık arızası hakkında'], say: 'Temperature 1’de beş denemenin beşi de farklı. Çoğu iyi, ama “Müziğiniz yarım kalmasın!” gibi şikâyet eden bir müşteriye fazla neşeli kaçan bir seçenek de araya girdi. Çeşitlilik arttıkça uç seçenekler de artıyor, bu yüzden yaratıcı işlerde de çıktıyı bir insanın ya da bir kontrolün süzmesi gerekiyor.' },
+      ] },
+  ]}
+  note="Çıktılar temsili. Gerçek bir modelde dağılım maile, prompt’a ve modele göre değişir; 6. bölümdeki script ile kendi modelinde say."
+/>
+
+Şekilden çıkan ilk ders, temperature’ın bir kalite ayarı olmadığı. Aynı ayar bir işte hata üretirken başka bir işte değer üretiyor. Bu yüzden “en iyi temperature kaç?” sorusunun tek başına bir cevabı yok. Sormamız gereken soru, bu işte farklı cevapların bize ne kazandırdığı ve ne kaybettirdiği.
+
+İşleri bu açıdan ikiye ayırmak pratikte çok işe yarıyor. Birinci grupta doğru cevabın dar olduğu işler var. Sınıflandırma, bir metinden bilgi çıkarma, JSON üretme, kod yazma, bir hesabı yapma ve bilgi sorusu cevaplama bu gruba giriyor. Burada her farklı cevap, doğru cevaptan uzaklaşma ihtimali taşıyor. İkinci grupta ise iyi cevapların geniş olduğu işler var. Beyin fırtınası, isim ve slogan bulma, hikâye yazma ve bir metni farklı tonlarda yeniden yazma bu gruba giriyor. Burada farklılık, elindeki seçeneklerin sayısı demek.
+
+Şeklin ilk karesindeki bir ayrıntıya tekrar dikkat çekmek istiyorum. Temperature 0’daki beş “iade” seni rahatlatmasın, çünkü LL-11 ve LL-12’de gördüğümüz gibi düşük temperature modeli daha doğru yapmıyor, sadece en olası bulduğu cevabı her seferinde tekrarlatıyor. Renze ve Guven’in 2024’teki çalışması da problem çözme sorularında temperature’ı 0 ile 1 arasında değiştirmenin başarıyı istatistiksel olarak anlamlı biçimde değiştirmediğini buldu. Yani temperature’ı düşürmek tutarlılığı artırıyor, ama tutarlı bir yanlışı doğruya çevirmiyor.
+
+<PullQuote>Temperature cevabın kalitesini ayarlamıyor, ne kadar çeşitli olacağını ayarlıyor.</PullQuote>
+
+## 2. Hangi işte hangi ayar?
+
+LL-11’in son bölümünde topluluğun sık kullandığı başlangıç değerlerini vermiştik. Aşağıdaki seçicide aynı aralıkları, bu istasyonun bakış açısıyla, yani işi yaparken neye dikkat edeceğinle birlikte görebilirsin. Bir iş türü seç. Turuncu şerit önerilen temperature aralığını 0 ile 2 arasındaki bir ölçekte gösteriyor ve alttaki lavanta kutu, temperature’ı kabul etmeyen bir modelde aynı sonuca nasıl yaklaşacağını anlatıyor.
+
+<Pr16Picker
+  n={2}
+  label="Hangi işte hangi ayar"
+  text={{ pick: 'İŞ TÜRÜNÜ SEÇ', scale: 'ÖNERİLEN TEMPERATURE (0–2 ÖLÇEĞİ)', extra: 'EK AYAR', why: 'NEDEN', noTemp: 'TEMPERATURE YOKSA' }}
+  items={[
+    { k: 'VERİ', t: 'Sınıflandırma, bilgi çıkarma, JSON, kod', lo: 0, hi: 0.2, range: 'Temperature 0 ile 0,2 arası',
+      extra: 'Top-p’ye dokunma. Formatı temperature’la uğraşmak yerine bir şemayla garantile (PR-10).',
+      why: 'Doğru cevap dar olduğu için çeşitlilik bir şey katmıyor, sadece yanlış etikete ya da bozuk formata kapı açıyor.',
+      noTemp: 'Etiketleri kapalı bir liste olarak ver, zor durumlar için bir iki örnek ekle (PR-06), çıktıyı structured outputs ile şemaya bağla ve “emin değilsen belirsiz yaz” diye bir çıkış kapısı bırak (PR-12).' },
+    { k: 'ÖZET', t: 'Özet, çeviri, bilgi sorusu', lo: 0.2, hi: 0.5, range: 'Temperature 0,2 ile 0,5 arası',
+      extra: 'Uzunluğu ve kapsamı prompt’ta sınırla.',
+      why: 'Cümlelerin doğal kalması için biraz esneklik iyi geliyor, ama içerik kaynağın dışına taşmamalı.',
+      noTemp: 'Neyin özetleneceğini, kimin için ve hangi uzunlukta yazılacağını net söyle. Kaynaktan alıntı isteyerek modeli metne bağla (PR-11).' },
+    { k: 'SOHBET', t: 'Genel sohbet ve asistan cevapları', lo: 0.7, hi: 1, range: 'Temperature 0,7 ile 1 arası',
+      extra: 'Top-p 0,9 ile 0,95 arası, ama ikisinden yalnızca birini değiştir.',
+      why: 'Sohbette aynı soruya her seferinde kelimesi kelimesine aynı cevabı vermek robotik duruyor. Hafif bir çeşitlilik cevapları daha doğal yapıyor.',
+      noTemp: 'Çoğu modelin varsayılanı zaten bu bölgede (Claude’da varsayılan temperature 1). Tonu ve üslubu system prompt’la belirle (PR-03).' },
+    { k: 'YARAT', t: 'Beyin fırtınası, isim, slogan, hikâye', lo: 1, hi: 1.2, range: 'Temperature 1 ile 1,2 arası',
+      extra: 'Kuyruğu kesmek için top-p 0,95 ya da min-p 0,05–0,1. Birkaç cevap üretip seç.',
+      why: 'İyi cevaplar geniş bir yelpaze oluşturuyor. Farklılık burada elindeki seçenek sayısı demek, ama uç seçenekleri bir insanın süzmesi gerekiyor.',
+      noTemp: 'Tek istekte birbirinden farklı N seçenek iste ve neyin farklı olacağını söyle, örneğin ton, uzunluk ya da bakış açısı. Önceki seçenekleri verip “bunlardan farklı” demek de işe yarıyor.' },
+    { k: 'OY', t: 'Birden çok deneme ve çoğunluk oyu', lo: 0.7, hi: 1, range: 'Temperature 0,7 ile 1 arası',
+      extra: 'Aynı soruyu 5 ile 10 kez sor, son cevapları say.',
+      why: 'Burada çeşitlilik bilerek isteniyor, çünkü farklı yollardan aynı cevaba varılması o cevaba olan güveni artırıyor. Bu tekniği PR-14’te açmıştık.',
+      noTemp: 'Varsayılan temperature 1 zaten yeterli çeşitlilik veriyor. Her denemede soruyu biraz farklı bir açıdan sorarak çeşitliliği daha da artırabilirsin.' },
+  ]}
+  note="Aralıklar toplulukta sık kullanılan başlangıç noktaları, kesin kural sayılmaz. Ölçekler sağlayıcıya göre değişiyor: OpenAI’da temperature 0–2, Anthropic’in eski modellerinde 0–1 arasında ayarlanıyordu."
+/>
+
+Seçicinin altındaki nota bir kez daha dikkat çekmek istiyorum, çünkü pratikte en çok burada hata yapılıyor. Temperature’ın ölçeği her sağlayıcıda aynı değil. OpenAI’da 0 ile 2 arasında ayarlanıyor ve varsayılan 1, yani aralığın ortası. Anthropic’in temperature kabul eden eski modellerinde ise aralık 0 ile 1 arasındaydı ve varsayılan yine 1, yani aralığın en üstüydü. Bu yüzden bir sağlayıcıda iyi çalışan “1,2” ayarını başka bir sağlayıcıya olduğu gibi taşıyamazsın, bazen o değer orada hiç yok. Kendi bilgisayarında çalıştırdığın açık modellerde de durum farklı. LL-11’de gördüğümüz gibi Hugging Face’in `generate()` fonksiyonu varsayılan olarak greedy çalışıyor ve örnekleme için `do_sample=True` demen gerekiyor.
+
+Bir iş için doğru ayarı bulmak için aralığı seçmek yetmiyor, onu küçük bir deneyle sınaman gerekiyor. Pratikte şöyle yapıyorum. Gerçek işten 10 ya da 20 örnek alıyorum ve her örneği seçtiğim ayarla 5 kez modele gönderiyorum. Sınıflandırma gibi tek doğru cevaplı bir işte, bir örneğin 5 denemesi farklı etiketler veriyorsa bu, modelin o örnekte kararsız olduğunu gösteriyor ve çözüm çoğu zaman temperature’ı biraz daha düşürmekten çok prompt’ta etiketlerin tanımını netleştirmek oluyor. Yaratıcı bir işte ise 5 denemenin birbirine ne kadar benzediğine bakıyorum. Hepsi aynıysa çeşitlilik az, aralarında kullanılamayacak kadar tuhaf olanlar varsa çok. Bu ölçümü sistemli hale getirmeyi PR-19’da göreceğiz.
+
+<Callout type="ipucu">
+Uygulamanı test ederken modelle canlıda hangi ayarla konuşuyorsan testte de aynı ayarı kullan. Testleri temperature 0 ile çalıştırıp canlıda temperature 0,7 kullanmak, testte hiç görmediğin cevapların canlıda karşına çıkması demek. Değişkenliği ölçmek istiyorsan her test örneğini birkaç kez çalıştır ve “5 denemenin 4’ünde doğru” gibi oranlarla konuş.
+</Callout>
+
+## 3. Aynı cevabı tekrar almak: deterministiklik ve seed
+
+Bir girdiye her seferinde aynı çıktıyı veren sisteme *deterministik* sistem deniyor. Sınıflandırma, test ve hata ayıklama gibi işlerde bunu çok isteriz, çünkü bir hatayı tekrar üretemiyorsan onu düzeltmek de zorlaşıyor. Bir dil modelinden deterministik davranış almaya çalıştığında ise aynı prompt’un farklı cevap vermesinin tek bir sebebi olmadığını fark ediyorsun. Zar bunlardan sadece biri.
+
+Aşağıdaki panoda değişkenliğin dört kaynağı ve bu kaynakları kapatmak için alabileceğin dört önlem var. Önlemleri tek tek işaretle ve hangi kaynakların kapandığını izle. Sonra kesik çizgili kutuyu işaretleyip temperature’ı kabul etmeyen bir modelde nelerin değiştiğine bak.
+
+<Pr16Determinism
+  n={3}
+  label="AYNI PROMPT NEDEN FARKLI CEVAP VERİYOR"
+  text={{
+    controls: 'ÖNLEMLER', sources: 'DEĞİŞKENLİK KAYNAKLARI', lock: 'Model temperature’ı kabul etmiyor (güncel Claude modelleri gibi)', open: 'AÇIK', closed: 'KAPANDI',
+    say: {
+      all: 'Hiçbir önlem açık değil ve dört kaynağın dördü de cevabı değiştirebiliyor. Aynı prompt’u iki kez gönderdiğinde farklı cevap alman bu durumda çok normal.',
+      some: 'Hâlâ açık olan kaynak sayısı {n}, yani {list} cevabı değiştirebiliyor. Cevaplar eskisinden daha az değişecek, ama her seferinde aynı kalacaklarının garantisi yok.',
+      none: 'Bütün kaynaklar kapandı. Dikkat edersen bunu sağlayan önlem cevabı saklamak oldu, çünkü sunucu tarafındaki gürültüyü istemci tarafındaki hiçbir ayarla tamamen kapatamıyorsun. Aynı cevabı garanti etmenin tek yolu modeli tekrar çağırmamak.',
+      locked: 'Bu modelde temperature düğmesi yok, bu yüzden örnekleme zarını ancak cevabı saklayarak kapatabiliyorsun.',
+    },
+  }}
+  sources={[
+    { k: 'zar', t: 'Örnekleme zarı', d: 'Temperature sıfırdan büyükse her token bir zar atışıyla seçiliyor ve tek bir farklı token cümlenin geri kalanını değiştiriyor (LL-11).' },
+    { k: 'baglam', t: 'Prompt ve bağlam farkı', d: 'Bir kelimelik değişiklik, uzayan sohbet geçmişi, bellek, system prompt’taki tarih gibi değişen parçalar ya da her seferinde farklı gelen araç sonuçları.' },
+    { k: 'model', t: 'Model sürümü', d: 'Bir takma ad ya da bir sohbet uygulaması seni haberin olmadan daha yeni bir modele taşıyabiliyor.' },
+    { k: 'sunucu', t: 'Sunucu tarafı gürültü', d: 'Aynı anda işlenen istek sayısı ve kayan noktalı toplamaların sırası logit’leri çok az kaydırıyor (LL-11, 8. bölüm).' },
+  ]}
+  controls={[
+    { k: 'temp', t: 'Temperature’ı 0’a çek', kills: ['zar'], temp: true },
+    { k: 'sablon', t: 'Prompt’u bir şablona bağla ve değişen parçaları sabitle', kills: ['baglam'] },
+    { k: 'pin', t: 'Sabit bir model kimliği kullan', kills: ['model'] },
+    { k: 'cache', t: 'Cevabı sakla, aynı girdi gelince modeli yeniden çağırma', kills: ['zar', 'baglam', 'model', 'sunucu'] },
+  ]}
+  note="Temsili bir model. Temperature 0’ın zarı “kapattığını” söylemek de küçük bir basitleştirme, çünkü sunucu gürültüsü birbirine çok yakın iki token’ın sırasını yine de değiştirebiliyor."
+/>
+
+Panodaki dört kaynağı tek tek konuşalım, çünkü her biri farklı bir önlem istiyor.
+
+Örnekleme zarı en bilinen kaynak ve temperature’ı 0’a çekmek onu büyük ölçüde susturuyor. Zarın başlangıç noktasını sabitlemenin bir yolu daha var ve bu da *seed*. LL-11’de gördüğümüz gibi seed, rastgele sayı üretecinin başlangıç değeri ve aynı seed ile başlayan üreteç her seferinde aynı sayı dizisini veriyor. Kendi bilgisayarında çalıştırdığın açık bir modelde seed gerçekten işe yarıyor. Hugging Face’te `set_seed(42)` ya da Ollama’da `seed` seçeneği ile temperature sıfırdan büyükken bile aynı cevabı tekrar alabiliyorsun. Bu, çeşitli ama tekrarlanabilir bir deney istediğinde çok kullanışlı. Örneğin her tekrarda farklı ama sabit bir seed (42, 43, 44) kullanırsan üç tekrar birbirinden farklı cevaplar üretiyor, ama bütün deneyi yarın tekrar çalıştırdığında aynı üç cevabı alıyorsun. LL-22’deki mini proje tam olarak bunu yapıyor. API’lerde ise durum farklı. OpenAI’ın `seed` parametresi en iyi çaba esasıyla çalışıyor, aynı sonucu garanti etmiyor ve LL-22’de gördüğümüz gibi güncel API referansında artık önerilmeyen (deprecated) bir parametre olarak işaretli. Anthropic’in API’sinde ise bir seed parametresi hiç yok.
+
+Prompt ve bağlam farkı, gözden en çok kaçan kaynak. İki cevabı karşılaştırırken modelin iki seferde de aynı metni gördüğünden emin olman gerekiyor. Sohbet arayüzünde aynı soruyu aynı sohbetin içinde ikinci kez sorduğunda model ilk cevabı da görüyor, yani aslında farklı bir prompt gönderiyorsun. Uygulamanın system prompt’una her istekte o anın tarihini ve saatini ekliyorsan iki istek de birbirinden farklı. Prompt’u bir şablona bağlamak ve değişen parçaları bilinçli olarak yönetmek bu yüzden önemli. Şablonları PR-08’de görmüştük, context’e nelerin girdiğine ise PR-20’de ayrıntılı bakacağız.
+
+Model sürümü, uzun ömürlü bir uygulamada en büyük farkı yaratan kaynak. Sohbet uygulamaları arkadaki modeli zaman zaman güncelliyor ve dün aldığın cevabın bugün farklı gelmesinin sebebi bazen sadece bu. API’de bu riski azaltmak için sabit bir model kimliği kullanabilirsin. Anthropic’in dokümantasyonuna göre her Claude model kimliği sabit bir sürümü (snapshot) gösteriyor ve 4.6 neslinden itibaren kullanılan tarihsiz kimlikler de buna dahil. Yani kodunda `claude-sonnet-5-6` yazdığında yarın başka bir modele taşınmıyorsun. Modeli değiştirmek istediğinde bunu kendin, bilerek ve testlerini tekrar çalıştırarak yapıyorsun.
+
+Sunucu tarafı gürültü ise senin kontrolünde olmayan tek kaynak. LL-11’in 8. bölümünde gördüğümüz gibi aynı anda işlenen istek sayısı değiştikçe hesaplamanın sırası da değişiyor ve logit’lerde çok küçük farklar oluşuyor. Bu yüzden temperature 0 ile bile uzun bir cevabın bir noktadan sonra farklılaşması mümkün. Aynı girdiye gerçekten her seferinde aynı çıktıyı vermen gerekiyorsa, örneğin bir müşterinin aynı mail için iki farklı etiketle iki farklı kuyruğa düşmemesi gerekiyorsa, en sağlam yol cevabı bir kez üretip saklamak. Aynı mail tekrar geldiğinde modeli yeniden çağırmak yerine kayıtlı cevabı kullanıyorsun.
+
+<Callout type="uyari">
+Prompt caching ile cevabı saklamayı karıştırma. Anthropic ve OpenAI API’lerindeki prompt caching, prompt’un başındaki tekrar eden kısmı sunucuda saklayıp maliyeti ve gecikmeyi düşürüyor (PR-20), ama cevabı saklamıyor. Model her istekte cevabı yeniden üretiyor. Aynı cevabı tekrar kullanmak istiyorsan bunu kendi uygulamanda, kendi veritabanında yapman gerekiyor.
+</Callout>
+
+## 4. Temperature’ı elinden alan modeller
+
+Buraya kadar temperature’ı ayarlayabildiğin modellerden bahsettim. Ama 2026 sonunda en çok kullanılan modellerin bir kısmında bu düğme artık yok. LL-11’in son bölümünde kısaca değinmiştik, burada pratikte ne anlama geldiğine bakalım.
+
+Akıl yürütme (reasoning) modellerinde bu ayarlar uzun süredir kısıtlı. OpenAI’ın o serisi gibi reasoning modelleri temperature parametresini reddediyor ya da sadece varsayılan değere izin veriyor. Anthropic tarafında ise Claude’un düşünme (thinking) özelliği açıkken bu değerler zaten kısıtlıydı. Bugünkü durumda Anthropic iki adım daha attı. Birincisi, güncel Claude modelleri (Claude 4.7 ve sonrası) temperature için yalnızca varsayılan değer olan 1’i, top_p için yalnızca 0,99’u kabul ediyor, top_k’yı ise hiç kabul etmiyor. Başka bir değer gönderen istek hata alıyor. İkincisi, 2026-10-21 tarihli API sürümünde bu üç parametreyi göndermek, varsayılan değerde bile, her modelde hata veriyor ve SDK’ların son ana sürümlerinde bu parametreler artık yer almıyor. Aşağıdaki animasyonda aynı isteğin farklı koşullarda ne cevap aldığını adım adım izleyebilirsin.
+
+<Pr16ApiStory
+  n={4}
+  label="Aynı isteğin beş hali"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', req: 'İSTEK', res: 'CEVAP' }}
+  frames={[
+    { tag: 'ESKİ MODEL · API 2023-06-01', status: 'ok', code: '200 OK',
+      req: 'client.messages.create(\n  model="claude-sonnet-4-6",\n  temperature=0.2,\n  max_tokens=50,\n  messages=[{"role": "user",\n    "content": etiketle_prompt}],\n)',
+      res: 'stop_reason: "end_turn"\ncontent: "iade"',
+      caption: 'Claude Sonnet 4.6 gibi eski bir modele, eski API sürümüyle temperature 0,2 gönderiyoruz. Bu modeller temperature’ı hâlâ kabul ediyor, bu yüzden istek başarılı oluyor ve model daha tutarlı cevap vermek için düşük temperature ile örnekleme yapıyor.' },
+    { tag: 'GÜNCEL MODEL · API 2023-06-01', status: 'err', code: '400',
+      req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  temperature=0.2,\n  max_tokens=1000,\n  messages=[...],\n)',
+      res: 'invalid_request_error\n(temperature bu modelde\n desteklenmiyor)',
+      caption: 'Aynı isteği güncel bir modele gönderiyoruz. Claude 4.7 ve sonrası modeller varsayılan dışında bir temperature kabul etmediği için istek 400 hatasıyla geri dönüyor. Kodun eski bir modelden kopyalandıysa yeni modele geçtiğin ilk gün karşılaşacağın hata büyük ihtimalle bu.' },
+    { tag: 'HERHANGİ BİR MODEL · API 2026-10-21', status: 'err', code: '400',
+      req: '# yeni API sürümü\nclient.messages.create(\n  model="claude-sonnet-4-6",\n  temperature=1.0,  # varsayılan\n  max_tokens=50,\n  messages=[...],\n)',
+      res: 'invalid_request_error\n(temperature artık\n kabul edilmiyor)',
+      caption: 'Yeni API sürümünde parametreyi varsayılan değeriyle, yani 1 olarak gönderdiğimizde bile istek hata alıyor ve bu her model için geçerli. Bu sürümü kullanan güncel SDK’larda temperature diye bir argüman zaten bulunmuyor, yani sorunu kodu yazarken fark ediyorsun.' },
+    { tag: 'PARAMETRE YOK', status: 'ok', code: '200 OK',
+      req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  max_tokens=1000,\n  messages=[...],\n)',
+      res: 'stop_reason: "end_turn"\ncontent: "iade"\n\n# varsayılan örnekleme\n# (temperature 1)',
+      caption: 'Parametreyi siliyoruz ve istek başarılı oluyor. Model artık varsayılan ayarlarla, yani temperature 1 ile örnekleme yapıyor. Güncel modeller zaten sadece varsayılanla çalıştığı için onlarda hiçbir şey değişmiyor. Ama Sonnet 4.6 gibi eski bir modelde temperature’ı tutarlılık için düşürmüştüysen o etkiyi kaybediyorsun ve Anthropic’in rehberine göre onun yerine geçen başka bir ayar yok.' },
+    { tag: 'TUTARLILIĞI PROMPT’A TAŞI', status: 'info', code: '200 OK',
+      req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  max_tokens=1000,\n  system=net_etiket_tanimlari,\n  output_config={"format": {\n    "type": "json_schema",\n    "schema": {... "enum": ["iade",\n      "kargo", "fatura", "teknik",\n      "belirsiz"] ...}}},\n  messages=[...],\n)',
+      res: 'content: {"etiket": "iade"}\n\n# şema dışı bir etiket\n# gelemez',
+      caption: 'Temperature’ın eskiden yaptığı işi artık prompt ve API’nin başka özellikleri yapıyor. Etiketlerin ne anlama geldiğini system prompt’ta net tanımlıyoruz ve çıktıyı izin verilen beş değerden birine bağlayan bir JSON şeması veriyoruz. Model hâlâ örnekleme yapıyor, ama seçebileceği cevapların alanı çok daraldığı için tutarlılık büyük ölçüde geri geliyor.' },
+  ]}
+  note="Hata metinleri temsili; gerçek mesajın kelimeleri farklı olabilir. Model kimlikleri ve API davranışı Aralık 2026’da Anthropic dokümantasyonundan kontrol edildi."
+/>
+
+Bu değişikliğin pratikte iki sonucu var. Birincisi, kodun eski bir modelden geliyorsa temperature satırlarını temizlemen gerekiyor. Bunu yaparken satırı sessizce silip geçme, çünkü o satırı biri bir sebeple yazmıştı. Düşük bir temperature ile tutarlılık sağlanan bir çağrıda, parametreyi sildikten sonra o çağrının testlerini tekrar çalıştırman ve tutarlılığın hâlâ yeterli olup olmadığına bakman gerekiyor.
+
+İkincisi, güncel Claude modellerinde ayarlayabildiğin düğmenin adı değişti. Bu modellerde ne kadar düşünüleceğini `effort` ayarı belirliyor ve bu ayar düşünmenin derinliğini ve harcanan token’ı etkiliyor. Effort’u düşürmek modeli temperature 0’daki gibi tutarlı yapmıyor, sadece daha az düşünmesini sağlıyor. Yani effort bir çeşitlilik ayarı sayılmaz. Çeşitliliği ve tutarlılığı yönetmek için artık prompt’a ve API’nin structured outputs gibi diğer özelliklerine bakman gerekiyor.
+
+Anthropic bu kararın gerekçesini ayrıntılı açıklamıyor. Benim okumama göre düşünen modeller, düşünme sırasında da örnekleme yapıyor ve sağlayıcı bu modelleri belirli örnekleme ayarlarıyla en iyi sonucu verecek şekilde ayarlıyor. Kullanıcının bu ayarlarla oynaması, modelin test edildiği koşulların dışına çıkmak anlamına geliyor. Bu bir yorum, bu yüzden onu kesin bir bilgi olarak almanı istemem.
+
+## 5. Temperature olmadan tutarlılık ve çeşitlilik
+
+Temperature düğmesi olmadığında da aynı iki hedefin peşindesin. Bazen her seferinde aynı cevabı istiyorsun, bazen de her seferinde farklı bir cevap. İkisi için de prompt’ta ve uygulamanın yapısında yapabileceğin şeyler var ve bunların çoğu, temperature’ı ayarlayabildiğin modellerde de işe yarıyor.
+
+Tutarlılık için yapılacak ilk şey, modelin kararsız kaldığı yeri bulmak. 1. bölümdeki kulaklık maili “iade” ile “teknik” arasında kalıyordu, çünkü prompt bu iki etiketin sınırını çizmiyordu. “Müşteri parasını geri istiyorsa, sebebi arıza olsa bile iade” gibi bir kural eklediğinde modelin olasılık dağılımı tek bir etikete doğru kayıyor ve temperature ne olursa olsun cevap daha tutarlı hale geliyor. Aşağıdaki liste bu ve diğer teknikleri bir arada gösteriyor.
+
+<KeyList
+  items={[
+    { k: 'TANIM', t: 'Sınırı çiz.', d: 'Etiketlerin ne anlama geldiğini ve iki etiket arasında kalan durumlarda ne yapılacağını açıkça yaz. Kararsızlığın asıl kaynağı genellikle belirsiz bir talimat (PR-02).' },
+    { k: 'ÖRNEK', t: 'Göster.', d: 'Zor durumlar için birkaç çözülmüş örnek ekle. Model örneklerdeki kalıbı izlediği için cevapların dağılımı daralıyor (PR-06).' },
+    { k: 'ŞEMA', t: 'Alanı daralt.', d: 'Çıktıyı structured outputs ile izin verilen değerlere bağla. Model yine örnekleme yapıyor, ama şemanın dışına çıkamıyor (PR-10).' },
+    { k: 'ÇIKIŞ', t: 'Kaçış kapısı bırak.', d: '“Emin değilsen belirsiz yaz” gibi bir seçenek, modelin kararsız olduğu örnekleri rastgele bir etikete atmak yerine işaretlemesini sağlıyor (PR-12).' },
+    { k: 'N TANE', t: 'Çeşitliliği tek istekte iste.', d: 'Beş ayrı çağrı yerine tek bir çağrıda “birbirinden farklı beş konu satırı yaz” de. Model seçenekleri birbirini görerek yazdığı için tekrar etme ihtimali azalıyor.' },
+    { k: 'EKSEN', t: 'Neyin farklı olacağını söyle.', d: '“Biri resmi, biri samimi, biri çok kısa olsun” gibi farklılığın eksenini tanımlarsan çeşitlilik işine yarayan yönlerde oluyor. Bu eksenleri şablona bir değişken olarak da koyabilirsin (PR-08).' },
+  ]}
+/>
+
+Son iki teknik için küçük bir karşılaştırma yapalım. Konu satırı için şu prompt’u beş kez gönderdiğini düşün:
+
+```text
+Bu maile yazacağımız cevap için bir konu satırı öner.
+```
+
+Temperature yüksekse beş farklı satır alabilirsin, düşükse beş aynı satır. Hangisini alacağın büyük ölçüde zara kalmış durumda. Şimdi aynı işi tek bir istekle yapalım:
+
+```text
+Bu maile yazacağımız cevap için 5 konu satırı öner.
+Her biri farklı olsun:
+1. resmi ve kısa
+2. samimi
+3. çözümü öne çıkaran
+4. özür dileyen
+5. 6 kelimeyi geçmeyen
+Her satırı ayrı bir satıra yaz, açıklama ekleme.
+```
+
+Bu prompt temperature’ı olmayan bir modelde bile beş farklı ve her biri bir işe yarayan seçenek veriyor, çünkü çeşitliliği zara bırakmak yerine prompt’ta tarif ettin. Üstelik tek bir çağrı olduğu için beş çağrıdan daha ucuz. Küçük bir dezavantajı var. Model seçenekleri aynı cevabın içinde yazdığı için bazen aynı kelimeleri paylaşabiliyorlar. Bunu “önceki satırlarda kullandığın kelimeleri tekrar kullanma” gibi bir cümleyle hafifletebilirsin.
+
+Bir de çeşitliliği bilerek kullandığın durum var. Aynı soruyu birkaç kez sorup en sık gelen cevabı seçmek, yani çoğunluk oyu, doğru cevabı kontrol edilebilen işlerde güvenilirliği artırıyor. Bu tekniğe *self-consistency* deniyor ve neden çalıştığını, ne zaman maliyetine değdiğini PR-14’te konuşmuştuk. Burada sadece bir not ekleyeyim. Güncel Claude modellerinde varsayılan temperature 1 olduğu için bu yöntemin ihtiyaç duyduğu çeşitlilik zaten kendiliğinden geliyor.
+
+<Callout type="hata">
+Sık yapılan hata, eski bir modelden yeni bir modele geçerken hata veren `temperature=0` satırını silip işin bittiğini sanmak. Satır silindiğinde kod çalışmaya başlıyor, ama o çağrı artık varsayılan örneklemeyle çalıştığı için sınıflandırma gibi işlerde aynı girdiye farklı cevaplar gelmeye başlayabiliyor. Model değiştirdiğinde test setini (PR-19) her örnek için birkaç kez çalıştır, kararsızlığı ölç ve gerekiyorsa tutarlılığı 5. bölümdeki tekniklerle prompt’a taşı.
+</Callout>
+
+## 6. Kendin dene
+
+Bu bölümde iki deney var. İlki herhangi bir sohbet arayüzünde, hiç kod yazmadan yapılabiliyor. İkincisi aynı deneyi Anthropic API’si ile otomatik hale getiriyor.
+
+**Sohbet ekranında.** Claude’da ya da kullandığın başka bir asistanda üç ayrı yeni sohbet aç ve üçüne de aynı mesajı yaz: “Geçen hafta aldığım kulaklığın sağ tarafı çalışmıyor, parasını geri alabilir miyim? Bu maili iade, kargo, fatura ya da teknik olarak etiketle, sadece etiketi yaz.” Aynı sohbette tekrar sorma, çünkü 3. bölümde gördüğümüz gibi o zaman model ilk cevabı da görüyor. Üç cevap aynı mı? Sonra yine üç yeni sohbette “Bu maile cevap için bir konu satırı öner” yaz ve cevapları karşılaştır. En son, tek bir sohbette 5. bölümdeki “5 konu satırı, her biri farklı” prompt’unu dene ve aldığın seçenekleri üç ayrı sohbetten gelenlerle kıyasla.
+
+**API ile.** Aşağıdaki script aynı iki işi beşer kez çalıştırıyor ve kaç farklı cevap geldiğini sayıyor. Sonra çeşitliliği tek bir istekte istiyor ve en sonda güncel bir modele temperature göndermenin ne olduğunu gösteriyor.
+
+```python title="tutarlilik_olc.py"
+# pip install anthropic
+# Giriş: ant auth login  (ya da ANTHROPIC_API_KEY ortam değişkeni)
+from collections import Counter
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # Aralık 2026’da güncel Sonnet; tek satırdan değiştir
+client = anthropic.Anthropic()
+
+MAIL = ("Geçen hafta aldığım kulaklığın sağ tarafı çalışmıyor. "
+        "Parasını geri alabilir miyim?")
+
+ETIKETLE = f"""Aşağıdaki müşteri mailini şu etiketlerden biriyle etiketle:
+iade, kargo, fatura, teknik. Sadece etiketi yaz.
+
+<mail>{MAIL}</mail>"""
+
+KONU = f"""Bu müşteri mailine yazacağımız cevap için tek bir konu satırı öner.
+Sadece konu satırını yaz.
+
+<mail>{MAIL}</mail>"""
+
+BES_KONU = f"""Bu müşteri mailine yazacağımız cevap için 5 konu satırı öner.
+Her biri farklı olsun: 1. resmi ve kısa, 2. samimi, 3. çözümü öne çıkaran,
+4. özür dileyen, 5. 6 kelimeyi geçmeyen. Her satırı ayrı yaz, açıklama ekleme.
+
+<mail>{MAIL}</mail>"""
+
+def sor(prompt, **ekstra):
+    r = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,                      # düşünme token’ları da bu sınıra dahil
+        output_config={"effort": "low"},      # basit iş, az düşünsün
+        messages=[{"role": "user", "content": prompt}],
+        **ekstra,
+    )
+    return "".join(b.text for b in r.content if b.type == "text").strip()
+
+def ozet(cevaplar):
+    say = Counter(c.strip() for c in cevaplar)
+    en_cok, adet = say.most_common(1)[0]
+    return f"{len(say)} farklı cevap · en sık: {en_cok!r} ({adet}/{len(cevaplar)})"
+
+for ad, prompt in [("Sınıflandırma", ETIKETLE), ("Konu satırı", KONU)]:
+    cevaplar = [sor(prompt) for _ in range(5)]
+    print(f"\n{ad}:")
+    for c in cevaplar:
+        print("  ", c)
+    print("  →", ozet(cevaplar))
+
+print("\nTek istekte beş farklı seçenek:")
+print(sor(BES_KONU))
+
+print("\nGüncel modele temperature göndermek:")
+try:
+    sor(ETIKETLE, extra_body={"temperature": 0.2})
+    print("  Hata gelmedi: eski bir SDK, eski API sürümü ve temperature kabul eden eski bir model olabilir.")
+except anthropic.BadRequestError as e:
+    print("  400 hatası:", e.message)
+```
+
+Script’i çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+Sınıflandırmada beş cevabın büyük ihtimalle hepsi, ya da çoğu, aynı etiketi verecek. Arada farklı bir etiket görürsen bu, 1. bölümdeki gibi mailin iki etiket arasında kaldığının işareti. Prompt’a “müşteri parasını geri istiyorsa iade” gibi bir kural ekleyip tekrar çalıştır ve dağılımın nasıl değiştiğine bak. Konu satırında ise beş cevabın birbirinden farklı çıkmasını bekleyebilirsin, çünkü model varsayılan temperature ile örnekleme yapıyor. Tek istekteki beş seçeneğin ise hem birbirinden farklı hem de istediğin beş eksene göre ayrışmış olması gerekiyor.
+
+Son denemede temperature’ı `extra_body` ile göndermemin sebebi, SDK’nın son ana sürümlerinde `temperature` argümanının artık bulunmaması. Doğrudan `temperature=0.2` yazarsan hata API’den değil Python’dan gelir. Güncel SDK istekleri yeni API sürümüyle (2026-10-21) gönderdiği için bu istek hangi modeli seçersen seç 400 hatasıyla dönecek. Hata almazsan büyük ihtimalle eski bir SDK kullanıyorsun, yani istek eski API sürümüyle gidiyor ve `MODEL` satırında da temperature kabul eden eski bir model var.
+
+`ozet` fonksiyonu cevapları karşılaştırırken büyük-küçük harf dönüştürmesi yapmıyor ve bunun da bir sebebi var. Python’da `"İade".lower()` ifadesi `"iade"` vermiyor, “i” harfinin üstüne birleştirici bir nokta ekleyerek farklı bir metin üretiyor. Türkçe etiketleri karşılaştırırken bu tür dönüşümlerden kaçınmak ve modelden etiketi zaten küçük harfle istemek daha güvenli. Prompt’taki etiketleri bu yüzden küçük harfle yazdım.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Bir sınıflandırıcıda ve bir slogan üreticisinde aynı prompt’a farklı cevap gelmesi aynı şey mi demek?', a: 'Hayır. Sınıflandırmada doğru cevap tek olduğu için her farklı cevap bir sapma ve güvenilirliği düşürüyor. Slogan gibi doğru cevabın bir yelpaze olduğu işlerde ise farklı cevaplar elindeki seçenek sayısını artırıyor.' },
+    { q: 'Temperature 0’da beş denemenin beşi de aynı etiketi verdi. Bu etiketin doğru olduğunu gösterir mi?', a: 'Göstermez. Temperature 0 modelin en olası bulduğu cevabı tekrarlatıyor. Model yanlış bir etikete en yüksek olasılığı veriyorsa beş denemede de aynı yanlışı yapar. Tutarlılık ile doğruluk ayrı şeyler.' },
+    { q: 'OpenAI’da iyi çalışan temperature 1,2 ayarını Anthropic’in eski bir modeline taşıyabilir misin?', a: 'Olduğu gibi taşıyamazsın. OpenAI’da temperature 0 ile 2 arasında ayarlanırken Anthropic’in temperature kabul eden eski modellerinde aralık 0 ile 1 arasındaydı. Aynı sayı farklı sağlayıcılarda farklı bir anlama geliyor ve bazen o değer hiç yok.' },
+    { q: 'Temperature 0 ve sabit bir seed ile bir API’ye aynı prompt’u gönderdim, cevaplar yine değişti. Hangi kaynaklar hâlâ açık olabilir?', a: 'Prompt ya da bağlam farkı (örneğin değişen bir tarih ya da sohbet geçmişi), model sürümünün değişmesi ve sunucu tarafındaki gürültü. Sunucu gürültüsünü istemci tarafında hiçbir ayarla tamamen kapatamazsın.' },
+    { q: 'Aynı mail için her seferinde kesinlikle aynı etiketi vermen gerekiyor. En sağlam yol ne?', a: 'Etiketi bir kez üretip saklamak ve aynı mail tekrar geldiğinde modeli yeniden çağırmadan kayıtlı cevabı kullanmak. Prompt caching bunu yapmaz, çünkü sadece prompt’un başını saklıyor ve cevap her seferinde yeniden üretiliyor.' },
+    { q: 'Güncel bir Claude modeline temperature=0.2 gönderen eski bir kod ne olur? Satırı silmek yeterli mi?', a: 'İstek 400 hatası alır, çünkü Claude 4.7 ve sonrası modeller varsayılan dışında bir değer kabul etmiyor. Satırı silmek kodu çalıştırır, ama çağrı artık varsayılan örneklemeyle çalıştığı için tutarlılığın yeterli olup olmadığını testlerle tekrar ölçmen gerekir.' },
+    { q: 'Güncel Claude modellerindeki effort ayarı temperature’ın yerini tutar mı?', a: 'Tutmaz. Effort modelin ne kadar düşüneceğini ve ne kadar token harcayacağını belirliyor. Cevapların ne kadar çeşitli ya da tutarlı olacağını ayarlamıyor.' },
+    { q: 'Temperature’ı olmayan bir modelden beş farklı ve kullanışlı konu satırı almak için ne yaparsın?', a: 'Tek bir istekte beş seçenek isterim ve neyin farklı olacağını söylerim, örneğin biri resmi, biri samimi, biri çok kısa. Böylece çeşitlilik zara kalmıyor ve işime yarayan yönlerde oluyor. Üstelik beş ayrı çağrıdan daha ucuz.' },
+  ]}
+/>

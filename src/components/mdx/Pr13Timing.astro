@@ -1,0 +1,130 @@
+---
+// PR-13: sıralı ve paralel zincirin süresi (Gantt). Okur SIRALI / PARALEL arasında geçiş yapar.
+// tasks: { t: ad, s: saniye, par: true ise paralel modda aynı gruptaki diğer görevlerle aynı anda başlar }
+// Paralel grup, listede art arda gelen par:true görevlerinden oluşur.
+// captions.seq / captions.par içinde {total} ve {calls} yer tutucuları var.
+import Figure from './Figure.astro';
+
+interface Task { t: string; s: number; par?: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  text: { seq: string; par: string; total: string; calls: string; unit: string; axis: string };
+  tasks: Task[];
+  captions: { seq: string; par: string };
+  note?: string;
+}
+const { n, label, text, tasks, captions, note } = Astro.props;
+const data = JSON.stringify({ tasks, captions, unit: text.unit });
+---
+
+<pr13-timing data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p13t-top">
+      <div class="p13t-btns" role="group">
+        <button type="button" class="pxs" data-mode="seq" aria-pressed="true">{text.seq}</button>
+        <button type="button" class="pxs" data-mode="par" aria-pressed="false">{text.par}</button>
+      </div>
+      <div class="p13t-stats">
+        <span><small>{text.total}</small><b data-total></b></span>
+        <span><small>{text.calls}</small><b>{tasks.length}</b></span>
+      </div>
+    </div>
+
+    <div class="p13t-chart">
+      {tasks.map((tk) => (
+        <div class="p13t-row">
+          <span class="p13t-name">{tk.t}</span>
+          <span class="p13t-track"><span class={`p13t-bar${tk.par ? ' par' : ''}`} data-bar></span></span>
+        </div>
+      ))}
+      <div class="p13t-row p13t-axisrow">
+        <span class="p13t-name"></span>
+        <span class="p13t-axis" data-axis><small>0</small><small data-axmax></small></span>
+      </div>
+      <span class="p13t-axlabel">{text.axis}</span>
+    </div>
+
+    <p class="p13t-cap" data-cap aria-live="polite"></p>
+    {note && <p class="p13t-note">{note}</p>}
+  </Figure>
+</pr13-timing>
+
+<script>
+  type T = { t: string; s: number; par?: boolean };
+  class Pr13Timing extends HTMLElement {
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!) as { tasks: T[]; captions: { seq: string; par: string }; unit: string };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (x: number) => `${x.toLocaleString(lang, { maximumFractionDigits: 1 })} ${d.unit}`;
+      const bars = [...this.querySelectorAll<HTMLElement>('[data-bar]')];
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+      const total = this.querySelector('[data-total]')!;
+      const axmax = this.querySelector('[data-axmax]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const seqTotal = d.tasks.reduce((a, b) => a + b.s, 0);
+      axmax.textContent = fmt(seqTotal);
+      const layout = (mode: string) => {
+        const starts: number[] = [];
+        let t = 0;
+        let i = 0;
+        while (i < d.tasks.length) {
+          if (mode === 'par' && d.tasks[i].par) {
+            let j = i;
+            let longest = 0;
+            while (j < d.tasks.length && d.tasks[j].par) { starts[j] = t; longest = Math.max(longest, d.tasks[j].s); j++; }
+            t += longest;
+            i = j;
+          } else {
+            starts[i] = t;
+            t += d.tasks[i].s;
+            i++;
+          }
+        }
+        return { starts, end: t };
+      };
+      const render = (mode: string) => {
+        const { starts, end } = layout(mode);
+        bars.forEach((b, k) => {
+          b.style.left = `${(starts[k] / seqTotal) * 100}%`;
+          b.style.width = `${(d.tasks[k].s / seqTotal) * 100}%`;
+          const tw = (b.parentElement as HTMLElement).clientWidth;
+          const px = (d.tasks[k].s / seqTotal) * tw;
+          b.textContent = px < 44 ? d.tasks[k].s.toLocaleString(lang) : fmt(d.tasks[k].s);
+        });
+        btns.forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.mode === mode)));
+        total.textContent = fmt(end);
+        cap.textContent = d.captions[mode as 'seq' | 'par'].replace('{total}', fmt(end)).replace('{calls}', String(d.tasks.length));
+      };
+      btns.forEach((x) => x.addEventListener('click', () => render(x.dataset.mode!)));
+      let mode = 'seq';
+      btns.forEach((x) => x.addEventListener('click', () => { mode = x.dataset.mode!; }));
+      window.addEventListener('resize', () => render(mode));
+      render('seq');
+    }
+  }
+  customElements.define('pr13-timing', Pr13Timing);
+</script>
+
+<style>
+  .p13t-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+  .p13t-btns { display: flex; gap: 6px; }
+  .p13t-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p13t-btns button[aria-pressed='true'] { background: var(--ink); color: var(--cream); }
+  .p13t-stats { display: flex; gap: 16px; }
+  .p13t-stats span { display: flex; flex-direction: column; }
+  .p13t-stats small { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .p13t-stats b { font-family: var(--font-mono); font-size: 20px; }
+
+  .p13t-chart { display: flex; flex-direction: column; gap: 6px; }
+  .p13t-row { display: grid; grid-template-columns: minmax(90px, 30%) minmax(0, 1fr); gap: 10px; align-items: center; }
+  .p13t-name { font-size: 13px; line-height: 1.25; }
+  .p13t-track { position: relative; height: 26px; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--rule) calc(10% - 1px) 10%); border-left: 2px solid var(--ink); }
+  .p13t-bar { position: absolute; top: 3px; bottom: 3px; background: var(--lavender); border: 2px solid var(--ink); font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; transition: left 0.6s ease, width 0.6s ease; }
+  .p13t-bar.par { background: var(--ll); }
+  .p13t-axis { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); border-top: 2px solid var(--ink); padding-top: 3px; }
+  .p13t-axlabel { align-self: flex-end; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; color: var(--ink-2); }
+  .p13t-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  .p13t-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .p13t-bar { transition: none; } }
+</style>

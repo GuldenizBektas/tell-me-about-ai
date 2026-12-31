@@ -4,4 +4,430 @@ code: "PR-08"
 line: "pr"
 order: 8
 shortName: "Templates"
+subtitle: How do you write a good prompt once and use it safely with a hundred different inputs?
+description: "What a prompt template is, how variables ({{variable}}) get filled in, how f-strings, str.format, string.Template and Jinja differ, and how to keep templates out of your code, version them, build a prompt library and test a template without calling the model. With interactive examples."
+why: "Copying the same prompt by hand for every input eventually means five different prompts that know nothing about each other. A template turns the prompt into a piece you can measure, version and test."
+quip: "Write the prompt once, fill in the blanks every time."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Template Designer Documentation
+    source: Jinja · official docs
+    note: The full syntax for variables, loops (for), conditions (if) and filters. Read it after section 5.
+    url: https://jinja.palletsprojects.com/en/stable/templates/
+  - kind: DOCS
+    title: "string: Template strings"
+    source: Python · official docs
+    note: The standard library’s $variable templates and the difference between substitute and safe_substitute. Read it alongside section 4.
+    url: https://docs.python.org/3/library/string.html#template-strings
+  - kind: DOCS
+    title: Get started with prompt management
+    source: Langfuse · docs
+    note: An example of a tool that keeps templates out of your code and manages them with versions and a “production” label. Read it alongside sections 6 and 7.
+    url: https://langfuse.com/docs/prompt-management/get-started
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · docs
+    note: The example prompts write variable inputs with double curly braces, like {{ANNUAL_REPORT}}, and the page also covers separating instructions from data.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: DOCS
+    title: Chat templates
+    source: Hugging Face · transformers docs
+    note: Another place Jinja shows up, the chat templates that turn a list of messages into the text the model reads. Read it alongside LL-08.
+    url: https://huggingface.co/docs/transformers/chat_templating
+sideNote: In this station “template” means the prompt text you write, with variables in it. The chat template from LL-08 is something else, the rule that turns a list of messages into one string with the model’s special tokens. Both are often written in Jinja, so they are easy to mix up.
+seeAlso: [PR-06, PR-09, PR-13, PR-18, LL-15]
 ---
+
+import { Steps, Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr08Cards from '../../../../../components/mdx/Pr08Cards.astro';
+import Pr08Fill from '../../../../../components/mdx/Pr08Fill.astro';
+import Pr08Versions from '../../../../../components/mdx/Pr08Versions.astro';
+
+In PR-01 we took a prompt apart, in PR-02 we made the instruction clear, and in PR-06 we learned to show the model examples. Once you have done all that, you have a prompt that works. In real life, though, you don’t use that prompt once. If you wrote a prompt that classifies customer emails, you will run it for each of the 300 emails that arrive today and again for the 300 that arrive tomorrow. The only thing that changes each time is the email itself, and everything else stays the same.
+
+This station is about exactly that situation. By the end you will be able to answer these questions. What is a prompt template, and why is it safer than copy and paste? How do variables get filled in, and what is the difference between an f-string and Jinja? Why should a template live in its own file instead of inside your code? How do you version a template, and how do you test it without calling the model at all? We will use one of the shared examples of this line, classifying customer emails. We will sort the emails of Defne Books, a made-up online bookshop, into shipping, returns, payment and other.
+
+## 1. The hidden cost of copy and paste
+
+The easiest way to reuse a prompt with a new input is to copy the old prompt and swap out the email. For the odd task in a chat window that is perfectly fine. The trouble starts the moment the same prompt begins to live in more than one place. In the animation below you can follow, step by step, what happens to a prompt after it gets copied to three places.
+
+<Pr08Cards
+  n={1}
+  label="Three copies, three different prompts"
+  text={{
+    prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →',
+    legend: [{ st: 'new', t: 'updated line' }, { st: 'old', t: 'stale line' }, { st: 'var', t: 'the part that changes every time' }],
+  }}
+  frames={[
+    { caption: 'It all starts with a single prompt that was tried in a chat window and works. It sits in a notes file, and everything except the email line at the bottom is fixed.',
+      cards: [{ title: 'notes.txt', tone: 'src', lines: [
+        { t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' },
+        { t: 'shipping, returns, payment, other' }, { t: 'Write the category name only.' }, { t: 'Email: My book still hasn’t arrived.', st: 'var' } ] }] },
+    { caption: 'People like the prompt, so it gets copied to three places: the support bot’s code, the weekly report script and a teammate’s own notes. For now the three copies are identical and only the email lines differ.',
+      cards: [
+        { title: 'support_bot.py', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, other' }, { t: 'Write the category name only.' }, { t: 'Email: My return code doesn’t work.', st: 'var' }] },
+        { title: 'report.py', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, other' }, { t: 'Write the category name only.' }, { t: 'Email: I was charged twice.', st: 'var' }] },
+        { title: 'amy_notes.txt', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, other' }, { t: 'Write the category name only.' }, { t: 'Email: I need an invoice.', st: 'var' }] },
+      ] },
+    { caption: 'The shop starts selling gift cards, and a new category is added to the prompt in the support bot. Nobody tells the other two copies, so the report script still counts gift card emails as “other”.',
+      cards: [
+        { title: 'support_bot.py', tone: 'ok', tag: 'CURRENT', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, gift card, other', st: 'new' }, { t: 'Write the category name only.' }, { t: 'Email: …', st: 'var' }] },
+        { title: 'report.py', tone: 'warn', tag: 'STALE', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, other', st: 'old' }, { t: 'Write the category name only.' }, { t: 'Email: …', st: 'var' }] },
+        { title: 'amy_notes.txt', tone: 'warn', tag: 'STALE', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, other', st: 'old' }, { t: 'Write the category name only.' }, { t: 'Email: …', st: 'var' }] },
+      ] },
+    { caption: 'This time a bug gets fixed in the report script. The model sometimes answered “Shipping.” with a capital letter and a full stop, so “in lowercase” is added to the instruction. Now all three copies differ from each other, and nobody knows which one is right.',
+      cards: [
+        { title: 'support_bot.py', tone: 'warn', tag: '?', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, gift card, other', st: 'new' }, { t: 'Write the category name only.', st: 'old' }, { t: 'Email: …', st: 'var' }] },
+        { title: 'report.py', tone: 'warn', tag: '?', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, other', st: 'old' }, { t: 'Write the category name only, in lowercase.', st: 'new' }, { t: 'Email: …', st: 'var' }] },
+        { title: 'amy_notes.txt', tone: 'warn', tag: '?', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, other', st: 'old' }, { t: 'Write the category name only.', st: 'old' }, { t: 'Email: …', st: 'var' }] },
+      ] },
+    { caption: 'Here is the same job with a template. The prompt lives in a single file, and the part that changes is marked as a blank called {{ email }}. All three places read this file and fill the blank with their own email, so a fix is made in one place and reaches all three at once.',
+      cards: [
+        { title: 'prompts/classify_email.j2', tone: 'src', tag: 'SINGLE SOURCE', lines: [{ t: 'You work in customer support at Defne Books.' }, { t: 'Put the email into one of these categories:' }, { t: 'shipping, returns, payment, gift card, other', st: 'new' }, { t: 'Write the category name only, in lowercase.', st: 'new' }, { t: 'Email: {{ email }}', st: 'var' }] },
+        { title: 'support_bot.py · report.py · amy', tone: 'ok', lines: [{ t: 'template = load("classify_email.j2")' }, { t: 'prompt = template.render(email=incoming)', st: 'var' }, { t: '' }, { t: 'All three read the same file.' }] },
+      ] },
+  ]}
+  note="The scenario is made up. In real teams this drift usually happens over months, without anyone noticing."
+/>
+
+The prompt in the animation was actually well written. The problem was that the same information was kept in more than one place. Programmers have long followed a principle here. A piece of information should live in exactly one place, because two copies will sooner or later drift apart. Prompts are no exception. If anything, drift in a prompt is sneakier than drift in code, because the program never throws an error. The report script quietly keeps counting gift card emails as “other”, and you only notice when someone looks closely at the numbers.
+
+The fix in the last frame is called a *prompt template*. A template means writing the unchanging part of the prompt once and leaving the parts that change as named blanks. We call these blanks *variables*, and using the template means filling them in with the current values each time.
+
+## 2. A template: fixed text and named blanks
+
+You can think of a template as a paper form at the bank. The form’s text is the same for everyone, and only blanks like “Full name: ______” and “Date: ______” are filled in differently on each application. In a prompt template, too, most of the text is fixed, and the blanks are usually marked with double curly braces like `{{ email }}`. This notation isn’t an official standard, but it is very common. The Jinja template language, prompt management tools like Langfuse and the examples in Anthropic’s prompting docs (as in `{{ANNUAL_REPORT}}`) all use it.
+
+In the figure below you can fill in the Defne Books template yourself. Use the buttons at the top to pick a value for each variable and watch how the filled prompt changes. In the template panel the purple parts are the blanks, and in the filled panel the green parts are the values that went into them.
+
+<Pr08Fill
+  n={2}
+  label="Filling in a template"
+  template={'You work on the customer support team of {{ company }}, an online bookshop.\nPut the incoming email into exactly one of these categories: {{ categories }}.\nWrite the category name only, in lowercase.\n\nEmail:\n{{ email }}'}
+  vars={[
+    { name: 'company', label: 'COMPANY', options: [{ label: 'Defne Books', value: 'Defne Books' }, { label: 'Compass Bookstore', value: 'Compass Bookstore' }] },
+    { name: 'categories', label: 'CATEGORIES', options: [{ label: '4 categories', value: 'shipping, returns, payment, other' }, { label: '5 categories', value: 'shipping, returns, payment, gift card, other' }] },
+    { name: 'email', label: 'EMAIL', options: [
+      { label: 'late delivery', value: 'Hi, the order I placed on 3 December still hasn’t arrived, and the tracking number doesn’t work either.' },
+      { label: 'double charge', value: 'It looks like my card was charged twice for the same order. Could you refund one of them?' },
+      { label: 'gift card', value: 'The code on the £25 gift card I got for my birthday isn’t accepted at checkout.' },
+    ] },
+  ]}
+  text={{
+    template: 'TEMPLATE (WRITTEN ONCE)',
+    result: 'FILLED PROMPT (THE TEXT THE MODEL GETS)',
+    first: 'Pick a value above. The filled prompt is {chars} characters right now. The model never sees the curly braces; the text it gets is exactly what is in the bottom panel.',
+    say: 'Only the value of {changed} changed, and the rest of the template stayed the same letter for letter. The filled prompt is {chars} characters right now, and that is exactly the text the model gets.',
+  }}
+  note="The template and the emails are made up. If you try the “gift card” email with 4 categories, you will see that the model has no choice but to put it under “other”."
+/>
+
+I want you to notice two things in the figure. First, the model never sees the template. The template is a mould that stays on your side, and what goes to the model is the filled text. As you may remember from LL-02, the model only sees tokens. If a blank goes out unfilled, the text `{{ email }}` is just a few ordinary tokens to the model. That is why, as we will see in section 8, an unfilled variable reaching the model is the first bug you need to catch when working with templates.
+
+Second, every variable is a decision. When you write a template you ask yourself which parts of this prompt will change each time. The email obviously changes. The categories are fixed today, but a new category may be added tomorrow or the same template may be used for another shop, so it makes sense to turn them into a variable too. On the other hand, turning every word into a variable makes the template unreadable. In a good template the variables are a handful of named concepts that really do change.
+
+<Callout type="ipucu">
+The template idea helps even if you only work in a chat window. Save a prompt that works in a notes file with an `{{ email }}` blank, and change only that blank each time you use it. If you use Claude Projects or a similar “persistent instructions” field, putting the fixed part there is another version of the same idea. PR-03 covers it in detail.
+</Callout>
+
+## 3. Fixed part first, changing part last
+
+Where you put the blanks in a template matters too. In the Defne Books template the email sits at the very end, and there are two reasons for that.
+
+The first reason is readability. When the instructions and rules sit together and the input data has its own section, both you and the model can tell more easily what is an instruction and what is data. We will talk about separating data from instructions with XML tags or headings in PR-09. Putting the `{{ email }}` blank between `<email>` tags in a template is a natural use of the techniques from that station.
+
+The second reason is cost. We saw prompt caching in LL-15. The provider keeps the computation for the shared beginning of a request and doesn’t redo it when the next request arrives with the same beginning. But this only works for the part that is identical from the very start. If the fixed instructions come first in the template, most of the prompt goes out with the same beginning on every request and the cache hits. If you put a changing value like the email or the date on the first line of the template, the prefix starts differently on every request and the cache never hits. In other words, the layout of a template is a design decision that shows up directly on your bill.
+
+<PullQuote>Write the prompt once, fill in the blanks every time.</PullQuote>
+
+## 4. Four ways to fill a template in Python
+
+If you are going to use a template in code, you need a way to fill it in. Python has four common ways to do this, and each one has its own trap.
+
+### f-string
+
+When you write `f"Email:\n{email}"`, Python puts the value of the `email` variable into the text right there. This is the shortest route, but it isn’t really a template. An f-string is written inside your code and filled in on the line where it is defined. So you can’t keep it in a file and fill it in later, load it from somewhere else, or test it before filling it in. It is fine for a one-off experiment and weak for a prompt you will reuse.
+
+### str.format
+
+`"Email:\n{email}".format(email=...)` can be stored in a file, so it is a real template. Its trap is curly braces. If your prompt contains a JSON example of the kind we will see in PR-10, `format` treats those braces as variables too. When I ran the line below, I really did get this error:
+
+```text
+>>> 'Reply in this format: {"category": "..."}\nEmail: {email}'.format(email="x")
+KeyError: '"category"'
+```
+
+The fix is to double the braces in the JSON as `{{` and `}}`. But that makes the prompt harder to read, and it is very easy to forget one.
+
+### string.Template
+
+This class from the standard library writes variables as `$email`, so it never clashes with the curly braces in JSON. It has two ways to fill in. `substitute()` raises a `KeyError` when a variable is missing, while `safe_substitute()` leaves the missing variable in the text as `$email`. The second one sounds safe but is actually dangerous, because an unfilled blank quietly goes to the model.
+
+### Jinja
+
+Jinja is a template language built for web pages that is now widely used for prompts as well. It writes variables as `{{ email }}` and can do two things that f-strings and format can’t, loops and conditions. In the next section we will see why those matter. The list below sums up the four methods side by side.
+
+<KeyList
+  items={[
+    { k: 'F', t: 'f-string.', d: 'Lives inside your code and is filled in the moment it is defined. Can’t be stored in a file or tested beforehand. For one-off experiments.' },
+    { k: 'FMT', t: 'str.format.', d: 'Can be stored in a file. JSON braces in the prompt are mistaken for variables and raise a KeyError, so you have to double them.' },
+    { k: '$', t: 'string.Template.', d: 'The $variable notation doesn’t clash with JSON. substitute raises an error on a missing variable, safe_substitute quietly leaves the blank in.' },
+    { k: 'J2', t: 'Jinja.', d: '{{ variable }} notation with loops and conditions. With StrictUndefined a missing variable raises an error. The most flexible option for reused prompts.' },
+  ]}
+/>
+
+## 5. Jinja: loops, conditions and missing variables
+
+In PR-06 we saw how much few-shot examples can affect a prompt’s quality. If you write the examples into the template by hand, you have to edit the template itself to add an example or change their order. In Jinja you can pass the examples as a list and print them with a loop inside the template. Here is the relevant part of the template from this station’s “Try it yourself” section:
+
+```text
+Categories:
+{% for c in categories -%}
+- {{ c }}
+{% endfor %}
+{% if examples -%}
+Examples:
+{% for e in examples -%}
+Email: {{ e.email }}
+Category: {{ e.category }}
+{% endfor %}
+{% endif -%}
+```
+
+You can read these lines like this. `{% for c in categories %}` prints a “- shipping” line for each item in the category list. `{% if examples %}` skips the whole “Examples:” section when the example list is empty, which means the same template can run both zero-shot and few-shot. The dash in `-%}` is there to remove the extra line break the tag leaves behind, so the filled prompt doesn’t end up with stray blank lines.
+
+The most important Jinja setting for prompts has to do with missing variables. By default Jinja prints an undefined variable as empty text. When I ran `Template("Email:\n{{ email }}\nEnd.").render()` without passing `email`, the result was `'Email:\n\nEnd.'`. No error at all, the email part is simply empty. For a prompt, that means the model tries to classify an empty email and probably says “other”. That is why I recommend setting up Jinja with `undefined=StrictUndefined` when you use it for prompts. With this setting a missing variable raises `UndefinedError: 'email' is undefined`, and the bug is caught before the model is ever called.
+
+<Callout type="hata">
+A common mistake is using text that came from a user as the template itself. You write the template, and the email should only ever be the value of a variable. In something like `Template(incoming_email).render()`, any `{{ ... }}` expressions inside the email get executed by Jinja. When you pass it as `render(email=incoming_email)`, Jinja inserts it as plain text and leaves its braces alone. Even so, text passed in through a variable can still turn into an instruction in the model’s eyes. That is a separate problem called prompt injection, and we will deal with it in PR-17.
+</Callout>
+
+## 6. Keeping templates out of your code, and the prompt library
+
+You can write a template as a long string in the middle of a Python file, but it comes at a price. Anyone who wants to fix the prompt has to open the code, changes to the prompt get lost among code changes, and using the same prompt in another script means copying it again. So it is a good habit to give reused templates their own files, for example a file called `classify_email.v3.j2` in a `prompts/` folder.
+
+The first benefit of this split is that a product manager who doesn’t code, or someone from the support team, can read and fix the prompt too. The second is that prompt changes show up in your git history as separate, readable diffs. The third is that the same file can be used both in the app and in the tests, so you can be sure that the prompt you tested is the prompt running in production. The steps below show a template’s journey from the file to the model.
+
+<Steps
+  n={3}
+  caption="A template’s journey from file to model"
+  steps={[
+    { label: '1 · File', code: 'prompts/\nclassify_email.v3.j2', note: 'The template has its own file, with the version number in its name.' },
+    { label: '2 · Load', code: 'env.get_template(...)', note: 'The app reads the template from the file; StrictUndefined is on.' },
+    { label: '3 · Fill', code: 'render(email=...)', note: 'The fixed values and the current email go into the blanks.' },
+    { label: '4 · Send', code: 'messages.create(...)', note: 'Only the filled text goes to the model.' },
+    { label: '5 · Log', code: 'template=v3 · reply', note: 'Which version produced which reply goes on record.' },
+  ]}
+/>
+
+As templates multiply, this folder turns into a *prompt library*. A library is the place where all the templates a team uses live together, each with a note on what it is for and which variables it expects. For a small team a folder in a git repository and a short README are enough. Larger teams use prompt management tools like Langfuse. In these tools you edit the template in a web interface, every save becomes a new version, and your code fetches the version labelled “production” with a call like `get_prompt("classify-email")`. That way you don’t have to redeploy the app to change a prompt, you just move the label to the new version.
+
+The output of one template can also be the input of another. For example, you could build a flow that first classifies an email and then picks a different reply template depending on the category. That is the subject of prompt chaining, and we will look at it in detail in PR-13.
+
+## 7. Versioning: which prompt produced which reply?
+
+When you change a prompt, two questions become important. Did this change make things better or worse? And which version of the prompt produced the strange reply the model gave last night? Both answers depend on versioning. If you edit the template in place and overwrite the old one, you can’t answer either question. If you give every meaningful change a new version number, you can compare versions side by side and write next to every reply the version that produced it.
+
+In the figure below you can see a four-version history of the Defne Books template. When you click a version, you see what it changed compared to the previous one, why it was changed and how it scored on the same test set.
+
+<Pr08Versions
+  n={4}
+  label="A template’s version history"
+  text={{ pick: 'PICK A VERSION', diff: 'DIFF AGAINST THE PREVIOUS VERSION', note: 'VERSION NOTE', score: 'ON THE SAME 20-EMAIL TEST SET' }}
+  versions={[
+    { v: 'v1', label: 'first draft', score: '13 / 20 correct',
+      note: 'The first prompt, tried in a chat window, was turned into a template. The company name, the categories and the email became variables.',
+      diff: [{ t: 'You work on the customer support team of', st: 'add' }, { t: '{{ company }}, an online bookshop.', st: 'add' }, { t: 'Put the email into one of these categories:', st: 'add' }, { t: '{{ categories }}', st: 'add' }, { t: 'Write the category name only.', st: 'add' }, { t: 'Email: {{ email }}', st: 'add' }] },
+    { v: 'v2', label: '+ gift card', score: '15 / 20 correct',
+      note: 'Gift card emails were landing in “other”. Gift card was added to the category list. The template text didn’t change, only the value passed into the variable did.',
+      diff: [{ t: 'Put the email into one of these categories:', st: 'ctx' }, { t: 'categories = shipping, returns, payment, other', st: 'del' }, { t: 'categories = shipping, returns, payment, gift card, other', st: 'add' }, { t: 'Email: {{ email }}', st: 'ctx' }] },
+    { v: 'v3', label: '+ examples', score: '17 / 20 correct',
+      note: 'Emails like “When will I get my money back?” were mistaken for shipping. Two examples were added with a Jinja loop; if the example list is empty, this section isn’t printed at all.',
+      diff: [{ t: '{{ categories }}', st: 'ctx' }, { t: '{% if examples -%}', st: 'add' }, { t: '{% for e in examples -%}', st: 'add' }, { t: 'Email: {{ e.email }}', st: 'add' }, { t: 'Category: {{ e.category }}', st: 'add' }, { t: '{% endfor %}', st: 'add' }, { t: '{% endif -%}', st: 'add' }, { t: 'Write the category name only.', st: 'ctx' }] },
+    { v: 'v4', label: 'format fix', score: '17 / 20 correct · 0 format errors',
+      note: 'The model sometimes answered “Shipping.” and broke the matching in the code. Accuracy didn’t change, but format errors dropped to zero.',
+      diff: [{ t: '{% endif -%}', st: 'ctx' }, { t: 'Write the category name only.', st: 'del' }, { t: 'Reply with the category name only, in lowercase,', st: 'add' }, { t: 'without punctuation.', st: 'add' }, { t: 'Email: {{ email }}', st: 'ctx' }] },
+  ]}
+  note="The scores are illustrative. For your own template you need to measure these numbers on a real test set, as in PR-19."
+/>
+
+The history in the figure shows three habits of good versioning. First, each version contains a single change. If we had added examples and changed the format instruction in v3, we wouldn’t know why the score moved. Second, each version comes with a short note, and the note explains why something changed more than what changed. Third, every version was measured on the same test set, so the versions really can be compared. We will cover the loop itself, draft, test, fix and repeat, in PR-18, and the test set and measuring in PR-19.
+
+In practice there are a few ways to version. The simplest is to put the version number in the file name (`classify_email.v4.j2`) or in a comment at the top of the template. If you use git, every change is already a commit, but keeping a version name still helps you know exactly which version your code is using. Whichever route you take, the most important step is writing the template version next to every model reply you log. That is exactly the fifth step in Figure 3.
+
+## 8. Testing a template without calling the model
+
+When people think of testing a prompt, they usually think of grading the model’s replies. That matters, but templates have a layer of tests that comes before it and needs no model calls at all. In this layer you look at what you send to the model, not at what the model replies. These tests are free and run in milliseconds, so you can run them automatically every time you change the template. In the animation below you can watch five checks written for the Defne Books template run one after another.
+
+<Pr08Cards
+  n={5}
+  label="Template tests without calling the model"
+  text={{
+    prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →',
+    legend: [{ st: 'ok', t: 'passed' }, { st: 'bad', t: 'failed' }],
+  }}
+  frames={[
+    { caption: 'Five checks are ready and none of them has run yet. Each one fills the template with a different email and looks at the resulting text. None of them calls the model, so these tests cost nothing.',
+      cards: [{ title: 'test_template.py · v4', tag: '0 / 5', lines: [
+        { t: '1. Does a missing variable raise an error?', st: 'wait' }, { t: '2. Is any {{ left in the filled text?', st: 'wait' },
+        { t: '3. What if the email contains {{ 4471 }}?', st: 'wait' }, { t: '4. Does a 40,000-character email fit the budget?', st: 'wait' }, { t: '5. Is an empty email rejected?', st: 'wait' } ] }] },
+    { caption: 'The first two checks passed. StrictUndefined is on, so a missing variable raises an error, and there is no stray {{ or {% left in the filled text.',
+      cards: [{ title: 'test_template.py · v4', tag: '2 / 5', tone: 'warn', lines: [
+        { t: '1. Does a missing variable raise an error?  ✓', st: 'ok' }, { t: '2. Is any {{ left in the filled text?  ✓', st: 'ok' },
+        { t: '3. What if the email contains {{ 4471 }}?', st: 'wait' }, { t: '4. Does a 40,000-character email fit the budget?', st: 'wait' }, { t: '5. Is an empty email rejected?', st: 'wait' } ] }] },
+    { caption: 'The third check passed too. Even if the customer’s email contains curly braces, Jinja inserts the value as plain text and doesn’t run what is inside. The email went into the prompt exactly as it was.',
+      cards: [{ title: 'test_template.py · v4', tag: '3 / 5', tone: 'warn', lines: [
+        { t: '1. Does a missing variable raise an error?  ✓', st: 'ok' }, { t: '2. Is any {{ left in the filled text?  ✓', st: 'ok' },
+        { t: '3. What if the email contains {{ 4471 }}?  ✓', st: 'ok' }, { t: '4. Does a 40,000-character email fit the budget?', st: 'wait' }, { t: '5. Is an empty email rejected?', st: 'wait' } ] }] },
+    { caption: 'The fourth check failed. Someone pasted a long email thread into their message, and the filled prompt goes over the token budget we set for this job. The budget arithmetic from LL-10 pays off here, because the email has to be either trimmed or rejected.',
+      cards: [{ title: 'test_template.py · v4', tag: '3 / 5', tone: 'bad', lines: [
+        { t: '1. Does a missing variable raise an error?  ✓', st: 'ok' }, { t: '2. Is any {{ left in the filled text?  ✓', st: 'ok' },
+        { t: '3. What if the email contains {{ 4471 }}?  ✓', st: 'ok' }, { t: '4. Does a 40,000-character email fit the budget?  ✗', st: 'bad' }, { t: '5. Is an empty email rejected?', st: 'wait' } ] }] },
+    { caption: 'The fifth check failed as well. The empty email filled the template without complaint, because empty text is a valid value. There is nothing wrong with the template, but asking the model to classify an empty email makes no sense. This has to be caught before the template, in the fill function.',
+      cards: [{ title: 'test_template.py · v4', tag: '3 / 5', tone: 'bad', lines: [
+        { t: '1. Does a missing variable raise an error?  ✓', st: 'ok' }, { t: '2. Is any {{ left in the filled text?  ✓', st: 'ok' },
+        { t: '3. What if the email contains {{ 4471 }}?  ✓', st: 'ok' }, { t: '4. Does a 40,000-character email fit the budget?  ✗', st: 'bad' }, { t: '5. Is an empty email rejected?  ✗', st: 'bad' } ] }] },
+    { caption: 'Two lines were added to the fill function, one that rejects empty emails and one that trims long emails at a set limit. All five checks pass now. The next layer is measuring how the model replies to real emails with this template, and that is the subject of PR-19.',
+      cards: [{ title: 'test_template.py · v4', tag: '5 / 5', tone: 'ok', lines: [
+        { t: '1. Does a missing variable raise an error?  ✓', st: 'ok' }, { t: '2. Is any {{ left in the filled text?  ✓', st: 'ok' },
+        { t: '3. What if the email contains {{ 4471 }}?  ✓', st: 'ok' }, { t: '4. Does a 40,000-character email fit the budget?  ✓', st: 'ok' }, { t: '5. Is an empty email rejected?  ✓', st: 'ok' } ] }] },
+  ]}
+  note="The scenario is illustrative. You can see how checks 1, 2, 3 and 5 behave with the code in section 9."
+/>
+
+The checks in the animation fall into two groups. The first three test the template itself. Do all the blanks get filled, is a missing variable caught, does an input with odd characters break the template? The last two test the limits of the data going into the template. Real emails can be much longer, emptier or stranger than you expect, and catching them before they reach the model saves both money and confusion.
+
+Once you have written these tests, you can run them automatically on every new version of the template. So if you rename a variable in v5 and forget to update the code, you find out in a test rather than in production. The second layer, which measures the quality of the model’s replies, costs money and time, so it is usually run less often and on a small test set. We will build that layer in PR-19.
+
+## 9. Try it yourself
+
+There are two experiments in this section. The first one needs no API key. It loads the template from a file, fills it in and runs some of the checks from section 8. First create a `prompts` folder and put this file in it:
+
+```text title="prompts/classify_email.v3.j2"
+You work on the customer support team of {{ company }}, an online bookshop.
+Your task is to put an incoming customer email into exactly one of the categories below.
+
+Categories:
+{% for c in categories -%}
+- {{ c }}
+{% endfor %}
+{% if examples -%}
+Examples:
+{% for e in examples -%}
+Email: {{ e.email }}
+Category: {{ e.category }}
+{% endfor %}
+{% endif -%}
+Reply with the category name only and nothing else.
+
+Email:
+{{ email }}
+```
+
+Then save this script next to the `prompts` folder and run it:
+
+```python title="template_test.py"
+# pip install jinja2
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, UndefinedError
+
+TEMPLATE = "classify_email.v3.j2"      # version in the file name
+env = Environment(loader=FileSystemLoader("prompts"), undefined=StrictUndefined)
+template = env.get_template(TEMPLATE)
+
+fixed = {
+    "company": "Defne Books",
+    "categories": ["shipping", "returns", "payment", "other"],
+    "examples": [{"email": "My book still hasn't arrived after 10 days.", "category": "shipping"}],
+}
+
+def fill(email):
+    return template.render(**fixed, email=email)
+
+# 1) Normal use
+prompt = fill("I was charged twice for the same order, can you help?")
+print(prompt)
+
+# 2) Tests: check the template without calling the model
+tests = [
+    "Hi, my return code doesn't work.",
+    "Order no: {{ 4471 }} is it still on its way?",   # an email with curly braces
+    "",                                                # empty email
+]
+for email in tests:
+    p = fill(email)
+    assert email in p, "email did not make it into the prompt"
+    assert p.count("{%") == 0, "unclosed Jinja tag"
+    print(f"OK  {len(p):4d} chars  ← {email[:30]!r}")
+
+# 3) A missing variable must not silently become empty
+try:
+    template.render(company="Defne Books", categories=[], examples=[])
+except UndefinedError as e:
+    print("Caught:", e)
+```
+
+When I ran the script, it first printed the whole filled prompt. Notice how the loop expanded the category list into four lines and how the single example went under the “Examples:” heading. Then these lines came out:
+
+```text
+OK   389 chars  ← "Hi, my return code doesn't wor"
+OK   401 chars  ← 'Order no: {{ 4471 }} is it sti'
+OK   357 chars  ← ''
+Caught: 'email' is undefined
+```
+
+The second line shows that the curly braces inside the email didn’t break the template. The third line shows why the fifth check in section 8 failed, because the empty email got an “OK” without any trouble. As a small exercise, add a line to the `fill` function that rejects empty emails and run the script again. Then empty the `examples` list, print the prompt and watch the “Examples:” section disappear completely.
+
+The second experiment actually sends the filled prompt to the model and needs an API key. I checked the model name in December 2026. Model names change, so I kept it on a single line.
+
+```python title="send_to_model.py"
+# pip install anthropic jinja2
+import anthropic
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+MODEL = "claude-sonnet-5-6"            # checked in December 2026
+TEMPLATE = "classify_email.v3.j2"
+
+env = Environment(loader=FileSystemLoader("prompts"), undefined=StrictUndefined)
+template = env.get_template(TEMPLATE)
+client = anthropic.Anthropic()
+
+emails = [
+    "The order I placed on 3 December still hasn't arrived.",
+    "My card was charged twice for the same order.",
+    "I didn't like the book, how do I send it back?",
+]
+for email in emails:
+    prompt = template.render(company="Defne Books",
+                             categories=["shipping", "returns", "payment", "other"],
+                             examples=[], email=email)
+    reply = client.messages.create(
+        model=MODEL, max_tokens=2000,
+        output_config={"effort": "low"},  # low effort is enough for classification
+        messages=[{"role": "user", "content": prompt}],
+    )
+    text = "".join(b.text for b in reply.content if b.type == "text")
+    print(f"{TEMPLATE}  {text.strip():8s}  ← {email}")
+```
+
+Notice that every line starts with the template version. That is the smallest form of the logging habit from section 7. If you use OpenAI, the template works without any change, and you only need to swap the `messages.create` call for that SDK’s equivalent.
+
+If you don’t write code, you can run the same experiment in a chat window. Copy the template above into a notes file, delete the loop and condition lines and write the categories and the example by hand, then put three different emails in place of `{{ email }}` one at a time and send each one in a new chat. After that, change a single thing in the template, for example add the “in lowercase” instruction, and try the same three emails again. Even writing “v1” and “v2” at the top of the notes file is the start of versioning.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What is a prompt template, in one sentence?', a: 'A text mould in which the unchanging part of the prompt is written once and the changing parts are left as named blanks like {{ email }}, which get filled with the current values every time it is used.' },
+    { q: 'What is the real risk of copying the same prompt to three places?', a: 'The copies drift apart over time. A fix made in one place doesn’t reach the others, and because the program never throws an error, the drift usually shows up quietly as wrong numbers or inconsistent replies.' },
+    { q: 'Does the model see the text {{ email }}?', a: 'Normally not, because the model gets the filled text, not the template. But if a blank is left unfilled, the model sees it as ordinary tokens. That is why unfilled variables have to be caught before the model is called.' },
+    { q: 'Why does str.format fail when the prompt contains a JSON example?', a: 'format treats every curly brace as a variable marker and tries to fill the {"category": ...} part of the JSON too. The result is a KeyError. The fix is to double the braces or switch to a method that uses $ or {{ }} notation.' },
+    { q: 'Why should StrictUndefined be turned on when you use Jinja for prompts?', a: 'With the default setting an undefined variable is printed as empty text and no error appears. With StrictUndefined a missing variable raises UndefinedError, so the bug is caught before an empty email reaches the model.' },
+    { q: 'Why does putting the changing part at the end of a template affect your bill?', a: 'Prompt caching only works on the part that is identical from the very start. If the fixed instructions come first, the prompt goes out with the same beginning on every request and the cache hits. If a changing value sits at the start, the prefix is different every time and the cache never hits.' },
+    { q: 'What are three benefits of keeping a template in its own file?', a: 'Someone who doesn’t code can read and fix the prompt, prompt changes show up in git history as separate readable diffs, and because the same file is used in the app and in the tests, the prompt you tested is the prompt running in production.' },
+    { q: 'Why should each version in a good version history contain a single change?', a: 'If two things change in the same version, you can’t tell which one caused the difference in the test results. Single-change versions let you see the effect of each change separately on the same test set.' },
+    { q: 'What can you test in a template without calling the model?', a: 'You can test whether a missing variable raises an error, whether any stray {{ or {% is left in the filled text, whether inputs with odd characters like curly braces break the template, whether long inputs fit the token budget and whether empty inputs are rejected.' },
+  ]}
+/>

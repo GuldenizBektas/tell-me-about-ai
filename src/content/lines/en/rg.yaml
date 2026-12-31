@@ -4,7 +4,7 @@ shortName: RAG Line
 order: 3
 color: "#2A5BA8"
 ink: "#FBF8F2"
-status: soon
+status: next
 week: 3
 blurb: Getting the model to read your own documents. “Fetch the data, hand it to the model” is the small part; the rest is chunking, search quality and measuring.
 lead: Getting the model to read *your own documents*. “Fetch the data, hand it to the model” is the small part; the rest is chunking, search quality and measuring.

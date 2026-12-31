@@ -1,0 +1,138 @@
+---
+// PR-18: Prompt geliştirme döngüsü, kare kare. Solda (mobilde üstte) beş düğümlü bir halka,
+// yanında o karede düğümün içeriği (gerçek bir örnek üzerinden), altta tam cümlelik anlatım.
+//   nodes: düğüm adları ("\n" ile iki satıra bölünebilir)
+//   frames: { node, round?, title, body, caption }
+//   text: { prev, play, next, round }   round: "TUR {r}"
+import Figure from './Figure.astro';
+
+interface Frame { node: number; round?: number; title: string; body: string; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  nodes: string[];
+  frames: Frame[];
+  text: { prev: string; play: string; next: string; round: string };
+  note?: string;
+}
+const { n, label, nodes, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames, text });
+const cx = 160, cy = 150, R = 108;
+const pos = nodes.map((_, i) => {
+  const a = (-90 + (i * 360) / nodes.length) * (Math.PI / 180);
+  return { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) };
+});
+const arrows = nodes.map((_, i) => {
+  const a = (-90 + ((i + 0.5) * 360) / nodes.length) * (Math.PI / 180);
+  const deg = -90 + ((i + 0.5) * 360) / nodes.length + 90;
+  return { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), deg };
+});
+---
+
+<pr18-loop data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p18l-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="p18l-grid">
+      <svg class="p18l-ring" viewBox="0 0 320 300" role="img" aria-label={nodes.join(' → ').replace(/\n/g, ' ')}>
+        <circle cx={cx} cy={cy} r={R} fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="5 6" />
+        {arrows.map((a) => (
+          <polygon points="-6,-5 6,0 -6,5" fill="var(--ink)" transform={`translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) rotate(${a.deg.toFixed(1)})`} />
+        ))}
+        <text class="p18l-round" x={cx} y={cy + 5} text-anchor="middle" data-round></text>
+        {nodes.map((nm, i) => {
+          const lines = nm.split('\n');
+          return (
+            <g class="p18l-node" data-node={i} transform={`translate(${pos[i].x.toFixed(1)} ${pos[i].y.toFixed(1)})`}>
+              <rect x="-54" y="-21" width="108" height="42" />
+              {lines.map((l, j) => (
+                <text x="0" y={(j - (lines.length - 1) / 2) * 13 + 4} text-anchor="middle">{l}</text>
+              ))}
+            </g>
+          );
+        })}
+      </svg>
+      <div class="p18l-panel">
+        <div class="p18l-ph" data-title></div>
+        <pre class="p18l-body" data-body></pre>
+      </div>
+    </div>
+    <div class="p18l-foot">
+      <span class="p18l-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p18l-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p18l-note">{note}</p>}
+  </Figure>
+</pr18-loop>
+
+<script>
+  type F = { node: number; round?: number; title: string; body: string; caption: string };
+  class Pr18Loop extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, text } = JSON.parse(this.dataset.demo!) as { frames: F[]; text: Record<string, string> };
+      const nodes = [...this.querySelectorAll<SVGGElement>('[data-node]')];
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const $ = (s: string) => this.querySelector<HTMLElement>(s)!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const round = this.querySelector<SVGTextElement>('[data-round]')!;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        nodes.forEach((g, j) => g.classList.toggle('on', j === f.node));
+        round.textContent = f.round ? text.round.replace('{r}', String(f.round)) : '';
+        $('[data-title]').textContent = f.title;
+        const body = $('[data-body]');
+        body.textContent = f.body;
+        body.classList.remove('p18l-in'); void body.offsetWidth; body.classList.add('p18l-in');
+        $('[data-cap]').textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = text.play; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => { if (this.i >= frames.length - 1) return stop(); show(this.i + 1); }, 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr18-loop', Pr18Loop);
+</script>
+
+<style>
+  .p18l-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p18l-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p18l-ctl .go { background: var(--ink); color: var(--cream); }
+  .p18l-grid { display: flex; flex-direction: column; gap: 14px; }
+  .p18l-ring { width: 100%; max-width: 290px; height: auto; display: block; margin: 0 auto; }
+  .p18l-ring :global(.p18l-node rect) { fill: var(--paper); stroke: var(--ink); stroke-width: 2; transition: fill 0.4s; }
+  .p18l-ring :global(.p18l-node text) { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em; fill: var(--ink); }
+  .p18l-ring :global(.p18l-node.on rect) { fill: var(--pr); }
+  .p18l-ring :global(.p18l-node.on text) { fill: var(--paper); }
+  .p18l-round { font-family: var(--font-mono); font-size: 13px; font-weight: 700; fill: var(--ll); letter-spacing: 0.08em; }
+  .p18l-panel { border: 2px solid var(--ink); background: var(--paper); min-width: 0; }
+  .p18l-ph { padding: 8px 12px; border-bottom: 2px dashed var(--ink); font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
+  .p18l-body { margin: 0; padding: 12px 14px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; min-height: 9.5em; background: transparent; border: 0; color: var(--ink); }
+  :global(.p18l-in) { animation: p18l-fade 0.5s both; }
+  @keyframes p18l-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .p18l-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p18l-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p18l-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p18l-dots :global(i.on) { background: var(--ll); }
+  .p18l-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p18l-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p18l-body { min-height: 0; font-size: 12px; }
+    .p18l-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { :global(.p18l-in) { animation: none; } }
+</style>

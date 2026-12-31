@@ -1,0 +1,118 @@
+---
+// PR-16: "aynı prompt neden farklı cevap veriyor?" panosu. Altta değişkenlik kaynakları, üstte okurun
+// açıp kapatabildiği önlemler var. Her önlem bir ya da birkaç kaynağı kapatıyor. "lock" anahtarı açıkken
+// (temperature’ı kabul etmeyen bir model) temperature önlemi kilitleniyor.
+//   sources: [{ k, t, d }]   controls: [{ k, t, kills: string[], temp?: boolean }]
+//   text.say: { all, some, none, locked }  some: {n} ve {list} yer tutucuları
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  sources: { k: string; t: string; d: string }[];
+  controls: { k: string; t: string; kills: string[]; temp?: boolean }[];
+  text: { controls: string; sources: string; lock: string; open: string; closed: string; say: { all: string; some: string; none: string; locked: string } };
+  note?: string;
+}
+const { n, label, sources, controls, text, note } = Astro.props;
+const data = JSON.stringify({ sources, controls, say: text.say });
+---
+
+<pr16-determinism data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p16d-grid">
+      <div class="p16d-col">
+        <span class="p16d-k">{text.controls}</span>
+        {controls.map((c) => (
+          <label class="p16d-ctl" data-ctl={c.k}>
+            <input type="checkbox" value={c.k} />
+            <span>{c.t}</span>
+          </label>
+        ))}
+        <label class="p16d-lock">
+          <input type="checkbox" data-lock />
+          <span>{text.lock}</span>
+        </label>
+      </div>
+      <div class="p16d-col">
+        <span class="p16d-k">{text.sources}</span>
+        {sources.map((s) => (
+          <div class="p16d-src" data-src={s.k}>
+            <div class="p16d-srch"><b>{s.t}</b><em data-open>{text.open}</em><em data-closed>{text.closed}</em></div>
+            <p>{s.d}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+    <p class="p16d-cap" data-cap aria-live="polite"></p>
+    {note && <p class="p16d-note">{note}</p>}
+  </Figure>
+</pr16-determinism>
+
+<script>
+  type D = {
+    sources: { k: string; t: string }[];
+    controls: { k: string; kills: string[]; temp?: boolean }[];
+    say: { all: string; some: string; none: string; locked: string };
+  };
+  class Pr16Determinism extends HTMLElement {
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!) as D;
+      const lang = document.documentElement.lang || 'tr';
+      const nf = new Intl.NumberFormat(lang);
+      const boxes = [...this.querySelectorAll<HTMLInputElement>('[data-ctl] input')];
+      const lock = this.querySelector<HTMLInputElement>('[data-lock]')!;
+      const srcs = [...this.querySelectorAll<HTMLElement>('[data-src]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const list = new Intl.ListFormat(lang, { type: 'conjunction' });
+      const render = () => {
+        const tempCtl = d.controls.find((c) => c.temp);
+        boxes.forEach((b) => {
+          const c = d.controls.find((x) => x.k === b.value)!;
+          const locked = !!c.temp && lock.checked;
+          if (locked) b.checked = false;
+          b.disabled = locked;
+          b.closest('label')!.classList.toggle('locked', locked);
+        });
+        const on = new Set(boxes.filter((b) => b.checked).map((b) => b.value));
+        const killed = new Set(d.controls.filter((c) => on.has(c.k)).flatMap((c) => c.kills));
+        srcs.forEach((s) => s.classList.toggle('off', killed.has(s.dataset.src!)));
+        const open = d.sources.filter((s) => !killed.has(s.k));
+        let msg: string;
+        if (open.length === 0) msg = d.say.none;
+        else if (on.size === 0) msg = d.say.all;
+        else msg = d.say.some.replace('{n}', nf.format(open.length)).replace('{list}', list.format(open.map((s) => s.t.charAt(0).toLocaleLowerCase(lang) + s.t.slice(1))));
+        if (lock.checked && tempCtl) msg = `${d.say.locked} ${msg}`;
+        cap.textContent = msg;
+      };
+      boxes.forEach((b) => b.addEventListener('change', render));
+      lock.addEventListener('change', render);
+      render();
+    }
+  }
+  customElements.define('pr16-determinism', Pr16Determinism);
+</script>
+
+<style>
+  .p16d-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 18px; }
+  .p16d-col { display: flex; flex-direction: column; gap: 8px; }
+  .p16d-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p16d-ctl, .p16d-lock { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); cursor: pointer; font-size: 14px; line-height: 1.4; }
+  .p16d-ctl input, .p16d-lock input { margin-top: 3px; accent-color: var(--ll); flex: none; width: 16px; height: 16px; }
+  .p16d-ctl.locked { opacity: 0.45; cursor: not-allowed; text-decoration: line-through; }
+  .p16d-lock { background: var(--lavender); border-style: dashed; margin-top: 6px; }
+  .p16d-src { border: 2px solid var(--ll); padding: 8px 10px; background: var(--paper); transition: opacity 0.35s, border-color 0.35s; }
+  .p16d-srch { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .p16d-srch b { font-size: 14px; }
+  .p16d-srch em { font-style: normal; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; flex: none; }
+  .p16d-srch [data-open] { color: var(--ll); }
+  .p16d-srch [data-closed] { display: none; color: var(--ink-2); }
+  .p16d-src p { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+  .p16d-src.off { border-color: var(--rule); opacity: 0.5; }
+  .p16d-src.off [data-open] { display: none; }
+  .p16d-src.off [data-closed] { display: inline; }
+  .p16d-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .p16d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .p16d-grid { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .p16d-src { transition: none; } }
+</style>

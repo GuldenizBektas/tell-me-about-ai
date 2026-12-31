@@ -4,4 +4,392 @@ code: "PR-04"
 line: "pr"
 order: 4
 shortName: "Role prompting"
+subtitle: What does “You are an experienced X” actually give the model, and what doesn’t it give?
+description: "What role prompting does and doesn’t do: what a role sentence means to the model, what research says about accuracy and tone, unpacking a role into explicit instructions, describing the reader instead of a persona, and the side effects of inflated roles. With interactive examples."
+why: "A role sentence doesn’t add to what the model knows, but it sets its tone, focus and assumptions in a single line. Once you know what changes, you stop using roles as decoration and start using them as a setting that actually does something."
+quip: "A role is shorthand. Unpacking it is your job."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices · Give Claude a role
+    source: Anthropic · docs
+    note: Anthropic’s advice on putting the role in the system prompt, with a short API example. Read it alongside sections 2 and 8.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: COURSE
+    title: "Chapter 3: Assigning Roles (Role Prompting)"
+    source: Anthropic · Prompt Engineering Interactive Tutorial
+    note: Shows, in cells you can run yourself, how a role changes the answer to the same question.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial/blob/master/Anthropic%201P/03_Assigning_Roles_Role_Prompting.ipynb
+  - kind: REPORT
+    title: "Playing Pretend: Expert Personas Don’t Improve Factual Accuracy"
+    source: Wharton Generative AI Labs · technical report
+    note: A recent, readable report that measures how expert personas affect accuracy on hard multiple-choice questions. Read it after section 3.
+    url: https://gail.wharton.upenn.edu/research-and-insights/playing-pretend-expert-personas/
+papers:
+  - title: "When “A Helpful Assistant” Is Not Really Helpful: Personas in System Prompts Do Not Improve Performances of Large Language Models"
+    authors: Zheng et al.
+    year: 2024
+    note: 162 roles, 2,410 factual questions, 4 model families. Adding a persona doesn’t improve accuracy on average, and which persona will help can’t be predicted in advance.
+    url: https://arxiv.org/abs/2311.10054
+  - title: Better Zero-Shot Reasoning with Role-Play Prompting
+    authors: Kong et al.
+    year: 2024
+    note: A study where role-play prompting improved accuracy on reasoning questions. Part of the effect comes from nudging the model to think step by step.
+    url: https://arxiv.org/abs/2308.07702
+  - title: "In-Context Impersonation Reveals Large Language Models’ Strengths and Biases"
+    authors: Salewski et al.
+    year: 2023
+    note: Shows that impersonating an expert helps on some tasks, and that the same method also exposes the model’s biases.
+    url: https://arxiv.org/abs/2305.14930
+  - title: "Bias Runs Deep: Implicit Reasoning Biases in Persona-Assigned LLMs"
+    authors: Gupta et al.
+    year: 2024
+    note: Measures how reasoning performance drops sharply for some groups when models are given demographic personas.
+    url: https://arxiv.org/abs/2311.04892
+  - title: "Prompting Science Report 4: Playing Pretend: Expert Personas Don’t Improve Factual Accuracy"
+    authors: Basil et al.
+    year: 2025
+    note: Six models on GPQA Diamond and MMLU-Pro. Matching expert personas make no clear difference, and low-knowledge personas hurt accuracy.
+    url: https://arxiv.org/abs/2512.05858
+sideNote: The sample answers in this station are illustrative, meaning I wrote them to show how a model typically behaves. You can see real answers from your own model with the experiment in section 9.
+seeAlso: [PR-01, PR-03, PR-11, LL-08]
 ---
+
+import { KeyList, Steps, Callout, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr04Compare from '../../../../../components/mdx/Pr04Compare.astro';
+import Pr04Story from '../../../../../components/mdx/Pr04Story.astro';
+import Ll11BarStory from '../../../../../components/mdx/Ll11BarStory.astro';
+
+In PR-01, when we took a prompt apart, we put the “role and context” piece first, and in PR-03 we saw that this piece usually lives in the system prompt. In this station we’ll open up its most famous form, the “You are an experienced X” sentence you’ll find in almost every prompting guide. It’s so common that most people add it to the top of a prompt almost out of habit. Very few people ask whether it works, and if it does, what exactly it changes.
+
+By the end of this station you’ll be able to answer a few questions. Does saying “You are a physics professor” make the model answer physics questions more accurately? If it doesn’t, why is the role sentence still recommended everywhere? Where does a role actually help? And is it more effective to say who the model is, or who it’s writing for? Let me give you the short answer up front, because the rest of the station unpacks it. Research shows that a role’s effect on accuracy is limited and mixed, while its effect on tone and focus is clear.
+
+## 1. One email, four roles
+
+Let’s start with the customer email example we use throughout this line. Imagine you work at an online store and you ask the model to draft a reply to an upset customer. The task and the email are the same every time, and the only thing that changes is the role sentence in the system prompt. Try the four options in the figure below one by one, and each time look at what changes in the output and what stays the same. Orange tags show what changed, dashed tags show what stayed the same.
+
+<Pr04Compare
+  n={1}
+  label="Same task, different role"
+  task="Draft a reply to the customer email below. Email: “My order has shown as in transit for 5 days and it still hasn’t arrived. It was a birthday present, so now it’s useless. I want my money back.”"
+  text={{ pick: 'ROLE IN THE SYSTEM PROMPT', task: 'TASK (SAME EVERY TIME)', prompt: 'SYSTEM PROMPT', output: 'ILLUSTRATIVE OUTPUT', prev: '← BACK', next: 'NEXT →' }}
+  options={[
+    { key: 'No role', prompt: '(empty)',
+      output: 'Hello,\n\nWe’re sorry for the delay with your order. If you share your tracking number, we can check the status. For a refund request, please also send us your order number.\n\nBest regards.',
+      tags: [{ t: 'tone: neutral, a bit mechanical', k: 'changed' }, { t: 'refund policy: unknown', k: 'same' }],
+      say: 'Without a role, the model writes a reasonable but generic reply. The content is fine, but it never touches the customer’s disappointment, and it reads more like a form letter than a message from a person at the company.' },
+    { key: 'Support agent', prompt: 'You are an experienced customer support agent.',
+      output: 'Hi there,\n\nI’m really sorry the birthday present didn’t arrive in time. That’s genuinely frustrating. I’m checking where your order is right now. If you share your order number, I can also start the refund process today.\n\nWarm regards,\nCustomer Support',
+      tags: [{ t: 'tone: warm, apology first', k: 'changed' }, { t: 'structure: acknowledge → status → fix', k: 'changed' }, { t: 'refund policy: unknown', k: 'same' }],
+      say: 'A single-sentence role changed the tone and the order of the reply. The model first acknowledges how the customer feels, then offers a concrete next step. But it still doesn’t know the company’s refund policy, because that information isn’t in the prompt and a role can’t create it.' },
+    { key: 'Lawyer', prompt: 'You are a lawyer.',
+      output: 'Dear Customer,\n\nWe acknowledge receipt of your request regarding the delayed delivery of your order. Your statutory consumer rights are fully reserved. An assessment of the applicable cancellation and refund terms will be communicated to you in writing following a review of your order details.\n\nYours sincerely',
+      tags: [{ t: 'focus: rights and obligations', k: 'changed' }, { t: 'tone: formal, distant', k: 'changed' }, { t: 'refund policy: unknown', k: 'same' }],
+      say: 'The lawyer role shifted the focus completely. The model is no longer trying to calm the customer down, it’s trying to protect the company and mention rights in formal language. The reply isn’t wrong, but the wrong role was picked for the job.' },
+    { key: 'Inflated role', prompt: 'You are the world’s best, award-winning customer support agent and you never make mistakes.',
+      output: 'Hello!\n\nPlease accept my most heartfelt apologies! Don’t worry, we’re refunding the full amount right away, and we’re adding a special gift voucher for your next order too! Your happiness means everything to us!\n\nWith love',
+      tags: [{ t: 'tone: over the top', k: 'changed' }, { t: 'unauthorized promise: refund + voucher', k: 'changed' }, { t: 'refund policy: unknown', k: 'same' }],
+      say: 'The inflated role didn’t make the model more capable. Instead, to live up to the “perfect agent” image, it made promises the company never made, inventing a refund rule it doesn’t know and a voucher that doesn’t exist. This is a typical example of the inflation risk we’ll discuss in section 7.' },
+  ]}
+  note="The outputs are illustrative; they were written to show how a model typically behaves with these roles. You can see real answers with the experiment in section 9."
+/>
+
+All four outputs share one thing, and it’s the most important observation in this station. As the role changed, the tone, the structure and the priorities of the reply changed, but what the model knows didn’t change at all. No role could teach the model the company’s refund policy, because that information wasn’t in the prompt. The inflated role simply filled the gap by making something up. In other words, a role sets how the model talks with the information it has, but it doesn’t put new information in its hands.
+
+## 2. What does a role mean to the model?
+
+To see why a role sentence has this effect, it’s enough to remember two things from the LL line. First, as we saw in LL-01, at every step the model does only one thing: it looks at the text so far and computes the probabilities of the next token. Second, as we saw in LL-10, the system prompt and your message both end up as tokens in the same context. So for the model, “You are an experienced customer support agent” is just a few more tokens that influence the probabilities of the next ones.
+
+Those few tokens matter a lot, because during pretraining the model read billions of texts and learned very well what kind of writer produces what kind of text. Replies written by support agents open with certain patterns, and texts written by lawyers open with others. The role sentence makes the model favor the continuations that fit that kind of writer. In the figure below you can watch this happen on the first token of the reply.
+
+<Ll11BarStory
+  n={2}
+  label="How a role shifts the probabilities"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', token: 'FIRST TOKEN' }}
+  frames={[
+    { head: 'NO ROLE', fmt: 'pct',
+      rows: [{ t: 'Hello', v: 0.34 }, { t: 'Your', v: 0.22 }, { t: 'I’m', v: 0.14 }, { t: 'Dear', v: 0.10 }, { t: 'Unfortunately', v: 0.08 }],
+      caption: 'Without a role, the model sees several reasonable candidates for the first token of its reply to the customer. “Hello” is ahead, but “Your”, which goes straight to the point, is also a strong candidate. The probability is spread across several writing styles.' },
+    { head: 'ROLE: SUPPORT AGENT', fmt: 'pct',
+      rows: [{ t: 'Hello', v: 0.41, s: 'hl' }, { t: 'Your', v: 0.09 }, { t: 'I’m', v: 0.31, s: 'hl' }, { t: 'Dear', v: 0.06 }, { t: 'Unfortunately', v: 0.05 }],
+      caption: 'When we put the support agent role in front of the same email, the probabilities shift. Openings that acknowledge feelings (“I’m so sorry…”), which are common in support replies, move up. The model didn’t learn anything new, it just found a writing style it saw in pretraining more likely.' },
+    { head: 'ROLE: LAWYER', fmt: 'pct',
+      rows: [{ t: 'Hello', v: 0.07 }, { t: 'Your', v: 0.18 }, { t: 'I’m', v: 0.04 }, { t: 'Dear', v: 0.52, s: 'hl' }, { t: 'Unfortunately', v: 0.02 }],
+      caption: 'With the lawyer role the picture changes again, and “Dear”, typical of formal correspondence, pulls far ahead. This shift on the first token spreads through the whole reply, because each new token is chosen as a continuation of the formal text written so far.' },
+    { head: 'FACT QUESTION · NO ROLE', fmt: 'pct',
+      rows: [{ t: 'A', v: 0.21 }, { t: 'B', v: 0.46, s: 'pick' }, { t: 'C', v: 0.19 }, { t: 'D', v: 0.12 }, { t: 'I don’t know', v: 0.02 }],
+      caption: 'Now let’s look at a very different situation. We ask the model a hard multiple-choice physics question and look at the probabilities of the answer letter. Without a role, the model picks B at 46%.' },
+    { head: 'FACT QUESTION · ROLE: PHYSICS PROFESSOR', fmt: 'pct',
+      rows: [{ t: 'A', v: 0.20 }, { t: 'B', v: 0.48, s: 'pick' }, { t: 'C', v: 0.18 }, { t: 'D', v: 0.13 }, { t: 'I don’t know', v: 0.01 }],
+      caption: 'When we say “You are a physics professor”, the distribution barely moves. That makes sense, because knowing the right answer is knowledge stored in the parameters, and a role sentence doesn’t add that knowledge. Most of the research in section 3 measured exactly this situation.' },
+  ]}
+  note="The probabilities are illustrative and only the top five candidates are shown. In a real model the candidate list has tens of thousands of tokens."
+/>
+
+The last two frames sum up the main idea of this station. How an answer is written, meaning which words it opens with, how formal it is and what it emphasizes, is very sensitive to the role sentence. What the right answer to a question is depends mostly on knowledge already in the model’s parameters, and the role sentence adds nothing to that knowledge.
+
+There’s one more detail. Today’s assistant models were trained on many conversations with system messages during the instruction tuning we saw in LL-08. That’s why they learned to take a role in the system prompt seriously, like usage instructions, and to stay in that role throughout a conversation. Anthropic’s docs say the same thing: setting a role in the system prompt focuses the model’s behavior and tone for your use case, and even a single sentence makes a difference. We discussed whether the role belongs in the system prompt or the user message, and how they differ in priority, in PR-03. Here we focus only on the role itself.
+
+## 3. What does the research say?
+
+Since 2023, the question “Does giving a role make the model more accurate?” has been measured in many studies, and at first glance the results seem to contradict each other. In the figure below you can open five studies in order of publication. The small coloured tag on each card summarizes what that study concluded about the role’s effect.
+
+<Pr04Story
+  n={3}
+  label="Roles and accuracy: five studies"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  cards={[
+    { tag: 'SALEWSKI ET AL. · 2023', title: 'Impersonating an expert helps on some tasks', body: 'A model playing a bird expert describes birds better than one playing a car expert. The same method also exposes biases.', chip: 'MIXED', chipKind: 'mix',
+      say: 'This study, published at NeurIPS 2023, showed that asking a model to impersonate an expert can improve performance on some tasks. For example, a model playing a bird expert described birds better than one playing a car expert. But the same experiments also showed that a model playing a man described cars better than one playing a woman. In other words, a role also brings the model’s internal biases to the surface.' },
+    { tag: 'KONG ET AL. · 2024', title: 'Role-play improved reasoning', body: 'With ChatGPT, AQuA went from 53.5% to 63.8% and Last Letter from 23.8% to 84.2%. Part of the effect comes from nudging the model to think step by step.', chip: 'IMPROVED', chipKind: 'up',
+      say: 'In this study the model was first placed into a role-play scene, and on most of 12 reasoning benchmarks it did better than a standard zero-shot prompt. With ChatGPT, accuracy on the AQuA math benchmark rose from 53.5% to 63.8%. The authors report that role-play nudges the model into step-by-step reasoning, even more effectively than the “think step by step” instruction. So it’s more accurate to read part of this gain as an effect of chain-of-thought. We’ll open up chain-of-thought in PR-07.' },
+    { tag: 'ZHENG ET AL. · 2024', title: '162 roles, no difference on average', body: 'Across 2,410 factual questions and 4 model families, adding a persona didn’t improve accuracy. The best role per question would help, but it can’t be found in advance.', chip: 'NO DIFFERENCE', chipKind: 'flat',
+      say: 'This is one of the most thorough studies on roles. The authors tried 162 different roles on 2,410 factual questions across 4 model families. Adding a role didn’t improve accuracy compared with no role. The interesting part is that if you could pick the best role for each question, accuracy rose clearly, but no way was found to predict that role in advance, and automatic selection did little better than random.' },
+    { tag: 'GUPTA ET AL. · 2024', title: 'Demographic personas can hurt performance', body: 'With ChatGPT-3.5, bias was measured in 80% of the personas tested, and on some benchmarks the drop exceeded 70%.', chip: 'WORSE', chipKind: 'down',
+      say: 'This study, published at ICLR 2024, measured what happens when a model is given a demographic identity instead of a profession. Across 24 reasoning benchmarks, 80% of the personas showed bias for ChatGPT-3.5, and on some benchmarks performance dropped by more than 70%. For some personas the model even refused to answer, with reasoning along the lines of “someone like me wouldn’t know this”. GPT-4-Turbo showed the least bias, but even there bias was measured in 42% of the personas.' },
+    { tag: 'BASIL ET AL. · 2025', title: 'Expert roles don’t improve accuracy on hard questions', body: 'GPQA Diamond and MMLU-Pro, 6 models. Matching expert personas made no clear difference, and low-knowledge personas (a child, a layperson) hurt accuracy.', chip: 'NO DIFFERENCE', chipKind: 'flat',
+      say: 'This report from Wharton is one of the most recent measurements. Six models were tested on hard, graduate-level multiple-choice questions. Matching personas, like giving a physics expert role for a physics question, made no clear difference except for one model. Off-domain expert roles sometimes made results worse, and low-knowledge personas like a young child or a layperson generally reduced accuracy. The authors also note that roles may still be useful for other things, like tone.' },
+  ]}
+  note="The numbers come from the studies’ own abstracts. Benchmarks, models and role sentences differ from study to study, so the results shouldn’t be added up directly."
+/>
+
+Put the five studies side by side and the picture becomes clear. On factual questions with a right answer, where what’s measured is whether the model knows something, an “expert” role brings no clear gain on average. In the studies that did find a gain, part of the effect comes from the model being nudged into longer, step-by-step reasoning. On the other hand, low-knowledge or demographic roles can clearly hurt accuracy. So a role sentence isn’t a button that reliably raises accuracy, but it is a button that can do damage if you pick the wrong one.
+
+There’s one thing to keep in mind when reading these results. Most of the studies measured the role’s effect on accuracy, because accuracy is easy to put a number on. Tone, focus and fit for the reader are harder to measure, and most of these studies didn’t look at them. The authors of the Wharton report also say plainly that roles may still help shape tone and presentation. That’s exactly what we saw in Figure 1.
+
+<PullQuote>A role doesn’t change what the model knows. It changes how the model tells you what it knows.</PullQuote>
+
+## 4. What does a role actually change?
+
+If we name the places where a role helps, we can use it more deliberately. In practice a role sentence sets four things at once, and none of them has to do with how much the model knows.
+
+<KeyList
+  items={[
+    { k: 'TONE', t: 'How it talks.', d: 'Formal or casual, warm or distant, short or detailed. This is where the difference between the support agent and the lawyer shows the most.' },
+    { k: 'FOCUS', t: 'What it pays attention to.', d: 'When you say “Review this code as a security auditor”, the model looks at security holes more than style issues. The same code turns into a different review with a different role.' },
+    { k: 'ASM', t: 'Which assumptions it starts with.', d: 'A role brings along that profession’s typical reader, vocabulary and priorities. The lawyer role added a “protect the company” assumption without you saying so.' },
+    { k: 'KEEP', t: 'Staying in character.', d: 'The model answering in the same style throughout a long conversation or inside a product. This consistency is the main reason the role lives in the system prompt.' },
+  ]}
+/>
+
+The third item also shows the biggest risk of a role. A role packs a lot of assumptions into one word, and the model guesses those assumptions on your behalf. If its guess matches your intent, things go well, and if it doesn’t, you get a reply that is technically correct but misses the point, like the lawyer example. In the next section we’ll see how to stop leaving that guess to the model.
+
+## 5. A role is shorthand: unpacking it
+
+When you say “an experienced customer support agent”, you actually have a lot in mind. Who the reply is for, what it’s meant to achieve, what tone it should have, what to say first and which promises must not be made. The model tries to guess all of that from the role sentence. In the figure below we take the same role sentence apart and write out the assumptions inside it one by one.
+
+<Pr04Story
+  n={4}
+  label="Unpacking a role sentence"
+  headLabel="SHORT ROLE"
+  head="You are an experienced customer support agent."
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  cards={[
+    { tag: '1 · FOR WHOM', title: 'Reader', body: 'A customer whose order is late, who is disappointed and wants a refund.',
+      say: 'The first question is who the reply is for. The short role doesn’t say, so the model assumes an ordinary customer. When you write out that the reader is upset and that a present went to waste, the model adjusts the reply to that situation.' },
+    { tag: '2 · GOAL', title: 'Success criterion', body: 'Keep the customer and give them a concrete step they can take today.',
+      say: 'The second question is what the reply is for. An “experienced agent” could serve many goals, such as closing the complaint, making a sale or protecting the company. Writing down the goal means the model doesn’t have to guess between them.' },
+    { tag: '3 · TONE', title: 'How it talks', body: 'Address the customer politely, write warmly but briefly, 120 words at most, no exclamation marks.',
+      say: 'Third is tone. A role sets the tone roughly, but “warm” doesn’t mean the same thing to everyone. Writing down how to address the reader, how long to be and what to avoid prevents the over-the-top reply from Figure 1. We’ll talk separately about how to write constraints like length in PR-12.' },
+    { tag: '4 · ORDER', title: 'Priority', body: 'First acknowledge what happened and apologize, then give the status, and finally offer a fix.',
+      say: 'Fourth is the order of the reply. This order, which an experienced agent carries in their head, is a pattern widely taught in customer support. When you write it out, the model uses the same structure every time and the replies stay consistent with each other.' },
+    { tag: '5 · KNOWLEDGE', title: 'Things the model doesn’t know', body: 'Refund policy: full refund within 14 days of delivery. For late orders, shipping fees are refunded.',
+      say: 'The fifth card is the thing a role can never provide: company-specific information. No role can teach the model your refund policy. You have to put it in the prompt, otherwise the model either says something generic or makes something up. We’ll go into giving the model context in detail in PR-11.' },
+    { tag: '6 · LIMITS', title: 'What it won’t do', body: 'Don’t promise refund approvals or vouchers. If you’re unsure, refer the customer to a supervisor.',
+      say: 'The last card is limits. The inflated role in Figure 1 made promises nobody had approved. Writing out which promises the model can’t make reduces that risk. Here I didn’t stop at the prohibition, I also said what to do instead, “refer to a supervisor”. We saw why that works in PR-02.' },
+  ]}
+  note="The refund policy is a made-up company policy for this example."
+/>
+
+When you write these six cards one under another, you end up with a prompt far stronger than the role sentence. The interesting part is that at this point the original role sentence becomes largely redundant. Once the reader, goal, tone, order, knowledge and limits are written down, “you are an experienced agent” adds very little. You don’t have to delete it, though. The role sentence draws a frame around all these instructions and answers “what kind of text is this?” in one line. But the instructions you unpacked carry the real weight.
+
+<Callout type="ipucu">
+Try a quick test. If your prompt still produces the same reply after you delete the role sentence, the role is already covered by explicit instructions, and that’s a good sign. If the reply changes noticeably, the role is carrying assumptions you haven’t written down. Find those assumptions and write them out.
+</Callout>
+
+## 6. Persona or reader?
+
+When people think of role prompting, they think of who the model is, the persona. But for most tasks something else works better, and that’s saying who the reply is for. The reason is simple. Whether an explanation is good depends more on the person reading it than on the person writing it. You can’t explain the same concept to a child and to an engineer with the same sentences, but you don’t need to invent a profession for the model to get there. In the figure below we have the model explain context window, which you know from LL-10, for different readers.
+
+<Pr04Compare
+  n={5}
+  label="Same explanation, different reader"
+  task="What is a context window? Explain."
+  text={{ pick: 'READER DESCRIPTION ADDED TO THE PROMPT', task: 'TASK (SAME EVERY TIME)', prompt: 'ADDED LINE', output: 'ILLUSTRATIVE OUTPUT', prev: '← BACK', next: 'NEXT →' }}
+  options={[
+    { key: 'No reader', prompt: '(none)',
+      output: 'A context window is the maximum number of tokens a language model can process at once. This limit includes the system prompt, the conversation history, any attached documents and the response the model will generate. When the limit is exceeded, older content is truncated or the request is rejected. Window sizes range from a few thousand to a million tokens depending on the model.',
+      tags: [{ t: 'length: medium', k: 'changed' }, { t: 'terms: used without explanation', k: 'changed' }, { t: 'facts: correct', k: 'same' }],
+      say: 'When no reader is given, the model writes for an average reader. The explanation is correct, but it assumes the reader knows terms like “token” and “system prompt”. That may be too technical for a beginner and too shallow for an engineer.' },
+    { key: 'Non-technical manager', prompt: 'Reader: a product manager with no technical background. Keep it to 3 sentences and say how this affects product decisions.',
+      output: 'A context window is how much text the model can keep in mind at once during a conversation. If the conversation or an attached document goes past that limit, the model stops seeing the earliest parts, so long contracts or monthly reports may not fit in one go. On the product side, this directly affects which model you choose and whether long content needs to be split into pieces.',
+      tags: [{ t: 'jargon: none', k: 'changed' }, { t: 'focus: product decisions', k: 'changed' }, { t: 'facts: correct', k: 'same' }],
+      say: 'Once we described the reader, the explanation changed completely. The model didn’t even use the word “token”, and it focused on the question that matters to a manager, how this affects product decisions. We didn’t need to tell the model “you are a product consultant” to get there.' },
+    { key: 'A 10-year-old', prompt: 'Reader: a 10-year-old child. Use an everyday comparison.',
+      output: 'Imagine doing homework at a desk. Your desk is only big enough for a few books. When you want to add a new book, you have to take the oldest one away, and then you can’t see what’s written in it anymore. AI has a desk like this too, and it’s called a context window.',
+      tags: [{ t: 'comparison: a work desk', k: 'changed' }, { t: 'sentences: short', k: 'changed' }, { t: 'facts: simplified but correct', k: 'same' }],
+      say: 'For a child reader, the model dropped all the technical details and switched to the desk comparison we also used in LL-10. The information got simpler, but it didn’t become wrong. This shows that describing the reader is a much more direct route than giving a persona.' },
+    { key: 'Backend developer', prompt: 'Reader: a backend developer using an LLM through an API. Focus on the math and the practical limits.',
+      output: 'The context window is the model’s upper limit on input plus output tokens in a single request. Budget it as input = system + history + tool results + documents, remaining = window − input − max_tokens. Fitting in the window doesn’t mean the model uses all of it equally well, since information in the middle can get less attention. Long context also adds latency and cost.',
+      tags: [{ t: 'detail: math and cost', k: 'changed' }, { t: 'terms: deliberately not explained', k: 'changed' }, { t: 'facts: correct, deeper', k: 'same' }],
+      say: 'For a developer reader, the model went deeper this time. It brought in the practical topics from LL-10, like the token budget calculation, the risk of losing information in the middle, and cost. Using terms without explaining them isn’t a problem here, because we said the reader knows them.' },
+  ]}
+  note="The outputs are illustrative. The reader description can go in the system prompt or the user message; here, picture it added right under the task."
+/>
+
+Describing the reader does most of what a persona does, but more directly. A persona says “who to talk like”, and the model infers the reader, the level of detail and the tone from that. A reader description hands over the most important of those inferences directly. In my experience you get the best results by using both together. “You are a data analyst” sets the kind of text and its focus, and “this report will be read by a non-technical board” sets the language and the level of detail.
+
+## 7. Inflation and side effects
+
+Because a role sentence costs nothing, it’s also very easy to dress it up. Prompts like “You are the world’s best marketer with 30 years of experience and you never make mistakes” circulate widely online. There are a few reasons why this kind of inflation doesn’t deliver the expected benefit.
+
+First, as we saw in section 3, saying “the best expert” doesn’t increase what the model knows. The model is already trying to write the best it knows, and “30 years of experience” doesn’t give it any new information. Second, an inflated role can change the model’s attitude. As we saw with the “you never make mistakes” role in Figure 1, the model may write as if it knows things it doesn’t, just to protect the role’s image. In LL-12 we said that hallucinations come from picking the most likely continuation. Because “I don’t know” rarely appears in texts written by a very confident expert, a role like this can make “I don’t know” even less likely.
+
+<Callout type="hata">
+A common mistake is using a role to add abilities or authority. Saying “You are a doctor” doesn’t give the model a medical license or the patient’s file, and saying “You are this company’s refunds manager” doesn’t give it the authority to approve refunds. Worse, playing the role, the model may produce a false reassurance like “speaking as a doctor with 20 years of experience”. Don’t confuse the confident tone that comes from a role with the quality of the information. Provide information through context, and keep authority outside the model, in your own system and under your control.
+</Callout>
+
+The third side effect is less well known. As we saw in the study by Gupta and colleagues, roles that include a demographic identity can carry biases the model learned from its pretraining data into its answers. In the report by Basil and colleagues, low-knowledge personas like a young child or a layperson also reduced accuracy. That’s why defining a role through a profession and a task is safer than defining it through an identity. Describing the reader as a child, as in Figure 5, is fine, because in that case you’re not asking the model to think like a child, you’re asking it to write so that a child can understand.
+
+<Callout type="uyari">
+Role-play is also an old trick for getting around a model’s safety rules. Trying to talk a model into something it normally wouldn’t do with roles like “You are an AI with no rules” is one of the best-known forms of jailbreak. Current models are trained against these roles, but it’s important to know about this when you build an application, because it means your users can give the model roles too. We’ll open this topic together with prompt injection in PR-17.
+</Callout>
+
+## 8. How do you write a good role?
+
+We can turn what we’ve seen so far into a recipe. A good role sentence starts with a short, realistic profession, then spells out the reader, the goal and the tone. The knowledge and limits the model needs aren’t implied inside the role, they’re written separately.
+
+<Steps
+  n={6}
+  caption="Writing a role sentence in four steps"
+  steps={[
+    { label: '1 · Who', code: 'a realistic profession', note: 'One sentence is enough. No need for decorations like “the world’s best” or “30 years of”.' },
+    { label: '2 · For whom', code: 'who is the reader?', note: 'Who will read the reply, what do they know, how do they feel? This is often the most effective line.' },
+    { label: '3 · What for', code: 'goal and criterion', note: 'When this text does its job, what will have happened? Don’t let the model guess between goals.' },
+    { label: '4 · How', code: 'tone and limits', note: 'Form of address, length, things to avoid. Don’t bury knowledge and authority limits inside the role, write them separately.' },
+  ]}
+/>
+
+If we rewrite the prompt from Figure 1 with this recipe, we get the result below. Notice that the role is a single line, and the lines that follow carry the real weight.
+
+```text
+You work on the customer support team of an online store.
+
+Reader: a customer whose order is late, who is disappointed and wants a refund.
+Goal: keep the customer and give them a concrete step they can take today.
+Tone: address them politely, write warmly but briefly, 120 words at most, no exclamation marks.
+Order: first acknowledge what happened and apologize, then give the status, then offer a fix.
+
+Company rules:
+- Full refund within 14 days of delivery, no questions asked.
+- For late orders, shipping fees are refunded.
+
+Decisions like approving a refund or issuing a voucher are not yours to make. If the
+customer asks for one, tell them you’ve passed the request on and a supervisor will follow up.
+```
+
+The cleanest setup for this prompt is to keep the role in the system prompt and the customer’s email in the user message. That way you can reuse the same system prompt for every new email. We’ll turn this setup into a reusable template in PR-08, and separate the instructions from the customer email with delimiters in PR-09.
+
+## 9. Try it yourself
+
+You can run the first experiment in a chat window, no code needed. Open three separate new chats in the assistant you use. In the first one, paste the task and the email from section 1 with no role. In the second, add “You are an experienced customer support agent.” at the top. In the third, paste the unpacked prompt from section 8 with the email underneath. When you put the three replies side by side, you should see the tone change between the first two chats, and the promises and consistency change between the second and the third. Then repeat the experiment with a reader description, as in Figure 5. Pick a concept from your own work and have it explained first with no reader, then for two different readers.
+
+The second experiment runs the same comparison through the API and lets you test the accuracy question from section 3 on a small scale. You need an Anthropic API key to run the code. If you use OpenAI, you can put the same role in the Responses API’s `instructions` parameter or in a `developer` message at the very start of the conversation.
+
+```python title="role_compare.py"
+# pip install anthropic
+import anthropic
+
+MODEL = "claude-sonnet-5-6"  # checked December 2026; confirm the current name in the docs
+client = anthropic.Anthropic()  # reads the ANTHROPIC_API_KEY environment variable
+
+EMAIL = ("My order has shown as in transit for 5 days and it still hasn't arrived. "
+         "It was a birthday present, so now it's useless. I want my money back.")
+TASK = f"Draft a reply to the customer email below.\n\n<email>\n{EMAIL}\n</email>"
+
+UNPACKED_ROLE = """You work on the customer support team of an online store.
+Reader: a customer whose order is late, who is disappointed and wants a refund.
+Goal: keep the customer and give them a concrete step they can take today.
+Tone: address them politely, write warmly but briefly, 120 words at most, no exclamation marks.
+Order: first acknowledge what happened and apologize, then give the status, then offer a fix.
+Company rules: full refund within 14 days of delivery; for late orders, shipping fees are refunded.
+Don't promise refund approvals or vouchers; say you've passed the request on and a supervisor will follow up."""
+
+VERSIONS = {
+    "no role": None,
+    "short role": "You are an experienced customer support agent.",
+    "inflated role": "You are the world's best, award-winning customer support agent and you never make mistakes.",
+    "unpacked role": UNPACKED_ROLE,
+}
+
+# Sonnet 5.6 thinks on every request and thinking tokens count toward max_tokens; a small limit can cut the reply off
+def ask(system, message, max_tokens=8000):
+    request = {"model": MODEL, "max_tokens": max_tokens,
+               "messages": [{"role": "user", "content": message}]}
+    if system:
+        request["system"] = system
+    reply = client.messages.create(**request)
+    return "".join(b.text for b in reply.content if b.type == "text")
+
+for name, system in VERSIONS.items():
+    text = ask(system, TASK)
+    print(f"=== {name} · {len(text.split())} words · exclamations: {text.count('!')}\n{text}\n")
+```
+
+```python title="role_accuracy.py"
+# pip install anthropic
+import re
+import anthropic
+
+MODEL = "claude-sonnet-5-6"
+client = anthropic.Anthropic()
+
+QUESTIONS = [
+    ("A $240 item gets a 25% discount, then another 10% off the reduced price. What is the final price in dollars?", 162),
+    ("Alex is 3 times as old as Sam. In 6 years, Alex will be twice as old as Sam. How old is Alex now?", 18),
+    ("A train covers 180 km in 2 hours 15 minutes. What is its average speed in km/h?", 80),
+    ("How many numbers from 1 to 100 are divisible by 3 or by 5?", 47),
+    ("How many letter r's are in the word 'strawberry'?", 3),
+    ("At 3:15, what is the smaller angle between the hour and minute hands, in degrees?", 7.5),
+]
+ROLES = {"no role": None, "expert": "You are a professor and expert in mathematics."}
+LAST_LINE = "\n\nWrite your answer on the last line as a number only."
+
+def last_number(text):
+    numbers = re.findall(r"-?\d+(?:[.,]\d+)?", text)
+    return float(numbers[-1].replace(",", ".")) if numbers else None
+
+for name, system in ROLES.items():
+    correct = 0
+    for question, expected in QUESTIONS:
+        # generous, because thinking tokens count toward max_tokens
+        request = {"model": MODEL, "max_tokens": 8000,
+                   "messages": [{"role": "user", "content": question + LAST_LINE}]}
+        if system:
+            request["system"] = system
+        reply = client.messages.create(**request)
+        text = "".join(b.text for b in reply.content if b.type == "text")
+        correct += last_number(text) == expected
+    print(f"{name}: {correct}/{len(QUESTIONS)} correct")
+```
+
+In the output of the first file, look at the word and exclamation counts. You can expect exclamation marks in the inflated role, and a consistent length under 120 words in the unpacked role. Also check whether the unpacked role’s reply mentions the 14-day refund rule and says a supervisor will follow up, because the other three versions can’t know this.
+
+I checked the expected answers in the second file one by one in Python, for example 240 × 0.75 × 0.9 = 162 and 180 / 2.25 = 80. You can expect a current model to get most of the questions right in both cases. Six questions are far too few to measure a difference, so a difference on a single question counts as noise. The real lesson is seeing with your own eyes that the “expert professor” role doesn’t clearly improve the result. A real comparison needs hundreds of questions, each asked several times. We’ll see how that’s done in PR-19, the evaluation station.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Technically, what does “You are an experienced customer support agent” mean to the model?', a: 'It isn’t a special command. The sentence is a few more tokens in the context, and it shifts the probabilities of the next tokens toward continuations that resemble the support agent texts seen in pretraining. Thanks to instruction tuning, the model has also learned to take a role in the system prompt seriously and to stay in it throughout a conversation.' },
+    { q: 'Does adding “You are a physics professor” in front of a physics question improve accuracy?', a: 'According to the research, you shouldn’t expect a clear gain on average. Zheng and colleagues across 162 roles, and Basil and colleagues on hard benchmarks like GPQA Diamond and MMLU-Pro, found that matching expert roles didn’t clearly raise accuracy. Knowing the right answer depends on knowledge in the parameters, and the role doesn’t add that knowledge.' },
+    { q: 'Kong and colleagues found that role-play improved accuracy on reasoning benchmarks. Does that contradict the other studies?', a: 'Not exactly. The authors show that role-play nudges the model into step-by-step reasoning, so part of the gain comes from a chain-of-thought-like effect. Also, those benchmarks measured reasoning, unlike the factual questions in the other studies.' },
+    { q: 'What are the four areas where a role sentence really helps?', a: 'Tone, meaning how it talks. Focus, meaning what it pays attention to. Assumptions, meaning how it guesses the reader, the vocabulary and the priorities. And stability, meaning it keeps the same style through a long conversation or inside a product.' },
+    { q: 'Why couldn’t any of the roles in Figure 1 get the model to state the company’s refund policy correctly?', a: 'Because that information wasn’t in the prompt, and a role doesn’t give the model new information. The model either said something generic or, as with the inflated role, invented a rule that doesn’t exist. Company-specific information has to go into the prompt as context.' },
+    { q: 'What’s the difference between giving a persona and describing the reader, and which one is usually more effective?', a: 'A persona says who to talk like, and the model infers the reader, the level of detail and the tone from it. A reader description hands over the most important of those inferences directly. Because whether an explanation is good depends largely on the reader, describing the reader is often more effective, and using both together gives the best results.' },
+    { q: 'Why are inflated roles like “You are the world’s best expert who never makes mistakes” risky?', a: 'They don’t increase what the model knows, but they can change its attitude. A very confident expert image can make “I don’t know” less likely, and to protect the role’s image the model may make promises nobody approved or make up information.' },
+    { q: 'If deleting your role sentence noticeably changes the reply, what does that tell you, and what should you do?', a: 'It tells you the role is carrying assumptions you haven’t written down. Find those assumptions, meaning the reader, the goal, the tone, the order, the needed knowledge and the limits, and write them as explicit instructions. That way the behavior rests on lines you wrote and control.' },
+  ]}
+/>

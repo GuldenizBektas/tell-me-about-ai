@@ -1,0 +1,134 @@
+---
+// PR-06 · Örnek seçme oyunu. Havuzdan en çok `max` örnek seçilir; şekil etiket dağılımını, kapsamı,
+// dengeyi ve çeşitliliği kontrol eder ve sonucu tam cümleyle söyler.
+//   labels: string[]; cards: { t, lab (labels indeksi), tags: string[] }[]
+//   text: { pool, chosen, dist, cover, balance, variety, ok, bad, reset, empty, few, missing, skew, same, good, full }
+//   Cümlelerdeki yer tutucular: {missing} {label} {n} {max}
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  labels: string[];
+  cards: { t: string; lab: number; tags: string[] }[];
+  max?: number;
+  text: Record<string, string>;
+  note?: string;
+}
+const { n, label, labels, cards, max = 5, text, note } = Astro.props;
+const data = JSON.stringify({ labels, cards, max, text });
+---
+
+<pr06-picker data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p6k-ctl"><button type="button" data-reset>{text.reset}</button></div>
+    <div class="p6k-grid">
+      <div class="p6k-col">
+        <span class="p6k-k">{text.pool}</span>
+        <div class="p6k-pool">
+          {cards.map((c, i) => (
+            <button type="button" class="p6k-card" data-card={i} aria-pressed="false">
+              <span class="p6k-t">{c.t}</span>
+              <span class="p6k-meta"><b>{labels[c.lab]}</b> · {c.tags.join(' · ')}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div class="p6k-col">
+        <span class="p6k-k">{text.chosen} <b data-n></b></span>
+        <div class="p6k-bars">
+          {labels.map((l, i) => (
+            <div class="p6k-bar"><span>{l}</span><i><em data-bar={i}></em></i><b data-cnt={i}>0</b></div>
+          ))}
+        </div>
+        <div class="p6k-checks">
+          <div><span>{text.cover}</span><b data-chk="cover"></b></div>
+          <div><span>{text.balance}</span><b data-chk="balance"></b></div>
+          <div><span>{text.variety}</span><b data-chk="variety"></b></div>
+        </div>
+      </div>
+    </div>
+    <p class="p6k-say" data-say aria-live="polite"></p>
+    {note && <p class="p6k-note">{note}</p>}
+  </Figure>
+</pr06-picker>
+
+<script>
+  type D = { labels: string[]; cards: { t: string; lab: number; tags: string[] }[]; max: number; text: Record<string, string> };
+  class Pr06Picker extends HTMLElement {
+    connectedCallback() {
+      const { labels, cards, max, text } = JSON.parse(this.dataset.demo!) as D;
+      const sel = new Set<number>();
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-card]')];
+      const say = this.querySelector('[data-say]')!;
+      const nEl = this.querySelector('[data-n]')!;
+      const chk = (k: string, ok: boolean | null) => {
+        const el = this.querySelector<HTMLElement>(`[data-chk="${k}"]`)!;
+        el.textContent = ok === null ? '·' : ok ? text.ok : text.bad;
+        el.className = ok === null ? '' : ok ? 'ok' : 'bad';
+      };
+      const fill = (s: string, m: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(m[k] ?? ''));
+      const render = (lastFull = false) => {
+        const chosen = [...sel].map((i) => cards[i]);
+        const cnt = labels.map((_, li) => chosen.filter((c) => c.lab === li).length);
+        nEl.textContent = `${chosen.length}/${max}`;
+        cnt.forEach((c, li) => {
+          this.querySelector<HTMLElement>(`[data-cnt="${li}"]`)!.textContent = String(c);
+          this.querySelector<HTMLElement>(`[data-bar="${li}"]`)!.style.width = `${(c / max) * 100}%`;
+        });
+        btns.forEach((b, i) => { const on = sel.has(i); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.disabled = !on && sel.size >= max; });
+        if (!chosen.length) { chk('cover', null); chk('balance', null); chk('variety', null); say.textContent = text.empty; return; }
+        const missing = labels.filter((_, li) => cnt[li] === 0);
+        const top = Math.max(...cnt);
+        const skewed = chosen.length >= 3 && top / chosen.length > 0.5;
+        const tagSet = new Set(chosen.flatMap((c) => c.tags));
+        const same = chosen.length >= 3 && tagSet.size < 3;
+        chk('cover', missing.length === 0);
+        chk('balance', chosen.length < 3 ? null : !skewed);
+        chk('variety', chosen.length < 3 ? null : !same);
+        const msgs: string[] = [];
+        if (chosen.length < 3) msgs.push(fill(text.few, { n: chosen.length }));
+        if (missing.length) msgs.push(fill(text.missing, { missing: missing.join(', ') }));
+        if (skewed) msgs.push(fill(text.skew, { label: labels[cnt.indexOf(top)] }));
+        if (same) msgs.push(text.same);
+        if (!msgs.length) msgs.push(text.good);
+        else if (lastFull) msgs.push(fill(text.full, { max }));
+        say.textContent = msgs.join(' ');
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => {
+        if (sel.has(i)) sel.delete(i); else if (sel.size < max) sel.add(i);
+        render(sel.size >= max);
+      }));
+      this.querySelector('[data-reset]')!.addEventListener('click', () => { sel.clear(); render(); });
+      render();
+    }
+  }
+  customElements.define('pr06-picker', Pr06Picker);
+</script>
+
+<style>
+  .p6k-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p6k-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+  .p6k-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .p6k-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+  .p6k-k b { color: var(--pr); }
+  .p6k-pool { display: flex; flex-direction: column; gap: 6px; }
+  .p6k-card { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); cursor: pointer; font: inherit; min-height: 44px; }
+  .p6k-card:global(.on) { border-color: var(--pr); background: #E3F0E8; box-shadow: 3px 3px 0 var(--pr); }
+  .p6k-card:disabled { opacity: 0.45; cursor: not-allowed; }
+  .p6k-t { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+  .p6k-meta { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .p6k-meta b { color: var(--pr); }
+  .p6k-bars { display: flex; flex-direction: column; gap: 6px; border: 2px solid var(--ink); background: var(--paper); padding: 10px; }
+  .p6k-bar { display: grid; grid-template-columns: 5.5em 1fr 1.5em; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 12px; }
+  .p6k-bar i { height: 12px; background: var(--lavender); display: block; }
+  .p6k-bar em { display: block; height: 100%; width: 0; background: var(--pr); transition: width 0.3s; }
+  .p6k-bar b { text-align: right; }
+  .p6k-checks { display: flex; flex-direction: column; gap: 4px; font-family: var(--font-mono); font-size: 12px; }
+  .p6k-checks div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dashed var(--ink-2); padding: 4px 0; }
+  .p6k-checks b:global(.ok) { color: var(--pr); }
+  .p6k-checks b:global(.bad) { color: #B3261E; }
+  .p6k-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-left: 4px solid var(--pr); padding-left: 12px; }
+  .p6k-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 700px) { .p6k-grid { grid-template-columns: 1fr; } }
+</style>

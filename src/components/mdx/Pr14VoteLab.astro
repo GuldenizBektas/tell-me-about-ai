@@ -1,0 +1,215 @@
+---
+// PR-14 · Self-consistency simülatörü.
+// Tek denemede p ihtimalle doğru cevap veren bir "model" var. Yanlışlar ya dağınık (4 farklı yanlış cevap)
+// ya da toplu (hep aynı yanlış). N deneme çekilir, çoğunluk oyu alınır (beraberlikte kura).
+// "Erken dur" açıksa lider artık yakalanamayacağı anda örneklemeyi keser (sonuç tam oylamayla aynı kalır).
+// Alt grafik: aynı p ve yanlış tipi için N = 1, 3, 5, 9, 15’te çoğunluk doğruluğu (tohumlu Monte Carlo, 4.000 soru).
+//   text: arayüz metinleri; say/curveSay içinde {..} yer tutucuları
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  start?: { p: number; n: number; spread: 'wide' | 'same'; early: boolean };
+  text: {
+    p: string; n: string; spread: string; wide: string; same: string; early: string;
+    ask: string; many: string; samples: string; tally: string; right: string; wrongs: string[];
+    skipped: string;
+    sayOk: string; sayBad: string; sayTie: string;
+    manyRes: string;
+    curve: string; curveSay: string; cost: string;
+  };
+  note?: string;
+}
+const { n, label, start = { p: 0.6, n: 5, spread: 'wide', early: false }, text, note } = Astro.props;
+const data = JSON.stringify({ start, text });
+---
+
+<pr14-vote-lab data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p14v-ctl">
+      <label class="p14v-sl"><span>{text.p} <b data-v="p"></b></span><input type="range" min="20" max="90" step="5" data-in="p" /></label>
+      <div class="p14v-grp">
+        <span class="p14v-k">{text.n}</span>
+        <div class="p14v-seg" data-seg="n">
+          {[1, 3, 5, 9, 15].map((v) => <button type="button" data-val={v}>{v}</button>)}
+        </div>
+      </div>
+      <div class="p14v-grp">
+        <span class="p14v-k">{text.spread}</span>
+        <div class="p14v-seg" data-seg="spread">
+          <button type="button" data-val="wide">{text.wide}</button>
+          <button type="button" data-val="same">{text.same}</button>
+        </div>
+      </div>
+      <label class="p14v-chk"><input type="checkbox" data-early /> <span>{text.early}</span></label>
+    </div>
+
+    <div class="p14v-run">
+      <div class="p14v-btns">
+        <button type="button" class="go" data-ask>{text.ask}</button>
+        <button type="button" data-many>{text.many}</button>
+      </div>
+      <span class="p14v-k">{text.samples}</span>
+      <div class="p14v-chips" data-chips aria-live="polite"></div>
+      <span class="p14v-k">{text.tally}</span>
+      <div class="p14v-tally" data-tally></div>
+      <p class="p14v-say" data-say aria-live="polite"></p>
+    </div>
+
+    <div class="p14v-curve">
+      <span class="p14v-k">{text.curve}</span>
+      <div class="p14v-bars" data-bars></div>
+      <p class="p14v-say" data-curvesay aria-live="polite"></p>
+    </div>
+    {note && <p class="p14v-note">{note}</p>}
+  </Figure>
+</pr14-vote-lab>
+
+<script>
+  type T = Record<string, any>;
+  class Pr14VoteLab extends HTMLElement {
+    connectedCallback() {
+      const { start, text } = JSON.parse(this.dataset.demo!) as { start: T; text: T };
+      const lang = document.documentElement.lang || 'tr';
+      const pc = (v: number) => v.toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 });
+      const f1 = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+      const s = { p: start.p, n: start.n, spread: start.spread as string, early: !!start.early };
+      const RIGHT = text.right as string;
+      const wrongsOf = () => (s.spread === 'wide' ? (text.wrongs as string[]).slice(0, 4) : (text.wrongs as string[]).slice(0, 1));
+
+      // tohumlu rastgele (eğri her açılışta aynı çıksın)
+      const rng = (seed: number) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+
+      const run = (n: number, rnd: () => number) => {
+        const wr = wrongsOf();
+        const answers: string[] = [];
+        const counts = new Map<string, number>();
+        let used = 0;
+        for (let i = 0; i < n; i++) {
+          const a = rnd() < s.p ? RIGHT : wr[Math.floor(rnd() * wr.length)];
+          answers.push(a);
+          counts.set(a, (counts.get(a) ?? 0) + 1);
+          used++;
+          if (s.early) {
+            const v = [...counts.values()].sort((x, y) => y - x);
+            if (v[0] > (v[1] ?? 0) + (n - used)) break;
+          }
+        }
+        const top = Math.max(...counts.values());
+        const leaders = [...counts.entries()].filter(([, c]) => c === top).map(([k]) => k);
+        const winner = leaders[Math.floor(rnd() * leaders.length)];
+        return { answers, counts, used, winner, tie: leaders.length > 1, top };
+      };
+
+      const chips = this.querySelector<HTMLElement>('[data-chips]')!;
+      const tally = this.querySelector<HTMLElement>('[data-tally]')!;
+      const say = this.querySelector<HTMLElement>('[data-say]')!;
+      const bars = this.querySelector<HTMLElement>('[data-bars]')!;
+      const curveSay = this.querySelector<HTMLElement>('[data-curvesay]')!;
+      const pIn = this.querySelector<HTMLInputElement>('[data-in="p"]')!;
+      const early = this.querySelector<HTMLInputElement>('[data-early]')!;
+
+      const showOne = () => {
+        const r = run(s.n, Math.random);
+        chips.innerHTML = r.answers.map((a, i) => `<i class="${a === RIGHT ? 'ok' : ''}" style="animation-delay:${i * 60}ms">${a}</i>`).join('')
+          + (r.used < s.n ? `<span class="p14v-skip">${text.skipped.replace('{k}', String(s.n - r.used))}</span>` : '');
+        const order = [...r.counts.entries()].sort((a, b) => b[1] - a[1]);
+        tally.innerHTML = order.map(([k, c]) =>
+          `<div class="${k === r.winner ? 'win' : ''}"><b>${k}</b><span><em style="width:${(c / s.n) * 100}%"></em></span><code>${c}</code></div>`).join('');
+        const tpl = r.tie ? text.sayTie : r.winner === RIGHT ? text.sayOk : text.sayBad;
+        say.textContent = tpl
+          .replaceAll('{used}', String(r.used)).replaceAll('{n}', String(s.n))
+          .replaceAll('{top}', String(r.top)).replaceAll('{w}', r.winner)
+          .replaceAll('{agree}', pc(r.top / r.used));
+      };
+
+      const showMany = () => {
+        let hit = 0, used = 0;
+        for (let t = 0; t < 1000; t++) { const r = run(s.n, Math.random); if (r.winner === RIGHT) hit++; used += r.used; }
+        chips.innerHTML = '';
+        tally.innerHTML = '';
+        say.textContent = text.manyRes
+          .replaceAll('{hit}', hit.toLocaleString(lang)).replaceAll('{acc}', pc(hit / 1000))
+          .replaceAll('{p}', pc(s.p)).replaceAll('{avg}', f1(used / 1000)).replaceAll('{n}', String(s.n));
+      };
+
+      const curve = () => {
+        const Ns = [1, 3, 5, 9, 15];
+        const res = Ns.map((n) => {
+          const rnd = rng(1234 + n);
+          let hit = 0, used = 0;
+          for (let t = 0; t < 4000; t++) { const r = run(n, rnd); if (r.winner === RIGHT) hit++; used += r.used; }
+          return { n, acc: hit / 4000, avg: used / 4000 };
+        });
+        bars.innerHTML = res.map((r) =>
+          `<span class="${r.n === s.n ? 'on' : ''}"><code>${pc(r.acc)}</code><em style="height:${(r.acc * 100).toFixed(1)}%"></em><b>N=${r.n}</b><small>${text.cost.replace('{c}', f1(r.avg))}</small></span>`).join('');
+        const cur = res.find((r) => r.n === s.n)!;
+        curveSay.textContent = text.curveSay
+          .replaceAll('{p}', pc(s.p)).replaceAll('{n}', String(s.n)).replaceAll('{acc}', pc(cur.acc))
+          .replaceAll('{a15}', pc(res[4].acc)).replaceAll('{avg}', f1(cur.avg));
+      };
+
+      const render = () => {
+        pIn.value = String(Math.round(s.p * 100));
+        this.querySelector('[data-v="p"]')!.textContent = pc(s.p);
+        this.querySelectorAll<HTMLButtonElement>('[data-seg="n"] button').forEach((b) => b.classList.toggle('on', +b.dataset.val! === s.n));
+        this.querySelectorAll<HTMLButtonElement>('[data-seg="spread"] button').forEach((b) => b.classList.toggle('on', b.dataset.val === s.spread));
+        early.checked = s.early;
+        curve();
+        showOne();
+      };
+
+      pIn.addEventListener('input', () => { s.p = +pIn.value / 100; render(); });
+      this.querySelectorAll<HTMLButtonElement>('[data-seg="n"] button').forEach((b) => b.addEventListener('click', () => { s.n = +b.dataset.val!; render(); }));
+      this.querySelectorAll<HTMLButtonElement>('[data-seg="spread"] button').forEach((b) => b.addEventListener('click', () => { s.spread = b.dataset.val!; render(); }));
+      early.addEventListener('change', () => { s.early = early.checked; render(); });
+      this.querySelector('[data-ask]')!.addEventListener('click', showOne);
+      this.querySelector('[data-many]')!.addEventListener('click', showMany);
+      render();
+    }
+  }
+  customElements.define('pr14-vote-lab', Pr14VoteLab);
+</script>
+
+<style>
+  .p14v-ctl { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px 18px; align-items: end; }
+  .p14v-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 6px; }
+  .p14v-sl { display: flex; flex-direction: column; gap: 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  .p14v-sl b { color: #2C7A51; font-size: 14px; }
+  .p14v-sl input { width: 100%; accent-color: #2C7A51; }
+  .p14v-seg { display: flex; flex-wrap: wrap; gap: 4px; }
+  .p14v-seg button, .p14v-btns button { border: 0; min-height: 34px; padding: 0 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p14v-seg :global(button.on) { background: #2C7A51; color: #FBF8F2; }
+  .p14v-btns .go { background: var(--ink); color: var(--cream); }
+  .p14v-chk { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .p14v-chk input { accent-color: #2C7A51; width: 18px; height: 18px; }
+  .p14v-run { display: flex; flex-direction: column; gap: 8px; border: 2px solid var(--ink); background: var(--paper); padding: 14px; }
+  .p14v-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+  .p14v-chips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 30px; align-items: center; }
+  .p14v-chips :global(i) { font-style: normal; font-family: var(--font-mono); font-size: 13px; font-weight: 700; min-width: 30px; height: 30px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; border: 2px solid var(--ink); background: rgba(184, 50, 63, 0.12); animation: p14pop 0.35s both; }
+  .p14v-chips :global(i.ok) { background: #2C7A51; color: #FBF8F2; }
+  .p14v-chips :global(.p14v-skip) { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  @keyframes p14pop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  .p14v-tally { display: flex; flex-direction: column; gap: 5px; min-height: 24px; }
+  .p14v-tally :global(div) { display: grid; grid-template-columns: 36px minmax(0, 1fr) 26px; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 13px; }
+  .p14v-tally :global(span) { height: 14px; border: 2px solid var(--ink); background: var(--cream); display: block; }
+  .p14v-tally :global(em) { display: block; height: 100%; background: #6A3FA3; transition: width 0.5s; }
+  .p14v-tally :global(div.win em) { background: #2C7A51; }
+  .p14v-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  .p14v-curve { display: flex; flex-direction: column; gap: 8px; }
+  .p14v-bars { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; height: 170px; align-items: end; border-bottom: 2px solid var(--ink); padding-bottom: 0; margin-bottom: 34px; }
+  .p14v-bars :global(span) { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; position: relative; }
+  .p14v-bars :global(code) { font-family: var(--font-mono); font-size: 12px; font-weight: 700; text-align: center; background: none; padding: 0 0 3px; }
+  .p14v-bars :global(em) { display: block; background: var(--lavender); border: 2px solid var(--ink); border-bottom: 0; transition: height 0.4s; max-height: calc(100% - 20px); }
+  .p14v-bars :global(span.on em) { background: #2C7A51; }
+  .p14v-bars :global(b) { position: absolute; bottom: -18px; left: 0; right: 0; text-align: center; font-family: var(--font-mono); font-size: 11px; }
+  .p14v-bars :global(small) { position: absolute; bottom: -34px; left: 0; right: 0; text-align: center; font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); white-space: nowrap; }
+  .p14v-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p14v-ctl { grid-template-columns: 1fr; }
+    .p14v-bars { gap: 4px; }
+    .p14v-bars :global(code) { font-size: 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p14v-chips :global(i) { animation: none; } .p14v-bars :global(em), .p14v-tally :global(em) { transition: none; } }
+</style>

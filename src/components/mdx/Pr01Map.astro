@@ -1,0 +1,81 @@
+---
+// PR-01 · Hattın haritası. Bir filtre düğmesine basınca o parçayı derinleştiren istasyonlar
+// vurgulanıyor ve altta tam cümlelik bir açıklama çıkıyor. İstasyon kutuları istasyon sayfasına bağlı.
+import Figure from './Figure.astro';
+
+interface Filter { k: string; name: string; color: string; ink?: string; say: string; codes: string[] }
+interface Station { code: string; name: string; href: string }
+interface Props {
+  n?: number;
+  label?: string;
+  filters: Filter[];
+  stations: Station[];
+  text: { all: string; hint: string };
+  note?: string;
+}
+const { n, label, filters, stations, text, note } = Astro.props;
+const data = JSON.stringify({ hint: text.hint, f: Object.fromEntries(filters.map((f) => [f.k, { say: f.say, codes: f.codes, color: f.color }])) });
+---
+
+<air-pr01-map data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p01m-chips" role="group">
+      <button type="button" class="p01m-chip all on" data-k="">{text.all}</button>
+      {filters.map((f) => (
+        <button type="button" class="p01m-chip" data-k={f.k} style={`--c:${f.color};--ci:${f.ink ?? 'var(--ink)'}`}>{f.name}</button>
+      ))}
+    </div>
+    <div class="p01m-grid">
+      {stations.map((s) => (
+        <a class="p01m-st" href={s.href} data-code={s.code}>
+          <span class="p01m-code">{s.code}</span>
+          <span class="p01m-name">{s.name}</span>
+        </a>
+      ))}
+    </div>
+    <p class="p01m-say" data-say aria-live="polite">{text.hint}</p>
+    {note && <p class="p01m-note">{note}</p>}
+  </Figure>
+</air-pr01-map>
+
+<script>
+  class AirPr01Map extends HTMLElement {
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!);
+      const chips = [...this.querySelectorAll<HTMLButtonElement>('.p01m-chip')];
+      const sts = [...this.querySelectorAll<HTMLElement>('.p01m-st')];
+      const say = this.querySelector('[data-say]')!;
+      const pick = (k: string) => {
+        chips.forEach((c) => c.classList.toggle('on', c.dataset.k === k));
+        const f = k ? d.f[k] : null;
+        sts.forEach((s) => {
+          const hit = !!f && f.codes.includes(s.dataset.code);
+          s.classList.toggle('hit', hit);
+          s.classList.toggle('dim', !!f && !hit);
+          s.style.setProperty('--c', hit ? f.color : '');
+        });
+        say.textContent = f ? f.say : d.hint;
+      };
+      chips.forEach((c) => c.addEventListener('click', () => pick(c.dataset.k || '')));
+    }
+  }
+  customElements.define('air-pr01-map', AirPr01Map);
+</script>
+
+<style>
+  .p01m-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p01m-chip { border: 2px solid var(--ink); border-left: 8px solid var(--c, var(--ink)); min-height: 36px; padding: 0 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .p01m-chip.all { border-left-width: 2px; }
+  .p01m-chip.on { background: var(--c, var(--ink)); color: var(--ci, var(--cream)); }
+  .p01m-chip.all.on { background: var(--ink); color: var(--cream); }
+  .p01m-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; }
+  .p01m-st { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); text-decoration: none; transition: opacity 0.3s, background 0.3s; min-width: 0; }
+  .p01m-st:hover { background: var(--lavender); }
+  .p01m-code { font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: #2C7A51; }
+  .p01m-name { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+  .p01m-st.dim { opacity: 0.25; }
+  .p01m-st.hit { background: color-mix(in srgb, var(--c) 22%, var(--paper)); border-left: 8px solid var(--c); }
+  .p01m-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p01m-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .p01m-st { transition: none; } }
+</style>

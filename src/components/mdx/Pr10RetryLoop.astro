@@ -1,0 +1,127 @@
+---
+// PR-10 · Doğrula ve yeniden dene döngüsü. nodes: akıştaki kutular (main: ana hat, side: yan dallar).
+// frames[i].st: { düğüm id’si: 'on' | 'ok' | 'bad' }, log: üstteki deneme satırı, caption: tam cümlelik anlatım.
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Node { id: string; k: string; d: string; side?: boolean }
+interface Frame { st: Record<string, 'on' | 'ok' | 'bad'>; log: string; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  nodes: Node[];
+  frames: Frame[];
+  text: { main: string; side: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, nodes, frames, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const main = nodes.filter((x) => !x.side);
+const side = nodes.filter((x) => x.side);
+const data = JSON.stringify({ frames });
+---
+
+<pr10-retry-loop data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p10rl-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <p class="p10rl-log" data-log></p>
+
+    <div class="p10rl-grid">
+      <div class="p10rl-col">
+        <span class="p10rl-k">{text.main}</span>
+        <ol class="p10rl-flow">
+          {main.map((x) => (
+            <li class="p10rl-node" data-node={x.id}><b>{x.k}</b><span>{x.d}</span></li>
+          ))}
+        </ol>
+      </div>
+      <div class="p10rl-col">
+        <span class="p10rl-k">{text.side}</span>
+        <ul class="p10rl-side">
+          {side.map((x) => (
+            <li class="p10rl-node" data-node={x.id}><b>{x.k}</b><span>{x.d}</span></li>
+          ))}
+        </ul>
+      </div>
+    </div>
+
+    <div class="p10rl-foot">
+      <span class="p10rl-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p10rl-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p10rl-note">{note}</p>}
+  </Figure>
+</pr10-retry-loop>
+
+<script>
+  class Pr10RetryLoop extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const frames: { st: Record<string, string>; log: string; caption: string }[] = JSON.parse(this.dataset.demo!).frames;
+      const nodes = [...this.querySelectorAll<HTMLElement>('[data-node]')];
+      const log = this.querySelector('[data-log]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        nodes.forEach((nd) => {
+          const s = f.st[nd.dataset.node!] || '';
+          nd.classList.toggle('on', s === 'on');
+          nd.classList.toggle('ok', s === 'ok');
+          nd.classList.toggle('bad', s === 'bad');
+        });
+        log.textContent = f.log;
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr10-retry-loop', Pr10RetryLoop);
+</script>
+
+<style>
+  .p10rl-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p10rl-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p10rl-ctl .go { background: var(--ink); color: var(--paper); }
+  .p10rl-log { margin: 0; padding: 8px 12px; background: var(--ink); color: var(--paper); font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; min-height: 1.5em; }
+  .p10rl-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; }
+  .p10rl-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .p10rl-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p10rl-flow, .p10rl-side { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+  .p10rl-side { gap: 10px; }
+  .p10rl-node { margin: 0; position: relative; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 2px solid var(--ink); background: var(--paper); opacity: 0.45; transition: opacity 0.4s, background 0.4s, border-color 0.4s, box-shadow 0.4s; }
+  .p10rl-flow .p10rl-node:not(:last-child)::after { content: '↓'; position: absolute; left: 50%; bottom: -18px; transform: translateX(-50%); font-family: var(--font-mono); font-size: 13px; line-height: 18px; color: var(--ink-2); }
+  .p10rl-node b { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; }
+  .p10rl-node span { font-size: 14px; line-height: 1.45; }
+  .p10rl-node.on { opacity: 1; box-shadow: 0 0 0 3px var(--lavender); }
+  .p10rl-node.ok { opacity: 1; border-color: var(--pr); background: rgba(44, 122, 81, 0.12); }
+  .p10rl-node.bad { opacity: 1; border-color: #6A3FA3; background: rgba(106, 63, 163, 0.12); }
+  .p10rl-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p10rl-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p10rl-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p10rl-dots :global(i.on) { background: var(--pr); }
+  .p10rl-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p10rl-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 680px) { .p10rl-grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 560px) { .p10rl-foot { flex-direction: column; gap: 8px; } }
+</style>

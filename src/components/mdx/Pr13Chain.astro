@@ -1,0 +1,163 @@
+---
+// PR-13: bir prompt zincirini kare kare izletir.
+// nodes: zincirin adımları (kind: 'io' girdi/çıktı, 'llm' model çağrısı, 'code' kod kontrolü).
+// frames: her karede hangi adımın çalıştığı (on), hangilerinin bittiği (done), hangisinin
+// sorunlu olduğu (bad), adımın bir sonrakine verdiği ara çıktı (handoff) ve anlatım cümlesi (caption).
+// Bütün metinler props'tan gelir, TR/EN MDX'te durur.
+import Figure from './Figure.astro';
+
+interface Node { k: string; t: string; sub?: string; kind: 'io' | 'llm' | 'code' }
+interface Frame { caption: string; on?: string[]; done?: string[]; bad?: string[]; handoff?: string; from?: string }
+interface Props {
+  n?: number;
+  label?: string;
+  text: { prev: string; play: string; next: string; handoff: string; empty: string; llm: string; code: string; io: string };
+  nodes: Node[];
+  frames: Frame[];
+  note?: string;
+}
+const { n, label, text, nodes, frames, note } = Astro.props;
+const data = JSON.stringify({ frames });
+const badge = (k: Node['kind']) => (k === 'llm' ? text.llm : k === 'code' ? text.code : text.io);
+---
+
+<pr13-chain data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p13c-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+
+    <div class="p13c-grid">
+      <ol class="p13c-nodes">
+        {nodes.map((nd, i) => (
+          <li class={`p13c-node p13c-${nd.kind}`} data-k={nd.k}>
+            {i > 0 && <span class="p13c-link" aria-hidden="true"></span>}
+            <span class="p13c-badge">{badge(nd.kind)}</span>
+            <span class="p13c-body">
+              <b>{nd.t}</b>
+              {nd.sub && <em>{nd.sub}</em>}
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      <div class="p13c-hand" data-handbox>
+        <span class="p13c-handk"><span>{text.handoff}</span><span data-from></span></span>
+        <code data-hand></code>
+        <span class="p13c-empty" data-empty>{text.empty}</span>
+      </div>
+    </div>
+
+    <div class="p13c-foot">
+      <span class="p13c-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p13c-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p13c-note">{note}</p>}
+  </Figure>
+</pr13-chain>
+
+<script>
+  type F = { caption: string; on?: string[]; done?: string[]; bad?: string[]; handoff?: string; from?: string };
+  class Pr13Chain extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const frames: F[] = JSON.parse(this.dataset.demo!).frames;
+      const nodes = [...this.querySelectorAll<HTMLElement>('.p13c-node')];
+      const cap = this.querySelector('[data-cap]')!;
+      const hand = this.querySelector('[data-hand]')!;
+      const from = this.querySelector('[data-from]')!;
+      const box = this.querySelector<HTMLElement>('[data-handbox]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const on = new Set(f.on ?? []);
+        const done = new Set(f.done ?? []);
+        const bad = new Set(f.bad ?? []);
+        nodes.forEach((nd) => {
+          const k = nd.dataset.k!;
+          nd.classList.toggle('on', on.has(k));
+          nd.classList.toggle('done', done.has(k));
+          nd.classList.toggle('bad', bad.has(k));
+        });
+        cap.textContent = f.caption;
+        hand.textContent = f.handoff ?? '';
+        from.textContent = f.from ? ` · ${f.from}` : '';
+        box.classList.toggle('empty', !f.handoff);
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr13-chain', Pr13Chain);
+</script>
+
+<style>
+  .p13c-ctl { display: flex; gap: 6px; }
+  .p13c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p13c-ctl .go { background: var(--ink); color: var(--cream); }
+
+  .p13c-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 18px; align-items: start; }
+  .p13c-nodes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .p13c-node { position: relative; display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); opacity: 0.4; transition: opacity 0.4s, background 0.4s, transform 0.4s; }
+  .p13c-node:last-child { margin-bottom: 0; }
+  .p13c-code { border-style: dashed; }
+  .p13c-io { background: var(--cream, var(--paper)); }
+  .p13c-link { position: absolute; left: 22px; top: -16px; width: 2px; height: 14px; background: var(--ink); opacity: 0.5; }
+  .p13c-badge { flex-shrink: 0; min-width: 40px; text-align: center; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; padding: 3px 5px; background: var(--lavender); color: var(--ink); }
+  .p13c-code .p13c-badge { background: var(--paper); border: 1px dashed var(--ink); }
+  .p13c-io .p13c-badge { background: var(--ink); color: var(--cream); }
+  .p13c-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .p13c-body b { font-size: 14px; line-height: 1.3; }
+  .p13c-body em { font-style: normal; font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-2); line-height: 1.35; }
+  .p13c-node.done { opacity: 1; }
+  .p13c-node.on { opacity: 1; background: var(--ll); transform: translateX(4px); }
+  .p13c-node.bad { opacity: 1; background: #F6D6D2; border-color: #A3261B; }
+  .p13c-node.bad .p13c-badge { background: #A3261B; color: #fff; }
+  .p13c-node.done::after { content: '✓'; margin-left: auto; font-family: var(--font-mono); font-weight: 700; font-size: 13px; }
+  .p13c-node.on::after, .p13c-node.bad::after { content: none; }
+
+  .p13c-hand { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; background: var(--ink); color: var(--cream); min-height: 12em; transition: opacity 0.4s; }
+  .p13c-handk { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--lavender-2, var(--lavender)); }
+  .p13c-hand code { font-family: var(--font-mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; background: none; border: 0; padding: 0; color: var(--cream); }
+  .p13c-empty { display: none; font-family: var(--font-mono); font-size: 12px; opacity: 0.6; }
+  .p13c-hand.empty .p13c-empty { display: block; }
+  .p13c-hand.empty code { display: none; }
+
+  .p13c-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p13c-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p13c-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p13c-dots :global(i.on) { background: var(--ll); }
+  .p13c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p13c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+
+  @media (max-width: 760px) {
+    .p13c-grid { grid-template-columns: minmax(0, 1fr); }
+    .p13c-hand { min-height: 9em; }
+  }
+  @media (max-width: 600px) {
+    .p13c-ctl button { padding: 0 8px; }
+    .p13c-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .p13c-node { transition: none; }
+  }
+</style>

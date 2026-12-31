@@ -1,0 +1,147 @@
+---
+// PR-14 · Uyum oranını güven sinyali olarak kullanmak.
+// Her kare bir soru (ör. bir müşteri maili) ve ona ait N oyun dağılımı. Uyum = kazananın oyu / N.
+// Uyum bir şeride yerleştirilir; şerit üç bölge (insana gönder / kontrol et / otomatik kabul).
+//   frames: [{ q, votes: [{ a, c }], caption }]
+//   zones:  [{ from, label, d? }]   from: 0–1 arası alt sınır, küçükten büyüğe; label şeritte, d (varsa) KARAR satırında
+//   text:   { prev, play, next, q, votes, agree, decision }
+import Figure from './Figure.astro';
+
+interface Vote { a: string; c: number }
+interface Frame { q: string; votes: Vote[]; caption: string }
+interface Zone { from: number; label: string; d?: string }
+interface Props {
+  n?: number;
+  label?: string;
+  frames: Frame[];
+  zones: Zone[];
+  text: { prev: string; play: string; next: string; q: string; votes: string; agree: string; decision: string };
+  note?: string;
+}
+const { n, label, frames, zones, text, note } = Astro.props;
+const data = JSON.stringify({ frames, zones, text });
+---
+
+<pr14-agreement data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p14a-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p14a-q">
+      <span class="p14a-k">{text.q}</span>
+      <p data-q></p>
+    </div>
+    <div class="p14a-votes">
+      <span class="p14a-k">{text.votes}</span>
+      <div class="p14a-tally" data-tally></div>
+    </div>
+    <div class="p14a-gauge">
+      <span class="p14a-k">{text.agree} <b data-agree></b></span>
+      <div class="p14a-strip">
+        {zones.map((z, i) => (
+          <span class={`p14a-zone z${i}`} style={`left:${z.from * 100}%;width:${((zones[i + 1]?.from ?? 1) - z.from) * 100}%`} data-zone={i}>{z.label}</span>
+        ))}
+        <i class="p14a-mark" data-mark></i>
+      </div>
+      <p class="p14a-dec"><span class="p14a-k">{text.decision}</span> <b data-dec></b></p>
+    </div>
+    <div class="p14a-foot">
+      <span class="p14a-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p14a-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p14a-note">{note}</p>}
+  </Figure>
+</pr14-agreement>
+
+<script>
+  type V = { a: string; c: number };
+  type F = { q: string; votes: V[]; caption: string };
+  type Z = { from: number; label: string; d?: string };
+  class Pr14Agreement extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, zones, text } = JSON.parse(this.dataset.demo!) as { frames: F[]; zones: Z[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const pc = (v: number) => v.toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 });
+      const q = this.querySelector('[data-q]')!;
+      const tally = this.querySelector<HTMLElement>('[data-tally]')!;
+      const mark = this.querySelector<HTMLElement>('[data-mark]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const zoneEls = [...this.querySelectorAll<HTMLElement>('[data-zone]')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const total = f.votes.reduce((s, v) => s + v.c, 0);
+        const top = Math.max(...f.votes.map((v) => v.c));
+        const agree = top / total;
+        q.textContent = f.q;
+        tally.innerHTML = f.votes.map((v) =>
+          `<div class="${v.c === top ? 'win' : ''}"><b>${v.a}</b><span><em style="width:${(v.c / total) * 100}%"></em></span><code>${v.c}/${total}</code></div>`).join('');
+        this.querySelector('[data-agree]')!.textContent = pc(agree);
+        mark.style.left = `calc(${agree * 100}% - 2px)`;
+        let zi = 0;
+        zones.forEach((z, j) => { if (agree >= z.from) zi = j; });
+        zoneEls.forEach((el, j) => el.classList.toggle('on', j === zi));
+        this.querySelector('[data-dec]')!.textContent = zones[zi].d ?? zones[zi].label;
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5600);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr14-agreement', Pr14Agreement);
+</script>
+
+<style>
+  .p14a-ctl { display: flex; gap: 6px; }
+  .p14a-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p14a-ctl .go { background: var(--ink); color: var(--cream); }
+  .p14a-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p14a-q { display: flex; flex-direction: column; gap: 6px; }
+  .p14a-q p { margin: 0; font-size: 16px; line-height: 1.5; font-weight: 600; min-height: 3em; }
+  .p14a-votes { display: flex; flex-direction: column; gap: 8px; }
+  .p14a-tally { display: flex; flex-direction: column; gap: 6px; min-height: 92px; }
+  .p14a-tally :global(div) { display: grid; grid-template-columns: 64px minmax(0, 1fr) 40px; gap: 10px; align-items: center; font-family: var(--font-mono); font-size: 13px; }
+  .p14a-tally :global(span) { height: 14px; border: 2px solid var(--ink); background: var(--cream); display: block; }
+  .p14a-tally :global(em) { display: block; height: 100%; background: #6A3FA3; transition: width 0.6s; }
+  .p14a-tally :global(div.win em) { background: #2C7A51; }
+  .p14a-gauge { display: flex; flex-direction: column; gap: 8px; }
+  .p14a-gauge .p14a-k b { color: #2C7A51; font-size: 14px; }
+  .p14a-strip { position: relative; height: 44px; border: 2px solid var(--ink); background: var(--paper); }
+  .p14a-zone { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 1.2; padding: 0 4px; border-right: 2px dashed var(--ink); opacity: 0.45; transition: opacity 0.4s, background 0.4s; }
+  .p14a-zone:last-of-type { border-right: 0; }
+  .p14a-zone.z0 { background: rgba(184, 50, 63, 0.14); }
+  .p14a-zone.z1 { background: rgba(217, 115, 31, 0.16); }
+  .p14a-zone.z2 { background: rgba(44, 122, 81, 0.16); }
+  :global(.p14a-zone.on) { opacity: 1; }
+  .p14a-mark { position: absolute; top: -8px; bottom: -8px; width: 4px; background: var(--ink); transition: left 0.6s; }
+  .p14a-dec { margin: 0; font-size: 15px; }
+  .p14a-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p14a-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p14a-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p14a-dots :global(i.on) { background: #2C7A51; }
+  .p14a-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p14a-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p14a-foot { flex-direction: column; gap: 8px; }
+    .p14a-zone { font-size: 9px; }
+    .p14a-tally :global(div) { grid-template-columns: 56px minmax(0, 1fr) 36px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p14a-mark, .p14a-tally :global(em) { transition: none; } }
+</style>

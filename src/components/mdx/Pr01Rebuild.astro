@@ -1,0 +1,140 @@
+---
+// PR-01 · Kötü bir prompt’u parça parça iyi bir prompt’a çevirmek.
+// Her karede prompt paneline yeni bir parça ekleniyor, çıktı paneli o prompt’a verilebilecek
+// temsili cevabı ve kısa bir değerlendirmeyi gösteriyor. Henüz eklenmemiş parçalar kesikli
+// bir yer tutucu olarak görünüyor, böylece boş alan kalmıyor.
+// segments: { k, text, from, to?, quiet? } → from ≤ kare ≤ to aralığında görünür; quiet: beklerken yer tutucu gösterme.
+import Figure from './Figure.astro';
+
+interface Part { k: string; name: string; color: string; ink?: string }
+interface Seg { k: string; text: string; from: number; to?: number; quiet?: boolean }
+interface Frame { caption: string; output: string; verdict: string; level: 0 | 1 | 2 }
+interface Props {
+  n?: number;
+  label?: string;
+  parts: Part[];
+  segments: Seg[];
+  frames: Frame[];
+  text: { prompt: string; output: string; pending: string; prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, parts, segments, frames, text, note } = Astro.props;
+const byK = Object.fromEntries(parts.map((p) => [p.k, p]));
+const data = JSON.stringify({ frames });
+---
+
+<air-pr01-rebuild data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p01r-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="p01r-cols">
+      <div class="p01r-panel">
+        <span class="p01r-k">{text.prompt}</span>
+        <div class="p01r-segs">
+          {segments.map((s) => (
+            <div class={`p01r-seg${s.quiet ? ' quiet' : ''}`} data-from={s.from} data-to={s.to ?? 99} style={`--c:${byK[s.k]?.color};--ci:${byK[s.k]?.ink ?? 'var(--ink)'}`}>
+              <span class="p01r-tag">{byK[s.k]?.name}</span>
+              <p class="p01r-txt">{s.text}</p>
+              <p class="p01r-ph">+ {byK[s.k]?.name} · {text.pending}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div class="p01r-panel">
+        <span class="p01r-k">{text.output}</span>
+        <p class="p01r-out" data-out></p>
+        <p class="p01r-verdict" data-verdict></p>
+      </div>
+    </div>
+    <div class="p01r-foot">
+      <span class="p01r-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p01r-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p01r-note">{note}</p>}
+  </Figure>
+</air-pr01-rebuild>
+
+<script>
+  interface Frame { caption: string; output: string; verdict: string; level: number }
+  class AirPr01Rebuild extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const frames: Frame[] = JSON.parse(this.dataset.demo!).frames;
+      const segs = [...this.querySelectorAll<HTMLElement>('.p01r-seg')];
+      const out = this.querySelector<HTMLElement>('[data-out]')!;
+      const verdict = this.querySelector<HTMLElement>('[data-verdict]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        segs.forEach((s) => {
+          const from = Number(s.dataset.from), to = Number(s.dataset.to);
+          s.classList.toggle('on', from <= i && i <= to);
+          s.classList.toggle('new', from === i && i > 0);
+          s.classList.toggle('gone', i > to);
+          s.classList.toggle('wait', i < from);
+        });
+        const f = frames[i];
+        out.textContent = f.output;
+        verdict.textContent = f.verdict;
+        verdict.dataset.level = String(f.level);
+        cap.textContent = f.caption;
+        dots.forEach((x, j) => x.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6400);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-pr01-rebuild', AirPr01Rebuild);
+</script>
+
+<style>
+  .p01r-ctl { display: flex; gap: 6px; }
+  .p01r-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p01r-ctl .go { background: var(--ink); color: var(--cream); }
+  .p01r-cols { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
+  .p01r-panel { border: 2px solid var(--ink); background: var(--paper); padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .p01r-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p01r-segs { display: flex; flex-direction: column; gap: 8px; }
+  .p01r-seg { border-left: 6px solid var(--c); padding: 2px 0 2px 10px; min-width: 0; transition: background 0.6s; }
+  .p01r-tag { display: none; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; padding: 1px 6px; margin-bottom: 4px; background: var(--c); color: var(--ci); }
+  .p01r-txt { display: none; margin: 0; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p01r-ph { display: none; margin: 0; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .p01r-seg.on .p01r-tag { display: inline-block; }
+  .p01r-seg.on .p01r-txt { display: block; }
+  .p01r-seg.wait { border-left-style: dashed; opacity: 0.55; }
+  .p01r-seg.wait .p01r-ph { display: block; }
+  .p01r-seg.gone, .p01r-seg.quiet.wait { display: none; }
+  .p01r-seg.new { background: color-mix(in srgb, var(--c) 16%, transparent); }
+  .p01r-out { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p01r-verdict { margin: 0; font-size: 14px; line-height: 1.5; padding: 8px 10px; border: 2px solid var(--ink); }
+  .p01r-verdict[data-level='0'] { background: rgba(106, 63, 163, 0.18); }
+  .p01r-verdict[data-level='1'] { background: rgba(217, 115, 31, 0.18); }
+  .p01r-verdict[data-level='2'] { background: rgba(44, 122, 81, 0.18); }
+  .p01r-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p01r-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p01r-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p01r-dots :global(i.on) { background: var(--ll); }
+  .p01r-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p01r-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 720px) { .p01r-cols { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .p01r-seg { transition: none; } }
+</style>

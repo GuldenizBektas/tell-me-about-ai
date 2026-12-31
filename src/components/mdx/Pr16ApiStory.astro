@@ -1,0 +1,116 @@
+---
+// PR-16: istek → cevap animasyonu. Her karede bir API isteği (kod) ve sunucunun cevabı (durum çipi +
+// gövde) gösteriliyor; altta o karede ne olduğunu anlatan tam cümlelik açıklama var.
+//   frames: [{ tag, req, res, status: 'ok' | 'err' | 'info', code, caption }]
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  frames: { tag: string; req: string; res: string; status: 'ok' | 'err' | 'info'; code: string; caption: string }[];
+  text: { prev: string; play: string; next: string; req: string; res: string };
+  note?: string;
+}
+const { n, label, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames });
+---
+
+<pr16-api-story data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p16a-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <p class="p16a-tag" data-tag></p>
+    <div class="p16a-panes">
+      <div class="p16a-pane">
+        <span class="p16a-k">{text.req}</span>
+        <pre data-req></pre>
+      </div>
+      <div class="p16a-arrow" aria-hidden="true">→</div>
+      <div class="p16a-pane">
+        <span class="p16a-k">{text.res} <b class="p16a-chip" data-chip></b></span>
+        <pre data-res></pre>
+      </div>
+    </div>
+    <div class="p16a-foot">
+      <span class="p16a-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p16a-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p16a-note">{note}</p>}
+  </Figure>
+</pr16-api-story>
+
+<script>
+  type F = { tag: string; req: string; res: string; status: 'ok' | 'err' | 'info'; code: string; caption: string };
+  class Pr16ApiStory extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: F[] };
+      const tag = this.querySelector('[data-tag]')!;
+      const req = this.querySelector('[data-req]')!;
+      const res = this.querySelector<HTMLElement>('[data-res]')!;
+      const chip = this.querySelector<HTMLElement>('[data-chip]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        tag.textContent = f.tag;
+        req.textContent = f.req;
+        res.textContent = f.res;
+        chip.textContent = f.code;
+        chip.dataset.s = f.status;
+        res.classList.remove('in');
+        void res.offsetWidth;
+        res.classList.add('in');
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr16-api-story', Pr16ApiStory);
+</script>
+
+<style>
+  .p16a-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p16a-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p16a-ctl .go { background: var(--ink); color: var(--cream); }
+  .p16a-tag { margin: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: var(--ll); }
+  .p16a-panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: stretch; }
+  .p16a-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .p16a-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); display: flex; gap: 8px; align-items: center; }
+  .p16a-pane pre { margin: 0; flex: 1; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 5em; }
+  .p16a-pane pre.in { animation: p16a-in 0.45s both; }
+  .p16a-arrow { justify-self: center; transform: rotate(90deg); font-family: var(--font-mono); font-size: 20px; font-weight: 700; line-height: 1; }
+  .p16a-chip { padding: 2px 6px; font-size: 10px; letter-spacing: 0.06em; color: var(--cream); background: var(--ink); }
+  .p16a-chip[data-s='ok'] { background: #2C7A51; }
+  .p16a-chip[data-s='err'] { background: var(--ll); }
+  .p16a-chip[data-s='info'] { background: #6A3FA3; }
+  .p16a-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p16a-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p16a-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p16a-dots :global(i.on) { background: var(--ll); }
+  .p16a-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p16a-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @keyframes p16a-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 640px) {
+    .p16a-foot { flex-direction: column; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p16a-pane pre.in { animation: none; } }
+</style>

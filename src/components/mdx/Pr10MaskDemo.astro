@@ -1,0 +1,152 @@
+---
+// PR-10 · Constrained decoding: şemaya aykırı token’ları maskele, kalanları yeniden normalize et.
+// frames[i]: prefix (o ana kadar yazılan JSON), cands (t, p, ok), mode ('raw' | 'mask' | 'renorm' | 'pick'), pick (seçilen token), caption.
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Cand { t: string; p: number; ok: boolean }
+interface Frame { prefix: string; cands: Cand[]; mode: 'raw' | 'mask' | 'renorm' | 'pick'; pick?: string; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  frames: Frame[];
+  text: { prefix: string; cands: string; before: string; after: string; blocked: string; allowed: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, frames, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const data = JSON.stringify({ frames, text });
+---
+
+<pr10-mask-demo data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p10md-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="p10md-sec">
+      <span class="p10md-k">{text.prefix}</span>
+      <pre class="p10md-prefix"><span data-prefix></span><b data-picked></b><i class="p10md-cur">▌</i></pre>
+    </div>
+
+    <div class="p10md-sec">
+      <div class="p10md-head">
+        <span class="p10md-k">{text.cands}</span>
+        <span class="p10md-legend"><span class="ok">■ {text.allowed}</span><span class="no">■ {text.blocked}</span></span>
+      </div>
+      <ul class="p10md-list" data-list></ul>
+    </div>
+
+    <div class="p10md-foot">
+      <span class="p10md-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p10md-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p10md-note">{note}</p>}
+  </Figure>
+</pr10-mask-demo>
+
+<script>
+  type Cand = { t: string; p: number; ok: boolean };
+  type Frame = { prefix: string; cands: Cand[]; mode: string; pick?: string; caption: string };
+  class Pr10MaskDemo extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, text } = JSON.parse(this.dataset.demo!) as { frames: Frame[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (x: number) => x.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const vis = (s: string) => s.replace(/\n/g, '\\n').replace(/^ /, '␣');
+      const list = this.querySelector('[data-list]')!;
+      const pre = this.querySelector('[data-prefix]')!;
+      const picked = this.querySelector('[data-picked]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const masked = f.mode !== 'raw';
+        const renorm = f.mode === 'renorm' || f.mode === 'pick';
+        const sumOk = f.cands.filter((c) => c.ok).reduce((s, c) => s + c.p, 0);
+        pre.textContent = f.prefix;
+        picked.textContent = f.mode === 'pick' && f.pick ? f.pick : '';
+        list.innerHTML = '';
+        f.cands.forEach((c) => {
+          const q = c.ok ? c.p / sumOk : 0;
+          const shown = renorm ? q : masked && !c.ok ? 0 : c.p;
+          const li = document.createElement('li');
+          li.className = 'p10md-row' + (c.ok ? ' ok' : ' no') + (masked && !c.ok ? ' cut' : '') + (f.mode === 'pick' && c.t === f.pick ? ' pick' : '');
+          const tok = document.createElement('code');
+          tok.className = 'p10md-tok';
+          tok.textContent = vis(c.t);
+          const bar = document.createElement('span');
+          bar.className = 'p10md-bar';
+          const fill = document.createElement('i');
+          fill.style.width = `${Math.round(shown * 100)}%`;
+          bar.appendChild(fill);
+          const val = document.createElement('span');
+          val.className = 'p10md-val';
+          val.textContent = renorm && c.ok ? `${fmt(c.p)} → ${fmt(q)}` : masked && !c.ok ? `${fmt(c.p)} → 0` : fmt(c.p);
+          li.append(tok, bar, val);
+          list.appendChild(li);
+        });
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr10-mask-demo', Pr10MaskDemo);
+</script>
+
+<style>
+  .p10md-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p10md-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p10md-ctl .go { background: var(--ink); color: var(--paper); }
+  .p10md-sec { display: flex; flex-direction: column; gap: 8px; }
+  .p10md-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+  .p10md-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p10md-legend { display: flex; gap: 12px; font-family: var(--font-mono); font-size: 11px; }
+  .p10md-legend .ok { color: var(--pr); }
+  .p10md-legend .no { color: #6A3FA3; }
+  .p10md-prefix { margin: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p10md-prefix b { color: var(--paper); background: var(--pr); padding: 0 2px; }
+  .p10md-cur { font-style: normal; color: var(--pr); animation: p10md-blink 1s steps(1) infinite; }
+  @keyframes p10md-blink { 50% { opacity: 0; } }
+  .p10md-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p10md-list :global(.p10md-row) { margin: 0; display: grid; grid-template-columns: 74px minmax(0, 1fr) 108px; gap: 10px; align-items: center; transition: opacity 0.4s; }
+  .p10md-list :global(.p10md-tok) { font-family: var(--font-mono); font-size: 13px; font-weight: 700; padding: 3px 6px; border: 2px solid var(--ink); background: var(--paper); text-align: center; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .p10md-list :global(.p10md-bar) { height: 16px; border: 2px solid var(--ink); background: var(--paper); position: relative; overflow: hidden; }
+  .p10md-list :global(.p10md-bar i) { position: absolute; inset: 0 auto 0 0; background: var(--pr); transition: width 0.6s ease; }
+  .p10md-list :global(.p10md-row.no .p10md-bar i) { background: #6A3FA3; }
+  .p10md-list :global(.p10md-val) { font-family: var(--font-mono); font-size: 12px; text-align: right; white-space: nowrap; }
+  .p10md-list :global(.p10md-row.cut) { opacity: 0.4; }
+  .p10md-list :global(.p10md-row.cut .p10md-tok) { text-decoration: line-through; text-decoration-color: #6A3FA3; text-decoration-thickness: 2px; }
+  .p10md-list :global(.p10md-row.pick .p10md-tok) { background: var(--pr); color: var(--paper); border-color: var(--pr); }
+  .p10md-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p10md-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p10md-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p10md-dots :global(i.on) { background: var(--pr); }
+  .p10md-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p10md-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .p10md-foot { flex-direction: column; gap: 8px; }
+    .p10md-list :global(.p10md-row) { grid-template-columns: 62px minmax(0, 1fr) 92px; gap: 6px; }
+    .p10md-list :global(.p10md-tok) { font-size: 11.5px; padding: 2px 3px; }
+    .p10md-list :global(.p10md-val) { font-size: 11px; }
+    .p10md-prefix { font-size: 12px; }
+  }
+</style>

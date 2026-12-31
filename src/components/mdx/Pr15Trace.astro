@@ -1,0 +1,172 @@
+---
+// PR-15 · ReAct döngüsü, kare kare ve anlatımlı.
+// Üstte üç düğümlü döngü (Thought → Action → Observation), o anda hangi aşamada olunduğunu ve
+// satırı kimin yazdığını (model mi, program mı) gösteriyor. Altta iz (trajectory) satır satır doluyor.
+//   lines:  { id, k: 'Q'|'T'|'A'|'O'|'F', tag: etiket, t: metin }
+//   frames: { caption, phase?: 't'|'a'|'o', who?: 'model'|'tool' (yazarı phase’ten farklıysa), show: görünür satır id’leri, hot?: vurgulanacak, cut?: üstü çizilecek }
+//   text:   { nodes: [thought, action, observation], model: 'MODEL YAZIYOR', tool: 'PROGRAM YAZIYOR', cut: 'KESİLDİ', prev?, play?, next? }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Line { id: string; k: 'Q' | 'T' | 'A' | 'O' | 'F'; tag: string; t: string }
+interface Frame { caption: string; phase?: 't' | 'a' | 'o'; who?: 'model' | 'tool'; show: string[]; hot?: string[]; cut?: string[] }
+interface Props {
+  n?: number;
+  label?: string;
+  lines: Line[];
+  frames: Frame[];
+  text: { nodes: [string, string, string]; model: string; tool: string; cut: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, lines, frames, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const NODES = [
+  { id: 't', x: 56 },
+  { id: 'a', x: 160 },
+  { id: 'o', x: 264 },
+];
+const data = JSON.stringify({ frames });
+---
+
+<pr15-trace data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p15t-ctl">
+      <button type="button" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="p15t-top">
+      <svg class="p15t-svg" viewBox="0 0 320 112" role="img" aria-label={text.nodes.join(' → ')}>
+        <defs>
+          <marker id={`p15t-arr-${n ?? 0}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0 L10 5 L0 10 z" fill="currentColor" />
+          </marker>
+        </defs>
+        <line class="p15t-arrow" x1="102" y1="40" x2="114" y2="40" marker-end={`url(#p15t-arr-${n ?? 0})`} />
+        <line class="p15t-arrow" x1="206" y1="40" x2="218" y2="40" marker-end={`url(#p15t-arr-${n ?? 0})`} />
+        <path class="p15t-arrow p15t-back" d="M264 62 L264 96 L56 96 L56 66" marker-end={`url(#p15t-arr-${n ?? 0})`} />
+        {NODES.map((nd, i) => (
+          <g class={`p15t-node p15t-${nd.id}`} data-node={nd.id} transform={`translate(${nd.x - 46},20)`}>
+            <rect width="92" height="40" />
+            <text x="46" y="25">{text.nodes[i]}</text>
+          </g>
+        ))}
+      </svg>
+      <span class="p15t-who" data-who></span>
+    </div>
+
+    <ol class="p15t-list">
+      {lines.map((l) => (
+        <li data-line={l.id} class={`k-${l.k}`}>
+          <span class="p15t-tag">{l.tag}<em>{text.cut}</em></span>
+          <span class="p15t-txt">{l.t}</span>
+        </li>
+      ))}
+    </ol>
+
+    <div class="p15t-foot">
+      <span class="p15t-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p15t-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p15t-note">{note}</p>}
+    <template data-labels data-model={text.model} data-tool={text.tool}></template>
+  </Figure>
+</pr15-trace>
+
+<script>
+  type F = { caption: string; phase?: string; who?: string; show: string[]; hot?: string[]; cut?: string[] };
+  class Pr15Trace extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: F[] };
+      const nodes = [...this.querySelectorAll<SVGGElement>('[data-node]')];
+      const lines = [...this.querySelectorAll<HTMLElement>('[data-line]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const who = this.querySelector<HTMLElement>('[data-who]')!;
+      const lab = this.querySelector<HTMLElement>('[data-labels]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        nodes.forEach((g) => g.classList.toggle('on', g.dataset.node === f.phase));
+        if (f.phase) {
+          const w = f.who ?? (f.phase === 'o' ? 'tool' : 'model');
+          who.textContent = w === 'tool' ? lab.dataset.tool! : lab.dataset.model!;
+          who.className = 'p15t-who ' + w;
+        } else {
+          who.textContent = '';
+          who.className = 'p15t-who off';
+        }
+        lines.forEach((l) => {
+          const id = l.dataset.line!;
+          l.classList.toggle('in', f.show.includes(id));
+          l.classList.toggle('hot', (f.hot ?? []).includes(id));
+          l.classList.toggle('cut', (f.cut ?? []).includes(id));
+        });
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr15-trace', Pr15Trace);
+</script>
+
+<style>
+  .p15t-ctl { display: flex; gap: 6px; }
+  .p15t-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p15t-ctl .go { background: var(--ink); color: var(--cream); }
+  .p15t-top { display: flex; flex-direction: column; align-items: center; gap: 8px; background: var(--paper); border: 2px solid var(--ink); padding: 10px 8px 12px; }
+  .p15t-svg { width: 100%; max-width: 420px; height: auto; display: block; color: var(--ink); }
+  .p15t-arrow { stroke: var(--ink); stroke-width: 2; fill: none; opacity: 0.55; }
+  .p15t-back { stroke-dasharray: 5 4; }
+  .p15t-node rect { fill: var(--paper); stroke: var(--ink); stroke-width: 2; transition: fill 0.35s; }
+  .p15t-node text { font-family: var(--font-mono); font-size: 12px; font-weight: 700; fill: var(--ink); text-anchor: middle; }
+  :global(.p15t-node.on) rect { stroke-width: 3; }
+  :global(.p15t-t.on) rect { fill: var(--lavender); }
+  :global(.p15t-a.on) rect { fill: var(--ll); }
+  :global(.p15t-o.on) rect { fill: #CFE6D8; }
+  .p15t-who { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; padding: 3px 8px; border: 2px solid var(--ink); min-height: 1.6em; }
+  .p15t-who.model { background: var(--lavender); }
+  .p15t-who.tool { background: #CFE6D8; }
+  .p15t-who.off { visibility: hidden; }
+  .p15t-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p15t-list li { margin: 0; display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 10px; padding: 7px 10px; border: 2px solid var(--ink); background: var(--paper); font-size: 14px; line-height: 1.45; transition: opacity 0.4s, box-shadow 0.3s; }
+  .p15t-list li:not(.in) { opacity: 0.13; }
+  .p15t-list li.hot { box-shadow: 0 0 0 3px var(--ll); }
+  .p15t-list li.k-T { background: #F1ECFA; }
+  .p15t-list li.k-A { border-left: 8px solid var(--ll); }
+  .p15t-list li.k-O { background: #E8F3EC; border-style: dashed; }
+  .p15t-list li.k-F { background: var(--ink); color: var(--cream); }
+  .p15t-list li.cut .p15t-txt { text-decoration: line-through; opacity: 0.6; }
+  .p15t-tag { font-family: var(--font-mono); font-size: 11px; font-weight: 700; display: flex; flex-direction: column; gap: 4px; }
+  .p15t-tag em { display: none; font-style: normal; color: #fff; background: #6A3FA3; padding: 1px 5px; align-self: flex-start; font-size: 9px; letter-spacing: 0.08em; }
+  .p15t-list li.cut .p15t-tag em { display: inline-block; }
+  .p15t-txt { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+  .p15t-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p15t-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p15t-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p15t-dots :global(i.on) { background: var(--ll); }
+  .p15t-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p15t-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p15t-list li { grid-template-columns: 1fr; gap: 4px; }
+    .p15t-dots { display: none; }
+    .p15t-tag { flex-direction: row; align-items: center; gap: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p15t-list li, .p15t-node rect { transition: none; } }
+</style>

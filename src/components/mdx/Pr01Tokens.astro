@@ -1,0 +1,199 @@
+---
+// PR-01 · Senin parçalara ayırdığın prompt modele nasıl ulaşıyor?
+// Katmanlar: 0 senin yazdığın parçalar, 1 API isteği (system + user), 2 chat template ile tek metin,
+// 3 token’lar (parça başına gerçek ilk token’lar ve sayı), 4 sıradaki token.
+// Her aşamada o katman açılıyor, öncekiler açık kalıyor, sonrakiler soluk önizleme olarak duruyor.
+import Figure from './Figure.astro';
+
+interface Part { k: string; name: string; color: string; ink?: string }
+interface Props {
+  n?: number;
+  label?: string;
+  parts: Part[];
+  cards: { k: string; text: string }[];
+  api: { system: string[]; user: string[] };
+  tokens: { k: string; toks: string[]; n: number }[];
+  next: string;
+  stages: string[];
+  text: {
+    l0: string; l1: string; l2: string; l3: string; l4: string;
+    sys: string; user: string; mSys: string; mUser: string; mAsst: string;
+    more: string; total: string; prev: string; play: string; next: string;
+  };
+  note?: string;
+}
+const { n, label, parts, cards, api, tokens, next, stages, text, note } = Astro.props;
+const byK = Object.fromEntries(parts.map((p) => [p.k, p]));
+const st = (k: string) => `--c:${byK[k]?.color};--ci:${byK[k]?.ink ?? 'var(--ink)'}`;
+const totalN = tokens.reduce((a, t) => a + t.n, 0);
+const lang = Astro.url.pathname.startsWith('/en/') ? 'en' : 'tr';
+const fmt = (v: number) => v.toLocaleString(lang);
+const vis = (s: string) => s.replace(/\n/g, '↵').replace(/^ /, '␣');
+const cardText = Object.fromEntries(cards.map((c) => [c.k, c.text]));
+const data = JSON.stringify({ stages });
+---
+
+<air-pr01-tokens data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p01t-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+
+    <div class="p01t-layer" data-s="0">
+      <span class="p01t-k">{text.l0}</span>
+      <div class="p01t-cards">
+        {cards.map((c) => (
+          <div class="p01t-card" style={st(c.k)}>
+            <span class="p01t-tag">{byK[c.k]?.name}</span>
+            <p>{c.text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div class="p01t-layer" data-s="1">
+      <span class="p01t-k">{text.l1}</span>
+      <div class="p01t-api">
+        <div class="p01t-box">
+          <span class="p01t-bk">{text.sys}</span>
+          <div class="p01t-chips">{api.system.map((k) => <span class="p01t-chip" style={st(k)}>{byK[k]?.name}</span>)}</div>
+        </div>
+        <div class="p01t-box">
+          <span class="p01t-bk">{text.user}</span>
+          <div class="p01t-chips">{api.user.map((k) => <span class="p01t-chip" style={st(k)}>{byK[k]?.name}</span>)}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="p01t-layer" data-s="2">
+      <span class="p01t-k">{text.l2}</span>
+      <p class="p01t-flat">
+        <span class="p01t-m">{text.mSys}</span>
+        {api.system.map((k) => <span class="p01t-run" style={st(k)}>{cardText[k]}</span>)}
+        <span class="p01t-m">{text.mUser}</span>
+        {api.user.map((k) => <span class="p01t-run" style={st(k)}>{cardText[k]}</span>)}
+        <span class="p01t-m asst">{text.mAsst}</span>
+      </p>
+    </div>
+
+    <div class="p01t-layer" data-s="3">
+      <span class="p01t-k">{text.l3}</span>
+      <div class="p01t-rows">
+        {tokens.map((t) => (
+          <div class="p01t-row" style={st(t.k)}>
+            <span class="p01t-rn">{byK[t.k]?.name}</span>
+            <span class="p01t-toks">
+              {t.toks.map((x) => <i>{vis(x)}</i>)}
+              <b>{text.more.replace('{n}', fmt(t.n - t.toks.length))}</b>
+            </span>
+            <span class="p01t-cnt">{fmt(t.n)}</span>
+          </div>
+        ))}
+        <p class="p01t-total">{text.total.replace('{n}', fmt(totalN))}</p>
+      </div>
+    </div>
+
+    <div class="p01t-layer" data-s="4">
+      <span class="p01t-k">{text.l4}</span>
+      <p class="p01t-next">
+        <span class="p01t-dim">…</span>
+        <span class="p01t-m asst">{text.mAsst}</span>
+        <span class="p01t-slot">{next}</span>
+      </p>
+    </div>
+
+    <div class="p01t-foot">
+      <span class="p01t-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="p01t-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p01t-note">{note}</p>}
+  </Figure>
+</air-pr01-tokens>
+
+<script>
+  class AirPr01Tokens extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const stages: string[] = JSON.parse(this.dataset.demo!).stages;
+      const layers = [...this.querySelectorAll<HTMLElement>('.p01t-layer')];
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        layers.forEach((l) => {
+          const s = Number(l.dataset.s);
+          l.classList.toggle('on', s <= i);
+          l.classList.toggle('cur', s === i);
+        });
+        cap.textContent = stages[i];
+        dots.forEach((x, j) => x.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= stages.length - 1) return stop();
+          show(this.i + 1);
+        }, 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-pr01-tokens', AirPr01Tokens);
+</script>
+
+<style>
+  .p01t-ctl { display: flex; gap: 6px; }
+  .p01t-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p01t-ctl .go { background: var(--ink); color: var(--cream); }
+  .p01t-layer { opacity: 0.16; transition: opacity 0.5s; border-left: 3px solid transparent; padding-left: 10px; min-width: 0; }
+  .p01t-layer.on { opacity: 1; }
+  .p01t-layer.cur { border-left-color: var(--ll); }
+  .p01t-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 8px; }
+  .p01t-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
+  .p01t-card { border: 2px solid var(--ink); border-top: 6px solid var(--c); background: var(--paper); padding: 6px 8px; min-width: 0; }
+  .p01t-card p { margin: 4px 0 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
+  .p01t-tag, .p01t-chip { display: inline-block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 6px; background: var(--c); color: var(--ci); }
+  .p01t-api { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+  .p01t-box { border: 2px solid var(--ink); background: var(--paper); padding: 8px; min-width: 0; }
+  .p01t-bk { display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 700; margin-bottom: 6px; }
+  .p01t-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .p01t-flat, .p01t-next { margin: 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 2; border: 2px solid var(--ink); background: var(--paper); padding: 8px; overflow-wrap: anywhere; }
+  .p01t-run { background: color-mix(in srgb, var(--c) 22%, transparent); border-bottom: 3px solid var(--c); margin-right: 4px; padding: 0 2px; }
+  .p01t-m { background: var(--ink); color: var(--cream); padding: 1px 5px; margin-right: 4px; font-weight: 700; white-space: nowrap; }
+  .p01t-m.asst { background: #6A3FA3; }
+  .p01t-rows { display: flex; flex-direction: column; gap: 6px; }
+  .p01t-row { display: grid; grid-template-columns: 92px 1fr 40px; gap: 8px; align-items: center; min-width: 0; }
+  .p01t-rn { font-family: var(--font-mono); font-size: 10px; font-weight: 700; border-left: 6px solid var(--c); padding-left: 6px; overflow-wrap: anywhere; }
+  .p01t-toks { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+  .p01t-toks i { font-style: normal; font-family: var(--font-mono); font-size: 11.5px; padding: 1px 4px; border: 1.5px solid var(--ink); background: color-mix(in srgb, var(--c) 20%, var(--paper)); white-space: pre; }
+  .p01t-toks b { font-family: var(--font-mono); font-size: 11px; font-weight: 400; color: var(--ink-2); padding: 1px 2px; }
+  .p01t-cnt { font-family: var(--font-mono); font-size: 12px; font-weight: 700; text-align: right; }
+  .p01t-total { margin: 4px 0 0; font-family: var(--font-mono); font-size: 12px; font-weight: 700; text-align: right; border-top: 2px solid var(--ink); padding-top: 6px; }
+  .p01t-dim { color: var(--ink-2); margin-right: 4px; }
+  .p01t-slot { display: inline-block; min-width: 2.4em; text-align: center; border: 2px dashed var(--ll); color: var(--ll); font-weight: 700; padding: 0 6px; }
+  .p01t-layer.cur .p01t-slot { animation: p01t-blink 1.1s steps(2) infinite; }
+  @keyframes p01t-blink { 50% { border-color: transparent; } }
+  .p01t-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p01t-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p01t-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p01t-dots :global(i.on) { background: var(--ll); }
+  .p01t-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p01t-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .p01t-api { grid-template-columns: 1fr; }
+    .p01t-row { grid-template-columns: 1fr 36px; }
+    .p01t-rn { grid-column: 1 / -1; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p01t-layer { transition: none; } .p01t-layer.cur .p01t-slot { animation: none; } }
+</style>

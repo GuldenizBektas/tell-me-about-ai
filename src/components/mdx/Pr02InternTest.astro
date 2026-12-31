@@ -1,0 +1,107 @@
+---
+// PR-02 · Stajyer testi. Prompt'a bilgi parçaları eklendikçe stajyerin soruları tek tek cevaplanır.
+//   base: başlangıç prompt'u
+//   items: [{ ask, chip, add }]  ask: stajyerin sorusu, chip: düğme etiketi, add: prompt'a eklenen cümle
+//   text: { prompt, intern, chips, open: '{n} soru açık…', ready, all, reset }
+import Figure from './Figure.astro';
+
+interface Item { ask: string; chip: string; add: string }
+interface Props {
+  n?: number;
+  label?: string;
+  base: string;
+  items: Item[];
+  text: { prompt: string; intern: string; chips: string; open: string; ready: string; all: string; reset: string };
+  note?: string;
+}
+const { n, label, base, items, text, note } = Astro.props;
+const data = JSON.stringify({ open: text.open, ready: text.ready });
+---
+
+<pr02-intern data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p2i-ctl">
+      <button type="button" class="pxs" data-reset>{text.reset}</button>
+      <button type="button" class="pxs go" data-all>{text.all}</button>
+    </div>
+
+    <div class="p2i-chips">
+      <span class="p2i-k">{text.chips}</span>
+      <div class="p2i-chiprow">
+        {items.map((it, i) => <button type="button" class="p2i-chip" data-chip={i} aria-pressed="false">+ {it.chip}</button>)}
+      </div>
+    </div>
+
+    <div class="p2i-cols">
+      <div class="p2i-box">
+        <span class="p2i-k">{text.prompt}</span>
+        <p class="p2i-text"><span>{base}</span>{items.map((it, i) => <span class="p2i-add" data-add={i}> {it.add}</span>)}</p>
+      </div>
+      <div class="p2i-box p2i-intern">
+        <span class="p2i-k">{text.intern}</span>
+        <ul class="p2i-asks">
+          {items.map((it, i) => <li data-ask={i}><span class="p2i-mark" aria-hidden="true"></span><span>{it.ask}</span></li>)}
+        </ul>
+        <p class="p2i-status" data-status aria-live="polite"></p>
+      </div>
+    </div>
+    {note && <p class="p2i-note">{note}</p>}
+  </Figure>
+</pr02-intern>
+
+<script>
+  class Pr02Intern extends HTMLElement {
+    connectedCallback() {
+      const d: { open: string; ready: string } = JSON.parse(this.dataset.demo!);
+      const chips = [...this.querySelectorAll<HTMLButtonElement>('[data-chip]')];
+      const adds = [...this.querySelectorAll<HTMLElement>('[data-add]')];
+      const asks = [...this.querySelectorAll<HTMLElement>('[data-ask]')];
+      const status = this.querySelector<HTMLElement>('[data-status]')!;
+      const on = new Set<number>();
+      const fmt = new Intl.NumberFormat(document.documentElement.lang || 'tr');
+      const render = (fresh = -1) => {
+        chips.forEach((c, i) => { c.classList.toggle('on', on.has(i)); c.setAttribute('aria-pressed', String(on.has(i))); });
+        adds.forEach((a, i) => { a.classList.toggle('on', on.has(i)); a.classList.toggle('new', i === fresh); });
+        asks.forEach((a, i) => a.classList.toggle('done', on.has(i)));
+        const left = chips.length - on.size;
+        status.textContent = left ? d.open.replace('{n}', fmt.format(left)) : d.ready;
+        status.classList.toggle('ok', !left);
+      };
+      chips.forEach((c, i) => c.addEventListener('click', () => {
+        if (on.has(i)) { on.delete(i); render(); } else { on.add(i); render(i); }
+      }));
+      this.querySelector('[data-reset]')!.addEventListener('click', () => { on.clear(); render(); });
+      this.querySelector('[data-all]')!.addEventListener('click', () => { chips.forEach((_, i) => on.add(i)); render(); });
+      render();
+    }
+  }
+  customElements.define('pr02-intern', Pr02Intern);
+</script>
+
+<style>
+  .p2i-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p2i-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p2i-ctl .go { background: var(--ink); color: var(--paper); }
+  .p2i-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .p2i-chips { display: flex; flex-direction: column; gap: 8px; }
+  .p2i-chiprow { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p2i-chip { min-height: 36px; padding: 4px 10px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 12px; cursor: pointer; text-align: left; }
+  .p2i-chip:hover { background: var(--lavender); }
+  :global(pr02-intern .p2i-chip.on) { background: var(--pr); border-color: var(--pr); color: var(--paper); }
+  .p2i-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .p2i-box { border: 2px solid var(--ink); background: var(--paper); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .p2i-intern { background: var(--lavender); }
+  .p2i-text { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+  .p2i-add { display: none; }
+  :global(pr02-intern .p2i-add.on) { display: inline; }
+  :global(pr02-intern .p2i-add.new) { background: rgba(44, 122, 81, 0.18); }
+  .p2i-asks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p2i-asks li { margin: 0; display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.45; transition: opacity 0.3s; }
+  .p2i-mark { flex: none; width: 14px; height: 14px; margin-top: 3px; border: 2px solid var(--ink); background: var(--paper); }
+  :global(pr02-intern .p2i-asks li.done) { opacity: 0.5; text-decoration: line-through; }
+  :global(pr02-intern .p2i-asks li.done .p2i-mark) { background: var(--pr); border-color: var(--pr); }
+  .p2i-status { margin: 0; border-top: 2px dashed var(--ink); padding-top: 8px; font-size: 14px; line-height: 1.5; font-weight: 600; }
+  :global(pr02-intern .p2i-status.ok) { color: var(--pr); }
+  .p2i-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 700px) { .p2i-cols { grid-template-columns: minmax(0, 1fr); } }
+</style>

@@ -4,4 +4,512 @@ code: "PR-10"
 line: "pr"
 order: 10
 shortName: "JSON çıktı"
+subtitle: Cevabı bir insan değil kod okuyacaksa, tek bir fazla virgül bile işi durdurur. Modelden güvenilir JSON nasıl alınır?
+description: "Yapılandırılmış çıktı: prompt’la JSON istemek, şema vermek, prefill, constrained decoding ile şema zorlamak (Claude structured outputs, strict tool use), Pydantic ile doğrulama ve bozuk çıktıyı yakalayıp yeniden denemek. Etkileşimli şema denetleyicisiyle."
+quip: "Şema cevabın şeklini garanti eder, doğruluğunu değil."
+readingMinutes: 35
+practiceMinutes: 30
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Structured outputs
+    source: Anthropic · doküman
+    note: output_config.format, Pydantic ile messages.parse, stop reason’lar ve desteklenen JSON Schema özellikleri. 5. bölümle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+  - kind: DOCS
+    title: Structured outputs schema rules
+    source: Anthropic · doküman
+    note: Hangi JSON Schema anahtar kelimeleri destekleniyor, hangileri 400 hatası veriyor, alan sırası nasıl korunuyor. Kendi şemanı yazmadan önce bak.
+    url: https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
+  - kind: DOCS
+    title: Structured Outputs
+    source: OpenAI · doküman
+    note: OpenAI tarafındaki karşılığı; JSON mode ile Structured Outputs arasındaki farkı da anlatıyor.
+    url: https://developers.openai.com/api/docs/guides/structured-outputs
+  - kind: DOCS
+    title: Pydantic dokümantasyonu
+    source: Pydantic · doküman
+    note: Python’da şemayı bir sınıf olarak yazıp gelen veriyi doğrulamanın standart yolu. 7. ve 9. bölümlerdeki kod bunu kullanıyor.
+    url: https://docs.pydantic.dev/latest/
+papers:
+  - title: Efficient Guided Generation for Large Language Models
+    authors: Willard ve Louf
+    year: 2023
+    note: Constrained decoding’i bir durum makinesi olarak kuruyor ve sözlüğü önceden indeksleyerek ucuzlatıyor. Outlines kütüphanesinin temeli. 4. bölümden sonra oku.
+    url: https://arxiv.org/abs/2307.09702
+  - title: "Let Me Speak Freely? A Study on the Impact of Format Restrictions on Performance of Large Language Models"
+    authors: Tam ve ark.
+    year: 2024
+    note: Katı format kısıtlarının bazı akıl yürütme görevlerinde başarıyı düşürebildiğini gösteriyor. 6. bölümün arka planı.
+    url: https://arxiv.org/abs/2408.02442
+sideNote: Bu istasyondaki API ayrıntıları (output_config.format, prefill’in kapanması, stop reason adları) Aralık 2026’da Anthropic dokümanından kontrol edildi. Bu alan hızlı değişiyor, kod yazmadan önce dokümana bir kez daha bak.
+seeAlso: [PR-09, PR-12, LL-06, LL-11, AG-04]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr10BrokenGallery from '../../../../components/mdx/Pr10BrokenGallery.astro';
+import Pr10SchemaCheck from '../../../../components/mdx/Pr10SchemaCheck.astro';
+import Pr10MaskDemo from '../../../../components/mdx/Pr10MaskDemo.astro';
+import Pr10RetryLoop from '../../../../components/mdx/Pr10RetryLoop.astro';
+
+PR-01’de bir prompt’u parçalarına ayırırken bunlardan birinin “çıktı formatı” olduğunu görmüştük. Şimdiye kadarki istasyonlarda cevabı hep bir insanın okuyacağını varsaydık. İnsan esnek bir okur, yani cevabın başında fazladan bir “Tabii, yardımcı olayım” cümlesi olsa da, liste yerine paragraf gelse de ne demek istendiğini anlıyor. Bu istasyonda cevabı bir programın okuduğu duruma geçiyoruz. Program o kadar esnek bir okur olmadığı için, süslü parantez beklediği yerde bir harf görürse hata verip duruyor.
+
+Hat boyunca kullandığımız müşteri maili örneğiyle ilerleyeceğiz. Bir e-ticaret şirketinin destek kutusuna her gün yüzlerce mail geliyor ve sen her maili okuyup kategorisini, aciliyetini, varsa sipariş numarasını ve kısa bir özetini çıkaran bir sistem kuruyorsun. Bu bilgiler bir JSON nesnesi olarak bir sonraki koda geçecek ve o kod maili doğru ekibe yönlendirecek. İstasyonun sonunda şu sorulara cevap verebiliyor olacaksın. “Sadece JSON ver” demek neden her zaman yetmiyor? Bir şema modeli nasıl kendisine uymaya zorlayabiliyor? Şemaya uyan bir cevap neden yine de yanlış olabilir? Bozuk bir cevabı nasıl yakalar ve yeniden denersin?
+
+## 1. Kodun okuyacağı cevap
+
+Önce gelen maile bakalım. Aşağıdaki mail bu istasyonun her yerinde karşına çıkacak.
+
+```text
+Merhaba, dün gelen TR-48213 numaralı siparişimdeki kupa kırık çıktı.
+Hafta sonu hediye edecektim, paramı en kısa sürede geri istiyorum. Ayşe
+```
+
+Bu mail için istediğimiz cevap şöyle bir JSON nesnesi:
+
+```json
+{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık gelen kupa için para iadesi istiyor."}
+```
+
+JSON (JavaScript Object Notation), anahtar ve değer çiftlerinden oluşan ve neredeyse bütün programlama dillerinin okuyabildiği bir metin biçimi. Biçimin kuralları çok katı. Anahtarlar çift tırnak içinde yazılıyor, son elemandan sonra virgül konmuyor ve metnin başında ya da sonunda JSON’a ait olmayan tek bir karakter bile bulunmuyor. Python’da bu metni okuyan fonksiyonun adı `json.loads` ve bu kurallardan biri çiğnendiğinde fonksiyon hata veriyor.
+
+Sorun şu ki model JSON’u bir program gibi üretmiyor. LL-06’da gördüğümüz gibi model metni token token yazıyor ve her adımda o ana kadar yazılanın en makul devamını seçiyor. Model eğitim verisinde milyonlarca JSON örneği gördüğü için çoğu zaman kurallara uyuyor, ama “çoğu zaman” günde on bin mail işleyen bir sistem için yeterli değil. Aşağıdaki galeride, modelden “sadece JSON ver” diye istediğimizde gerçekte karşılaşılan bozuk cevap türlerini görebilirsin. Her karede modelin ham cevabı, bozuk parçanın vurgusu ve Python’un bu cevaba verdiği gerçek hata mesajı var.
+
+<Pr10BrokenGallery
+  n={1}
+  label="“Sadece JSON ver” dediğimizde gelenler"
+  text={{ raw: 'MODELİN HAM CEVABI', check: 'json.loads VE ŞEMA KONTROLÜ' }}
+  items={[
+    { tag: 'TEMİZ', ok: true,
+      raw: '{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık kupa için iade istiyor."}',
+      err: 'Okundu. Dört alan da var ve değerler izin verilen listede.',
+      say: 'İstediğimiz cevap bu. Tek bir JSON nesnesi var, önünde ya da arkasında başka bir şey yok ve her alanın değeri beklediğimiz türde. Kodumuz bu metni json.loads ile okuyup kategori alanına göre maili iade ekibine yönlendirebilir.' },
+    { tag: 'ÖNSÖZ', bad: 'Tabii! İşte istediğin JSON:',
+      raw: 'Tabii! İşte istediğin JSON:\n{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık kupa için iade istiyor."}',
+      err: 'Expecting value: line 1 column 1 (char 0)',
+      say: 'Sohbet için eğitilmiş modeller kibar olmayı da öğrendi ve cevabın başına bir cümle eklemek bu kibarlığın bir parçası. İnsan bu cümleyi atlayıp okur, ama json.loads daha ilk karakterde bir süslü parantez beklediği için “T” harfini görünce okumayı bırakıyor.' },
+    { tag: 'MARKDOWN', bad: '```json',
+      raw: '```json\n{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık kupa için iade istiyor."}\n```',
+      err: 'Expecting value: line 1 column 1 (char 0)',
+      say: 'Bu çok yaygın bir durum, çünkü sohbet arayüzleri kodu ve JSON’u üç ters tırnaklı bloklar içinde gösteriyor ve model bunu bir alışkanlık olarak tekrarlıyor. Ekranda güzel görünen bu işaretler, program için JSON’un parçası olmayan fazladan karakterler.' },
+    { tag: 'SONDAKİ VİRGÜL', bad: ',}',
+      raw: '{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık kupa için iade istiyor.",}',
+      err: 'Expecting property name enclosed in double quotes: line 1 column 110 (char 109)',
+      say: 'JavaScript ve Python son elemandan sonra bir virgüle izin veriyor, JSON ise vermiyor. Model iki biçimi de çok gördüğü için arada bir bu virgülü bırakabiliyor. Ayrıştırıcı virgülden sonra yeni bir anahtar beklediği için kapanış parantezinde hata veriyor.' },
+    { tag: 'TEK TIRNAK', bad: "'kategori'",
+      raw: "{'kategori': 'iade', 'aciliyet': 'yüksek', 'siparis_no': 'TR-48213', 'ozet': 'Kırık kupa için iade istiyor.'}",
+      err: 'Expecting property name enclosed in double quotes: line 1 column 2 (char 1)',
+      say: 'Bu cevap bir Python sözlüğü olarak geçerli, ama JSON olarak geçersiz, çünkü JSON yalnızca çift tırnağı kabul ediyor. Daha önce Python kodu yazılmış bir sohbette bu hatanın çıkma ihtimali artıyor.' },
+    { tag: 'UYDURMA DEĞER', bad: '"acil iade"',
+      raw: '{"kategori": "acil iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık kupa için iade istiyor."}',
+      err: 'JSON okundu, ama kategori için "acil iade" diye bir seçenek yok.',
+      say: 'Bu cevap JSON olarak kusursuz ve json.loads hiç şikâyet etmiyor. Sorun bir katman yukarıda, çünkü model izin verilen dört kategoriden birini seçmek yerine kendi kategorisini uydurdu. Kod “iade” diye bir eşleşme aradığı için bu mail hiçbir ekibe gitmeden kayboluyor.' },
+    { tag: 'YARIM KALMIŞ', bad: '"TR-482',
+      raw: '{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-482',
+      err: 'Unterminated string starting at: line 1 column 58 (char 57)',
+      say: 'Bu, LL-06’da gördüğümüz uzunluk sınırı. max_tokens çok düşük ayarlandığında üretim cümlenin ortasında kesiliyor ve kapanmamış bir tırnakla biten yarım bir JSON elinde kalıyor. Model yazdığını bitirmediğini bilmiyor, çünkü döngüyü onu çalıştıran kod kesti.' },
+  ]}
+  note="Ham cevaplar temsili, ama hata mesajları bu metinler Python 3.10’daki json.loads’a verilerek alındı."
+/>
+
+Galerideki hataları iki gruba ayırabilirsin. İlk grupta metin JSON olarak bile okunamıyor. Önsöz, markdown işaretleri, sondaki virgül, tek tırnak ve yarım kalmış cevap bu gruba giriyor ve hepsi `json.loads` aşamasında patlıyor. İkinci grupta metin geçerli bir JSON, ama bizim beklediğimiz yapıya uymuyor. Bir alan eksik olabilir, fazladan bir alan eklenmiş olabilir ya da bir değer izin verilen listenin dışında kalmış olabilir. İstasyonun geri kalanında iki gruba karşı da önlem alacağız. Önce modeli doğru yöne iten bir prompt yazacağız, sonra yapıyı bir şemayla tarif edeceğiz, sonra bu şemayı modele zorla uygulatacağız ve en sonda gelen cevabı kendi kodumuzla doğrulayacağız.
+
+## 2. Birinci yol: prompt’la istemek
+
+En basit yol, istediğin formatı prompt’ta açıkça tarif etmek. Bunu her gün kullandığın sohbet ekranında da yapabilirsin. İyi bir JSON prompt’unda dört şey bulunuyor. Birincisi alanların tam adları, çünkü model “kategori” yerine “category” ya da “tur” yazarsa kodun o alanı bulamıyor. İkincisi her alanın alabileceği değerler. Kategori gibi sınırlı seçenekleri olan alanlarda seçenekleri tek tek saymak, uydurma değer riskini ciddi ölçüde azaltıyor. Üçüncüsü bilgi eksik olduğunda ne yapılacağı. Mailde sipariş numarası yoksa modelin bir numara uydurmak yerine `null` yazması gerektiğini söylemezsen, model alanı boş bırakmamak için makul görünen bir numara üretebiliyor. Bu da LL-12’de gördüğümüz halüsinasyonun JSON’daki hali. Dördüncüsü cevabın JSON dışında hiçbir şey içermemesi gerektiği.
+
+```text
+Aşağıdaki müşteri mailini etiketle. Cevabın sadece tek bir JSON nesnesi olsun.
+Önüne ya da arkasına açıklama, markdown ya da ``` işareti ekleme.
+
+Alanlar:
+- "kategori": "iade", "kargo", "fatura" ya da "diğer" değerlerinden biri
+- "aciliyet": "düşük", "orta" ya da "yüksek"
+- "siparis_no": mailde geçen sipariş numarası. Mailde yoksa null yaz, numara uydurma.
+- "ozet": en fazla 15 kelimelik tek bir cümle
+
+Örnek cevap:
+{"kategori": "kargo", "aciliyet": "orta", "siparis_no": null, "ozet": "Kargosunun üç gündür yola çıkmadığını söylüyor."}
+
+<mail>
+Merhaba, dün gelen TR-48213 numaralı siparişimdeki kupa kırık çıktı.
+Hafta sonu hediye edecektim, paramı en kısa sürede geri istiyorum. Ayşe
+</mail>
+```
+
+Bu prompt’ta önceki istasyonlardan tanıdık iki araç var. Mail metnini `<mail>` etiketleri arasına koyduk, çünkü PR-09’da anlattığımız gibi ayraçlar modelin talimatı veriden ayırmasına yardım ediyor. Ayrıca bir örnek cevap verdik. PR-06’da gördüğümüz gibi model örneğin biçimini çok güçlü bir şekilde kopyalıyor ve tek bir örnek bile alan adlarını, tırnak kullanımını ve cevabın uzunluğunu sabitlemeye yetiyor. Örneği bilerek başka bir kategoriden ve sipariş numarası olmayan bir mailden seçtik, çünkü örnekteki değerler de kopyalanabiliyor. Örnek de “iade” olsaydı model her maile “iade” deme eğilimine girebilirdi.
+
+Bu yöntem neden çoğu zaman işe yarıyor? Çünkü LL-08’de anlattığımız instruction tuning sırasında modeller “şu formatta cevap ver” türünden binlerce talimata uymak üzere eğitiliyor. Güncel büyük modellerde iyi yazılmış bir JSON prompt’u çok yüksek bir oranda doğru çıktı veriyor. Ama bu oran hiçbir zaman yüzde yüz olmuyor ve hatalar genellikle en beklemediğin anda, örneğin çok uzun ya da tuhaf bir mail geldiğinde ortaya çıkıyor. Bu yüzden prompt’la istemek bir prototip için yeterli, ama gerçek bir sistemde sonraki katmanlara da ihtiyacın var.
+
+### Prefill: cevabın ilk karakterini sen yaz
+
+Önsöz sorununa karşı uzun süre kullanılan zekice bir hile vardı. LL-06’da gördüğümüz gibi model her zaman o ana kadar yazılmış metnin devamını üretiyor. API’ye gönderdiğin konuşmanın son mesajını asistan mesajı olarak açıp içine sadece `{` karakterini yazarsan, model cevabına sıfırdan başlamak yerine senin yazdığın süslü parantezin devamını yazmak zorunda kalıyor. Cevap zaten `{` ile başladığı için “Tabii, işte JSON’un” diye bir girişe yer kalmıyor. Bu tekniğe *prefill* (ön doldurma) deniyor.
+
+Prefill bugün hâlâ açık modellerde ve bazı eski API modellerinde çalışıyor. Hugging Face’in `transformers` kütüphanesinde chat template uygulanırken son asistan mesajının devam ettirilmesini sağlayan bir seçenek (`apply_chat_template` fonksiyonunun `continue_final_message` parametresi) var, yani kendi bilgisayarında çalıştırdığın bir modelde aynı hileyi yapabiliyorsun. Ancak Aralık 2026 itibarıyla güncel Claude modelleri son mesajı asistan mesajı olan istekleri kabul etmiyor ve 400 hatası döndürüyor. Anthropic’in dokümanı bunun yerine ilerideki bölümlerde anlatacağımız structured outputs özelliğini ya da system prompt’taki talimatları öneriyor. Prefill’i bilmen yine de faydalı, çünkü eski kodlarda ve açık modellerde karşına çıkacak. Yeni bir Claude uygulamasında ise ona güvenmemelisin.
+
+## 3. Şema: sözleşmeyi yazmak
+
+Prompt’taki alan listesi, aslında modelle aramızdaki bir sözleşmenin düz yazıyla yazılmış hali. Bu sözleşmeyi bir programın da okuyabileceği şekilde yazmanın standart yolu *JSON Schema*. JSON Schema, bir JSON nesnesinin hangi alanlardan oluşacağını, her alanın türünü, hangi değerleri alabileceğini ve hangi alanların zorunlu olduğunu yine JSON ile tarif eden bir dil. Müşteri maili örneğimizin şeması şöyle:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "kategori":   {"type": "string", "enum": ["iade", "kargo", "fatura", "diğer"]},
+    "aciliyet":   {"type": "string", "enum": ["düşük", "orta", "yüksek"]},
+    "siparis_no": {"type": ["string", "null"]},
+    "ozet":       {"type": "string"}
+  },
+  "required": ["kategori", "aciliyet", "siparis_no", "ozet"],
+  "additionalProperties": false
+}
+```
+
+Şemayı satır satır okuyalım. `type: object` cevabın bir JSON nesnesi olacağını söylüyor. `properties` her alanı ve türünü tanımlıyor. `enum` bir alanın sadece listedeki değerlerden birini alabileceğini belirtiyor ve uydurma kategori sorununun ilacı tam olarak bu. `siparis_no` alanının türü `["string", "null"]`, yani bu alan ya bir metin ya da `null` olabiliyor. `required` hangi alanların mutlaka bulunması gerektiğini, `additionalProperties: false` ise listede olmayan bir alanın eklenemeyeceğini söylüyor.
+
+Burada küçük ama önemli bir tasarım kararı var. `siparis_no` alanını isteğe bağlı bırakmak yerine zorunlu yaptık ve `null` değerine izin verdik. Böylece model bu alanı hiçbir zaman atlayamıyor, ama bilgi yoksa uydurmak zorunda da kalmıyor. Anthropic’in dokümanı da tam olarak bunu öneriyor, çünkü isteğe bağlı alanlar bazen bilgi mailde olduğu halde atlanabiliyor, `null` izni olmayan zorunlu alanlar ise uydurmaya davetiye çıkarıyor.
+
+Şemanın asıl gücü, bir cevabın sözleşmeye uyup uymadığını bir programın otomatik olarak kontrol edebilmesi. Aşağıdaki şekilde bunu kendin deneyebilirsin. Şema panelinde yukarıdaki şemanın aynısı duruyor. Hazır cevaplardan birini seçtiğinde doğrulayıcı onu şemayla karşılaştırıyor ve her ihlali ayrı bir satırda gösteriyor. Kutudaki JSON’u kendin de düzenleyebilirsin, örneğin bir tırnağı silip ya da kategoriyi değiştirip sonucun nasıl değiştiğine bakabilirsin.
+
+<Pr10SchemaCheck
+  n={2}
+  label="Şema ve cevap: geçerli mi, değil mi?"
+  schema={{
+    type: 'object',
+    properties: {
+      kategori: { type: 'string', enum: ['iade', 'kargo', 'fatura', 'diğer'] },
+      aciliyet: { type: 'string', enum: ['düşük', 'orta', 'yüksek'] },
+      siparis_no: { type: ['string', 'null'] },
+      ozet: { type: 'string' },
+    },
+    required: ['kategori', 'aciliyet', 'siparis_no', 'ozet'],
+    additionalProperties: false,
+  }}
+  samples={[
+    { label: 'GEÇERLİ', json: '{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık gelen kupa için para iadesi istiyor."}',
+      say: 'Dört alan da var, her değer doğru türde ve kategori ile aciliyet izin verilen listelerden seçilmiş. Kod bu cevabı güvenle kullanabilir.' },
+    { label: 'EKSİK ALAN', json: '{"kategori": "iade", "aciliyet": "yüksek", "ozet": "Kırık gelen kupa için para iadesi istiyor."}',
+      say: 'Model sipariş numarası alanını tamamen atlamış. Kod cevap["siparis_no"] diye okumaya çalıştığında KeyError alır, oysa alanın null olarak gelmesi hiçbir şeyi bozmazdı.' },
+    { label: 'UYDURMA KATEGORİ', json: '{"kategori": "acil iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık gelen kupa için para iadesi istiyor."}',
+      say: 'JSON geçerli ama kategori değeri listede yok. enum bu türden hataları yakalamak için var.' },
+    { label: 'FAZLA ALAN', json: '{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık gelen kupa için para iadesi istiyor.", "musteri_adi": "Ayşe"}',
+      say: 'Model yardımcı olmak isterken bir alan eklemiş. Bu bazen zararsız görünür, ama şema additionalProperties: false dediği için sözleşmeye aykırı ve veritabanına yazarken sorun çıkarabilir.' },
+    { label: 'YANLIŞ TİP', json: '{"kategori": "iade", "aciliyet": 3, "siparis_no": "TR-48213", "ozet": "Kırık gelen kupa için para iadesi istiyor."}',
+      say: 'Model aciliyeti bir puan olarak düşünüp 3 yazmış. Şema bir metin bekliyor ve sayıyı kabul etmiyor.' },
+    { label: 'ÖNSÖZ', json: 'Tabii! {"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık gelen kupa için para iadesi istiyor."}',
+      say: 'Şemaya bakmaya sıra bile gelmiyor, çünkü metin JSON olarak okunamıyor. Bu, galerideki ilk grup hatalardan biri.' },
+    { label: 'GEÇERLİ AMA YANLIŞ', json: '{"kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48231", "ozet": "Kırık gelen kupa için para iadesi istiyor."}',
+      say: 'Doğrulayıcı yeşil yakıyor, ama sipariş numarasının son iki rakamı yer değiştirmiş. Maildeki numara TR-48213. Şema cevabın şeklini kontrol ediyor ve içeriğinin doğru olup olmadığını bilemiyor.' },
+  ]}
+  text={{
+    schema: 'ŞEMA', pick: 'HAZIR CEVAP SEÇ', output: 'MODELİN CEVABI (DÜZENLEYEBİLİRSİN)', result: 'DOĞRULAMA SONUCU',
+    edited: 'Cevabı değiştirdin. Doğrulayıcı her tuşta şemayı yeniden kontrol ediyor.',
+    ok: 'Cevap şemaya uyuyor.',
+    parse: 'Bu metin JSON olarak okunamıyor, yani json.loads daha ilk adımda hata verir.',
+    notObject: 'Bu geçerli bir JSON, ama şema bir nesne ({ … }) bekliyor.',
+    missing: '"{k}" alanı zorunlu ama cevapta yok.',
+    extra: '"{k}" alanı şemada tanımlı değil (additionalProperties: false).',
+    enumBad: '"{k}" için "{v}" izin verilen bir değer değil. Seçenekler: {list}.',
+    typeBad: '"{k}" alanı {want} olmalı, cevapta {got} var.',
+    types: { string: 'metin', integer: 'tam sayı', number: 'sayı', boolean: 'mantıksal değer', null: 'null', object: 'nesne', array: 'liste' },
+  }}
+  note="Buradaki doğrulayıcı sadece type, enum, required ve additionalProperties kurallarına bakan küçük bir örnek. Gerçek projelerde Pydantic ya da jsonschema gibi bir kütüphane kullan."
+/>
+
+Son hazır cevaba özellikle dikkat etmeni isterim, çünkü bu istasyonun en önemli fikri orada. Doğrulayıcı o cevabı geçerli buluyor, çünkü bütün alanlar doğru türde ve doğru yerde. Oysa sipariş numarası yanlış. Şema bir sözleşmenin biçimsel kısmını kontrol ediyor, yani bir alanın metin mi sayı mı olduğunu, listede olup olmadığını görebiliyor. Bir değerin gerçekten maildeki bilgiyle aynı olup olmadığını ise bilemiyor. Bu ikinci tür kontrolün bir kısmını 7. bölümde kendi kodumuzla yapacağız.
+
+<PullQuote>Şema cevabın şeklini garanti eder, doğruluğunu değil.</PullQuote>
+
+## 4. İkinci yol: şemayı modele zorla uygulatmak
+
+Şemayı prompt’a yapıştırıp “buna uy” diyebilirsin ve bu, alan listesini düz yazıyla vermekten biraz daha iyi sonuç verir. Ama bu hâlâ bir rica. Asıl güçlü yöntem, şemayı modelin token seçtiği ana müdahale eden bir kurala çevirmek. Bu yönteme *constrained decoding* (kısıtlı çözümleme) deniyor ve nasıl çalıştığını anlamak için LL-06 ile LL-11’de gördüğümüz üretim döngüsüne geri dönmemiz gerekiyor.
+
+Model her adımda sözlükteki bütün token’lara bir olasılık veriyor ve bu listeden bir token seçiliyor. LL-11’de top-k’yi anlatırken bu listeden bazı token’ları attığımızı ve kalanların olasılıklarını kendi toplamlarına bölerek yeniden ölçeklendirdiğimizi görmüştük. Constrained decoding aynı işi yapıyor, tek farkı hangi token’ların atılacağına şemanın karar vermesi. Şema önceden bir *grammar*’a, yani “bu noktada hangi karakterler gelebilir” sorusunu her an cevaplayabilen bir durum makinesine çevriliyor. Her adımda bu makine, şemaya göre geçerli bir devam oluşturamayacak token’ları işaretliyor ve onların olasılığı sıfırlanıyor. Teknik olarak bu token’ların logit’i eksi sonsuza çekiliyor ve softmax’tan sonra olasılıkları tam olarak 0 çıkıyor.
+
+Aşağıdaki şekilde model kategori alanının değerini yazmak üzere. İLERİ ile adım adım ilerleyip grammar’ın listeye nasıl müdahale ettiğini izleyebilirsin.
+
+<Pr10MaskDemo
+  n={3}
+  label="Kısıtlı çözümleme: şemaya aykırı token’ları kapatmak"
+  text={{ prefix: 'ŞU ANA KADAR YAZILAN', cands: 'SIRADAKİ TOKEN ADAYLARI', before: 'önce', after: 'sonra', allowed: 'şemaya uygun', blocked: 'şemaya aykırı' }}
+  frames={[
+    { mode: 'raw', prefix: '{"kategori": "',
+      cands: [{ t: 'acil', p: 0.35, ok: false }, { t: 'iade', p: 0.30, ok: true }, { t: 'kargo', p: 0.12, ok: true }, { t: 'İade', p: 0.10, ok: false }, { t: 'fatura', p: 0.06, ok: true }, { t: '\n', p: 0.05, ok: false }, { t: 'diğer', p: 0.02, ok: true }],
+      caption: 'Model açılış tırnağını yazdı ve şimdi kategorinin değerine geçiyor. Bu, modelin kendi olasılık listesi. En yüksek olasılık “acil” token’ında, çünkü mail gerçekten aceleci bir dille yazılmış. Grammar olmasaydı model büyük ihtimalle “acil iade” gibi bir değer uyduracaktı.' },
+    { mode: 'mask', prefix: '{"kategori": "',
+      cands: [{ t: 'acil', p: 0.35, ok: false }, { t: 'iade', p: 0.30, ok: true }, { t: 'kargo', p: 0.12, ok: true }, { t: 'İade', p: 0.10, ok: false }, { t: 'fatura', p: 0.06, ok: true }, { t: '\n', p: 0.05, ok: false }, { t: 'diğer', p: 0.02, ok: true }],
+      caption: 'Grammar şemaya bakıyor. Bu noktada sadece enum’daki dört değerden birinin başlangıcı gelebilir. “acil” bu değerlerin hiçbirine uymuyor, büyük harfli “İade” de uymuyor, çünkü enum harfi harfine eşleşme istiyor. Satır sonu da bir metin değerinin içinde geçersiz. Bu üç token’ın olasılığı sıfırlanıyor.' },
+    { mode: 'renorm', prefix: '{"kategori": "',
+      cands: [{ t: 'acil', p: 0.35, ok: false }, { t: 'iade', p: 0.30, ok: true }, { t: 'kargo', p: 0.12, ok: true }, { t: 'İade', p: 0.10, ok: false }, { t: 'fatura', p: 0.06, ok: true }, { t: '\n', p: 0.05, ok: false }, { t: 'diğer', p: 0.02, ok: true }],
+      caption: 'Geriye kalan dört token’ın olasılıkları toplamı 0,50 ediyor. Her birini bu toplama bölüyoruz ve olasılıklar yeniden 1’e tamamlanıyor. “iade” 0,30 / 0,50 = 0,60, “kargo” 0,12 / 0,50 = 0,24 oluyor. Aralarındaki oran değişmedi, sadece izin verilmeyenlerin payı izin verilenlere dağıtıldı.' },
+    { mode: 'pick', pick: 'iade', prefix: '{"kategori": "',
+      cands: [{ t: 'acil', p: 0.35, ok: false }, { t: 'iade', p: 0.30, ok: true }, { t: 'kargo', p: 0.12, ok: true }, { t: 'İade', p: 0.10, ok: false }, { t: 'fatura', p: 0.06, ok: true }, { t: '\n', p: 0.05, ok: false }, { t: 'diğer', p: 0.02, ok: true }],
+      caption: 'Seçim yeni liste üzerinden yapılıyor ve “iade” seçiliyor. Model, kısıt olmasaydı yazacağı “acil” yerine şemanın izin verdiği en olası değeri yazdı. Grammar modelin yerine karar vermedi, sadece seçeneklerini daralttı.' },
+    { mode: 'renorm', prefix: '{"kategori": "iade',
+      cands: [{ t: '"', p: 0.70, ok: true }, { t: ' acil', p: 0.20, ok: false }, { t: 'si', p: 0.10, ok: false }],
+      caption: 'Bir sonraki adımda “iade” tamamlanmış bir enum değeri ve şema bu noktada sadece kapanış tırnağına izin veriyor. “␣acil” ile “iade acil”, “si” ile “iadesi” yazılabilirdi ama ikisi de listede yok. Tek bir aday kaldığı için olasılığı 1,00 oluyor ve model aslında seçim yapmadan tırnağı yazıyor.' },
+  ]}
+  note="Temsili: olasılıklar uydurma ve token’lar okunabilsin diye bütün kelimeler olarak gösterildi. Gerçek bir tokenizer “iade”yi birkaç parçaya bölebilir; grammar o durumda her parçanın enum değerlerinden birinin başlangıcı olup olmadığına bakıyor."
+/>
+
+Şekilde olanı bir de formülle yazalım. İzin verilen token kümesine `A` dersek, her token’ın yeni olasılığı şöyle hesaplanıyor:
+
+```text
+p′(t) = p(t) / Σ p(s)   (s ∈ A),   t ∈ A ise
+p′(t) = 0                          t ∉ A ise
+
+Örnek: Σ = 0,30 + 0,12 + 0,06 + 0,02 = 0,50
+p′(iade)   = 0,30 / 0,50 = 0,60
+p′(kargo)  = 0,12 / 0,50 = 0,24
+p′(fatura) = 0,06 / 0,50 = 0,12
+p′(diğer)  = 0,02 / 0,50 = 0,04
+```
+
+Bu yöntemde garanti yapıdan geliyor. Şemaya aykırı bir token’ın olasılığı tam olarak sıfır olduğu için seçilmesi imkânsız, yani modelin “bu sefer de uyar mı” diye tahmin yürütmene gerek kalmıyor. Önsöz yazılamıyor, çünkü ilk token’ın `{` olması gerekiyor. Sondaki virgül yazılamıyor, çünkü grammar virgülden sonra kapanış parantezine izin vermiyor. Uydurma kategori yazılamıyor, çünkü enum dışındaki her başlangıç kapalı. Galerideki hataların neredeyse tamamı bu yöntemle ortadan kalkıyor.
+
+Bu fikrin pratik bir zorluğu var. Sözlükte yüz binden fazla token olduğu için her adımda hepsini grammar’a tek tek sormak yavaş olabilir. Willard ve Louf’un 2023 tarihli çalışması bu sorunu, şemayı bir durum makinesine çevirip her durumda hangi token’ların geçerli olduğunu önceden hesaplayarak çözdü ve açık kaynaklı Outlines kütüphanesi bu fikir üzerine kuruldu. Bugün vLLM ve llama.cpp gibi açık model sunucularında da grammar tabanlı üretim seçenekleri bulunuyor, yani kendi sunucunda çalıştırdığın bir modelde de bu yöntemi kullanabiliyorsun.
+
+Galerideki bir hatanın bu yöntemle bile çözülmediğini fark etmişsindir. Yarım kalmış cevap bir grammar sorunu değil, bir uzunluk sorunu. Grammar modele hangi token’ları yazabileceğini söylüyor, ama döngüyü `max_tokens` sınırında kesen kodu durduramıyor. Bu yüzden şema zorlaması kullanırken de cevabın neden bittiğine bakman gerekiyor. Bunu bir sonraki bölümde göreceğiz.
+
+## 5. Claude’da structured outputs
+
+Anthropic bu yöntemi *structured outputs* adıyla sunuyor ve özellik iki parçadan oluşuyor. Birincisi *JSON outputs*. İsteğe `output_config.format` alanında bir JSON Schema ekliyorsun ve Claude’un cevabı bu şemaya uyan bir JSON olarak geliyor. İkincisi *strict tool use*. Modelin çağırdığı bir aracın (tool) tanımına `strict: true` eklediğinde, modelin o araca gönderdiği argümanların da şemaya uyması sağlanıyor. Anthropic’in dokümanına göre iki özellik de aynı grammar altyapısını kullanıyor. Araç kullanımının kendisi AG hattının, özellikle AG-04’ün konusu. Burada yalnızca modelin cevabını JSON olarak almakla ilgileniyoruz.
+
+Ham şemayla bir istek şöyle görünüyor:
+
+```python
+import json
+import anthropic
+
+client = anthropic.Anthropic()
+cevap = client.messages.create(
+    model="claude-sonnet-5-6",
+    max_tokens=4000,   # düşünme de bu sınıra sayılıyor, düşük tutma
+    messages=[{"role": "user", "content": "<mail>…</mail> Bu maili etiketle."}],
+    output_config={"format": {"type": "json_schema", "schema": SEMA}},   # SEMA: 3. bölümdeki şema
+)
+if cevap.stop_reason == "end_turn":
+    metin = next(b.text for b in cevap.content if b.type == "text")
+    veri = json.loads(metin)
+```
+
+Python’da daha rahat bir yol var. Şemayı JSON olarak yazmak yerine bir Pydantic sınıfı olarak tanımlayıp `client.messages.parse()` fonksiyonuna `output_format` parametresiyle veriyorsun. SDK sınıftan şemayı üretiyor, isteği gönderiyor, gelen cevabı aynı sınıfla doğruluyor ve sana hazır bir Python nesnesi veriyor. Bu yolu 9. bölümdeki tam örnekte kullanacağız.
+
+Şema zorlaması kullanırken bilmen gereken birkaç kural var ve hepsi Aralık 2026’da Anthropic’in dokümanından kontrol edildi.
+
+<KeyList
+  items={[
+    { k: 'KAPALI', t: 'Nesneler kapalı olmalı.', d: 'Her nesnede additionalProperties: false yazman gerekiyor. Model sadece senin listelediğin anahtarları yazabildiği için, anahtarlarını önceden bilmediğin bir sözlük yerine anahtar ve değer çiftlerinden oluşan bir liste kullanmalısın.' },
+    { k: 'SINIR', t: 'Her JSON Schema özelliği desteklenmiyor.', d: 'minimum, maximum gibi sayı kısıtları, oneOf ve kendini tekrar eden (recursive) şemalar 400 hatası veriyor. Python ve TypeScript SDK’ları bu kısıtların bir kısmını gönderirken otomatik olarak dönüştürebiliyor. minLength ve maxLength kabul ediliyor ama uygulanmıyor, yani metin uzunluğunu kendi kodunda kontrol etmelisin.' },
+    { k: 'STOP', t: 'Önce stop_reason’a bak.', d: 'JSON’u sadece stop_reason end_turn olduğunda oku. max_tokens cevabın kesildiğini, refusal modelin isteği reddettiğini gösteriyor ve ikisinde de çıktı şemaya uymayabilir. Claude 5.5’ten sonraki modellerde nadir durumlar için schema_enforcement_failed diye ayrı bir değer de var.' },
+    { k: 'İLK', t: 'İlk istek biraz yavaş olabilir.', d: 'API şemayı model çalışmadan önce bir grammar’a derliyor ve büyük şemalarda bu gecikme ekliyor. Derlenen şema son kullanımdan itibaren 24 saate kadar önbellekte tutuluyor. Şemayı, açıklamaları da dahil, her değiştirdiğinde derleme yeniden yapılıyor.' },
+    { k: 'SIRA', t: 'Alanların sırası korunuyor.', d: 'Zorunlu alanlar cevapta şemadaki sırayla yazılıyor. Bunun neden önemli olduğunu bir sonraki bölümde göreceğiz.' },
+  ]}
+/>
+
+Bir de eski bir alışkanlığa değinmek gerekiyor. Structured outputs çıkmadan önce bazı geliştiriciler JSON almak için modele tek bir sahte araç tanımlıyor ve modeli o aracı çağırmaya zorluyordu. Aracın argümanları istedikleri JSON oluyordu. Aralık 2026 itibarıyla en yeni Claude modellerinin çoğu (örneğin Claude Sonnet 5.6) belirli bir aracı zorla çağırtan `tool_choice` ayarlarını 400 hatasıyla reddediyor ve doküman bu iş için doğrudan `output_config.format` kullanmayı öneriyor. Eski kodlarda bu hileyi görürsen nedenini artık biliyorsun.
+
+OpenAI tarafında da benzer bir ikili var. *JSON mode* yalnızca geçerli bir JSON garanti ediyor, *Structured Outputs* ise verdiğin şemaya uyumu da garanti ediyor ve OpenAI’ın dokümanı mümkün olduğunda ikincisini öneriyor. Yani bir sağlayıcının “JSON mode” dediği özellik seni galerideki ilk grup hatalardan koruyor, ama uydurma kategori gibi ikinci grup hatalara karşı bir şey yapmıyor.
+
+## 6. Alanların sırası ve düşünme payı
+
+Şema zorlamasının LL-06’dan gelen ince bir yan etkisi var. Model metni soldan sağa yazıyor ve yazdığı bir token’ı geri alamıyor. JSON’da alanlar da sırayla yazıldığı için, şemada ilk sırada duran alan modelin hiçbir ara adım yazmadan ilk karar verdiği alan oluyor. Kategoriyi ilk sıraya koyarsan model maili özetlemeden ve sipariş numarasını bulmadan, yani konuyu toparlamadan kategoriyi seçmek zorunda kalıyor.
+
+Bunun pratik bir çözümü var. Şemanın başına kısa bir `gerekce` alanı ekleyip modelden kararından önce bir iki cümleyle gerekçesini yazmasını isteyebilirsin. Zorunlu alanlar şemadaki sırayla yazıldığı için, model kategoriye geldiğinde kendi yazdığı gerekçeyi zaten okumuş oluyor. Bu, PR-07’de ayrıntılı gördüğümüz chain-of-thought fikrinin küçük bir uygulaması. Burada iki uyarı var. Birincisi, Anthropic’in dokümanı modelden adım adım düşüncesini bir alana yazmasını istemenin bazı durumlarda reddedilmeye yol açabileceğini söylüyor ve bunun yerine kısa bir açıklama istemeyi öneriyor. İkincisi, güncel Claude modellerinde düşünme (thinking) açık olduğunda model cevaptan önce zaten serbestçe düşünebiliyor, çünkü şema sadece son cevaba uygulanıyor ve düşünme kısmına karışmıyor. Bu yüzden kısa bir gerekçe alanı çoğu durumda yeterli oluyor.
+
+Bu konu araştırma tarafında da destekleniyor. Tam ve arkadaşlarının 2024 tarihli çalışması, modelleri katı bir JSON ya da XML formatında cevap vermeye zorlamanın bazı akıl yürütme görevlerinde başarıyı düşürebildiğini ve kısıt katılaştıkça düşüşün büyüyebildiğini gösterdi. Buradan çıkan ders structured outputs’tan kaçmak olmamalı. Zor bir karar vermesi gereken bir modele cevaptan önce düşünecek bir alan bırakman yeterli. Sınıflandırma ve bilgi çıkarma gibi işlerde bu etki genellikle küçük kalıyor, ama emin olmanın yolu kendi test setinde ölçmek ve bunu PR-19’da yapacağız.
+
+## 7. Doğrula, yakala, yeniden dene
+
+Şema zorlaması varken neden ayrıca doğrulama yapmamız gereksin? Üç sebebi var. Birincisi, şema zorlamasını desteklemeyen bir modelle ya da sağlayıcıyla çalışıyor olabilirsin ve o durumda galerideki bütün hatalar geri geliyor. İkincisi, şema dilinin ifade edemediği ya da API’nin uygulamadığı kurallar var. Sipariş numarasının “TR-” ile başlayıp rakamla devam etmesi, özetin 120 karakteri geçmemesi ya da bir tarihin gelecekte olmaması bunlara örnek. Üçüncüsü, 2. şekildeki son örnekte gördüğümüz gibi şemaya uyan bir cevap da yanlış olabilir ve bu yanlışların bazılarını kodla yakalayabilirsin. Örneğin çıkarılan sipariş numarasının mail metninde gerçekten geçip geçmediğine bakmak tek satırlık bir kontrol.
+
+Python’da bu işin standart aracı Pydantic. Şemayı bir sınıf olarak yazıyorsun, her alanın türünü Python’un tür ipuçlarıyla belirtiyorsun ve şemanın ifade edemediği kuralları `field_validator` ile ekliyorsun. Gelen JSON’u bu sınıfla doğruladığında Pydantic ya hazır bir nesne veriyor ya da hangi alanın neden geçmediğini anlatan bir `ValidationError` fırlatıyor. Bu sınıfı 9. bölümde tam haliyle yazıp çalıştıracağız.
+
+Doğrulama başarısız olduğunda ne yapacaksın? Model geri bildirimden faydalanabildiği için en etkili yol, hata mesajını prompt’a ekleyip tekrar istemek. “Önceki cevabında siparis_no alanı TR- ile başlamıyordu, düzelt” gibi somut bir mesaj, aynı isteği aynen tekrar göndermekten çok daha iyi sonuç veriyor. Ama bu döngünün bir sınırı olmalı. İki ya da üç denemeden sonra hâlâ geçerli bir cevap yoksa, sorun büyük ihtimalle girdinin kendisinde, yani mail şemanın ifade edemediği bir durumu anlatıyor. O noktada isteği loglayıp bir insana yönlendirmek, sonsuza kadar denemekten daha iyi. Aşağıdaki animasyonda bu döngünün bir turunu izleyebilirsin.
+
+<Pr10RetryLoop
+  n={4}
+  label="Doğrula ve yeniden dene döngüsü"
+  text={{ main: 'ANA HAT', side: 'YAN DALLAR' }}
+  nodes={[
+    { id: 'req', k: '1 · İSTEK', d: 'Prompt, mail ve şema modele gidiyor.' },
+    { id: 'stop', k: '2 · STOP_REASON', d: 'end_turn değilse JSON’u okumaya çalışma.' },
+    { id: 'parse', k: '3 · JSON PARSE', d: 'json.loads metni bir sözlüğe çeviriyor.' },
+    { id: 'val', k: '4 · DOĞRULAMA', d: 'Pydantic şemayı ve iş kurallarını kontrol ediyor.' },
+    { id: 'use', k: '5 · KULLAN', d: 'Veri bir sonraki koda geçiyor.' },
+    { id: 'fb', k: 'GERİ BİLDİRİM', d: 'Hata mesajını prompt’a ekle, tekrar iste.', side: true },
+    { id: 'human', k: 'İNSANA DEVRET', d: 'Üç denemeden sonra logla ve destek kuyruğuna at.', side: true },
+  ]}
+  frames={[
+    { log: 'Deneme 1 / 3', st: { req: 'on' },
+      caption: 'Kırık kupa maili modele gidiyor. İstekte prompt, mail metni ve şema birlikte bulunuyor. Bu örnekte şemayı zorlamayan bir model kullandığımızı varsayalım, böylece her kontrolün neyi yakaladığını görebiliriz.' },
+    { log: 'Deneme 1 / 3 · stop_reason = end_turn', st: { req: 'ok', stop: 'ok' },
+      caption: 'Cevap geldi ve ilk iş cevabın neden bittiğine bakmak. stop_reason end_turn, yani model cevabını kendisi bitirmiş. Değer max_tokens olsaydı cevap yarım kalmış olurdu ve okumaya çalışmak boşuna olurdu.' },
+    { log: 'Deneme 1 / 3 · json.loads başarılı', st: { req: 'ok', stop: 'ok', parse: 'ok' },
+      caption: 'Metin geçerli bir JSON, yani önsöz, markdown ya da sondaki virgül gibi birinci grup hatalardan hiçbiri yok. json.loads cevabı bir sözlüğe çevirdi.' },
+    { log: 'Deneme 1 / 3 · siparis_no = "48213"', st: { req: 'ok', stop: 'ok', parse: 'ok', val: 'bad' },
+      caption: 'Pydantic sözlüğü kontrol ediyor ve bir iş kuralına takılıyor. Model sipariş numarasını başındaki TR- olmadan, “48213” diye yazmış. Şema bunu yakalayamazdı, çünkü değer yine de bir metin. Bizim yazdığımız field_validator yakaladı.' },
+    { log: 'Deneme 2 / 3 · geri bildirim eklendi', st: { val: 'bad', fb: 'on', req: 'on' },
+      caption: 'Prompt’un sonuna “Önceki denemende siparis_no alanı TR- ile başlamıyordu, maildeki numarayı olduğu gibi yaz” diye bir not ekliyoruz ve isteği bu ekle birlikte yeniden gönderiyoruz. Deneme sayacı ikiye çıktı.' },
+    { log: 'Deneme 2 / 3 · siparis_no = "TR-48213"', st: { req: 'ok', stop: 'ok', parse: 'ok', val: 'ok', use: 'ok', fb: 'ok' },
+      caption: 'Bu kez bütün kontroller geçiyor. Doğrulanmış nesne bir sonraki koda gidiyor ve mail iade ekibinin kuyruğuna düşüyor. Somut bir hata mesajıyla yapılan ikinci deneme, bu türden iş kuralı hatalarını çoğu zaman temizliyor.' },
+    { log: 'Kötü senaryo · 3 / 3 deneme başarısız', st: { val: 'bad', human: 'bad' },
+      caption: 'Peki üç deneme de başarısız olursa? Örneğin mail iki ayrı siparişten bahsediyorsa ve şemada tek bir siparis_no alanı varsa, model ne kadar denerse denesin doğru cevabı bu şemaya sığdıramaz. Bu durumda isteği loglayıp bir insana devretmek gerekiyor.' },
+  ]}
+  note="Senaryo temsili. Deneme sınırı (burada 3) bir maliyet kararı, çünkü her deneme yeni bir API çağrısı ve yeni bir fatura demek."
+/>
+
+Bu döngüyü şema zorlamasıyla birlikte kullandığında 3. adımdaki JSON parse hatası neredeyse hiç görülmüyor ve geri bildirime düşen durumların çoğu iş kurallarından geliyor. Şema zorlaması olmayan bir modelde döngü daha sık çalışıyor, ama aynı yapı yine işini görüyor. İki durumda da `stop_reason` kontrolünü atlama. Uzunluk sınırına takılan bir cevabı geri bildirimle düzeltmeye çalışmak yerine `max_tokens` değerini artırman gerekiyor.
+
+<Callout type="hata">
+Sık yapılan hata, model bozuk bir JSON döndürdüğünde onu düzenli ifadelerle (regex) “tamir etmeye” çalışmak. Baştaki ve sondaki metni kırpmak ya da ```json işaretlerini silmek küçük bir prototipte iş görebilir. Ama sondaki virgülü, tek tırnakları ve yarım kalmış metinleri düzeltmeye başladığında kendi JSON ayrıştırıcını yazmaya başlamış olursun ve her yeni hata türü yeni bir yama ister. Bunun yerine hatayı baştan önleyen katmanı, yani şema zorlamasını aç. Zorlamanın mümkün olmadığı yerde de cevabı tamir etmeye çalışma, reddet ve hata mesajıyla yeniden iste.
+</Callout>
+
+## 8. Hangi yolu ne zaman seçmeli?
+
+Buraya kadar dört katman gördük ve bunlar birbirinin alternatifi olmaktan çok üst üste konan katmanlar. Hangisine ne kadar yaslanacağın, çıktıyı kimin okuyacağına ve bir hatanın ne kadar pahalıya patlayacağına bağlı.
+
+<KeyList
+  items={[
+    { k: 'SOHBET', t: 'Sadece prompt.', d: 'Sohbet ekranında tek seferlik bir iş yapıyorsan, örneğin yirmi yorumu bir tabloya dökmek istiyorsan, alanları ve izinli değerleri sayan iyi bir prompt yeterli. Çıktıyı zaten gözünle kontrol edeceksin.' },
+    { k: 'AÇIK', t: 'Prompt, doğrulama ve yeniden deneme.', d: 'Şema zorlaması sunmayan bir API’yle çalışıyorsan bu üçlü asgari düzey. Açık bir modeli kendi sunucunda çalıştırıyorsan vLLM ya da llama.cpp gibi sunucuların grammar seçeneklerine de bak.' },
+    { k: 'ÜRETİM', t: 'Structured outputs ve doğrulama.', d: 'Kodun okuyacağı her çıktı için varsayılan seçim bu. Şema zorlaması birinci grup hataları ortadan kaldırıyor, Pydantic ise şemanın göremediği iş kurallarını yakalıyor.' },
+    { k: 'ARAÇ', t: 'Strict tool use.', d: 'Model senin bir fonksiyonunu çağıracaksa ve yanlış argümanlar bir şeyi bozacaksa, araç tanımına strict: true ekle. Araç kullanımının ayrıntısı AG hattında.' },
+  ]}
+/>
+
+Bir de LL-13’te gördüğümüz seçenek var. Aynı şemayı yüz binlerce kez kullanacaksan ve küçük bir model işini görüyorsa, modeli bu formata fine-tune etmek hem doğruluğu hem maliyeti iyileştirebilir. Ama bu bir sonraki adım. Önce bu istasyondaki katmanlarla başla ve hata oranını ölç.
+
+## 9. Kendin dene
+
+Üç deney var. İlki sohbet ekranında yapılıyor ve hiçbir kurulum gerektirmiyor. İkincisi sadece Pydantic gerektiriyor ve bilgisayarında hemen çalışıyor. Üçüncüsü bir Anthropic hesabı istiyor.
+
+**Sohbet ekranında.** 2. bölümdeki prompt’u Claude’a ya da kullandığın başka bir asistana yapıştır. Sonra mailin içinden sipariş numarasını sil ve prompt’taki “Mailde yoksa null yaz, numara uydurma” cümlesini de çıkar. Modelin bir numara uydurup uydurmadığına bak. Ardından cümleyi geri koyup aynı denemeyi tekrarla. Son olarak örnek cevabı “iade” kategorisinden bir örnekle değiştir ve birkaç farklı mailde modelin “iade” demeye eğilimli olup olmadığını gözle.
+
+**Pydantic ile doğrulama.** Aşağıdaki dosya 1. şekildeki türden altı cevabı aynı sınıfla kontrol ediyor. Sınıfın başında 6. bölümde konuştuğumuz `gerekce` alanı var.
+
+```python title="dogrula.py"
+# pip install pydantic
+import json
+from typing import Literal, Optional
+from pydantic import BaseModel, ValidationError, field_validator
+
+class MailEtiketi(BaseModel):
+    gerekce: str                                   # karardan önce kısa açıklama (6. bölüm)
+    kategori: Literal["iade", "kargo", "fatura", "diğer"]
+    aciliyet: Literal["düşük", "orta", "yüksek"]
+    siparis_no: Optional[str]                      # zorunlu ama null olabilir
+    ozet: str
+
+    @field_validator("siparis_no")
+    @classmethod
+    def siparis_formati(cls, v):
+        if v is not None and not (v.startswith("TR-") and v[3:].isdigit()):
+            raise ValueError("sipariş numarası TR- ile başlayıp rakamla devam etmeli")
+        return v
+
+    @field_validator("ozet")
+    @classmethod
+    def ozet_kisa(cls, v):
+        if len(v) > 120:                           # API maxLength'i uygulamıyor, biz kontrol ediyoruz
+            raise ValueError("özet en fazla 120 karakter olmalı")
+        return v
+
+def kontrol_et(ham: str) -> str:
+    try:
+        veri = json.loads(ham)
+    except json.JSONDecodeError as e:
+        return f"JSON değil: {e.msg} (satır {e.lineno}, sütun {e.colno})"
+    try:
+        MailEtiketi.model_validate(veri)
+    except ValidationError as e:
+        return "Şemaya uymuyor: " + "; ".join(
+            f"{'.'.join(map(str, h['loc'])) or '(kök)'} → {h['msg']}" for h in e.errors()
+        )
+    return "geçerli"
+
+if __name__ == "__main__":
+    cevaplar = {
+        "1 temiz": '{"gerekce": "Hasarlı ürün için para iadesi istiyor.", "kategori": "iade", "aciliyet": "yüksek", "siparis_no": "TR-48213", "ozet": "Kırık kupa için iade istiyor."}',
+        "2 önsöz": 'Tabii, işte JSON: {"kategori": "iade"}',
+        "3 sondaki virgül": '{"kategori": "iade", "aciliyet": "yüksek",}',
+        "4 uydurma kategori": '{"gerekce": "-", "kategori": "acil iade", "aciliyet": "yüksek", "siparis_no": null, "ozet": "İade"}',
+        "5 eksik alan": '{"gerekce": "-", "kategori": "kargo", "aciliyet": "orta", "ozet": "Kargo gecikti"}',
+        "6 iş kuralı": '{"gerekce": "-", "kategori": "kargo", "aciliyet": "orta", "siparis_no": "48213", "ozet": "Kargo gecikti"}',
+    }
+    for ad, ham in cevaplar.items():
+        print(f"{ad:20} {kontrol_et(ham)}")
+```
+
+Bu dosyayı Python 3.10 ve Pydantic 2.11 ile çalıştırdığımda şu çıktıyı aldım:
+
+```text
+1 temiz              geçerli
+2 önsöz              JSON değil: Expecting value (satır 1, sütun 1)
+3 sondaki virgül     JSON değil: Expecting property name enclosed in double quotes (satır 1, sütun 43)
+4 uydurma kategori   Şemaya uymuyor: kategori → Input should be 'iade', 'kargo', 'fatura' or 'diğer'
+5 eksik alan         Şemaya uymuyor: siparis_no → Field required
+6 iş kuralı          Şemaya uymuyor: siparis_no → Value error, sipariş numarası TR- ile başlayıp rakamla devam etmeli
+```
+
+Beşinci satıra dikkat et. `siparis_no` alanını `Optional[str]` olarak tanımladık ama varsayılan bir değer vermedik. Bu yüzden Pydantic bu alanı zorunlu sayıyor, `null` gelmesine izin veriyor ama hiç gelmemesine izin vermiyor. 3. bölümde şemada yaptığımız tasarım tam olarak buydu. Altıncı satırdaki hatayı ise JSON Schema yakalayamazdı, çünkü “48213” geçerli bir metin. Kendi deneylerin için `ozet` alanına 120 karakterden uzun bir cümle yazmayı ya da `kategori` değerini büyük harfle “İade” yapmayı deneyebilirsin.
+
+**API ile, şema zorlaması ve yeniden deneme.** Aşağıdaki kısa script aynı sınıfı Claude’a şema olarak veriyor ve 4. şekildeki döngüyü kuruyor. Çalıştırmak için bir Anthropic hesabı gerekiyor. Bilgisayarında `ant auth login` ile tarayıcıdan giriş yapabilir ya da `ANTHROPIC_API_KEY` ortam değişkenini ayarlayabilirsin.
+
+```python title="etiketle.py"
+# pip install anthropic pydantic
+import anthropic
+from pydantic import ValidationError
+from dogrula import MailEtiketi           # yukarıdaki dosya, aynı klasörde
+
+MODEL = "claude-sonnet-5-6"               # Aralık 2026'da kontrol edildi, tek satırdan değiştirebilirsin
+client = anthropic.Anthropic()
+
+SYSTEM = ("Bir e-ticaret şirketine gelen müşteri maillerini etiketliyorsun. "
+          "Mailde sipariş numarası yoksa siparis_no alanına null yaz, numara uydurma.")
+
+def etiketle(mail: str, deneme: int = 3):
+    son_hata = None
+    for i in range(deneme):
+        icerik = f"<mail>\n{mail}\n</mail>"
+        if son_hata:
+            icerik += f"\n\nÖnceki denemen şu kontrolden geçmedi, düzelterek tekrar yaz: {son_hata}"
+        try:
+            cevap = client.messages.parse(
+                model=MODEL,
+                max_tokens=4000,               # düşünme de bu sınıra dahil, cömert bırak
+                system=SYSTEM,
+                messages=[{"role": "user", "content": icerik}],
+                output_format=MailEtiketi,     # SDK şemayı üretir, cevabı doğrular
+            )
+        except ValidationError as e:           # iş kuralları (TR- formatı, özet uzunluğu)
+            son_hata = str(e.errors()[0]["msg"])
+            continue
+        if cevap.stop_reason == "end_turn" and cevap.parsed_output is not None:
+            return cevap.parsed_output
+        son_hata = f"cevap {cevap.stop_reason} ile bitti"
+    print("Geçerli cevap alınamadı, insana devrediliyor:", son_hata)
+    return None
+
+etiket = etiketle("Merhaba, dün gelen TR-48213 numaralı siparişimdeki kupa kırık çıktı. "
+                  "Hafta sonu hediye edecektim, paramı en kısa sürede geri istiyorum. Ayşe")
+print(etiket)
+```
+
+Bu script API erişimi gerektirdiği için ben burada çalıştıramadım, ama Python söz dizimini kontrol ettim ve kullandığı fonksiyonlar Anthropic’in Aralık 2026 tarihli Python örnekleriyle aynı. Çalıştırdığında `gerekce='…' kategori='iade' aciliyet='yüksek' siparis_no='TR-48213' ozet='…'` biçiminde bir satır görmeyi bekleyebilirsin. Kendi deneyin için mail metnine ikinci bir sipariş numarası ekle ve modelin tek bir `siparis_no` alanıyla bu durumu nasıl ele aldığına bak. Böylece 4. şekildeki kötü senaryoyu kendi gözünle görmüş olursun. Bu script, hattın sonundaki PR-21 mini projesinde JSON doğrulama adımının da iskeleti olacak.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Prompt’ta “sadece JSON ver” demek neden tek başına yeterli değil?', a: 'Çünkü bu bir rica ve model çoğu zaman uysa da arada bir önsöz, markdown işaretleri, sondaki virgül ya da uydurma bir değer ekleyebiliyor. Günde binlerce istek işleyen bir sistemde küçük bir hata oranı bile her gün onlarca bozuk kayıt demek.' },
+    { q: 'Galerideki hatalar hangi iki gruba ayrılıyor?', a: 'İlk grupta metin JSON olarak bile okunamıyor ve json.loads hata veriyor. Önsöz, markdown, sondaki virgül, tek tırnak ve yarım kalmış cevap bu gruba giriyor. İkinci grupta metin geçerli bir JSON ama beklenen yapıya uymuyor. Eksik ya da fazla alan, yanlış tip veya listede olmayan bir değer bu gruba giriyor.' },
+    { q: 'Prefill nasıl çalışıyordu ve güncel Claude modellerinde neden kullanmamalısın?', a: 'Son mesajı asistan mesajı olarak açıp içine { yazınca model cevabını bu parantezin devamı olarak üretiyor ve önsöz yazamıyordu. Aralık 2026 itibarıyla güncel Claude modelleri böyle istekleri 400 hatasıyla reddediyor, bunun yerine output_config.format ile structured outputs öneriliyor.' },
+    { q: 'siparis_no alanını isteğe bağlı bırakmak yerine neden zorunlu yapıp null’a izin verdik?', a: 'İsteğe bağlı bir alan, bilgi mailde olduğu halde atlanabiliyor. null izni olmayan zorunlu bir alan ise modeli bir değer uydurmaya itiyor. Zorunlu ama null olabilen bir alan, modelin alanı hiç atlamamasını ve bilgi yoksa dürüstçe null yazmasını sağlıyor.' },
+    { q: 'Constrained decoding bir token’ı nasıl “yasaklıyor”?', a: 'Şema önceden bir grammar’a, yani her adımda hangi devamların geçerli olduğunu bilen bir durum makinesine çevriliyor. Her adımda geçerli bir devam oluşturamayacak token’ların logit’i eksi sonsuza çekiliyor ve olasılıkları 0 oluyor. Kalan token’ların olasılıkları da kendi toplamlarına bölünerek yeniden 1’e tamamlanıyor.' },
+    { q: 'Grammar “acil” (0,35), “iade” (0,30), “kargo” (0,12) ve “fatura” (0,03) arasından sadece son üçüne izin verirse “iade”nin yeni olasılığı kaç olur?', a: 'İzin verilenlerin toplamı 0,30 + 0,12 + 0,03 = 0,45 eder. “iade”nin yeni olasılığı 0,30 / 0,45 ≈ 0,67 olur. “acil”in olasılığı ise tam olarak 0.' },
+    { q: 'Şema zorlaması açıkken bile JSON’u okumadan önce neden stop_reason’a bakmalısın?', a: 'Çünkü grammar modelin hangi token’ları yazabileceğini sınırlıyor ama max_tokens sınırında döngüyü kesen kodu durduramıyor. stop_reason max_tokens ise cevap yarım, refusal ise model isteği reddetmiş olabilir ve iki durumda da çıktı şemaya uymayabilir. JSON’u sadece end_turn olduğunda okumak gerekiyor.' },
+    { q: 'Şemaya tam uyan bir cevap neden yine de yanlış olabilir? Bir örnek ver.', a: 'Şema sadece biçimi kontrol ediyor, yani alanların varlığını, türünü ve izinli değerleri. İçeriğin doğru olup olmadığını bilmiyor. Örneğin maildeki TR-48213 yerine TR-48231 yazılmış bir sipariş numarası şemadan geçer ama yanlıştır. Bunu numaranın mail metninde geçip geçmediğine bakan bir kodla yakalayabilirsin.' },
+    { q: 'Kategori alanının önüne kısa bir gerekçe alanı koymak neden işe yarayabilir?', a: 'Model JSON’u soldan sağa yazıyor ve yazdığını geri alamıyor. Zorunlu alanlar şemadaki sırayla yazıldığı için, gerekçe önce gelirse model kategoriye karar verirken kendi yazdığı açıklamayı okumuş oluyor. Böylece karar, konu toparlanmadan verilmiyor.' },
+  ]}
+/>

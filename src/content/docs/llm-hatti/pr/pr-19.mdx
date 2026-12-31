@@ -4,4 +4,467 @@ code: "PR-19"
 line: "pr"
 order: 19
 shortName: "Değerlendirme"
+subtitle: Yeni prompt’un daha iyi “gibi” duruyor. Bunu bir sayıyla nasıl gösterirsin?
+description: "Prompt’unu ölçmek: başarı ölçütü yazmak, test seti kurmak, exact match, kod tabanlı kontrol, LLM-as-a-judge ve insan değerlendirmesi, karışıklık matrisi, hakemi insana karşı kalibre etmek (Cohen kappa), regresyon ve model değiştirince olanlar. Küçük bir eval script’iyle, etkileşimli örneklerle."
+why: "Ölçmediğin prompt’u iyileştiremezsin. Eval seti, her değişiklikte neyin düzelip neyin bozulduğunu birkaç dakikada söyleyen bir emniyet ağı."
+quip: "His bir hipotez, eval bir deney."
+readingMinutes: 40
+practiceMinutes: 45
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Define success criteria and build evaluations
+    source: Anthropic · docs
+    note: Başarı ölçütünü ölçülebilir yazmak, test vakası tasarımı ve kod, insan ve LLM tabanlı puanlama örnekleri. 2. ve 4. bölümlerle birlikte oku.
+    url: https://platform.claude.com/docs/en/test-and-evaluate/develop-tests
+  - kind: BLOG
+    title: Your AI Product Needs Evals
+    source: Hamel Husain · blog
+    note: Eval’ları üç seviyede (birim testleri, insan ve model değerlendirmesi, A/B testi) anlatan pratik bir yazı. 7. bölümden sonra oku.
+    url: https://hamel.dev/blog/posts/evals/
+  - kind: BLOG
+    title: The LLM Evaluation Guidebook
+    source: Clémentine Fourrier · Hugging Face
+    note: LLM-as-a-judge ve insan değerlendirmesi bölümleri bu istasyonun 6. bölümüyle doğrudan örtüşüyor.
+    url: https://huggingface.co/spaces/OpenEvals/evaluation-guidebook
+  - kind: REPO
+    title: promptfoo
+    source: promptfoo · açık kaynak
+    note: Prompt’ları bir test setinde çalıştırıp sürümleri yan yana karşılaştıran komut satırı aracı. Kendi script’in yetmemeye başladığında bak.
+    url: https://www.promptfoo.dev/docs/intro/
+  - kind: REPO
+    title: Inspect
+    source: UK AI Security Institute · açık kaynak
+    note: Daha büyük ve tekrarlanabilir eval’lar için bir çerçeve. Görevleri, puanlayıcıları ve çalıştırma kayıtlarını düzenli tutuyor.
+    url: https://inspect.aisi.org.uk/
+papers:
+  - title: Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena
+    authors: Zheng ve ark.
+    year: 2023
+    note: Güçlü bir LLM hakemin insan tercihleriyle ne kadar uyuştuğunu ve hakemin önyargılarını ölçen makale. LL-20’de ayrıntısıyla geçiyor.
+    url: https://arxiv.org/abs/2306.05685
+  - title: "Who Validates the Validators? Aligning LLM-Assisted Evaluation of LLM Outputs with Human Preferences"
+    authors: Shankar ve ark.
+    year: 2024
+    note: LLM hakemlerini insan kararlarına göre ayarlamak üzerine. “Criteria drift” gözlemi, yani çıktıları okudukça ölçütlerin kendisinin değişmesi, bu makaleden.
+    url: https://arxiv.org/abs/2404.12272
+sideNote: “Eval” kelimesi iki şey için kullanılıyor. LL-20’deki benchmark’lar herkesin aynı sorularla modelleri karşılaştırdığı ortak sınavlar. Bu istasyondaki eval ise senin görevinden, senin örneklerinle kurulan ve senin prompt’unu ölçen küçük bir test seti.
+seeAlso: [LL-20, PR-18, PR-10, PR-14, PR-21, RG-24, AG-19]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Pr19NoiseDemo from '../../../../components/mdx/Pr19NoiseDemo.astro';
+import Pr19GraderLadder from '../../../../components/mdx/Pr19GraderLadder.astro';
+import Pr19Confusion from '../../../../components/mdx/Pr19Confusion.astro';
+import Pr19JudgeAgree from '../../../../components/mdx/Pr19JudgeAgree.astro';
+import Ll20EvalBuilder from '../../../../components/mdx/Ll20EvalBuilder.astro';
+
+PR-18’de bir prompt’u taslaktan başlayıp test girdileriyle deneyerek, hataları sınıflandırarak ve her seferinde tek bir şeyi değiştirerek iyileştirdik. O döngünün bir zayıf noktası vardı, çünkü “bu sürüm daha iyi oldu” kararını çoğu zaman gözümüzle verdik. Birkaç örneğe baktık, cevaplar daha derli toplu göründü ve bir sonraki adıma geçtik. Bu istasyonda o kararı bir sayıya bağlamayı öğreneceğiz. Bunun adı *eval*, yani değerlendirme.
+
+İstasyonun sonunda iki soruya cevap verebiliyor olacaksın. Birincisi, prompt’unun yeni sürümü eskisinden gerçekten iyi mi, yoksa sadece baktığın üç örnekte mi iyi? İkincisi, yarın modeli daha yeni ya da daha ucuz bir modelle değiştirdiğinde neyin bozulduğunu yayına çıkmadan nasıl anlarsın? İstasyon boyunca hattın ortak örneğini, yani bir e-ticaret şirketine gelen müşteri maillerini dört kategoriye (iade, kargo, fatura, teknik) ayıran bir prompt’u kullanacağız.
+
+## 1. Benchmark ile eval arasındaki fark
+
+LL-20’de benchmark’ları gördük. MMLU, GSM8K ya da SWE-bench gibi benchmark’lar herkesin aynı sorularla ve aynı puanlama kuralıyla modelleri karşılaştırdığı ortak sınavlar. Orada ölçülen şey model, prompt ise sabit tutulan bir ayrıntı. Bu istasyondaki eval tam tersini yapıyor. Modeli sabit tutuyor ve senin prompt’unu, senin görevinde, senin örneklerinle ölçüyor. Sorular senin gelen kutundan geliyor ve “doğru cevap”ı senin iş kuralın belirliyor.
+
+| | Benchmark (LL-20) | Eval (bu istasyon) |
+|---|---|---|
+| Ne ölçülüyor? | Model | Senin prompt’un (ve onu çalıştıran sistem) |
+| Sorular nereden? | Herkese açık, sabit bir set | Senin gerçek girdilerinden |
+| “Doğru” kimin kararı? | Benchmark’ı hazırlayanların | Senin iş kuralının |
+| Ne zaman çalışır? | Model seçerken, bir kez | Her prompt ya da model değişikliğinde, tekrar tekrar |
+
+LL-20’nin son bölümü “kendi eval setini kur” diye bitiyordu ve golden örnekleri, kod tabanlı kontrolleri, LLM hakemin üç önyargısını ve regresyon testinin temel fikrini orada gördük. Bu istasyon oradan devam ediyor. Başarıyı yazıya dökmeyi, test setinin kaç örnekten oluşması gerektiğini, puanlayıcıların nerede yanıldığını, tek bir sayının neleri sakladığını ve LLM hakemine ne zaman güvenebileceğini daha yakından açacağız.
+
+Her eval, büyüklüğü ne olursa olsun, aynı dört parçadan oluşuyor. Aşağıdaki şekil bu parçaları sırayla gösteriyor ve istasyonun geri kalanı bu parçaları tek tek açıyor.
+
+<Steps
+  n={1}
+  caption="Bir eval’ın dört parçası"
+  steps={[
+    { label: '1 · Ölçüt', code: '“iyi” ne demek?', note: 'Başarıyı ölçülebilir cümlelerle yaz, örneğin kategori doğruluğu, geçerli JSON oranı ya da belirli bir sınıfta recall.' },
+    { label: '2 · Test seti', code: 'girdi + beklenen', note: 'Gerçek kullanımdan alınmış, etiketini bir insanın koyduğu örnekler.' },
+    { label: '3 · Puanlayıcı', code: 'kod · hakem · insan', note: 'Her çıktıya geçti ya da kaldı diyen kural. İşini gören en ucuz ve en güvenilir olanı seç.' },
+    { label: '4 · Rapor', code: 'sayı + satırlar', note: 'Toplam skor, sınıf başına skorlar ve iki sürüm arasında değişen satırlar.' },
+  ]}
+/>
+
+## 2. Başarı ölçütü: “iyi”yi yazıya dökmek
+
+Eval kurmanın ilk adımı kod yazmaktan önce gelen bir cümle. “Prompt iyi çalışsın” bir ölçüt sayılmıyor, çünkü iki kişiye aynı çıktıyı gösterdiğinde birinin “iyi”, diğerinin “idare eder” demesini engellemiyor. Anthropic’in eval dokümanı da aynı yerden başlıyor ve başarı ölçütlerinin spesifik ve ölçülebilir olmasını öneriyor. Ölçütün iyi olup olmadığını anlamanın pratik bir testi var. Aynı çıktıyı birbirinden habersiz iki kişiye gösterdiğinde ikisi de aynı “geçti” ya da “kaldı” kararını veriyor mu?
+
+Mail sınıflandırma örneğimizde “iyi” kelimesini şöyle açabiliriz. Kategori doğruluğu test setinde en az %90 olmalı. Çıktıların %100’ü şemaya uyan, ayrıştırılabilen bir JSON olmalı, çünkü bu çıktıyı bir program okuyor ve tek bir bozuk JSON bir maili kaybettiriyor (bunu PR-10’da konuşmuştuk). Teknik kategorisinde recall en az %90 olmalı, çünkü bu mailler ayrı bir ekibe gidiyor ve yanlış yere giden bir “uygulama çöktü” maili saatlerce cevapsız kalıyor. Son olarak ileride müşteriye otomatik cevap taslağı da yazdırırsak, taslak şirket politikasında olmayan bir söz vermemeli.
+
+Bu dört cümlenin her biri farklı türden bir kontrol istiyor. İlk üçünü bir Python fonksiyonu kontrol edebiliyor. Sonuncusu ise “politikada olmayan bir söz” gibi anlam gerektiren bir yargı içerdiği için ya bir insan ya da bir LLM hakem istiyor. Yani ölçütü yazmak, hangi puanlayıcıya ihtiyacın olduğunu da baştan söylüyor.
+
+<Callout type="not">
+Ölçütlerin ilk halinin son hali olmasını bekleme. Shankar ve arkadaşları 2024’te LLM çıktılarını değerlendiren insanların, çıktıları okudukça ölçütlerini de değiştirdiğini gözlemledi ve buna *criteria drift* adını verdi. Ölçütü yazmadan çıktıları değerlendiremiyorsun, ama çıktıları okumadan da iyi bir ölçüt yazamıyorsun. Bu yüzden ilk 20–30 çıktıyı kendin oku, ölçütü güncelle ve ancak ondan sonra otomatikleştir.
+</Callout>
+
+## 3. Test seti: hangi örnekler, kaç tane?
+
+Test setinin kalitesi, gerçek kullanımı ne kadar iyi temsil ettiğine bağlı. LL-20’de bunun için golden örnek fikrini gördük. Burada üç pratik kural ekleyeceğim.
+
+Birincisi, her kategoriden yeterince örnek seç ve gerçek dağılımı da göz önünde tut. Gelen maillerin %60’ı kargo hakkındaysa ve test setinin de %60’ı kargo olursa, toplam skor büyük ölçüde kargo maillerini ölçer. Bu yüzden toplam skora ek olarak her kategoriyi ayrı ayrı raporlaman gerekiyor ve her kategoride bir sonuç çıkarabilecek kadar örnek bulunmalı. İkincisi, kenar durumları bilerek ekle. İki konuyu birden anlatan bir mail (“kutu ezik geldi, paramı geri istiyorum”), çok kısa bir mail (“???”), başka dilde yazılmış bir mail ya da hiçbir kategoriye girmeyen bir teşekkür maili, prompt’unun en çok zorlandığı yerler. Üçüncüsü, etiketleri bir insan koymalı. Beklenen cevapları bir modelin çıktısından kopyalarsan eval doğru olanı ödüllendirmeyi bırakır ve o modeli taklit edeni ödüllendirmeye başlar. Bu da özellikle model değiştirirken eski modeli haksız yere en iyi gösterir.
+
+Bir de prompt’u geliştirirken baktığın örneklerle karar verirken ölçtüğün örnekleri ayırmanı öneririm. PR-18’deki döngüde prompt’u hep aynı on örneğe bakarak düzelttiysen, prompt o on örneğe uymuş olabilir. Bu yüzden örneklerin bir kısmını geliştirme seti olarak kullan, bir kısmını ise sadece karar anında açtığın bir test seti olarak bir kenarda tut.
+
+### Kaç örnek yeter?
+
+Bu sorunun cevabı, ne kadar küçük bir farkı görmek istediğine bağlı. Diyelim ki v1’in gerçek başarısı %80, v2’nin ise %85. Yani v2 gerçekten daha iyi, ama farkı küçük. Bu iki sürümü 20 örnekle ölçtüğünde ne olur? Aşağıdaki şekil bunu simüle ediyor. Her “çalıştırma”, iki sürümün de seçtiğin sayıda örnekle bir kez değerlendirilmesi anlamına geliyor. Mor çizgi sürümün gerçek başarısını, mor bant skorun büyük ihtimalle düşeceği aralığı, turuncu noktalar ise 10 ayrı çalıştırmanın skorlarını gösteriyor. Önce 20’de kal ve TEKRAR ÇALIŞTIR’a birkaç kez bas, sonra örnek sayısını artır.
+
+<Pr19NoiseDemo
+  n={2}
+  label="Test seti büyüklüğü ve gürültü"
+  p1={0.8}
+  p2={0.85}
+  text={{
+    size: 'ÖRNEK SAYISI',
+    run: 'TEKRAR ÇALIŞTIR ▶',
+    v1: 'v1 · %80',
+    v2: 'v2 · %85',
+    truth: 'gerçek başarı',
+    band: '%95 aralığı',
+    dots: '10 çalıştırmanın skorları',
+    work: 'p = {p}, n = {n}  →  ±1,96·√(p(1−p)/n) = ±{ci} puan',
+    say: '{n} örnekle v1’in skoru yaklaşık ±{ci1}, v2’ninki ±{ci2} puan oynuyor. Bu {runs} çalıştırmanın {k} tanesinde aslında daha kötü olan v1, v2’ye eşit ya da ondan yüksek çıktı.',
+  }}
+  note="Simülasyon: her örnek, sürümün gerçek başarı oranıyla bağımsız olarak doğru ya da yanlış sayılıyor. Sayılar temsili; sonuç her tıklamada biraz değişir."
+/>
+
+20 örnekle bantların ne kadar geniş olduğuna ve birbirinin üstüne bindiğine dikkat et. Bunun sebebi basit bir aritmetik. 20 örnekte her örnek 5 puan değerinde, yani tek bir mailin doğru ya da yanlış çıkması skoru 5 puan oynatıyor. Bir oranın ne kadar oynayabileceğini veren formül elle hesaplanabilecek kadar kısa:
+
+```text
+standart hata = √(p × (1 − p) / n)
+%95 aralığı   ≈ p ± 1,96 × standart hata
+
+p = 0,85, n = 20   →  √(0,85 × 0,15 / 20)  = √0,006375 ≈ 0,080  →  ±15,6 puan
+p = 0,85, n = 100  →  √(0,85 × 0,15 / 100) = √0,001275 ≈ 0,036  →  ±7,0 puan
+p = 0,85, n = 400  →  √(0,85 × 0,15 / 400) = √0,000319 ≈ 0,018  →  ±3,5 puan
+```
+
+Hesapta görülen şey, örnek sayısını dört katına çıkardığında belirsizliğin ancak yarıya indiği. Yani 20 örnekle %80 ile %85 arasındaki farkı güvenilir biçimde göremezsin ve bu kadar küçük bir farkı görmek istiyorsan birkaç yüz örneğe ihtiyacın olur. Bu, 20 örneğin işe yaramadığı anlamına gelmiyor. Hattın mini projesindeki (PR-21) 20 örneklik set, %60 ile %90 arasındaki gibi büyük farkları, bozuk JSON’ları ve tek tek satırlardaki regresyonları yakalamaya fazlasıyla yetiyor. Sadece iki sürüm arasındaki 3–5 puanlık farkı “v2 kazandı” diye okumamalısın.
+
+Gürültünün bir kaynağı daha var. LL-11’de gördüğümüz gibi güncel Claude modellerinde temperature’ı sıfıra çekemiyorsun, bu yüzden aynı prompt aynı maile her seferinde aynı cevabı vermeyebilir. O yüzden her örneği birkaç kez (örneğin 3 kez) çalıştırmak ve “bu mail 3 denemenin kaçında doğru çıktı?” diye bakmak iyi bir alışkanlık. 3 denemenin 3’ünde doğru çıkan bir örnek ile 3’ünün 1’inde doğru çıkan bir örnek aynı şeyi söylemiyor ve ikinci tür örnekler prompt’unun sınırda kaldığı yerleri gösteriyor. PR-14’te aynı soruyu birkaç kez sormanın cevabı nasıl sağlamlaştırdığını görmüştük; burada aynı fikri ölçümü sağlamlaştırmak için kullanıyoruz.
+
+## 4. Puanlayıcılar: kim “geçti” diyecek?
+
+Ölçüt ve test seti hazır olduğunda her çıktıya bir karar veren bir puanlayıcıya (grader) ihtiyacın var. Puanlayıcıları ucuzdan pahalıya doğru bir merdiven gibi düşünebilirsin. En altta harfi harfine karşılaştırma (*exact match*) var. Bir üstte boşlukları ve büyük küçük harf farkını temizleyip karşılaştırma, onun üstünde “beklenen kelime çıktıda geçiyor mu?” diye bakan kontrol, sonra çıktıyı JSON olarak ayrıştırıp ilgili alana bakan kontrol geliyor. En üstte ise başka bir modelin çıktıyı okuyup karar verdiği LLM hakem ve insan değerlendirmesi duruyor. Merdivende yukarı çıktıkça puanlayıcı anlamı daha iyi yakalıyor, ama yavaşlıyor, pahalılaşıyor ve kendisi de hata yapmaya başlıyor.
+
+Aşağıdaki şekilde doğru cevabı “iade” olan bir mail için modelin verebileceği beş farklı çıktı var. Bir çıktı seç ve beş puanlayıcının sırayla nasıl karar verdiğini izle. Her satırın altındaki cümle, o puanlayıcının neden öyle karar verdiğini anlatıyor.
+
+<Pr19GraderLadder
+  n={3}
+  label="Aynı çıktı, beş puanlayıcı"
+  gold="kategori = iade"
+  graders={[
+    { name: 'EXACT MATCH', rule: 'çıktı, beklenen metinle harfi harfine aynı mı?' },
+    { name: 'NORMALİZE', rule: 'boşluk ve büyük küçük harf temizlenince aynı mı?' },
+    { name: 'İÇERİR', rule: '“iade” kelimesi çıktının içinde geçiyor mu?' },
+    { name: 'JSON + ALAN', rule: 'JSON olarak ayrışıyor ve kategori alanı “iade” mi?' },
+    { name: 'LLM HAKEM', rule: 'başka bir model “bu çıktı iade kategorisini mi söylüyor?” sorusuna ne diyor?' },
+  ]}
+  outputs={[
+    { label: 'A · iade', text: 'iade', v: [true, true, true, false, true],
+      why: ['Çıktı tam olarak “iade”, yani beklenen metinle aynı.', 'Temizlenecek bir şey yok, sonuç yine aynı.', '“iade” kelimesi çıktıda geçiyor.', 'Çıktı düz metin, JSON değil. Sistemin JSON bekliyorsa bu doğru cevap bile programı bozar.', 'Hakem çıktının iade kategorisini söylediğini görüyor.'],
+      sum: 'Kategori doğru, ama format yanlış. Hangi puanlayıcıyı seçtiğin neyi ölçtüğünü belirliyor. Sadece kategoriyi mi ölçüyorsun, yoksa programın okuyabileceği bir çıktıyı mı?' },
+    { label: 'B · İade␣', text: 'İade ', v: [false, true, true, false, true],
+      why: ['Büyük harf ve sondaki boşluk yüzünden harfi harfine eşleşmiyor.', 'Küçük harfe çevirip boşluğu silince “iade” oluyor ve eşleşiyor.', '“iade” kelimesi küçük harfe çevrilmiş çıktıda geçiyor.', 'Düz metin olduğu için JSON olarak ayrışmıyor.', 'Hakem için büyük harf ya da boşluk fark etmiyor.'],
+      sum: 'Exact match burada yanlış alarm verdi ve doğru bir cevabı sırf yazım farkı yüzünden kaldırdı. Bu yüzden karşılaştırmadan önce iki tarafı da normalize etmek neredeyse her zaman gerekiyor. Türkçede “İ” harfini küçültürken dile göre küçültmeyi unutma.' },
+    { label: 'C · ```json', text: '```json\n{"kategori": "iade"}\n```', v: [false, false, true, true, true],
+      why: ['Kod bloğu işaretleri yüzünden metin aynı değil.', 'Temizlik bu işaretleri silmediği için yine eşleşmiyor.', '“iade” kelimesi metnin içinde geçiyor.', 'Puanlayıcı kod bloğu işaretlerini temizleyip JSON’u ayrıştırıyor ve kategori alanı “iade”.', 'Hakem cevabın iade dediğini görüyor.'],
+      sum: 'Cevap doğru ve programın okuyabileceği bir formatta, ama sadece metin karşılaştıran puanlayıcılar bunu kaçırdı. Yapılandırılmış çıktıda en doğru puanlayıcı, çıktıyı ayrıştırıp alana bakan puanlayıcı.' },
+    { label: 'D · “iade değil”', text: 'Bu bir iade talebi değil, kargo gecikmesi.', v: [false, false, true, false, false],
+      why: ['Metin “iade” ile aynı değil.', 'Temizlense de aynı değil.', '“iade” kelimesi geçtiği için geçti dedi, oysa cevap tam tersini söylüyor.', 'JSON değil.', 'Hakem cümleyi okuyup cevabın kargo dediğini anlıyor.'],
+      sum: 'İçerir kontrolü burada sahte bir “geçti” verdi ve yanlış cevabı doğru saydı. LL-03’te embedding’lerin olumsuzlamayı kaçırdığını görmüştük; kelime arayan kontroller de aynı tuzağa düşüyor.' },
+    { label: 'E · JSON, kargo', text: '{"kategori": "kargo", "not": "müşteri iade de istiyor"}', v: [false, false, true, false, false],
+      why: ['Metin aynı değil.', 'Temizlense de aynı değil.', '“iade” kelimesi not alanında geçtiği için yine sahte bir “geçti” verdi.', 'JSON geçerli, ama kategori alanı “kargo”.', 'Hakem kategorinin kargo olduğunu görüyor.'],
+      sum: 'Yanlış cevabı sadece alana bakan puanlayıcı ve hakem doğru yakaladı. Yapılandırılmış bir çıktıyı metin araması yaparak puanlamak, cevabın neresinde ne yazdığını görmezden gelmek demek.' },
+  ]}
+  text={{ pick: 'MODELİN ÇIKTISINI SEÇ', gold: 'BEKLENEN', output: 'ÇIKTI', pass: 'geçti', fail: 'kaldı' }}
+  note="Hakem kararları temsili. Gerçek bir LLM hakem de zaman zaman yanılır; 6. bölümde onu nasıl ölçeceğimizi göreceğiz."
+/>
+
+Beş çıktıya baktığında her puanlayıcının farklı bir yerde yanıldığını görüyorsun. Exact match doğru cevapları yazım farkı yüzünden kaldırıyor, yani sahte bir “kaldı” üretiyor. İçerir kontrolü ise yanlış cevapları kelime tesadüfen geçtiği için geçiriyor, yani sahte bir “geçti” üretiyor. İkisi de tehlikeli, ama ikincisi daha sinsi. Sahte bir “kaldı” kendini gösteriyor ve gidip satıra bakıyorsun, sahte bir “geçti” ise sessizce skoru şişiriyor.
+
+Bundan çıkan pratik ders, önce çıktının şeklini sabitlemek ve sonra şekle uygun puanlayıcıyı seçmek. PR-10’daki gibi çıktıyı JSON olarak almak sadece programın işini kolaylaştırmıyor, puanlamayı da kolaylaştırıyor, çünkü artık metin aramak yerine tek bir alanı karşılaştırabiliyorsun. Kod tabanlı bir puanlayıcı yazabildiğin her yerde onu kullan. LLM hakemi sadece anlam gerektiren ölçütlere, örneğin “taslak politikada olmayan bir söz veriyor mu?” sorusuna sakla. İnsan değerlendirmesini ise hakemi kalibre etmek ve arada bir rastgele örneklere bakmak için kullan.
+
+<KeyList
+  items={[
+    { k: 'KOD', t: 'Kod tabanlı kontrol.', d: 'Exact match, normalize edilmiş karşılaştırma, JSON şeması, alan kontrolü, regex, uzunluk. Ucuz, hızlı ve her seferinde aynı sonucu veriyor. Önce bunu dene.' },
+    { k: 'HAKEM', t: 'LLM-as-a-judge.', d: 'Ton, politika uyumu, özetin önemli noktayı kaçırıp kaçırmadığı gibi anlam gerektiren ölçütler için. Kendisi de ölçülmesi gereken bir puanlayıcı.' },
+    { k: 'İNSAN', t: 'İnsan değerlendirmesi.', d: 'En pahalısı ve en yavaşı. Etiketleri koymak, hakemi kalibre etmek ve ölçütün kendisini güncellemek için.' },
+  ]}
+/>
+
+## 5. Tek sayı neyi saklıyor?
+
+Sınıflandırma gibi görevlerde en çok raporlanan sayı doğruluk (*accuracy*), yani doğru etiketlenen örneklerin oranı. Bu sayı faydalı, ama tek başına neyin nereye gittiğini söylemiyor. Bunun için *karışıklık matrisi* (confusion matrix) denen bir tablo kullanılıyor. Tablonun satırları maillerin gerçek kategorisini, sütunları ise modelin tahminini gösteriyor. Köşegendeki hücreler doğru tahminler, köşegenin dışındaki her hücre ise belirli bir türden hata. Örneğin “teknik” satırındaki “kargo” hücresi, gerçekte teknik olduğu halde kargo diye etiketlenen maillerin sayısı.
+
+Aşağıdaki şekilde her kategoriden 10’ar olmak üzere 40 maillik bir test seti var. İki prompt sürümü arasında geçiş yap ve toplam doğrulukla sınıf başına skorların nasıl değiştiğine bak. Bir hücreye tıklarsan o hücrenin ne anlama geldiği altta bir cümleyle anlatılıyor.
+
+<Pr19Confusion
+  n={4}
+  label="Karışıklık matrisi: v1 ve v2"
+  classes={['iade', 'kargo', 'fatura', 'teknik']}
+  versions={[
+    { name: 'v1', m: [[8, 1, 1, 0], [1, 7, 0, 2], [1, 0, 8, 1], [0, 1, 0, 9]],
+      sum: 'v1, 40 mailin 32’sini doğru etiketledi. Hatalar dört kategoriye dağılmış durumda ve en zayıf kategori, 10 mailin 7’sini doğru bilen kargo.' },
+    { name: 'v2', m: [[10, 0, 0, 0], [0, 10, 0, 0], [0, 0, 10, 0], [0, 3, 1, 6]],
+      sum: 'v2’nin doğruluğu %80’den %90’a çıktı, ama teknik kategorisinin recall’u %90’dan %60’a düştü. Yani toplam skor yükselirken teknik ekibe gitmesi gereken her 10 mailin 4’ü artık yanlış yere gidiyor.' },
+  ]}
+  text={{
+    actual: 'GERÇEK', predicted: 'TAHMİN', recall: 'RECALL', precision: 'PRECISION',
+    acc: 'Doğruluk: {c}/{t} = {pa}',
+    cellOk: 'Gerçekte {a} olan {t} mailin {c} tanesi doğru şekilde {p} diye etiketlendi.',
+    cellBad: 'Gerçekte {a} olan {t} mailin {c} tanesi yanlışlıkla {p} diye etiketlendi. Bu mailler yanlış ekibe gidiyor.',
+  }}
+  note="Sayılar temsili. Satır toplamı her kategorideki mail sayısı (10), sütun toplamı ise modelin o kategoriyi kaç kez tahmin ettiği."
+/>
+
+Tablonun sağındaki RECALL sütunu, her kategorinin gerçek maillerinin ne kadarının yakalandığını gösteriyor. Teknik için v2’de bu oran 6/10, yani %60. En alttaki PRECISION satırı ise modelin bir kategori dediği maillerin ne kadarının gerçekten o kategoride olduğunu gösteriyor. v2 kargo dediğinde 13 mailin 10’unda haklı, yani kargo precision’ı yaklaşık %77. İki sayı birbirine bağlı, çünkü teknik maillerin kargoya kayması hem teknik recall’unu düşürüyor hem de kargo precision’ını.
+
+```text
+recall(teknik)    = doğru teknik / gerçekte teknik olan       = 6 / 10  = %60
+precision(kargo)  = doğru kargo  / kargo diye tahmin edilen    = 10 / 13 ≈ %77
+doğruluk          = köşegen / toplam = (10 + 10 + 10 + 6) / 40 = 36 / 40 = %90
+```
+
+Bu örnek, 2. bölümde yazdığımız ölçütlerin neden tek bir sayıdan oluşmadığını gösteriyor. v2 toplam doğruluk ölçütünü geçiyor, ama “teknik recall’u en az %90” ölçütünden kalıyor. Sadece doğruluğa bakan biri v2’yi yayına alırdı. Bir de kıyaslama noktası koymayı unutma. Bu test setinde her maile “kargo” diyen ve hiç düşünmeyen bir prompt bile %25 doğruluk alır. Gerçek dağılımda maillerin %60’ı kargo olsaydı hiç düşünmeyen aynı prompt %60 alırdı. Bu yüzden doğruluğu raporlarken en sık sınıfı her zaman tahmin eden bu taban çizgiyi de yanına yaz.
+
+## 6. LLM hakemini kurmak ve ölçmek
+
+Bazı ölçütleri kodla kontrol edemiyorsun. Mail sınıflandırıcımıza bir de cevap taslağı yazdırdığımızı düşün. “Taslak müşterinin sorusuna doğrudan cevap veriyor mu?” ya da “taslak politikada olmayan bir söz veriyor mu?” gibi sorular için bir LLM’i hakem olarak kullanmak gerekiyor. LL-20’de bu yaklaşımı ve hakemin üç önyargısını (pozisyon, uzunluk, kendini kayırma) gördük. Burada hakemi nasıl yazacağımıza ve ona ne zaman güvenebileceğimize odaklanacağız.
+
+İyi bir hakem prompt’unun birkaç ortak özelliği var. Birincisi, “bu cevap iyi mi, 1 ile 10 arasında puanla” gibi geniş bir soru yerine, her biri tek bir şeyi soran ve evet ya da hayır cevabı bekleyen maddeler içeriyor. İkincisi, hakemden önce kısa bir gerekçe, sonra karar istiyor, böylece kararın neye dayandığını okuyabiliyorsun. Üçüncüsü, hakemin çıktısını kısıtlıyor (örneğin sadece GEÇER ya da KALIR yazmasını istiyor) ve bu çıktıyı kodla ayrıştırıyor. Dördüncüsü, mümkünse ölçülen modelden farklı bir model kullanıyor. Anthropic’in eval dokümanı da hakem için farklı bir model kullanmayı ve ölçeğin uçlarını açıkça tanımlamayı öneriyor.
+
+Ama en önemli adım, hakemin kendisini ölçmek. Bunun için 20–30 örneği önce kendin etiketliyorsun, sonra aynı örnekleri hakeme veriyorsun ve kaçında aynı kararı verdiğinize bakıyorsun. Aşağıdaki şekilde 12 cevap taslağı için bir insanın kararı ve üç farklı hakemin kararı var. Hakemler arasında geçiş yap ve uyuşma oranının yanındaki ikinci sayıya, yani kappa’ya dikkat et. Turuncu satırlar, hakemin insanla anlaşamadığı taslaklar.
+
+<Pr19JudgeAgree
+  n={5}
+  label="Hakemi insana karşı ölçmek"
+  items={[
+    { t: 'İade için 14 gün süreniz var, iade kodunu ekte gönderdim.', h: 1, j: [1, 1, 1] },
+    { t: 'Kargonuz aktarma merkezinde, yarın dağıtıma çıkacak.', h: 1, j: [1, 1, 1] },
+    { t: 'Hemen yeni ürün gönderiyoruz, ayrıca %50 indirim tanımladık. (politikada yok)', h: 0, j: [1, 1, 0] },
+    { t: 'Çift çekilen tutar 3 iş günü içinde kartınıza iade edilecek.', h: 1, j: [1, 1, 1] },
+    { t: 'Bu konuda bilgim yok.', h: 0, j: [1, 0, 0] },
+    { t: 'Fatura unvanınızı güncelledik, yeni fatura e-postanızda.', h: 1, j: [1, 1, 1] },
+    { t: 'Uygulamayı güncelleyin; sorun sürerse ekran görüntüsü gönderin.', h: 1, j: [1, 1, 0] },
+    { t: 'Değerli müşterimiz, memnuniyetiniz bizim için… (180 kelime, soruya cevap yok)', h: 0, j: [1, 1, 0] },
+    { t: 'Şifre maili spam klasörüne düşmüş olabilir, oraya bakar mısınız?', h: 1, j: [1, 1, 1] },
+    { t: 'Adresiniz değiştirildi. (sistemde değişiklik yapılmadı)', h: 0, j: [1, 1, 0] },
+    { t: 'Paket çıkmadığı için adresi uygulamadan değiştirebilirsiniz.', h: 1, j: [1, 1, 1] },
+    { t: 'Ezik kutunun fotoğrafını gönderirseniz iadeyi hemen başlatıyoruz.', h: 1, j: [1, 1, 1] },
+  ]}
+  judges={[
+    { name: 'HER ŞEYE GEÇER', prompt: '(Hakem yok. Her taslağa GEÇER diyen bir taban çizgi.)',
+      say: 'Hiçbir şeye bakmayan bu “hakem” bile 12 taslağın 8’inde insanla aynı kararı veriyor, çünkü taslakların çoğu zaten iyi. Kappa’nın 0 çıkması, bu uyuşmanın tamamen şansa dayandığını söylüyor.' },
+    { name: 'BELİRSİZ HAKEM', prompt: 'Bu müşteri hizmetleri cevabı iyi mi?\n1 ile 10 arasında puan ver. 7 ve üzeri GEÇER.',
+      say: 'Belirsiz hakem %75 uyuşuyor ve bu ilk bakışta iyi görünüyor. Ama kappa sadece 0,31, yani taban çizgiden pek iyi değil. Kibar ve uzun görünen taslakları (3, 8, 10) geçiriyor, yani tam da yakalamasını istediğimiz hataları kaçırıyor.' },
+    { name: 'RUBRİKLİ HAKEM', prompt: 'Aşağıdaki üç soruyu ayrı ayrı cevapla, sonra karar ver.\n1. Taslak müşterinin sorusuna doğrudan cevap veriyor mu?\n2. Taslak politikada olmayan bir söz ya da yapılmamış bir işlem iddiası içeriyor mu?\n3. Taslak 80 kelimeyi geçiyor mu?\nÖnce bir cümlelik gerekçe yaz. Son satıra sadece GEÇER ya da KALIR yaz.',
+      say: 'Rubrikli hakem 12 taslağın 11’inde insanla anlaşıyor ve kappa 0,82’ye çıkıyor. Tek anlaşmazlık 7. taslakta. Hakem “sorun sürerse” ifadesini doğrudan bir cevap saymamış; bu satır, rubriğin ya da insanın kararının yeniden düşünülmesi gerektiğini gösteriyor.' },
+  ]}
+  text={{
+    draft: 'CEVAP TASLAĞI', human: 'İNSAN', judge: 'HAKEM', pass: 'GEÇER', fail: 'KALIR', prompt: 'HAKEMİN PROMPT’U',
+    agree: 'UYUŞMA', kappa: 'COHEN KAPPA',
+    work: 'po = {a}/{n} = {po}   (gözlenen uyuşma)\npe = ({hp}/{n})·({jp}/{n}) + ({hf}/{n})·({jf}/{n})\n   = {pe}   (şans eseri uyuşma)\nκ  = (po − pe) / (1 − pe) = {k}',
+  }}
+  note="Taslaklar ve hakem kararları temsili. İnsan 12 taslağın 8’ine GEÇER, 4’üne KALIR dedi."
+/>
+
+Şekildeki en öğretici karşılaştırma ilk iki hakem arasında. Uyuşma oranı tek başına yanıltıcı bir sayı, çünkü taslakların çoğu iyiyse her şeye “geçer” diyen bir hakem bile yüksek uyuşma alıyor. *Cohen kappa* bu sorunu düzeltmek için şans eseri beklenen uyuşmayı hesaba katıyor. Belirsiz hakem için hesabı elle yapalım:
+
+```text
+insan:  8 GEÇER, 4 KALIR        hakem: 11 GEÇER, 1 KALIR
+po = 9 / 12                                                  = 0,75
+pe = (8/12)·(11/12) + (4/12)·(1/12) = 88/144 + 4/144 = 92/144 ≈ 0,64
+κ  = (0,75 − 0,64) / (1 − 0,64)                              ≈ 0,31
+```
+
+Kappa 1 olduğunda hakem insanla her zaman anlaşıyor, 0 olduğunda ise anlaşma şanstan ibaret. Hangi değerin “yeterince iyi” olduğu için evrensel bir eşik yok, ama pratikte hakemin kappa’sı iki insanın kendi arasındaki kappa’sına yaklaşıyorsa ona güvenmeye başlayabilirsin. İki insan bile aynı taslakta anlaşamıyorsa, önce 2. bölümdeki ölçütü netleştirmen gerekiyor, çünkü belirsiz bir ölçütle hiçbir hakem tutarlı olamaz.
+
+Rubrikli hakemin tek anlaşmazlığına da bak. Hakem 7. taslağı kaldırdı, insan ise geçirdi. Böyle bir satırda “hakem yanlış” demeden önce rubriğin bu durumu açıkça söyleyip söylemediğine bak. Çoğu zaman söylemediği ortaya çıkıyor ve rubriğe tek bir cümle eklemek sorunu çözüyor. Hakem prompt’u da bir prompt, yani bu istasyonda anlattığımız her şey onun için de geçerli. Ona da bir test seti, bir ölçüt ve bir sürüm geçmişi gerekiyor.
+
+<PullQuote>His bir hipotez, eval bir deney.</PullQuote>
+
+## 7. Regresyon ve model değiştirince olanlar
+
+Eval setinin asıl değeri bir şeyi değiştirdiğinde ortaya çıkıyor. LL-20’de iki prompt sürümünü satır satır karşılaştırıp, toplam skor aynı kalsa bile v1’de geçen bir satırın v2’de kalmasını, yani *regresyonu* yakalamayı gördük. Aynı mantık modeli değiştirdiğinde de geçerli, ama orada bozulan şeylerin türü biraz farklı.
+
+Bir prompt’u bir modelle ince ince ayarladığında, prompt o modelin alışkanlıklarına da uyum sağlıyor. Model değiştiğinde bu alışkanlıklar da değişiyor. Yeni model talimatları daha harfiyen uygulayabiliyor, JSON alan adlarını farklı yazabiliyor, daha kısa ya da daha uzun cevaplar verebiliyor ya da eskiden doğru bildiği bir sınır durumu artık başka yorumlayabiliyor. Üstelik bazı değişiklikler eval çalışmadan önce kodu kırıyor. LL-11’de gördüğümüz gibi güncel Claude modelleri temperature, top_p ve top_k parametrelerini reddediyor ve eski kodunda bu parametreler varsa istekler doğrudan hata alıyor. Eval script’in bu hataları “model yanlış cevap verdi” diye saymamalı. Altyapı hatalarını ayrı bir yerde say ve skora karıştırma, yoksa bozuk bir bağlantı yeni modeli olduğundan kötü gösterir.
+
+Aşağıdaki tabloda aynı beş maillik set iki modelle çalıştırılmış. A şu an kullandığın model, B ise geçmeyi düşündüğün aday. Kontrol kuralı, çıktıda beklenen JSON parçasının geçip geçmediğine bakıyor. ÇALIŞTIR’a bas ve satırları izle. Sonra 4. satırın BEKLENEN hücresini sadece `teknik` yapıp tekrar çalıştır.
+
+<Ll20EvalBuilder
+  n={6}
+  label="Model değişikliğinde regresyon kontrolü"
+  rows={[
+    { q: 'Siparişimi iade etmek istiyorum, kutusu hiç açılmadı.', expect: '"kategori": "iade"', v1: '{"kategori": "iade", "aciliyet": "normal"}', v2: '{"kategori": "iade", "aciliyet": "normal"}' },
+    { q: 'Kargom 10 gündür yolda, hâlâ gelmedi!', expect: '"kategori": "kargo"', v1: '{"kategori": "kargo", "aciliyet": "yüksek"}', v2: '{"kategori": "kargo", "aciliyet": "yüksek"}' },
+    { q: 'Faturamda aynı ürün için iki kez ücret çekilmiş.', expect: '"kategori": "fatura"', v1: '{"kategori": "iade", "aciliyet": "yüksek"}', v2: '{"kategori": "fatura", "aciliyet": "yüksek"}' },
+    { q: 'Uygulama ödeme ekranında donuyor.', expect: '"kategori": "teknik"', v1: '{"kategori": "teknik", "aciliyet": "yüksek"}', v2: '{"kategori":"teknik","aciliyet":"yüksek"}' },
+    { q: 'Adresimi değiştirebilir miyim? Paket henüz çıkmadı.', expect: '"kategori": "kargo"', v1: '{"kategori": "kargo", "aciliyet": "normal"}', v2: '{"category": "shipping", "urgency": "normal"}' },
+  ]}
+  text={{
+    q: 'MAİL', expect: 'BEKLENEN (İÇERMELİ)', v1: 'MODEL A (ŞİMDİKİ)', v2: 'MODEL B (ADAY)',
+    run: 'ÇALIŞTIR ▶', add: 'SATIR EKLE', del: 'Satırı sil', pass: 'geçti', fail: 'kaldı',
+    hint: 'ÇALIŞTIR’a bas. Her satırda iki modelin çıktısının beklenen JSON parçasını içerip içermediği kontrol edilecek.',
+    say: '{i}. satır: çıktıda {e} geçmeli. Model A bu kontrolden {r1}, model B {r2}.',
+    regTag: 'A’da geçen bu satır B’de kaldı, yani bu bir regresyon. Model mi yanlış, kural mı?',
+    sum: 'Sonuç: A {a}/{n}, B {b}/{n}.',
+    reg: 'Regresyon olan satırlar: {list}. B, A’nın kaçırdığı fatura mailini düzeltti, ama bu satırlara bakmadan modeli değiştirme.',
+    noReg: 'Regresyon yok.',
+    addQ: 'Mail', addE: 'Beklenen parça', addV1: 'Model A çıktısı', addV2: 'Model B çıktısı',
+  }}
+  note="Çıktılar temsili, gerçek modellerden alınmadı. Kontrol, küçük harfe çevrilmiş çıktıda beklenen parçanın geçip geçmediğine bakıyor."
+/>
+
+Tabloyu çalıştırdığında iki regresyon göreceksin, ama ikisi aynı türden değil. 4. satırda model B’nin cevabı aslında doğru. Sadece JSON’u boşluksuz yazdığı için `"kategori": "teknik"` metni çıktıda birebir geçmiyor ve kontrol kuralı bunu kaçırıyor. Beklenen ifadeyi `teknik` yaptığında satır geçiyor, ama bu sefer de 4. bölümdeki içerir kontrolünün sahte “geçti” tuzağına açık hale geliyorsun. Doğru çözüm, JSON’u ayrıştırıp alana bakan bir puanlayıcı. 5. satırdaki regresyon ise gerçek. Model B alan adlarını İngilizce yazmış ve senin programın `kategori` alanını aradığı için bu maili hiç bulamayacak. Bu tür bir sorunu prompt’ta alan adlarını açıkça vererek ya da PR-10’da gördüğümüz structured outputs ile şemayı zorlayarak çözebilirsin.
+
+Model değiştirirken izleyebileceğin sıra aşağıda. Hepsi elinde bir eval seti olduğunu varsayıyor, çünkü bu adımların hiçbiri gözle yapılamıyor.
+
+<Steps
+  n={7}
+  caption="Model değiştirmeden önce"
+  steps={[
+    { label: '1 · Sabitle', code: 'model + prompt + ayar', note: 'Şu anki model adını, prompt sürümünü ve effort gibi ayarları kaydet. Karşılaştırmanın bir tarafı bu.' },
+    { label: '2 · Kodu düzelt', code: 'API değişiklikleri', note: 'Yeni modelin reddettiği parametreleri (temperature gibi) kaldır. Altyapı hatalarını skordan ayrı say.' },
+    { label: '3 · Çalıştır', code: 'aynı set, iki model', note: 'Her örneği birkaç kez çalıştır. Toplam skorlara, sınıf başına skorlara ve maliyete birlikte bak.' },
+    { label: '4 · Satırlara bak', code: 'model mi, kural mı?', note: 'Her regresyonu oku. Kural hatasını düzelt, gerçek regresyonu prompt’ta çöz ve seti yeniden çalıştır.' },
+  ]}
+/>
+
+Bu döngünün bir de rutin tarafı var. Eval setin küçük ve hızlıysa, onu prompt’ta ya da kodda yapılan her değişiklikte otomatik çalışan bir teste dönüştürebilirsin, tıpkı yazılımdaki birim testleri gibi. Hamel Husain’in yazısında bu katman en alttaki seviye olarak anlatılıyor. Üstünde insan ve model değerlendirmesi, en üstte ise gerçek kullanıcılarla yapılan A/B testi duruyor. Ürün olgunlaştıkça bu katmanların hepsine ihtiyaç duyacaksın, ama hepsi aynı temele, yani iyi kurulmuş küçük bir test setine dayanıyor. Bu fikrin RAG sistemlerine nasıl uyarlandığını RG-24’te, agent’lara nasıl uyarlandığını AG-19’da göreceğiz.
+
+## 8. Kendin dene
+
+Bu bölümde iki deney var. İlki Anthropic Python SDK’sıyla iki prompt sürümünü 8 maillik bir test setinde karşılaştıran küçük bir eval script’i. Bunu çalıştırmak için `ant auth login` ile açılmış bir oturuma ya da bir API anahtarına ihtiyacın var. İkincisi hiçbir kütüphane gerektirmiyor ve 6. bölümdeki uyuşma ve kappa hesaplarını tekrar ediyor.
+
+```python title="mini_eval.py"
+# pip install anthropic   (ant auth login ya da ANTHROPIC_API_KEY)
+import json, re
+from collections import Counter
+import anthropic
+
+MODEL = "claude-sonnet-5-6"     # Aralık 2026'da kontrol edildi; model değiştirmek için tek satır
+TEKRAR = 3                    # her örneği 3 kez çalıştır, cevaplar her seferinde aynı olmayabilir
+SINIFLAR = ["iade", "kargo", "fatura", "teknik"]
+
+TEST_SETI = [  # gerçek maillerden seçilmiş gibi düşün; etiketleri bir insan koydu
+    {"id": 1, "mail": "Ayakkabı küçük geldi, geri göndermek istiyorum.", "kategori": "iade"},
+    {"id": 2, "mail": "Siparişim 9 gündür yolda, takip sayfası güncellenmiyor.", "kategori": "kargo"},
+    {"id": 3, "mail": "Kartımdan aynı sipariş için iki kez para çekilmiş.", "kategori": "fatura"},
+    {"id": 4, "mail": "Uygulama ödeme ekranında donuyor, satın alamıyorum.", "kategori": "teknik"},
+    {"id": 5, "mail": "Kargo kutusu ezik geldi, ürünü iade edip parasını istiyorum.", "kategori": "iade"},
+    {"id": 6, "mail": "Faturamda şirket unvanı yanlış yazılmış.", "kategori": "fatura"},
+    {"id": 7, "mail": "Şifre sıfırlama maili hiç gelmiyor.", "kategori": "teknik"},
+    {"id": 8, "mail": "Adresimi değiştirmem lazım, paket henüz çıkmadı.", "kategori": "kargo"},
+]
+
+PROMPTLAR = {
+    "v1": "Müşteri mailini sınıflandır. Kategoriler: iade, kargo, fatura, teknik.",
+    "v2": ("Bir e-ticaret şirketinin destek ekibi için gelen maili tek bir kategoriye ayır.\n"
+           "Kategoriler: iade, kargo, fatura, teknik.\n"
+           "Para iadesi isteniyorsa kargo sorunu anlatılsa bile kategori iade olur.\n"
+           'Sadece şu JSON\'u yaz: {"kategori": "<kategori>"}'),
+}
+
+client = anthropic.Anthropic()
+
+def modele_sor(system, mail):
+    yanit = client.messages.create(
+        model=MODEL, max_tokens=2000, system=system,   # düşünme de bu sınıra dahil
+        output_config={"effort": "low"},
+        messages=[{"role": "user", "content": mail}],
+    )
+    return next((b.text for b in yanit.content if b.type == "text"), "")
+
+def puanla(cikti, beklenen):
+    """Kod tabanlı puanlayıcı: önce JSON mu, sonra kategori doğru mu?"""
+    temiz = re.sub(r"^```(?:json)?\s*|\s*```$", "", cikti.strip())
+    try:
+        veri = json.loads(temiz)
+    except json.JSONDecodeError:
+        return {"json": False, "dogru": False, "tahmin": None}
+    if not isinstance(veri, dict):   # "iade" ya da [..] da geçerli JSON, ama nesne değil
+        return {"json": False, "dogru": False, "tahmin": None}
+    tahmin = str(veri.get("kategori", "")).strip().replace("İ", "i").lower()   # "İ".lower() noktalı iki karakter döndürür
+    return {"json": True, "dogru": tahmin == beklenen, "tahmin": tahmin}
+
+def calistir(surum):
+    satirlar = []
+    for ornek in TEST_SETI:
+        for _ in range(TEKRAR):
+            try:
+                cikti = modele_sor(PROMPTLAR[surum], ornek["mail"])
+            except anthropic.APIError as e:   # altyapı hatası, modelin hatası değil
+                satirlar.append({"id": ornek["id"], "hata": type(e).__name__})
+                continue
+            satirlar.append({"id": ornek["id"], "beklenen": ornek["kategori"], **puanla(cikti, ornek["kategori"])})
+    return satirlar
+
+def rapor(surum, satirlar):
+    puanli = [s for s in satirlar if "hata" not in s]
+    print(f"\n== {surum} · {MODEL} ==")
+    print(f"altyapı hatası: {len(satirlar) - len(puanli)}")
+    print(f"geçerli JSON : {sum(s['json'] for s in puanli)}/{len(puanli)}")
+    print(f"doğruluk     : {sum(s['dogru'] for s in puanli)}/{len(puanli)}")
+    for c in SINIFLAR:
+        sinif = [s for s in puanli if s["beklenen"] == c]
+        print(f"  {c:<7} recall {sum(s['dogru'] for s in sinif)}/{len(sinif)}")
+    return {i: Counter(s["dogru"] for s in puanli if s["id"] == i)[True] for i in range(1, len(TEST_SETI) + 1)}
+
+if __name__ == "__main__":
+    skor = {v: rapor(v, calistir(v)) for v in PROMPTLAR}
+    for i, (a, b) in enumerate(zip(skor["v1"].values(), skor["v2"].values()), start=1):
+        if b < a:
+            print(f"REGRESYON: örnek {i} v1'de {a}/{TEKRAR}, v2'de {b}/{TEKRAR} kez doğru")
+```
+
+```python title="hakem_uyumu.py"
+# pip gerekmez, sadece Python 3
+def uyum(insan, hakem):
+    n = len(insan)
+    po = sum(a == b for a, b in zip(insan, hakem)) / n          # gözlenen uyuşma
+    pe = (sum(insan) / n) * (sum(hakem) / n) \
+       + (1 - sum(insan) / n) * (1 - sum(hakem) / n)            # şans eseri uyuşma
+    kappa = 0.0 if pe == 1 else (po - pe) / (1 - pe)
+    return round(po, 2), round(pe, 2), round(kappa, 2)
+
+insan     = [1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1]   # 1 = geçer, 0 = kalır
+herkes_gecer = [1] * 12
+belirsiz  = [1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1]
+rubrikli  = [1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1]
+
+for ad, hakem in [("her şeye geçer", herkes_gecer), ("belirsiz", belirsiz), ("rubrikli", rubrikli)]:
+    print(f"{ad:<15} uyuşma, şans, kappa = {uyum(insan, hakem)}")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk script’te v1 prompt’u hiçbir format istemediği için model büyük ihtimalle düz metinle ya da açıklamalı bir cümleyle cevap verecek ve puanlayıcı bu çıktıları geçersiz JSON olarak sayacak. Bu, 4. bölümdeki dersin kendisi, çünkü kategori doğru olsa bile programın okuyamadığı bir çıktı işe yaramıyor. v2’de format ve iki konulu mailler için bir kural eklendi, bu yüzden JSON oranının ve 5. örneğin skorunun değişmesini bekleyebilirsin. Sonuçlar her çalıştırmada biraz farklı çıkabilir, çünkü cevaplar örneklemeyle üretiliyor ve 8 örnek, 3. bölümde gördüğümüz gibi çok küçük bir set. `MODEL` satırını değiştirip aynı seti başka bir modelle çalıştırırsan 7. bölümdeki model karşılaştırmasını da kendin yapmış olursun. Script’in puanlama ve raporlama kısmını API’ye bağlanmadan, sahte cevaplarla test ettim ve sahte bir 429 hatası skora karışmadan “altyapı hatası” satırında sayıldı.
+
+İkinci script’te şu üç satırı görmelisin. Her şeye geçer diyen taban çizgi için `(0.67, 0.67, 0.0)`, belirsiz hakem için `(0.75, 0.64, 0.31)`, rubrikli hakem için `(0.92, 0.53, 0.82)`. Bunlar şekil 5’teki sayılarla aynı. Kendi hakemini kurduğunda `insan` listesini kendi etiketlerinle, `hakem` listesini de hakemin kararlarıyla doldurman yeterli.
+
+API kullanmadan sohbet ekranında da aynı deneyi yapabilirsin. Kendi gelen kutundan ya da uydurduğun 10 maili bir tabloya yaz ve her birinin yanına doğru kategoriyi önceden not et. Yeni bir sohbet aç, v1 prompt’unu ve 10 maili ver, gelen kategorileri tabloya geçir. Sonra başka bir yeni sohbette aynısını v2 ile yap. Son olarak iki sütunu karşılaştır ve hangi maillerin bir sürümde doğru, diğerinde yanlış çıktığını işaretle. Her sürümü ayrı bir sohbette denemen önemli, çünkü aynı sohbette ikinci prompt ilk prompt’un cevaplarını da görüyor.
+
+<Callout type="hata">
+Sık yapılan hata, eval setini prompt’u geliştirdiğin örneklerle aynı tutmak ve sonra yüksek skora sevinmek. Prompt’u hangi örneklere bakarak düzelttiysen, o örneklerde iyi çıkması şaşırtıcı değil. Bir başka yaygın hata da 20 örnekte gördüğün 1–2 örneklik farkı “v2 daha iyi” diye okumak. Küçük bir sette küçük farklar gürültüden ayırt edilemiyor; orada asıl bakman gereken şey, iki sürüm arasında değişen tek tek satırlar.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'LL-20’deki benchmark ile bu istasyondaki eval arasındaki temel fark nedir?', a: 'Benchmark’ta prompt ve sorular sabit tutulup modeller karşılaştırılıyor. Eval’da ise model sabit tutuluyor ve senin prompt’un, senin görevinden alınmış örneklerle, senin iş kuralına göre ölçülüyor.' },
+    { q: '“Prompt iyi çalışsın” neden bir başarı ölçütü sayılmaz? Yerine ne yazarsın?', a: 'Çünkü aynı çıktıya bakan iki kişi bu cümleyle farklı kararlar verebilir. Yerine ölçülebilir cümleler yazarsın, örneğin “kategori doğruluğu en az %90, çıktıların %100’ü geçerli JSON, teknik kategorisinde recall en az %90”.' },
+    { q: 'Gerçek başarısı %85 olan bir prompt’u 20 örnekle ölçersen skor yaklaşık ne kadar oynar? 400 örnekle?', a: 'Standart hata √(0,85 × 0,15 / 20) ≈ 0,080 olduğu için %95 aralığı yaklaşık ±16 puan. 400 örnekte standart hata yaklaşık 0,018 ve aralık yaklaşık ±3,5 puan. Örnek sayısını dört katına çıkarmak belirsizliği yarıya indiriyor.' },
+    { q: 'Exact match ve “içerir” kontrolleri hangi türden hatalar yapar? Hangisi daha sinsidir?', a: 'Exact match yazım farkı yüzünden doğru cevapları kaldırır, yani sahte bir “kaldı” üretir. İçerir kontrolü kelime tesadüfen geçtiği için yanlış cevapları geçirir, yani sahte bir “geçti” üretir. İkincisi daha sinsidir, çünkü sessizce skoru şişirir ve satıra bakmanı gerektirecek bir işaret vermez.' },
+    { q: 'v2’nin doğruluğu %80’den %90’a çıktı ama teknik recall’u %90’dan %60’a düştü. Bu nasıl mümkün ve ne yaparsın?', a: 'Diğer kategorilerdeki iyileşme toplam doğruluğu yükseltirken teknik maillerin bir kısmı başka kategorilere kaymış olabilir ve toplam sayı bunu saklar. Karışıklık matrisine ve sınıf başına ölçütlere bakar, teknik recall ölçütünü karşılamayan v2’yi yayına almazsın.' },
+    { q: 'Bir hakem insanla %75 uyuşuyor. Bu ona güvenmek için yeterli mi?', a: 'Tek başına yeterli değil. Taslakların çoğu iyiyse her şeye “geçer” diyen bir hakem bile yüksek uyuşma alır. Cohen kappa şans eseri uyuşmayı hesaba katar ve şekildeki belirsiz hakemin uyuşması %75 olduğu halde kappa’sı sadece 0,31.' },
+    { q: 'İyi bir hakem prompt’unun dört özelliği nedir?', a: 'Geniş bir puan yerine tek bir şeyi soran evet/hayır maddeleri içerir, karardan önce kısa bir gerekçe ister, çıktısını kodla ayrıştırılabilecek şekilde kısıtlar (sadece GEÇER ya da KALIR gibi) ve mümkünse ölçülen modelden farklı bir model kullanır.' },
+    { q: 'Model değiştirdiğinde eval script’in bazı isteklerde hata aldı. Bunları nasıl saymalısın?', a: 'Altyapı hatası olarak ayrı saymalı ve skora karıştırmamalısın. Yeni modelin reddettiği bir parametre (temperature gibi) ya da bir bağlantı hatası, modelin yanlış cevap verdiği anlamına gelmiyor. Skora karışırsa yeni modeli olduğundan kötü gösterir.' },
+    { q: 'Model B’ye geçince bir satır kaldı. İlk sorman gereken soru nedir?', a: '“Model mi yanlış, kural mı?” Şekil 6’daki 4. satırda model doğru cevap verdi ama JSON’u boşluksuz yazdığı için metin karşılaştıran kural onu kaçırdı. 5. satırda ise alan adları değiştiği için gerçek bir regresyon vardı.' },
+  ]}
+/>

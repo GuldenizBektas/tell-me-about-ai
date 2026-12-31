@@ -1,0 +1,96 @@
+---
+// PR-03 · Aynı kullanıcı mesajı, farklı system prompt'larla: sekmeden birini seç, cevabın nasıl değiştiğini gör.
+//   user: sabit kullanıcı mesajı
+//   variants: { tab, system (boş olabilir), reply, say }  say: o seçimi anlatan tam cümle
+// Bütün metinler props'tan gelir; TR/EN MDX'te durur.
+import Figure from './Figure.astro';
+
+interface Variant { tab: string; system: string; reply: string; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  user: string;
+  variants: Variant[];
+  text: { pick: string; system: string; user: string; reply: string; empty: string };
+  note?: string;
+}
+const { n, label, user, variants, text, note } = Astro.props;
+const data = JSON.stringify({ variants, text });
+---
+
+<pr03-same data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p03s-pick">
+      <span class="p03s-k">{text.pick}</span>
+      <div class="p03s-tabs" role="tablist">
+        {variants.map((v, i) => (
+          <button type="button" role="tab" data-i={i}>{v.tab}</button>
+        ))}
+      </div>
+    </div>
+    <div class="p03s-grid">
+      <div class="p03s-card p03s-sys">
+        <span class="p03s-k">{text.system}</span>
+        <p data-sys></p>
+      </div>
+      <div class="p03s-card p03s-user">
+        <span class="p03s-k">{text.user}</span>
+        <p>{user}</p>
+      </div>
+    </div>
+    <div class="p03s-card p03s-reply">
+      <span class="p03s-k">{text.reply}</span>
+      <p data-reply></p>
+    </div>
+    <p class="p03s-say" data-say aria-live="polite"></p>
+    {note && <p class="p03s-note">{note}</p>}
+  </Figure>
+</pr03-same>
+
+<script>
+  type D = { variants: { tab: string; system: string; reply: string; say: string }[]; text: Record<string, string> };
+  class Pr03Same extends HTMLElement {
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-i]')];
+      const sys = this.querySelector<HTMLElement>('[data-sys]')!;
+      const reply = this.querySelector<HTMLElement>('[data-reply]')!;
+      const say = this.querySelector('[data-say]')!;
+      const show = (i: number) => {
+        const v = d.variants[i];
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
+        sys.textContent = v.system || d.text.empty;
+        sys.classList.toggle('is-empty', !v.system);
+        reply.textContent = v.reply;
+        say.textContent = v.say;
+        reply.parentElement!.classList.remove('flash');
+        void reply.parentElement!.offsetWidth;
+        reply.parentElement!.classList.add('flash');
+      };
+      tabs.forEach((t, i) => t.addEventListener('click', () => show(i)));
+      show(0);
+    }
+  }
+  customElements.define('pr03-same', Pr03Same);
+</script>
+
+<style>
+  .p03s-pick { display: flex; flex-direction: column; gap: 8px; }
+  .p03s-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p03s-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p03s-tabs button { border: 2px solid var(--ink); min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .p03s-tabs button.on { background: var(--pr); color: var(--paper); }
+  .p03s-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .p03s-card { border: 2px solid var(--ink); padding: 12px 14px; background: var(--paper); display: flex; flex-direction: column; gap: 6px; }
+  .p03s-card p { margin: 0; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-line; }
+  .p03s-sys { border-left: 8px solid var(--pr); }
+  .p03s-sys p.is-empty { color: var(--ink-2); font-style: italic; }
+  .p03s-user { border-left: 8px solid #2A5BA8; }
+  .p03s-reply { border-left: 8px solid var(--ll); background: #FBF1E6; }
+  .p03s-reply.flash { animation: p03s-in 0.5s ease-out; }
+  @keyframes p03s-in { from { opacity: 0.2; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .p03s-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; }
+  .p03s-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .p03s-grid { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .p03s-reply.flash { animation: none; } }
+</style>

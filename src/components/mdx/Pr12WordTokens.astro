@@ -1,0 +1,90 @@
+---
+// PR-12 · Aynı cümleler kelime gözüyle ve token gözüyle. Düğmeyle iki görünüm arasında geçilir.
+//   rows: [{ tag, words: string[], tokens: string[] }]  token’lar tokenizer çıktısı (baştaki boşluk ␣ ile gösterilir)
+//   text: { words, tokens, say: [kelime görünümü anlatımı, token görünümü anlatımı] }
+import Figure from './Figure.astro';
+
+interface Row { tag: string; words: string[]; tokens: string[] }
+interface Props {
+  n?: number;
+  label?: string;
+  rows: Row[];
+  text: { words: string; tokens: string; say: [string, string] };
+  note?: string;
+}
+const { n, label, rows, text, note } = Astro.props;
+const data = JSON.stringify({ say: text.say, words: text.words, tokens: text.tokens, rows: rows.map((r) => [r.words.length, r.tokens.length]) });
+const vis = (t: string) => t.replace(/^ /, '␣');
+---
+
+<pr12-word-tokens data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p12w-ctl" role="group">
+      <button type="button" class="pxs on" data-v="0">{text.words}</button>
+      <button type="button" class="pxs" data-v="1">{text.tokens}</button>
+    </div>
+    <div class="p12w-rows" data-view="0">
+      {rows.map((r, k) => (
+        <div class="p12w-row">
+          <div class="p12w-top"><span class="p12w-tag">{r.tag}</span><span class="p12w-n" data-n={k}></span></div>
+          <div class="p12w-chips p12w-w">{r.words.map((w) => <span>{w}</span>)}</div>
+          <div class="p12w-chips p12w-t">{r.tokens.map((t) => <span>{vis(t)}</span>)}</div>
+        </div>
+      ))}
+    </div>
+    <p class="p12w-cap" data-cap aria-live="polite"></p>
+    {note && <p class="p12w-note">{note}</p>}
+  </Figure>
+</pr12-word-tokens>
+
+<script>
+  class Pr12WordTokens extends HTMLElement {
+    connectedCallback() {
+      const d: { say: string[]; words: string; tokens: string; rows: [number, number][] } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const box = this.querySelector<HTMLElement>('.p12w-rows')!;
+      const cap = this.querySelector<HTMLElement>('[data-cap]')!;
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-v]')];
+      const ns = [...this.querySelectorAll<HTMLElement>('[data-n]')];
+      const show = (v: number) => {
+        box.dataset.view = String(v);
+        btns.forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === v));
+        ns.forEach((el, k) => {
+          const [w, t] = d.rows[k];
+          el.innerHTML = '';
+          const a = document.createElement('b');
+          a.textContent = `${(v ? t : w).toLocaleString(lang)} ${(v ? d.tokens : d.words).toLocaleLowerCase(lang)}`;
+          const b = document.createElement('span');
+          b.textContent = ` · ${(v ? w : t).toLocaleString(lang)} ${(v ? d.words : d.tokens).toLocaleLowerCase(lang)}`;
+          el.append(a, b);
+        });
+        cap.textContent = d.say[v];
+      };
+      btns.forEach((b) => b.addEventListener('click', () => show(Number(b.dataset.v))));
+      show(0);
+    }
+  }
+  customElements.define('pr12-word-tokens', Pr12WordTokens);
+</script>
+
+<style>
+  .p12w-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p12w-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p12w-ctl :global(button.on) { background: var(--ink); color: var(--paper); }
+  .p12w-rows { display: flex; flex-direction: column; gap: 14px; }
+  .p12w-row { border: 2px solid var(--ink); background: var(--paper); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .p12w-top { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; }
+  .p12w-tag { font-weight: 700; color: var(--pr); }
+  .p12w-n :global(b) { font-size: 12px; }
+  .p12w-n :global(span) { color: var(--ink-2); }
+  .p12w-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .p12w-chips span { font-family: var(--font-mono); font-size: 13px; padding: 3px 6px; border: 2px solid var(--ink); background: var(--paper); white-space: pre; }
+  .p12w-w span { background: rgba(44, 122, 81, 0.12); }
+  .p12w-t span:nth-child(odd) { background: var(--lavender); }
+  .p12w-t span:nth-child(even) { background: rgba(217, 115, 31, 0.18); }
+  :global(pr12-word-tokens .p12w-rows[data-view='0'] .p12w-t),
+  :global(pr12-word-tokens .p12w-rows[data-view='1'] .p12w-w) { display: none; }
+  .p12w-cap { margin: 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 14px; min-height: 5em; }
+  .p12w-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .p12w-chips span { font-size: 12px; padding: 2px 4px; } }
+</style>

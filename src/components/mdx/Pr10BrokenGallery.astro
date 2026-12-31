@@ -1,0 +1,125 @@
+---
+// PR-10 · "Sadece JSON ver" dediğimizde gelebilecek bozuk cevaplar galerisi.
+// Her kare: modelin ham cevabı (bad: vurgulanacak parça), kontrol sonucu (ok/err) ve tam cümlelik anlatım (say).
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Item { tag: string; raw: string; bad?: string; ok?: boolean; err: string; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  items: Item[];
+  text: { raw: string; check: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, items, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const split = (it: Item) => {
+  if (!it.bad) return [it.raw, '', ''];
+  const i = it.raw.indexOf(it.bad);
+  if (i < 0) return [it.raw, '', ''];
+  return [it.raw.slice(0, i), it.bad, it.raw.slice(i + it.bad.length)];
+};
+---
+
+<pr10-broken-gallery data-demo={JSON.stringify(items.map((it) => it.say))}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p10bg-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="p10bg-tabs">
+      {items.map((it, i) => (
+        <button type="button" class={`p10bg-tab${it.ok ? ' ok' : ''}`} data-tab={i}>{it.tag}</button>
+      ))}
+    </div>
+
+    <div class="p10bg-stage">
+      {items.map((it, i) => {
+        const [a, b, c] = split(it);
+        return (
+          <div class="p10bg-card" data-card={i}>
+            <span class="p10bg-k">{text.raw}</span>
+            <pre class="p10bg-raw">{a}{b && <mark>{b}</mark>}{c}</pre>
+            <span class="p10bg-k">{text.check}</span>
+            <p class={`p10bg-res${it.ok ? ' ok' : ''}`}><b>{it.ok ? '✓' : '✗'}</b> <span>{it.err}</span></p>
+          </div>
+        );
+      })}
+    </div>
+
+    <div class="p10bg-foot">
+      <span class="p10bg-dots" data-dots>{items.map(() => <i></i>)}</span>
+      <p class="p10bg-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p10bg-note">{note}</p>}
+  </Figure>
+</pr10-broken-gallery>
+
+<script>
+  class Pr10BrokenGallery extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const says: string[] = JSON.parse(this.dataset.demo!);
+      const cards = [...this.querySelectorAll<HTMLElement>('[data-card]')];
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const cap = this.querySelector('[data-cap]')!;
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        cards.forEach((c, j) => c.classList.toggle('in', j === i));
+        tabs.forEach((t, j) => t.classList.toggle('on', j === i));
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+        cap.textContent = says[i];
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      tabs.forEach((t, j) => t.addEventListener('click', () => { stop(); show(j); }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(cards.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= cards.length - 1 ? stop() : show(this.i + 1)), 5000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr10-broken-gallery', Pr10BrokenGallery);
+</script>
+
+<style>
+  .p10bg-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p10bg-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p10bg-ctl .go { background: var(--ink); color: var(--paper); }
+  .p10bg-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p10bg-tab { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 6px 9px; cursor: pointer; }
+  .p10bg-tab.on { background: #6A3FA3; color: var(--paper); border-color: #6A3FA3; }
+  .p10bg-tab.ok.on { background: var(--pr); border-color: var(--pr); }
+  .p10bg-card { display: none; flex-direction: column; gap: 8px; }
+  .p10bg-card.in { display: flex; animation: p10bg-in 0.35s ease; }
+  @keyframes p10bg-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .p10bg-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p10bg-raw { margin: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 5.2em; }
+  .p10bg-raw mark { background: rgba(106, 63, 163, 0.18); color: #6A3FA3; font-weight: 700; outline: 2px solid #6A3FA3; outline-offset: 1px; }
+  .p10bg-res { margin: 0; padding: 10px 12px; border: 2px solid #6A3FA3; border-left-width: 8px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+  .p10bg-res b { color: #6A3FA3; }
+  .p10bg-res.ok { border-color: var(--pr); }
+  .p10bg-res.ok b { color: var(--pr); }
+  .p10bg-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p10bg-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p10bg-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p10bg-dots :global(i.on) { background: var(--pr); }
+  .p10bg-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p10bg-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) {
+    .p10bg-foot { flex-direction: column; gap: 8px; }
+    .p10bg-raw { font-size: 12px; }
+  }
+</style>

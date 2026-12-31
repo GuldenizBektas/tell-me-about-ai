@@ -158,7 +158,7 @@ Aşağıdaki animasyonda Şekil 1’deki soruyu modele beş kez soruyoruz. Her s
 
 <Ll19Samples
   n={2}
-  label="Self-consistency: beş deneme, bir oylama"
+  label="SELF-CONSISTENCY: BEŞ DENEME, BİR OYLAMA"
   mode="vote"
   question="Kafede 23 elma vardı. Öğle yemeği için 20 tanesini kullandılar ve 6 elma daha aldılar. Şimdi kaç elmaları var?"
   attempts={[
@@ -363,7 +363,7 @@ Gerçek bir projede bu kararı verirken ben şu dört soruyu sırayla soruyorum.
 
 <Ll19DecisionFlow
   n={6}
-  label="Reasoning kullanmalı mıyım?"
+  label="REASONING KULLANMALI MIYIM?"
   nodes={[
     { q: 'Doğru cevap birkaç ara adıma mı bağlı? (hesap, mantık zinciri, plan, kod)', say: 'İlk soru işin doğasıyla ilgili. Reasoning modelin bütün kazancı ara adımlardan geliyor. Cevap tek bir bilgiyi hatırlamaktan ya da bir metni dönüştürmekten ibaretse, ödediğin fazladan token’lar hiçbir işe yaramayacak.', exit: 'no',
       leaf: { t: 'Reasoning’e gerek yok', d: 'Ara adım olmayan işlerde reasoning sadece gecikme ve fatura ekliyor. Hızlı bir model kullan ya da effort ayarını en düşükte tut, kaliteyi prompt ve örneklerle artır.', kind: 'no' } },

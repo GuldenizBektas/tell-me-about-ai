@@ -4,4 +4,379 @@ code: "PR-14"
 line: "pr"
 order: 14
 shortName: "Self-consistency"
+subtitle: Aynı soruyu birkaç kez sor, cevapları say, en çok tekrar edene güven. Ne zaman işe yarıyor, neye mal oluyor?
+description: "Self-consistency’nin pratik tarafı: aynı prompt’tan birden fazla cevap örneklemek, cevabı ayıklayıp normalize etmek, çoğunluk oyu ve beraberlik, çeşitliliğin nereden geldiği (temperature ve temperature’ı kabul etmeyen modeller), uyum oranını güven sinyali olarak kullanmak, maliyet ve erken durma, serbest metinde Universal Self-Consistency ve hakem model. Etkileşimli simülasyonla."
+why: "Tek bir cevaba güvenmek yerine modelin kendi kendisiyle ne kadar anlaştığına bakmak, hem doğruluğu artırıyor hem de modelin emin olmadığı yerleri gösteriyor."
+quip: "Bir kez sorarsan bir cevap alırsın. Beş kez sorarsan bir fikir alırsın."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: BLOG
+    title: Building effective agents
+    source: Anthropic · engineering blog
+    note: Workflow kalıpları arasında parallelization’ın “voting” çeşidini anlatıyor. Self-consistency bu kalıbın en sade hali.
+    url: https://www.anthropic.com/engineering/building-effective-agents
+  - kind: REHBER
+    title: Self-Consistency
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Kısa bir özet ve örnek prompt’lar. Bu istasyondan önce ya da sonra beş dakikada okunur.
+    url: https://www.promptingguide.ai/techniques/consistency
+  - kind: DOCS
+    title: Batch processing
+    source: Anthropic · docs
+    note: Acelesi olmayan işlerde N denemeyi toplu ve daha ucuza göndermek için. 7. bölümle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/batch-processing
+papers:
+  - title: Self-Consistency Improves Chain of Thought Reasoning in Language Models
+    authors: Wang ve ark.
+    year: 2022
+    note: Birden fazla akıl yürütme örnekleyip çoğunluk oyuyla cevap seçmek. PaLM 540B’de GSM8K başarısını %56,5’ten %74,4’e çıkardı.
+    url: https://arxiv.org/abs/2203.11171
+  - title: Universal Self-Consistency for Large Language Model Generation
+    authors: Chen ve ark.
+    year: 2023
+    note: Cevaplar sayılamayacak kadar serbest olduğunda, en tutarlı cevabı modelin kendisine seçtirmek.
+    url: https://arxiv.org/abs/2311.17311
+  - title: "Let’s Sample Step by Step: Adaptive-Consistency for Efficient Reasoning and Coding with LLMs"
+    authors: Aggarwal ve ark.
+    year: 2023
+    note: Yeterince uyum oluştuğunda örneklemeyi erken kesmek. Deneme sayısını, ortalama doğrulukta %0,1’den az kayıpla, 7,9 kata kadar azaltıyor.
+    url: https://arxiv.org/abs/2305.11860
+  - title: "SelfCheckGPT: Zero-Resource Black-Box Hallucination Detection for Generative Large Language Models"
+    authors: Manakul ve ark.
+    year: 2023
+    note: Aynı fikri halüsinasyon yakalamaya uyguluyor. Örneklenen cevaplar birbirini tutmuyorsa o bilgi muhtemelen uydurma.
+    url: https://arxiv.org/abs/2303.08896
+sideNote: Self-consistency’nin temel fikrini ve 5 denemelik çoğunluk oyunun elle hesabını LL-19’da gördük. Bu istasyon o hesabı tekrar etmiyor, yöntemi kendi uygulamanda nasıl kuracağına odaklanıyor.
+seeAlso: [LL-19, LL-11, PR-07, PR-13, PR-16, PR-19]
 ---
+
+import { Steps, Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Ll19Samples from '../../../../components/mdx/Ll19Samples.astro';
+import Pr14VoteLab from '../../../../components/mdx/Pr14VoteLab.astro';
+import Pr14Agreement from '../../../../components/mdx/Pr14Agreement.astro';
+
+LL-19’da self-consistency ile tanışmıştık. Modele aynı soruyu bir kez değil birkaç kez soruyor, her seferinde biraz farklı bir yoldan gitmesine izin veriyor ve en sonda en çok tekrar eden cevabı seçiyorduk. Orada amaç bu fikrin neden işe yaradığını görmekti. Bu istasyonda ise yöntemi kendi işinde kullanmak istediğinde karşına çıkacak soruları cevaplayacağız. PR-07’de modeli adım adım düşündürmeyi, PR-13’te de büyük bir işi adımlara bölüp bazı adımları paralel çalıştırmayı gördük. Self-consistency bu iki fikrin buluştuğu yerde duruyor, çünkü aynı düşünme işini birkaç kez paralel çalıştırıp sonuçları birleştiriyor.
+
+Bu istasyonun sonunda şu sorulara cevap verebiliyor olacaksın. Modelin serbestçe yazdığı beş cevabı nasıl sayarsın? Kaç deneme yeter ve bu sana neye mal olur? Oylama hangi durumda yanlış cevabı güçlendirir? Kullandığın model temperature ayarını kabul etmiyorsa çeşitliliği nereden bulursun? Cevaplar sayılamayacak kadar serbest olduğunda, örneğin bir özet ya da bir mail taslağında, ne yaparsın? Bütün istasyon boyunca hattın ortak örneklerinden birini, yani müşteri maillerini kategorilere ayırma işini kullanacağız.
+
+## 1. Aynı maile beş cevap
+
+Bir e-ticaret şirketinin destek ekibi için gelen mailleri üç kategoriye ayıran bir prompt yazdığını düşün: iade, kargo ve fatura. Çoğu mail kolay, ama bazıları iki kategoriye birden uyuyor. Aşağıdaki şekilde bu türden bir maili modele beş kez gönderiyoruz. Her satır ayrı bir deneme. Satırın ortasında modelin ham cevabı, sağdaki kutuda ise o cevabın standart bir etikete çevrilmiş hali duruyor. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp hepsini izleyebilirsin.
+
+<Ll19Samples
+  n={1}
+  label="Aynı mail, beş deneme"
+  mode="vote"
+  question="“Siparişim 3 gündür kargoda görünüyor, artık istemiyorum. Paramı geri alabilir miyim?”"
+  attempts={[
+    { trace: 'Müşteri parasını geri istiyor. KATEGORİ: İade', ans: 'iade' },
+    { trace: 'Asıl şikâyet kargonun gecikmesi. KATEGORİ: Kargo gecikmesi', ans: 'kargo' },
+    { trace: 'Ürünü artık istemediğini söylüyor. KATEGORİ: iade talebi', ans: 'iade' },
+    { trace: 'Gecikme yüzünden yazmış. KATEGORİ: Kargo', ans: 'kargo' },
+    { trace: 'Para iadesini soruyor. KATEGORİ: Para iadesi.', ans: 'iade' },
+  ]}
+  stages={[
+    { caption: 'Mail modele ilk kez gönderildi. Model kısa bir gerekçe yazdı ve prompt’ta istediğimiz gibi son satıra kategoriyi koydu. Bu denemede kategoriyi “İade” olarak seçti.', show: 1, step: 0 },
+    { caption: 'Aynı mail, aynı prompt’la dört kez daha gönderildi. Model her seferinde biraz farklı token’lar seçtiği için gerekçeler değişti ve iki deneme asıl meselenin kargo gecikmesi olduğuna karar verdi. Yazım da her seferinde farklı, örneğin “İade”, “iade talebi” ve “Para iadesi.” aynı fikrin üç ayrı yazılışı.', show: 5, step: 0 },
+    { caption: 'Saymadan önce her cevabı aynı etiket kümesine çeviriyoruz. “İade talebi” ve “Para iadesi.” iade etiketine, “Kargo gecikmesi” kargo etiketine dönüşüyor. Bu adım olmasaydı aynı fikir üç farklı cevap gibi sayılırdı.', show: 5, step: 1 },
+    { caption: 'Etiketleri sayıyoruz. İade 3, kargo 2 oy aldı ve iade seçildi. Yalnız beş denemenin sadece üçünün aynı fikirde olması da bir bilgi, çünkü modelin bu mailde kararsız kaldığını gösteriyor. Bu sinyali 6. bölümde kullanacağız.', show: 5, step: 2 },
+  ]}
+  text={{ question: 'MAİL', attempt: 'DENEME', answer: 'ETİKET', tally: 'OYLAR', winner: '← SEÇİLDİ' }}
+  note="Temsili: denemeleri ben yazdım. Gerçek bir modelde gerekçeler daha uzun olur ve oy dağılımı farklı çıkabilir."
+/>
+
+Şekilde gördüğün iki şey bu istasyonun omurgasını oluşturuyor. Birincisi, aynı soruya gelen cevaplar sadece içerik olarak değil yazım olarak da farklılaşıyor ve bunları saymadan önce bir standarda çevirmen gerekiyor. İkincisi, oylamanın sonucu tek bir etiketten ibaret kalmıyor. Kazanan etiketin yanında kaç denemenin onu desteklediği de bir bilgi ve bu bilgi tek bir denemeyle hiçbir zaman eline geçmiyor.
+
+## 2. Tarif: beş adımda self-consistency
+
+Wang ve arkadaşlarının 2022’de önerdiği yöntem, yukarıdaki şekilde yaptığımız işin ta kendisi. Makalede her soru için 40 akıl yürütme örneklenmiş, temperature modele göre 0,5 ya da 0,7 seçilmiş ve sadece son cevaplar sayılmış. PaLM 540B modelinde, ilkokul düzeyindeki matematik problemlerinden oluşan GSM8K setinde tek bir chain-of-thought cevabının başarısı %56,5 iken, 40 denemenin çoğunluk oyu %74,4’e ulaşmış. Makalede pratikte işine yarayacak iki bulgu daha var. Birincisi, cevapları modelin verdiği olasılıklarla ağırlıklandırmak sade çoğunluk oyundan daha iyi sonuç vermemiş, yani oyları düz saymak yeterli. İkincisi, kazancın büyük kısmı ilk 5–10 denemede geliyor ve sonrasında eğri yavaş yavaş düzleşiyor.
+
+Yöntemi kendi uygulamana taşıdığında iş beş adıma ayrılıyor. Aşağıdaki şekil bu adımları sırayla gösteriyor ve istasyonun geri kalanı her adımı biraz daha açıyor.
+
+<Steps
+  n={2}
+  caption="Self-consistency’nin beş adımı"
+  steps={[
+    { label: '1 · Sor', code: 'aynı prompt\n× N', note: 'Aynı soruyu N kez gönder. Denemeler birbirinden bağımsız olduğu için hepsi aynı anda gidebilir.' },
+    { label: '2 · Ayıkla', code: 'son satır\n→ cevap', note: 'Her çıktıdan sadece son cevabı al, gerekçeyi at.' },
+    { label: '3 · Normalize', code: '“İade talebi”\n→ iade', note: 'Yazımı farklı ama anlamı aynı cevapları tek bir etikete çevir.' },
+    { label: '4 · Say', code: 'iade 3\nkargo 2', note: 'Etiketleri say. Ayıklanamayan çıktılar oy almaz.' },
+    { label: '5 · Karar', code: 'kazanan\n+ uyum %60', note: 'En çok oyu alanı seç ve kaç denemenin onu desteklediğini de kaydet.' },
+  ]}
+/>
+
+## 3. Oylama ne zaman kazandırır, ne zaman kaybettirir?
+
+LL-19’da elle bir hesap yapmış ve tek denemede %60 doğru olan bir modelin beş denemelik çoğunluğunun en az %68 doğru çıktığını bulmuştuk. O hesapta önemli bir varsayım vardı. Bütün yanlış cevapların aynı yanlış cevap olduğunu kabul etmiştik, çünkü bu oylama için en kötü durum. Gerçek hayatta yanlışların nasıl dağıldığı sonucu çok değiştiriyor ve bunu en iyi bir simülasyonla görebiliriz.
+
+Aşağıdaki şekilde tek denemede belirli bir ihtimalle doğru cevabı (9) veren bir “model” var. Üstteki kaydırıcıyla bu ihtimali, düğmelerle de deneme sayısını ve yanlışların nasıl dağıldığını değiştirebilirsin. DAĞINIK seçeneğinde model yanıldığında dört farklı yanlış cevaptan birini veriyor. TOPLU seçeneğinde ise hep aynı yanlış cevabı veriyor. BİR SORU SOR düğmesi tek bir soru için N deneme çekip oyları sayıyor, 1.000 SORU düğmesi de aynı şeyi bin kez tekrarlıyor. Alttaki grafik ise seçtiğin ayarlar için deneme sayısı arttıkça çoğunluğun ne kadar doğru çıktığını gösteriyor.
+
+<Pr14VoteLab
+  n={3}
+  label="SELF-CONSISTENCY SİMÜLATÖRÜ"
+  start={{ p: 0.6, n: 5, spread: 'wide', early: false }}
+  text={{
+    p: 'TEK DENEMENİN DOĞRULUĞU', n: 'DENEME SAYISI (N)', spread: 'YANLIŞLAR', wide: 'DAĞINIK', same: 'TOPLU',
+    early: 'Erken dur: lider artık yakalanamıyorsa kalan denemeleri gönderme',
+    ask: 'BİR SORU SOR', many: '1.000 SORU', samples: 'DENEMELERİN CEVAPLARI (DOĞRU CEVAP 9)', tally: 'OYLAR',
+    right: '9', wrongs: ['27', '3', '29', '15'],
+    skipped: 'erken durdu, {k} deneme gönderilmedi',
+    sayOk: '{used} denemenin {top} tanesi {w} dedi ve çoğunluk doğru cevabı seçti. Kazananın uyumu {agree}.',
+    sayBad: '{used} denemenin {top} tanesi {w} dedi ve çoğunluk bu sefer yanlış cevabı seçti, çünkü doğru cevap yeterince oy toplayamadı. Kazananın uyumu {agree}.',
+    sayTie: 'En çok oyu alan cevaplar {top}’er oyla berabere kaldı, bu yüzden kazanan kurayla {w} oldu. Gerçek bir sistemde bu durumda bir deneme daha istemek ya da soruyu bir insana göndermek daha doğru olur.',
+    manyRes: '1.000 sorunun {hit} tanesinde çoğunluk doğru cevabı buldu, yani doğruluk {acc}. Tek bir denemenin doğruluğu ise {p}. Soru başına ortalama {avg} deneme harcandı (bütçe {n}).',
+    curve: 'ÇOĞUNLUĞUN DOĞRULUĞU · 4.000 SORULUK SİMÜLASYON · ALTTA SORU BAŞINA ORTALAMA DENEME',
+    curveSay: 'Tek denemede {p} doğru olan bir model için N = {n} denemenin çoğunluğu yaklaşık {acc} doğru çıkıyor, N = 15’te bu oran {a15} oluyor. Soru başına ortalama {avg} deneme harcanıyor.',
+    cost: '{c}×',
+  }}
+  note="Simülasyon. Her deneme diğerlerinden bağımsız ve beraberlikte kazanan kurayla seçiliyor. Grafikteki her çubuk tohumlu 4.000 soruluk bir deneyden geliyor, düğmelerle yapılan çekilişler ise her seferinde değişiyor."
+/>
+
+Önce varsayılan ayarlarla oynayalım. Tek denemede %60 doğru olan ve yanlışları dağınık olan bir model için beş denemenin çoğunluğu yaklaşık %84, on beş denemenin çoğunluğu ise yaklaşık %99 doğru çıkıyor. Bu, LL-19’daki %68’den çok daha iyi, çünkü yanlış cevaplar dört farklı sayıya bölündüğü için birbirlerinin oylarını çalıyor. Doğru cevaba giden yollar ise farklı olsalar bile hep aynı sayıda buluşuyor. Şimdi YANLIŞLAR ayarını TOPLU yap. Bu kez beş denemenin çoğunluğu yaklaşık %68’de kalıyor ve LL-19’daki elle hesapla aynı sonuca varıyoruz.
+
+Asıl tehlikeli durumu görmek için kaydırıcıyı %40’a çek ve yanlışları TOPLU bırak. Tek bir deneme %40 doğruyken beş denemenin çoğunluğu %32’ye, on beş denemenin çoğunluğu %21’e düşüyor. Yani deneme sayısını artırdıkça sonuç kötüleşiyor. Model bir soruda çoğunlukla aynı yanlışa gidiyorsa, oylama o yanlışı her seferinde daha büyük bir güvenle seçiyor. Aynı %40’ta yanlışları DAĞINIK yaparsan oylamanın yine yardım ettiğini görürsün, çünkü doğru cevap tek başına en kalabalık grup olmaya devam ediyor.
+
+Bu deney self-consistency’nin iki ön şartını ortaya koyuyor. Birincisi, cevapların sayılabilir olması gerekiyor. Wang ve arkadaşları da makalelerinde yöntemin yalnızca son cevabın sabit bir cevap kümesinden geldiği problemlere uygulanabildiğini açıkça yazıyor. Bir sayı, bir kategori, evet/hayır, bir şık ya da bir tarih bu tanıma uyuyor. Bir paragraflık özet ise uymuyor ve onun için ne yapılacağını 8. bölümde göreceğiz. İkincisi, modelin hatalarının rastgele olması gerekiyor. Hata modelin bilgisinden ya da prompt’un kendisinden geliyorsa, yani sistematikse, beş deneme beş kez aynı hatayı yapıyor. Bu durumda oylamayı büyütmek işe yaramıyor ve prompt’u, verilen bağlamı ya da modeli düzeltmek gerekiyor.
+
+<Callout type="not">
+Simülasyondaki her deneme diğerlerinden bağımsız. Gerçek bir modelde denemeler aynı ağırlıklardan ve aynı prompt’tan çıktığı için hataları birbiriyle ilişkili oluyor ve oylamanın getirisi simülasyondakinden daha düşük kalıyor. Bu yüzden grafikteki sayıları bir üst sınır gibi oku ve kendi işindeki kazancı kendi test setinle ölç.
+</Callout>
+
+## 4. Cevabı saymak: ayıklama ve normalizasyon
+
+Self-consistency’nin kâğıt üzerinde en kolay, pratikte ise en çok hata çıkan adımı cevapları saymak. Modelin yazdığı serbest metinden son cevabı güvenilir bir şekilde ayıklayamazsan, oylar doğru cevaplar arasında bölünüyor ya da hiç sayılmayan çıktılar yüzünden sonuç kayıyor.
+
+İşi kolaylaştırmanın ilk yolu, prompt’ta cevabın nereye ve hangi biçimde yazılacağını belirtmek. Şekil 1’deki prompt modelden önce kısa bir gerekçe, en son satırda da `KATEGORİ: <kategori>` yazmasını istiyordu. Gerekçeyi silmek yerine sona bir cevap satırı koymak, PR-07’de gördüğümüz düşünme alanını korurken sayılacak kısmı da netleştiriyor. Daha sağlam bir yol, cevabı PR-10’da gördüğümüz gibi JSON olarak almak ve kategori alanını bir enum ile sınırlamak. Structured outputs ile şema zorlandığında model şemanın dışında bir etiket yazamıyor ve normalizasyon adımının büyük kısmı kendiliğinden ortadan kalkıyor.
+
+Cevabı serbest metinden okumak zorundaysan birkaç tuzağa dikkat etmen gerekiyor. Aynı fikir farklı yazılabiliyor, bu yüzden “iade talebi”, “para iadesi” ve “refund” gibi eş anlamlıları tek bir etikete bağlayan bir tablo tutmak işe yarıyor. Sayılarda “9”, “9,0” ve “dokuz” aynı cevap sayılmalı, bu yüzden metni karşılaştırmak yerine sayıyı ayrıştırıp karşılaştırmak daha güvenli. Türkçe metinlerde bir tuzak daha var. Python’da `"İade".lower()` ifadesi “iade” vermiyor, çünkü büyük “İ” küçültüldüğünde “i” ile birlikte görünmeyen bir nokta işareti üretiyor ve sonuç beş karakter uzunluğunda çıkıyor. Bunu `"İ"` harfini önce `"i"` ile değiştirerek çözebilirsin ve 9. bölümdeki kod da bunu yapıyor.
+
+Ayıklanamayan çıktılar için de bir kural koymak gerekiyor. Benim önerim onları oy olarak saymamak ama uyum oranının paydasında tutmak. Böylece beş denemenin ikisi formatı bozduğunda kalan üç oyun hepsi aynı olsa bile uyum %60 çıkıyor ve sistem bu soruyu otomatik olarak geçirmiyor. Format bozukluğu sık oluyorsa bu da prompt’un kendisiyle ilgili bir işaret.
+
+Son olarak beraberlik var. Deneme sayısını tek seçmek yaygın bir tavsiye, ama ikiden fazla olası cevap varsa tek sayı da beraberliği engellemiyor. Örneğin beş denemede 2-2-1’lik bir dağılım mümkün. Beraberlikte kurayla seçmek yerine bir deneme daha istemek ya da soruyu insana göndermek, bir sonraki bölümlerde göreceğimiz gibi daha mantıklı.
+
+## 5. Çeşitlilik nereden gelecek?
+
+Self-consistency’nin işe yaraması için denemelerin birbirinden biraz farklı olması gerekiyor. Beş deneme kelimesi kelimesine aynı cevabı verirse oylamanın bir anlamı kalmıyor ve beş kat para ödeyip tek bir cevap almış oluyorsun. LL-11’de gördüğümüz gibi bu çeşitliliğin klasik kaynağı örnekleme, yani temperature’ın sıfırdan büyük olması. Wang ve arkadaşları da 0,5–0,7 arası değerler kullanmıştı. Temperature’ı ne kadar yükseltirsen yollar o kadar çeşitleniyor, ama çok yükseltirsen tek denemelerin kalitesi düşmeye başlıyor. Bu dengeyi hangi işte nasıl kuracağını PR-16’da konuşacağız.
+
+Yalnız LL-11’de de not ettiğimiz gibi bazı modeller bu ayarı artık kabul etmiyor. Aralık 2026 itibarıyla güncel Claude modelleri temperature, top_p ve top_k için varsayılan dışında bir değer kabul etmiyor, 2026-10-21 tarihli API sürümünde ise bu üç parametreyi göndermek her modelde hata veriyor. Ayrıntıları PR-16’da göreceğiz. Bu, self-consistency’nin imkânsız hale geldiği anlamına gelmiyor. Bu modellerde de aynı isteği tekrar gönderdiğinde cevaplar genellikle farklılaşıyor, çünkü sağlayıcı varsayılan olarak örnekleme yapıyor ve bu modeller cevap vermeden önce kendi düşünme aşamalarından geçiyor. Yalnız çeşitliliğin miktarı artık senin elinde değil. Denemelerin birbirine fazla benzediğini görürsen çeşitliliği prompt tarafında kendin ekleyebilirsin. Örneğin her denemeye farklı bir yaklaşım ipucu verebilir (“önce müşterinin ne istediğine bak”, “önce şikâyetin kaynağına bak”), PR-06’daki few-shot örneklerinin sırasını her denemede karıştırabilir ya da soruyu birkaç farklı biçimde ifade edebilirsin. Bu durumda her deneme aslında biraz farklı bir prompt oluyor ve oylama, farklı prompt’ların ortak kararına dönüşüyor.
+
+OpenAI tarafında Chat Completions API’nin `n` parametresi tek bir istekte birden fazla cevap döndürebiliyor. Anthropic API’de böyle bir parametre yok, bu yüzden N denemeyi N ayrı istek olarak gönderiyorsun. Bu istekler birbirinden bağımsız olduğu için 9. bölümdeki kodda olduğu gibi aynı anda gönderilebiliyor.
+
+## 6. Uyum oranı: modelin ne kadar emin olduğunu ölçmek
+
+Şekil 1’in son adımında modelin bir mailde kararsız kaldığını oyların dağılımından anlamıştık. Wang ve arkadaşları da makalelerinin 3.5. bölümünde bunu gözlemliyor. Kazanan cevabı destekleyen denemelerin oranı, yani *uyum oranı*, doğrulukla güçlü bir şekilde ilişkili çıkıyor. Denemelerin hepsi aynı cevabı verdiğinde o cevap çoğu zaman doğru, oylar dağıldığında ise yanılma ihtimali artıyor. Yazarlar bu yüzden uyum oranının modelin belirsizliğini tahmin etmek için kullanılabileceğini söylüyor. Aynı fikir halüsinasyon tespitinde de kullanılıyor. SelfCheckGPT adlı yöntem, modelin bir konudaki cevabını birkaç kez örnekliyor ve örnekler birbirini tutmuyorsa o bilginin uydurma olma ihtimalinin yüksek olduğunu varsayıyor. LL-12’de gördüğümüz halüsinasyonları yakalamanın en ucuz yollarından biri bu.
+
+Pratikte bu, uyum oranını bir yönlendirme kuralına çevirebileceğin anlamına geliyor. Aşağıdaki şekilde beş farklı maili beşer kez sınıflandırıyoruz. Her mail için oyların dağılımına, uyum oranına ve bu oranın düştüğü bölgeye göre verilen karara bak.
+
+<Pr14Agreement
+  n={4}
+  label="Uyum oranından karara"
+  zones={[{ from: 0, label: 'insana', d: 'insana sor' }, { from: 0.6, label: 'kontrol', d: 'yönlendir ve kontrol için işaretle' }, { from: 0.8, label: 'otomatik', d: 'otomatik yönlendir' }]}
+  frames={[
+    { q: '“Faturamda aynı ürün iki kez yazılmış, düzeltebilir misiniz?”', votes: [{ a: 'fatura', c: 5 }],
+      caption: 'Beş denemenin beşi de fatura dedi ve uyum %100. Mail tek bir konudan bahsediyor ve model hiç tereddüt etmiyor. Bu tür mailler doğrudan fatura ekibinin kuyruğuna gidebilir.' },
+    { q: '“Kargom yanlış adrese gitmiş, takip numarası da çalışmıyor.”', votes: [{ a: 'kargo', c: 4 }, { a: 'iade', c: 1 }],
+      caption: 'Dört deneme kargo, bir deneme iade dedi ve uyum %80. Bir deneme farklı düşünse de çoğunluk net olduğu için mail yine otomatik olarak yönlendiriliyor. Eşiği nereye koyacağın, hataya ne kadar tahammülün olduğuna bağlı.' },
+    { q: '“Siparişim 3 gündür kargoda görünüyor, artık istemiyorum. Paramı geri alabilir miyim?”', votes: [{ a: 'iade', c: 3 }, { a: 'kargo', c: 2 }],
+      caption: 'Bu, Şekil 1’deki mail. İade kazandı ama uyum sadece %60, bu yüzden mail yönlendiriliyor ama bir kontrol işareti alıyor. Belki de bu tür mailler için iade ve kargoyu birlikte kapsayan ikinci bir etiket gerekiyor.' },
+    { q: '“Ürün hasarlı geldi, faturayı da göremiyorum. Ne yapmam gerekiyor?”', votes: [{ a: 'iade', c: 2 }, { a: 'fatura', c: 2 }, { a: 'kargo', c: 1 }],
+      caption: 'Oylar 2-2-1 dağıldı, uyum %40 ve iade ile fatura berabere. Oylama burada bir karar veremiyor, ama mailin gerçekten birden fazla konu içerdiğini çok net gösteriyor. Bu mail bir insana gitmeli.' },
+    { q: '“Aboneliğimi iptal etmek istiyorum.”', votes: [{ a: 'fatura', c: 5 }],
+      caption: 'Beşi de fatura dedi ve uyum yine %100, ama cevap yanlış, çünkü abonelik iptali bu üç kategorinin hiçbirine ait değil. Prompt modele “hiçbiri” deme seçeneği vermediği için model her seferinde en yakın kategoriyi seçiyor. Yüksek uyum böyle sistematik bir hatayı yakalayamıyor.' },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', q: 'MAİL', votes: 'BEŞ DENEMENİN OYLARI', agree: 'UYUM', decision: 'KARAR' }}
+  note="Temsili: oyları ve eşikleri ben seçtim. Eşikleri kendi test setinde, hangi uyum oranında ne kadar hata yapıldığına bakarak belirlemelisin."
+/>
+
+Son kare bu bölümün en önemli uyarısı. Uyum oranı sadece modelin kendi içindeki tutarlılığını ölçüyor ve cevabın gerçekten doğru olup olmadığı hakkında doğrudan bir şey söylemiyor. LL-11’in sonunda tutarlı olmanın doğru olmak anlamına gelmediğini söylemiştik ve burada da aynı şey geçerli. Prompt’ta eksik bir kategori, modelin hiç bilmediği bir bilgi ya da yanlış verilmiş bir bağlam, beş denemenin beşini de aynı yanlışa götürebiliyor. Bu yüzden uyum oranını düşük güvenli cevapları ayıklamak için kullan, ama yüksek uyumlu cevapları da düzenli olarak bir test setiyle kontrol et. Eşikleri belirlemek için gereken test setini ve ölçme yöntemlerini PR-19’da kuracağız.
+
+<PullQuote>Bir kez sorarsan bir cevap alırsın. Beş kez sorarsan bir fikir alırsın.</PullQuote>
+
+## 7. Maliyet, gecikme ve erken durma
+
+Self-consistency’nin faturası basit. N deneme yaklaşık N kat output token’ı demek ve her deneme aynı prompt’u tekrar gönderdiği için input token’ları da N kez sayılıyor. Prompt’un uzun ve sabit bir kısmı varsa, PR-20’de göreceğimiz prompt caching bu tekrar eden kısmı ucuzlatabiliyor. Gecikme tarafında ise durum daha iyi, çünkü denemeleri aynı anda gönderdiğinde toplam süre yaklaşık olarak en yavaş denemenin süresine eşit oluyor. Cevabın hemen gerekmediği işlerde, örneğin gece toplu çalışan bir sınıflandırmada, istekleri Message Batches API ile göndermek fiyatı yarıya indiriyor.
+
+Maliyeti düşürmenin bir yolu daha var ve Şekil 3’te deneyebilirsin. “Erken dur” kutusunu işaretlediğinde simülasyon, önde giden cevap kalan denemelerin hepsi rakibine gitse bile yakalanamayacak hale geldiği anda örneklemeyi kesiyor. Örneğin beş denemenin ilk üçü aynı cevabı verdiyse, son iki deneme sonucu değiştiremeyeceği için gönderilmiyor. Bu kural sonucu hiç değiştirmiyor, sadece gereksiz denemeleri atlıyor. Bunun için denemeleri tek tek ya da küçük gruplar halinde göndermen gerekiyor, yani biraz gecikme karşılığında para kazanıyorsun. 9. bölümdeki simülasyonda beş deneme bütçesiyle, tek denemede %90 doğru olan kolay sorularda ortalama 3,3, %60 doğru olan zor sorularda ise ortalama 4,3 deneme harcanıyor. Model kolay sorularda hızla anlaştığı için tasarruf da en çok orada oluyor. Aggarwal ve arkadaşlarının Adaptive-Consistency yöntemi aynı fikri istatistiksel bir durma kuralıyla daha ileri götürüyor ve 17 veri setinde deneme sayısını, ortalama doğrulukta %0,1’den az kayıpla, 7,9 kata kadar azaltıyor.
+
+Bütün bunlar bir karara dönüşüyor. Self-consistency’yi cevabı sayılabilen, yanlış cevabın bedelinin yüksek olduğu ve birkaç kat maliyetin bu bedelden ucuz kaldığı işlerde kullan. Bir faturadan tutar çıkarmak, bir mailin hukuk ekibine gidip gitmeyeceğine karar vermek ya da bir hesabın sonucunu bulmak buna örnek. Sohbet cevapları, yaratıcı metinler ya da zaten neredeyse hiç hata yapılmayan basit işler için genellikle değmiyor. LL-19’da gördüğümüz reasoning modeller de bu hesabı değiştiriyor, çünkü onlar tek bir cevabın içinde zaten uzun uzun düşünüyor. Yine de LL-19’daki o1 örneğinde 64 denemenin çoğunluk oyu tek denemenin üstüne çıkmıştı, yani yöntem güçlü modellerde de bir kazanç sağlayabiliyor. Kazancın maliyetine değip değmediğini ise ancak kendi işinde ölçerek bilebilirsin.
+
+Bu arada yaptığımız iş, PR-13’te gördüğümüz workflow kalıplarından birinin özel bir hali. Anthropic’in “Building effective agents” yazısı, parallelization kalıbının “voting” adını verdiği çeşidini aynı görevi farklı çıktılar elde etmek için birkaç kez çalıştırmak olarak tanımlıyor. Yazıdaki örneklerden biri, bir kodu güvenlik açıkları için birkaç farklı prompt’la incelemek ve herhangi biri sorun bulursa kodu işaretlemek. Bu örnek çoğunluk oyu yerine farklı bir eşik kullanıyor ve bu önemli bir nokta. Hata türlerinin bedeli farklıysa eşiği de ona göre seçebilirsin. Bir güvenlik açığını kaçırmak pahalıysa beş denemeden birinin alarm vermesi bile kodu incelemeye göndermek için yeterli olabilir.
+
+## 8. Cevaplar sayılamıyorsa: modelin kendisine seçtirmek
+
+Bir toplantı notunun özetini ya da bir müşteriye yazılacak cevabı beş kez ürettiğini düşün. Beş metin de birbirinden farklı olacak ve hiçbiri kelimesi kelimesine tekrar etmeyeceği için sayacak bir şey kalmayacak. Chen ve arkadaşlarının 2023’te önerdiği *Universal Self-Consistency* (USC) bu durum için geliştirildi. Yöntem cevapları kodla saymak yerine bütün adayları tek bir prompt’ta modele geri veriyor ve ondan diğerleriyle en tutarlı olan cevabı seçmesini istiyor. Yani “çoğunluk” kavramını tanımlama işini modelin kendisine bırakıyor.
+
+Bir USC prompt’u kabaca şöyle görünüyor:
+
+```text
+Aşağıda aynı toplantı notu için yazılmış 5 özet var.
+<ozet id="1"> ... </ozet>
+...
+<ozet id="5"> ... </ozet>
+Bu özetlerin çoğunda ortak olan bilgileri en iyi yansıtan özet hangisi?
+Sadece numarasını yaz.
+```
+
+Adayları ayırmak için kullandığımız etiketler PR-09’daki ayraçlar. USC’nin bir varyantı da adayları aynı modele değil, ayrı bir hakem modele ya da daha ayrıntılı bir puanlama prompt’una göndermek. Bu durumda hakem “hangisi diğerlerine en çok benziyor?” sorusu yerine “hangisi en iyi?” sorusunu cevaplıyor ve buna LLM-as-judge deniyor. Hakemin kendisini nasıl değerlendireceğin, yani verdiği kararlara ne kadar güvenebileceğin ise PR-19’un konusu. Aşağıdaki liste üç birleştirme yolunu yan yana koyuyor.
+
+<KeyList
+  items={[
+    { k: 'OY', t: 'Çoğunluk oyu.', d: 'Cevaplar sayılabiliyorsa ilk tercih: kategori, sayı, evet/hayır, şık. Ucuz ve şeffaf, üstelik uyum oranını bedavaya veriyor.' },
+    { k: 'USC', t: 'Modele en tutarlıyı seçtirmek.', d: 'Serbest metinde, örneğin özet ya da kısa cevaplarda. Bir model çağrısı daha ekliyor ve adayların hepsinin context’e sığması gerekiyor.' },
+    { k: 'HAKEM', t: 'Hakem model ya da dışarıdan kontrol.', d: 'Kalite ölçütün belliyse ya da cevabı dışarıdan doğrulayabiliyorsan: kodu test etmek, hesabı yeniden yapmak, kaynağa bakmak. En güçlü ama en çok kurulum isteyen yol.' },
+  ]}
+/>
+
+Son satırdaki dışarıdan kontrol, mümkün olduğunda her zaman tercih edilecek yol. Cevabı bir testle, bir hesap makinesiyle ya da bir veritabanıyla kontrol edebiliyorsan, modelin denemelerinin birbiriyle anlaşmasına güvenmek yerine doğrudan kontrolü kullan. LL-20’de gördüğümüz pass@k fikri tam olarak buna dayanıyor, çünkü orada kodu birkaç kez ürettirip testleri geçen bir çözüm arıyoruz. Self-consistency ise böyle bir kontrolün olmadığı durumlarda modelin kendi kendisiyle anlaşmasını bir vekil olarak kullanıyor.
+
+## 9. Kendin dene
+
+Bu bölümde üç deney var. İlki hiç kod gerektirmiyor. İkincisi saf Python ve herhangi bir şey kurmanı gerektirmiyor. Üçüncüsü ise Claude API’ye gerçek istekler gönderiyor ve küçük de olsa ücretli.
+
+**Sohbet ekranında.** Kullandığın sohbet asistanında yeni bir konuşma aç ve şu prompt’u yapıştır: “Bu müşteri mailini iade, kargo ya da fatura olarak sınıflandır. Önce kısaca gerekçeni yaz, en son satıra sadece KATEGORİ: ve kategoriyi yaz.” Altına Şekil 1’deki maili ekle ve gönder. Aynı şeyi beş ayrı yeni konuşmada tekrarla ya da cevabı yeniden oluşturma düğmesine beş kez bas. Gelen kategorileri bir kâğıda yaz ve say. Sonra kendi işinden, cevabından emin olmadığın bir mail ya da soru seç ve aynı şeyi onunla dene. Beşi de aynı çıkıyorsa model o konuda tutarlı demektir. Dağılıyorsa prompt’u netleştirmen ya da modele daha çok bağlam vermen gereken bir yer bulmuşsun demektir.
+
+**Oylama ve simülasyon.** Aşağıdaki dosya 4. bölümdeki ayıklama ve normalizasyon adımlarını, 3. bölümdeki simülasyonu ve 7. bölümdeki erken durma kuralını yazıyor.
+
+```python title="oylama.py"
+# Kurulum gerekmiyor, Python 3.8+ yeterli
+import random, re
+from collections import Counter
+
+# 1) Normalize et: modelin serbest cevabını sabit bir etikete çevir
+ESANLAMLI = {
+    "iade": "iade", "iade talebi": "iade", "para iadesi": "iade", "refund": "iade",
+    "kargo": "kargo", "kargo gecikmesi": "kargo", "teslimat": "kargo",
+    "fatura": "fatura", "ödeme": "fatura",
+}
+
+def ayikla(cikti):
+    # Son "KATEGORİ:" satırını bul, gerisini at
+    eslesmeler = re.findall(r"KATEGOR[İI]\s*:\s*(.+)", cikti, flags=re.IGNORECASE)
+    if not eslesmeler:
+        return None
+    ham = eslesmeler[-1].strip().strip(".")
+    ham = ham.replace("İ", "i").lower()   # "İ".lower() tek harf değil, iki karakter veriyor
+    return ESANLAMLI.get(ham)            # bilinmeyen etiket → None (oy sayılmaz)
+
+def oyla(ciktilar):
+    etiketler = [e for e in map(ayikla, ciktilar) if e is not None]
+    if not etiketler:
+        return None, 0.0
+    sayim = Counter(etiketler).most_common()
+    kazanan, oy = sayim[0]
+    beraberlik = len(sayim) > 1 and sayim[1][1] == oy
+    uyum = oy / len(ciktilar)            # cevapsızlar da paydada
+    return (None if beraberlik else kazanan), uyum
+
+if __name__ == "__main__":
+    ornek = [
+        "Müşteri parasını geri istiyor.\nKATEGORİ: İade",
+        "Asıl şikâyet kargonun gecikmesi.\nKATEGORİ: Kargo gecikmesi",
+        "Ürünü artık istemiyor.\nKATEGORİ: iade talebi",
+        "Gecikme yüzünden yazmış.\nKATEGORİ: Kargo",
+        "Para iadesi soruyor.\nKATEGORİ: Para iadesi.",
+    ]
+    print("oylama:", oyla(ornek))
+
+    # 2) Simülasyon: tek denemede p ihtimalle doğru olan bir "model"
+    def deneme(p, yanlislar):
+        return "doğru" if random.random() < p else random.choice(yanlislar)
+
+    def cogunluk(n, p, yanlislar, erken_dur=False):
+        sayim, kullanilan = Counter(), 0
+        for i in range(n):
+            sayim[deneme(p, yanlislar)] += 1
+            kullanilan += 1
+            if erken_dur:
+                sirali = sayim.most_common(2) + [(None, 0)]
+                kalan = n - kullanilan
+                if sirali[0][1] > sirali[1][1] + kalan:   # artık kimse yetişemez
+                    break
+        en_cok = max(sayim.values())
+        adaylar = [c for c, v in sayim.items() if v == en_cok]
+        return random.choice(adaylar), kullanilan         # beraberlikte kura
+
+    random.seed(7)
+    DENEY = 20_000
+    for ad, yanlislar in [("dağınık", ["y1", "y2", "y3", "y4"]), ("toplu", ["y1"])]:
+        for p in [0.6, 0.4]:
+            satir = []
+            for n in [1, 3, 5, 9, 15]:
+                isabet = sum(cogunluk(n, p, yanlislar)[0] == "doğru" for _ in range(DENEY))
+                satir.append(f"N={n}: %{100 * isabet / DENEY:.0f}")
+            print(f"{ad:8} p={p}:  " + "  ".join(satir))
+
+    # 3) Erken durma: 5 deneme bütçesiyle ortalama kaç deneme harcanıyor?
+    for p in [0.9, 0.6]:
+        sonuc = [cogunluk(5, p, ["y1", "y2", "y3", "y4"], erken_dur=True) for _ in range(DENEY)]
+        dogru = sum(k == "doğru" for k, _ in sonuc) / DENEY
+        ort = sum(u for _, u in sonuc) / DENEY
+        print(f"erken dur p={p}: doğruluk %{100 * dogru:.1f}, ortalama {ort:.1f} deneme (bütçe 5)")
+```
+
+**Claude ile gerçek oylama.** Bu dosya aynı maili Claude’a beş kez paralel olarak gönderiyor ve bir önceki dosyadaki `oyla` fonksiyonuyla sonucu sayıyor. İki dosyayı aynı klasöre koy.
+
+```python title="claude_oylama.py"
+# pip install anthropic
+# Kimlik için terminalde: ant auth login   (ya da ANTHROPIC_API_KEY ortam değişkeni)
+from concurrent.futures import ThreadPoolExecutor
+import anthropic
+from oylama import oyla
+
+MODEL = "claude-sonnet-5-6"   # Aralık 2026’da kontrol edildi, buradan değiştirebilirsin
+N = 5
+client = anthropic.Anthropic()
+
+SISTEM = """Bir e-ticaret şirketinin destek ekibi için gelen mailleri sınıflandırıyorsun.
+Kategoriler: iade, kargo, fatura.
+Önce bir iki cümleyle gerekçeni yaz. En son satıra sadece şunu yaz: KATEGORİ: <kategori>"""
+
+mail = "Siparişim 3 gündür kargoda görünüyor, artık istemiyorum. Paramı geri alabilir miyim?"
+
+def tek_deneme(_):
+    # temperature göndermiyoruz: güncel Claude modelleri bu parametreyi kabul etmiyor (LL-11)
+    r = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        output_config={"effort": "low"},
+        system=SISTEM,
+        messages=[{"role": "user", "content": mail}],
+    )
+    return "".join(b.text for b in r.content if b.type == "text")
+
+with ThreadPoolExecutor(max_workers=N) as havuz:   # N isteği aynı anda gönder
+    ciktilar = list(havuz.map(tek_deneme, range(N)))
+
+for c in ciktilar:
+    print("·", c.strip().splitlines()[-1])
+kazanan, uyum = oyla(ciktilar)
+print(f"karar: {kazanan}   uyum: %{100 * uyum:.0f}")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+İlk dosyanın ilk satırında `('iade', 0.6)` görmelisin, yani Şekil 1’deki sonucu. `ham.replace("İ", "i")` kısmını silip tekrar çalıştırırsan “İade” yazan cevap hiçbir etikete eşleşmiyor ve oylama 2-2 berabere kalıyor. Simülasyon satırlarında dağınık yanlışlarda %60’lık bir modelin 5 denemede %84’e, 15 denemede %99’a çıktığını, toplu yanlışlarda ise 5 denemede LL-19’daki %68’de kaldığını görürsün. Toplu yanlışlı %40 satırında doğruluğun deneme arttıkça %40’tan %21’e düştüğüne de bak. Erken durma satırlarında doğruluğun tam oylamayla aynı kaldığını (%84 civarı), harcanan deneme sayısının ise kolay sorularda belirgin şekilde azaldığını göreceksin.
+
+İkinci dosyada beş cevabın büyük ihtimalle iade ve kargo arasında bölündüğünü göreceksin, ama dağılımın her çalıştırmada değişmesini bekle. Sonra maili Şekil 4’teki fatura mailiyle değiştir ve uyumun %100’e çıkıp çıkmadığına bak. Son olarak sistem prompt’una “Hiçbiri uymuyorsa KATEGORİ: diğer yaz” satırını ekle, `ESANLAMLI` tablosuna `"diğer": "diğer"` girişini koy ve abonelik iptali mailini dene. Böylece Şekil 4’ün son karesindeki sistematik hatanın prompt’u düzelterek çözüldüğünü kendin görmüş olacaksın.
+
+<Callout type="hata">
+Sık yapılan hata, self-consistency’yi zayıf bir prompt’u kurtarmak için kullanmak. Oylama, modelin bazen doğru bazen yanlış yaptığı rastgele hataları bastırıyor. Prompt belirsizse, bir kategori eksikse ya da model gereken bilgiye sahip değilse, beş deneme aynı yanlışı yapıyor ve sen beş kat ödeyip aynı hatayı daha güvenli bir sesle duyuyorsun. Önce prompt’u tek denemede elinden geldiğince iyi hale getir, oylamayı en son ekle.
+</Callout>
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Self-consistency’yi tek cümleyle nasıl tarif edersin?', a: 'Aynı prompt’la birden fazla cevap üretip her birinden son cevabı ayıklamak, cevapları standart bir biçime çevirmek ve en çok tekrar eden cevabı seçmek.' },
+    { q: 'Neden cevapları saymadan önce normalize etmek gerekiyor?', a: 'Model aynı fikri “İade”, “iade talebi” ya da “Para iadesi.” gibi farklı biçimlerde yazabiliyor. Normalize edilmezse aynı cevabın oyları bölünüyor ve yanlış bir cevap kazanabiliyor.' },
+    { q: 'Tek denemede %40 doğru olan bir modelde deneme sayısını artırmak neden sonucu kötüleştirebilir?', a: 'Model yanıldığında hep aynı yanlışa gidiyorsa, o yanlış cevap %60 ile en kalabalık grup oluyor. Deneme sayısı arttıkça çoğunluğun bu yanlışı seçme ihtimali de artıyor. Simülasyonda toplu yanlışlarla doğruluk 5 denemede %32’ye, 15 denemede %21’e düşüyor.' },
+    { q: 'Self-consistency hangi tür işlerde doğrudan uygulanabilir, hangilerinde uygulanamaz?', a: 'Son cevabın sabit bir kümeden geldiği, sayılabilen işlerde uygulanabilir. Kategori, sayı, evet/hayır ve şık bunlara örnek. Özet ya da mail taslağı gibi serbest metinlerde cevaplar birebir tekrar etmediği için doğrudan sayılamıyor ve USC ya da bir hakem model gerekiyor.' },
+    { q: 'Kullandığın model temperature parametresini kabul etmiyor. Self-consistency’yi yine de uygulayabilir misin?', a: 'Evet. Sağlayıcı varsayılan olarak örnekleme yaptığı için aynı isteğin tekrarları genellikle farklı cevaplar veriyor. Çeşitlilik az kalırsa her denemeye farklı bir yaklaşım ipucu vermek, few-shot örneklerinin sırasını değiştirmek ya da soruyu farklı ifade etmek gibi prompt tarafındaki yollarla artırabilirsin.' },
+    { q: 'Beş denemenin beşi de aynı cevabı verdi. Bu cevabın doğru olduğundan emin olabilir misin?', a: 'Hayır. Yüksek uyum sadece modelin kendi içinde tutarlı olduğunu gösteriyor. Eksik bir kategori, yanlış bir bağlam ya da modelin bilmediği bir bilgi beş denemeyi de aynı yanlışa götürebilir. Bu yüzden yüksek uyumlu cevapları da düzenli olarak bir test setiyle kontrol etmek gerekiyor.' },
+    { q: 'Uyum oranını pratikte nasıl kullanabilirsin?', a: 'Bir yönlendirme kuralı olarak kullanabilirsin. Uyum yüksekse cevap otomatik olarak kabul ediliyor, orta düzeydeyse kontrol için işaretleniyor, düşükse ya da beraberlik varsa soru bir insana gönderiliyor. Eşikler kendi test setinde ölçülerek belirlenmeli.' },
+    { q: '“Erken dur” kuralı nasıl çalışıyor ve sonucu değiştiriyor mu?', a: 'Önde giden cevap, kalan denemelerin hepsi rakibine gitse bile yakalanamayacak hale geldiğinde örneklemeyi kesiyor. Sonucu değiştirmiyor, sadece gereksiz denemeleri atlıyor. Model kolay sorularda hızla anlaştığı için tasarruf en çok orada oluyor.' },
+    { q: 'Beş denemeyi aynı anda göndermenin ve Message Batches API ile göndermenin farkı ne?', a: 'Aynı anda göndermek toplam gecikmeyi yaklaşık tek bir denemenin süresine indiriyor ama fiyatı değiştirmiyor. Message Batches API ise acelesi olmayan işlerde fiyatı yarıya indiriyor, karşılığında sonuçlar hemen gelmiyor.' },
+  ]}
+/>

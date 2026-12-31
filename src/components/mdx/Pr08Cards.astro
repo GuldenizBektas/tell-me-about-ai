@@ -1,0 +1,138 @@
+---
+// PR-08 · Kare kare kart animasyonu. Her karede birkaç kart (bir prompt kopyası, bir test…) ve
+// kartların satırları var. Satır durumları (st):
+//   same: sıradan satır · new: yeni eklenmiş / değişmiş · old: eskimiş, düzeltilmemiş
+//   var: şablon değişkeni · ok: geçti · bad: kaldı · wait: henüz çalışmadı
+// Kartın tag’i sağ üstte küçük etiket olarak görünür (ör. “v2”, “GEÇTİ”).
+// Bütün metinler props ile gelir (TR/EN MDX’te durur).
+import Figure from './Figure.astro';
+
+interface Line { t: string; st?: 'same' | 'new' | 'old' | 'var' | 'ok' | 'bad' | 'wait' }
+interface Card { title: string; tag?: string; tone?: 'ok' | 'bad' | 'warn' | 'src'; lines: Line[] }
+interface Frame { caption: string; cards: Card[] }
+interface Props {
+  n?: number;
+  label?: string;
+  frames: Frame[];
+  text: { prev: string; play: string; next: string; legend?: { st: string; t: string }[] };
+  note?: string;
+}
+const { n, label, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames });
+---
+
+<pr08-cards data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p8c-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p8c-grid" data-grid></div>
+    {text.legend && (
+      <div class="p8c-legend">
+        {text.legend.map((l) => (<span class={`p8c-lg st-${l.st}`}><i></i>{l.t}</span>))}
+      </div>
+    )}
+    <div class="p8c-foot">
+      <span class="p8c-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p8c-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p8c-note">{note}</p>}
+  </Figure>
+</pr08-cards>
+
+<script>
+  type Line = { t: string; st?: string };
+  type Card = { title: string; tag?: string; tone?: string; lines: Line[] };
+  type Frame = { caption: string; cards: Card[] };
+  class Pr08Cards extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const frames: Frame[] = JSON.parse(this.dataset.demo!).frames;
+      const grid = this.querySelector<HTMLElement>('[data-grid]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const el = (tag: string, cls: string, txt?: string) => {
+        const e = document.createElement(tag);
+        e.className = cls;
+        if (txt !== undefined) e.textContent = txt;
+        return e;
+      };
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        grid.replaceChildren(
+          ...f.cards.map((c) => {
+            const card = el('div', `p8c-card tone-${c.tone ?? 'none'}`);
+            const head = el('div', 'p8c-head');
+            head.append(el('span', 'p8c-title', c.title));
+            if (c.tag) head.append(el('span', 'p8c-tag', c.tag));
+            const body = el('div', 'p8c-body');
+            c.lines.forEach((l) => body.append(el('div', `p8c-line st-${l.st ?? 'same'}`, l.t)));
+            card.append(head, body);
+            return card;
+          }),
+        );
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 5500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr08-cards', Pr08Cards);
+</script>
+
+<style>
+  .p8c-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p8c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p8c-ctl .go { background: var(--ink); color: var(--paper); }
+  .p8c-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; min-height: 180px; align-content: start; }
+  :global(pr08-cards .p8c-card) { border: 2px solid var(--ink); background: var(--paper); display: flex; flex-direction: column; min-width: 0; animation: p8c-in 0.35s ease; }
+  :global(pr08-cards .p8c-card.tone-src) { border-color: var(--pr, #2C7A51); box-shadow: 4px 4px 0 var(--pr, #2C7A51); }
+  :global(pr08-cards .p8c-card.tone-ok) { border-left: 8px solid var(--pr, #2C7A51); }
+  :global(pr08-cards .p8c-card.tone-bad) { border-left: 8px solid #B3261E; }
+  :global(pr08-cards .p8c-card.tone-warn) { border-left: 8px solid var(--ll, #D9731F); }
+  :global(pr08-cards .p8c-head) { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 6px 10px; border-bottom: 2px solid var(--ink); font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  :global(pr08-cards .p8c-tag) { background: var(--ink); color: var(--paper); padding: 1px 6px; font-size: 10px; white-space: nowrap; }
+  :global(pr08-cards .tone-ok .p8c-tag) { background: var(--pr, #2C7A51); }
+  :global(pr08-cards .tone-bad .p8c-tag) { background: #B3261E; }
+  :global(pr08-cards .tone-warn .p8c-tag) { background: var(--ll, #D9731F); color: var(--ink); }
+  :global(pr08-cards .p8c-body) { padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
+  :global(pr08-cards .p8c-line) { padding: 1px 4px; overflow-wrap: break-word; white-space: pre-wrap; }
+  :global(pr08-cards .st-new) { background: rgba(44, 122, 81, 0.16); box-shadow: inset 3px 0 0 var(--pr, #2C7A51); }
+  :global(pr08-cards .st-old) { background: rgba(217, 115, 31, 0.16); box-shadow: inset 3px 0 0 var(--ll, #D9731F); }
+  :global(pr08-cards .st-var) { color: #6A3FA3; font-weight: 700; }
+  :global(pr08-cards .st-ok) { box-shadow: inset 3px 0 0 var(--pr, #2C7A51); }
+  :global(pr08-cards .st-bad) { background: rgba(179, 38, 30, 0.1); box-shadow: inset 3px 0 0 #B3261E; }
+  :global(pr08-cards .st-wait) { color: var(--ink-2); opacity: 0.6; }
+  .p8c-legend { display: flex; gap: 14px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11px; }
+  .p8c-lg { display: inline-flex; align-items: center; gap: 6px; }
+  .p8c-lg i { width: 12px; height: 12px; border: 1.5px solid var(--ink); display: inline-block; }
+  .p8c-lg.st-new i { background: rgba(44, 122, 81, 0.5); }
+  .p8c-lg.st-old i { background: rgba(217, 115, 31, 0.5); }
+  .p8c-lg.st-var i { background: #6A3FA3; }
+  .p8c-lg.st-bad i { background: rgba(179, 38, 30, 0.5); }
+  .p8c-lg.st-ok i { background: var(--pr, #2C7A51); }
+  .p8c-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p8c-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p8c-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p8c-dots :global(i.on) { background: var(--pr, #2C7A51); }
+  .p8c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p8c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @keyframes p8c-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 560px) { .p8c-foot { flex-direction: column; gap: 8px; } }
+</style>

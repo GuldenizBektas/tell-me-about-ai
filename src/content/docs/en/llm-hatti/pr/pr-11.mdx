@@ -4,4 +4,388 @@ code: "PR-11"
 line: "pr"
 order: 11
 shortName: "Giving context"
+subtitle: The model can’t read your mind. How, and how much, should you tell it?
+description: "What context is and how it differs from an instruction, why a model fills missing context with guesses, the parts of context (background, audience, goal, material, terms), when more context starts to hurt, how to place a long document in a prompt, and how asking for quotes first ties the answer to its source. With interactive examples."
+why: "Behind most bad answers there’s missing context. The model fills everything it doesn’t know with an average guess, and you only notice once you read the answer."
+quip: "Whatever you leave out, the model fills in with the average."
+readingMinutes: 30
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · Claude docs
+    note: Read the “Add context to improve performance” and “Long context prompting” sections. They’re the source of the advice in sections 3 and 6.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: DOCS
+    title: Citations
+    source: Anthropic · Claude docs
+    note: Send a document to the API and get back, for every claim in the answer, the passage that supports it. Read alongside sections 7 and 9.
+    url: https://platform.claude.com/docs/en/build-with-claude/citations
+  - kind: DOCS
+    title: Reduce hallucinations
+    source: Anthropic · Claude docs
+    note: Short, example-driven walkthrough of techniques like permission to say “I don’t know”, asking for quotes first and grounding answers in sources.
+    url: https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+  - kind: DOCS
+    title: Prompt engineering
+    source: OpenAI · docs
+    note: The same ideas from the OpenAI side. Look at the parts about providing reference text and describing the task with context.
+    url: https://platform.openai.com/docs/guides/prompt-engineering
+papers:
+  - title: "Lost in the Middle: How Language Models Use Long Contexts"
+    authors: Liu et al.
+    year: 2023
+    note: The paper showing that information in the middle of a long context gets used worse. We covered it in detail in LL-10; here it’s the background for sections 5 and 6.
+    url: https://arxiv.org/abs/2307.03172
+  - title: Large Language Models Can Be Easily Distracted by Irrelevant Context
+    authors: Shi et al.
+    year: 2023
+    note: Shows that adding a single irrelevant sentence to a math problem can noticeably lower models’ accuracy. The experimental basis for the “less and relevant” rule in section 5.
+    url: https://arxiv.org/abs/2302.00093
+sideNote: In this station we use “context” in a narrow sense, meaning the background information you put into the prompt by hand. The context window as a whole, everything that goes into it and how it’s managed, is the subject of context engineering in PR-20.
+seeAlso: [LL-10, LL-12, PR-09, PR-20, RG-01]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr11ContextBuild from '../../../../../components/mdx/Pr11ContextBuild.astro';
+import Pr11AudienceTabs from '../../../../../components/mdx/Pr11AudienceTabs.astro';
+import Pr11ContextPicker from '../../../../../components/mdx/Pr11ContextPicker.astro';
+import Pr11QuoteFirst from '../../../../../components/mdx/Pr11QuoteFirst.astro';
+
+In LL-10 we compared the context window to a work desk. While the model writes an answer, it can only look at the tokens on its desk at that moment, and it can’t see anything off the desk. In LL-12 we saw that when the model doesn’t have the information it needs, it fills the gap with a fluent, confident guess. This station is built on the practical consequence of those two observations. For the model to do its job well, you have to put the information it needs on the desk, because the model can’t know on its own who you are, who you’re writing for, what you’re trying to achieve or which rules apply at your company.
+
+By the end of this station you’ll be able to answer three questions. First, why does the same request sometimes produce a useful answer and sometimes a generic, wrong one? Second, what information should you give the model, and when does more of it start to hurt? Third, how should you put a long document into a prompt, and how can you be sure the answer actually rests on that document? We’ll work through the line’s shared example, customer emails, and you’ll be able to apply every technique in a chat window without writing code.
+
+## 1. The model can’t read your mind
+
+Imagine you work in customer support at an online store. To draft a reply to an incoming email, you open the model, paste the email and type “Write a reply to this email.” You have a lot of information in your head. You know which company you work for, what the return policy says, that this customer is buying from you for the first time and that your goal is not to lose them. But none of it is written in the prompt, so for the model none of it exists.
+
+In the figure below we add context to the same request piece by piece. In the PROMPT panel you can see the sentence added at each step, in the WHAT THE MODEL HAS TO GUESS panel which gap closes, and in the OUTPUT panel how the reply changes. Use NEXT to go one step at a time, or press PLAY to watch it from start to finish.
+
+<Pr11ContextBuild
+  n={1}
+  label="Adding context piece by piece"
+  base={'Write a reply to the customer email below.\n\n“Hi, the running shoes I bought on sale 10 days ago are too small. I’d like to return them, what do I need to do? Emma”'}
+  gaps={['Who are we, which company are we writing for?', 'Who will read the reply, what tone fits?', 'What are we trying to achieve with this reply?', 'What do the return and exchange rules say?', 'What exactly does “exchange” mean here?']}
+  stages={[
+    { out: 'Dear Emma,\n\nWe’re sorry to hear about this. You can return our products within 30 days of delivery. Simply create a return request from your account and send the item back in its original packaging.\n\nKind regards,\nCustomer Service',
+      cap: 'The prompt only has the request and the email. The reply looks polished and polite, but “30 days” is completely made up. The model has never seen this company’s policy, so it wrote a period that’s common among online stores. It answered all five questions with its own guesses.' },
+    { chip: 'BACKGROUND', add: 'You’re writing on behalf of the customer service team of Example Store, an online shoe shop.', solves: [0],
+      out: 'Dear Emma,\n\nThank you for shopping with Example Store. You can return our products within 30 days of delivery. You can create a return request from the My Account page.\n\nKind regards,\nExample Store Customer Service',
+      cap: 'We added the background. The model now knows which company it’s speaking for and signs accordingly. But the return period is still made up, because knowing a company’s name doesn’t mean knowing its policy.' },
+    { chip: 'AUDIENCE', add: 'The customer is buying from us for the first time, and her email is short and a bit worried. Don’t use jargon, keep it warm and short.', solves: [1],
+      out: 'Hi Emma,\n\nSorry the shoes didn’t fit, let’s sort this out right away. You can return them within 30 days, it only takes a few steps.\n\nWarm wishes,\nExample Store',
+      cap: 'We described the audience. The reply got shorter, the tone softened and it opens with a reassuring line. The tone is right now, but the content is still wrong. Each piece of context closes a different gap, and one can’t stand in for another.' },
+    { chip: 'GOAL', add: 'Our goal is to keep the customer. If a return isn’t possible, offer her the best alternative.', solves: [2],
+      out: 'Hi Emma,\n\nSorry the shoes didn’t fit. You can return them within 30 days, or exchange them for a size up if you prefer. We can also give you a 10% discount on the exchange.\n\nWarm wishes,\nExample Store',
+      cap: 'We stated the goal and the model started looking for alternatives. But with no rules to go on, it made up both the period and the “10% discount”. A goal pushes the model in the right direction, but when information is missing it can also lead it to invent more in that direction.' },
+    { chip: 'MATERIAL', add: 'Return and exchange policy: Items can be returned within 14 days of delivery. For sale items, the return period is 7 days. All items can be exchanged for a different size free of charge within 30 days.', solves: [3],
+      out: 'Hi Emma,\n\nSorry the shoes didn’t fit. Sale items have a 7-day return period, so unfortunately the return window has passed. But you can exchange them for a size up free of charge within 30 days. Just let us know and we’ll send you the exchange steps right away.\n\nWarm wishes,\nExample Store',
+      cap: 'This is the step that makes the real difference. As soon as we put the policy on the desk, the model applied the 7-day rule, said a return isn’t possible and, in line with the goal, offered a size exchange. The invented discount disappeared too, because now there’s a real text to base the answer on.' },
+    { chip: 'TERM', add: 'For us, “exchange” means swapping for the same item in a different size. Switching to a different item counts as a return plus a new order.', solves: [4],
+      out: 'Hi Emma,\n\nSorry the shoes didn’t fit. Sale items have a 7-day return period, so unfortunately the return window has passed. But you can exchange the same pair for a size up free of charge within 30 days. If you’d like a different model, unfortunately we can’t do that as an exchange. Just let us know and we’ll send you the exchange steps right away.\n\nWarm wishes,\nExample Store',
+      cap: 'Finally we defined a company-specific term. The model now uses “exchange” in your company’s sense and adds a sentence that keeps the customer from forming the wrong expectation. All five gaps are closed, and the model didn’t have to guess any of them.' },
+  ]}
+  text={{ prompt: 'PROMPT', gaps: 'WHAT THE MODEL HAS TO GUESS', out: 'OUTPUT (ILLUSTRATIVE)', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  note="Illustrative: the store, policy and outputs were written for this example. Example Store’s policy is the same as in LL-12. A real model’s reply would differ word for word, but which gap breaks what stays the same."
+/>
+
+Look at the first reply in the figure again. It’s polite, fluent and confident, and it’s wrong. We saw why in LL-12. The model always picks a likely next token, and when it meets something it doesn’t know, it leans toward answers that came up often in similar situations in its training data. Most online stores use periods like 14 or 30 days, so the model writes a number like that. In other words, on every point where you give no context, the model gives you an *average* answer. The average answer is sometimes right, but if your company, your customer and your goal differ from the average, it’s wrong.
+
+I also want to correct a common belief here. When a model gives a generic answer, people often think “this model just isn’t smart enough.” Yet all six replies in the figure were written by the same model, and the only thing that changed was the information on the desk. When you don’t like an answer, the first question to ask is “could the model have known this?” If the answer is no, what you need to fix is the context you gave it.
+
+<PullQuote>Whatever you leave out, the model fills in with the average.</PullQuote>
+
+## 2. The difference between instruction and context
+
+In PR-02 we talked about clear instructions. An instruction tells the model *what to do*, for example “reply to this email”, “summarize in three bullet points” or “pick one of these categories”. Context describes *the world the task lives in*, meaning who you are, who you’re writing for, why you’re writing and which information holds. The two can blur together, but it helps to think of them separately, because it makes it easier to spot what’s missing. If you write a perfect instruction and forget the context, the model knows exactly what to do but does it with the wrong information. If you give rich context and leave the instruction vague, the model has the right information but has to guess what to do with it.
+
+Anthropic’s prompting guide puts this with a nice analogy. It suggests thinking of Claude as a brilliant but new employee. This employee is very smart and learns fast, but doesn’t yet know your company’s norms, workflows or customers. If you tell them “reply to this email” on their first day, they’ll do their best, but if you haven’t shown them the policy, they’ll most likely guess the return period too. The model is that new employee in every conversation. It has no memory between chats, and as we saw in LL-10, on every request it reads the desk from scratch, looking only at whatever is on it at that moment.
+
+When we introduced the parts of a prompt in PR-01, context was one of them. In this station we open that part up. We leave examples (PR-06), delimiters (PR-09), output format (PR-10) and constraints (PR-12) to their own stations.
+
+## 3. The five parts of context
+
+We can turn the additions in Figure 1 into a checklist. Before I send a prompt, I ask myself the five questions below. Each one corresponds to a gap the model can’t fill on its own and, if it tries, will fill with the average.
+
+<KeyList
+  items={[
+    { k: 'BACK', t: 'Background.', d: 'Who are you writing for, which company, which project, what situation? It’s the most basic information the model needs to position itself. It doesn’t have to be long; a sentence or two is usually enough.' },
+    { k: 'AUD', t: 'Audience.', d: 'Who will read the output, what do they know and what don’t they know? The same information is told very differently to a customer, a new colleague and an executive. We’ll see this side by side in section 4.' },
+    { k: 'GOAL', t: 'Goal.', d: 'What do you want to achieve with this output, and where will it be used? A model that knows the goal can make the right call even in situations your instruction doesn’t cover.' },
+    { k: 'MAT', t: 'Material.', d: 'The concrete information the model needs, such as a policy, a report, meeting notes, an order record or data. Anything after the knowledge cutoff or specific to your company belongs here.' },
+    { k: 'TERM', t: 'Terms.', d: 'Words with a special meaning on your team. Words like “active customer”, “exchange” or “urgent ticket” can mean something different at every company, and the model will use their general meaning.' },
+  ]}
+/>
+
+This list also has a hidden sixth item, which is saying *why* behind your instructions. The example in Anthropic’s guide is very instructive. Instead of “Never use ellipses”, if you say “Your response will be read aloud by a text-to-speech engine, so never use ellipses since the engine won’t know how to pronounce them”, the model learns both the rule and the goal behind it. That lets it behave well in similar situations your list doesn’t mention, for example by also avoiding other symbols that can’t be read aloud. We covered the instruction side of explaining why in PR-02. I add it here because the reason is itself a piece of context, since it describes the world the task lives in.
+
+## 4. Change the reader, change the answer
+
+In my view the most underrated part of context is the audience. Most prompts never describe the reader at all, and then the model again leans toward the average, meaning a text that’s neither very technical nor very simple, a bit formal and a bit long. That text usually doesn’t quite work for anyone.
+
+In the figure below we have the same material, Example Store’s return and exchange policy, summarized for three different readers. The only thing that changes in the prompt is the sentence describing the reader. Pick a reader and see how the output changes.
+
+<Pr11AudienceTabs
+  n={2}
+  label="Same material, three readers"
+  facts="Items can be returned within 14 days of delivery. For sale items, the return period is 7 days. All items can be exchanged for a different size free of charge within 30 days. Return shipping is paid by the customer, exchange shipping is free."
+  tabs={[
+    { k: 'CUSTOMER', ctx: 'Reader: a customer shopping on our site. This will appear on the FAQ page. Keep it short and friendly, address them as “you”.',
+      out: 'You can return your order within 14 days of receiving it. For items you bought on sale, that window is 7 days. If the size isn’t right, don’t worry, you can exchange it free of charge within 30 days. You pay for return shipping, and exchange shipping is on us.',
+      why: 'The model ordered things by the questions a customer would ask, spoke about a real situation (“if the size isn’t right”) and framed shipping in terms of what the customer pays.' },
+    { k: 'NEW AGENT', ctx: 'Reader: an agent who joined our support team this week. They’ll answer customer questions using these rules. Make their decisions easy.',
+      out: 'First check whether the item was on sale. If it was, the return period is 7 days, otherwise 14; both count from the delivery date. If the period has passed, decline the return but offer a size exchange up to 30 days. Exchange shipping is free, the customer pays for return shipping.',
+      why: 'The same rules turned into a decision flow. The model put what the agent should check first at the top and wrote in a voice aimed at the agent rather than the customer, telling them what to do.' },
+    { k: 'EXECUTIVE', ctx: 'Reader: the director of operations. They’ll compare the policy with competitors. Summarize in two sentences and put the cost side first.',
+      out: 'Our return period is 14 days, 7 for sale items; size exchanges are free for 30 days with shipping paid by us. In other words, we absorb logistics costs on exchanges and pass them to the customer on returns.',
+      why: 'The details disappeared, leaving the two things the executive needs to decide: the periods and who carries the cost. The model wrote in a “we” voice rather than a “you” voice.' },
+  ]}
+  text={{ facts: 'MATERIAL (THE SAME IN ALL THREE PROMPTS)', pick: 'PICK A READER', ctx: 'AUDIENCE SENTENCE ADDED TO THE PROMPT', out: 'OUTPUT (ILLUSTRATIVE)', why: 'What changed?' }}
+  note="Illustrative: the outputs were written for this example. A real model would phrase things differently, but you’ll see in your own tests that describing the reader changes the ordering, the level of detail and the form of address."
+/>
+
+The information in the three outputs is the same, yet none of them can replace another. Show the customer the decision flow and they’ll be confused; send the executive the FAQ text and they’ll have to dig for the cost information they need. A single sentence describing the reader lets the model decide what to put first, what to drop and how to address the reader. Describing the reader resembles the role prompting in PR-04, but it does a different job. A role tells the model *who to write as*, the audience tells it *who to write for*, and in my view the second one usually changes the output more.
+
+## 5. How much context? Less and relevant
+
+Having read this far, you might think “then I’ll just paste everything I have into the prompt.” Don’t, because context can be overdone too. We saw two reasons in LL-10. First, every token on the desk costs money and time. Second, the model doesn’t read everything on the desk with equal attention. In the “Lost in the Middle” experiment, when the document containing the answer landed in the middle of 20 documents, accuracy could drop even below the case where the model got no documents at all.
+
+There’s a third reason, and for this station it’s the most important one. Irrelevant information distracts the model. In a study published in 2023, a single sentence with nothing to do with the solution was added to grade-school math problems. Even a sentence like “Emma’s brother is 10 years old”, which doesn’t change the answer at all, could noticeably lower the models’ accuracy. The model tends to assume that everything on the desk is there for a reason, and it may try to work irrelevant information into the answer as well.
+
+In the figure below you decide what to put on the desk so the model can draft a reply to Emma’s email. Click the candidate pieces to select them. With each choice, the total token count, the share of relevant information on the desk and an assessment at the bottom change. A piece’s type appears once you select it.
+
+<Pr11ContextPicker
+  n={3}
+  label="What goes on the desk?"
+  task="Have the model draft a reply to Emma’s email, “the shoes I bought on sale are too small, I’d like to return them”."
+  items={[
+    { t: 'Return and exchange policy', tok: 180, kind: 'need', fb: 'Essential. The correctness of the reply depends entirely on this text; in Figure 1, the model made up the period while this piece was missing.' },
+    { t: 'Emma’s order record (date, item, on sale or not)', tok: 60, kind: 'need', fb: 'Essential. The policy states the rule, the order record says how the rule applies to Emma. Without the delivery date and the sale flag, the model can’t reliably apply the 7-day rule.' },
+    { t: 'Brand voice guide (1 page)', tok: 450, kind: 'help', fb: 'Helpful. It doesn’t change the correctness of the reply, but it brings the tone closer to your company’s voice. A short summary of it is often enough.' },
+    { t: 'An example of a well-received reply', tok: 150, kind: 'help', fb: 'Helpful. A single good example can say more than a long description of tone. We covered the finer points of using examples in PR-06.' },
+    { t: 'The entire product catalog', tok: 45000, kind: 'noise', fb: 'Noise. Emma’s question is about one item, and that item is already in the order record. This piece takes up most of the desk and pushes the policy into the crowd.' },
+    { t: 'The company’s founding story', tok: 900, kind: 'noise', fb: 'Noise. It adds nothing to the reply, and the model may try to work it in by adding unnecessary promotional sentences.' },
+    { t: 'The last 500 support emails', tok: 60000, kind: 'noise', fb: 'Noise. There may be a few similar cases in there, but digging them out of 500 emails shouldn’t be the model’s job. Selecting and fetching a few relevant examples is the subject of the RAG line (RG).' },
+    { t: 'The contract with the shipping company', tok: 3200, kind: 'noise', fb: 'Noise. The only shipping fact the customer cares about is “exchange shipping is free”, and that’s already in the policy.' },
+  ]}
+  text={{
+    task: 'TASK', pick: 'CANDIDATE PIECES · CLICK TO SELECT', total: 'TOTAL ON THE DESK', share: 'SHARE OF RELEVANT INFORMATION', tok: 'tokens', reset: 'CLEAR',
+    kinds: { need: 'ESSENTIAL', help: 'HELPFUL', noise: 'NOISE' },
+    hint: 'When you click a piece, why it’s needed or not will appear here.',
+    empty: 'The desk is empty. The model will guess everything, like in the first step of Figure 1.',
+    missing: 'Missing: {list}. The model will fill this gap with a guess, and the reply may be fluent but wrong.',
+    noisy: 'The essential information is on the desk, but {n} tokens ({p}) are noise. The policy can get lost in the crowd, and cost and latency go up for nothing.',
+    good: 'The essential information is on the desk and there’s no noise. Everything needed for a correct reply is there. You could add a voice guide or a good example for tone.',
+    great: 'A good desk. The essential information is complete, the helpful pieces improve the tone and there’s no noise. The whole desk is a few hundred tokens.',
+  }}
+  note="Token counts are illustrative and rounded for readability. Which pieces are essential depends on the task; the same catalog could be essential for a product recommendation task."
+/>
+
+If you select every piece in the figure, the desk holds about 110,000 tokens, and less than one percent of it is actually useful. If you select only the essential and helpful pieces, the desk drops to 840 tokens, and all of it is useful. Current models’ context windows can easily hold a desk that large, but as we saw in LL-10, fitting on the desk doesn’t mean the information will be used well. That’s why, for every piece, I ask “would the answer get worse without this?” If the answer is no, the piece doesn’t go on the desk.
+
+<Callout type="hata">
+A common mistake is to assume the model “already knows” something or, the opposite, to dump everything on the desk just in case. The first leaves gaps to be filled with the average, the second buries the key information in a crowd. The right amount varies by task, and the most reliable way to find it is to try the same task with different contexts and compare the outputs. We’ll cover that trial process in PR-18 and measurement in PR-19. Systems that automatically choose which documents go on the desk are the subject of the RAG line.
+</Callout>
+
+## 6. Putting a long document in a prompt
+
+Sometimes the material you need is itself long. A 40-page contract, a full meeting transcript or an annual report are examples. In those cases, where and how you place the document in the prompt affects the result.
+
+The first rule is about order. Anthropic’s guide recommends that for long inputs of more than 20,000 tokens you put the document at the top of the prompt and the query, along with the instructions specific to it, at the end. In LL-10 we suggested putting instructions at the start. The two don’t conflict, because there we meant the standing role and rules. Those stay at the very start in the system prompt, and what moves to the end is the task for this particular query. The guide says that putting the query at the end improved response quality by up to 30 percent in Anthropic’s tests, especially with complex, multi-document inputs. The intuition matches the U-curve from LL-10. The model uses the beginning and end of its input better, and the thing closest to where it starts writing is the last sentence it read. With the query at the end, the model reads what’s being asked after it has seen the whole document.
+
+The second rule is about structure. If you include several documents, separate each one with tags and put its source, date or name next to it. Anthropic recommends wrapping each document in a `<document>` tag, the content in a `<document_content>` tag and the source in a `<source>` tag. The tag names have no special power. What matters is that the model can see where each text starts and ends and where it came from. We covered the general logic of tags and other ways of separating instructions from data in PR-09. A prompt skeleton could look like this.
+
+```text
+<documents>
+  <document index="1">
+    <source>return-policy.pdf · updated: November 2026</source>
+    <document_content>
+      ... full text of the policy ...
+    </document_content>
+  </document>
+  <document index="2">
+    <source>order-48213 · Emma W.</source>
+    <document_content>
+      ... order record ...
+    </document_content>
+  </document>
+</documents>
+
+You’re writing on behalf of Example Store’s customer service team. The
+customer is buying from us for the first time and is a bit worried. Our goal
+is to keep the customer.
+
+Based on the documents above, draft a short reply to the email below.
+
+<email>
+Hi, the running shoes I bought on sale 10 days ago are too small...
+</email>
+```
+
+Look closely at the skeleton and you’ll find four of the five parts of context. The material (policy and order record) sits at the top, the background, audience and goal in the middle, and the instruction and the actual input at the bottom. The “updated: November 2026” note in the source line is small but valuable context too, because if two documents conflict, the model can tell from it which one is more recent.
+
+## 7. Quotes first, then the answer
+
+Putting a document on the desk doesn’t guarantee the model will rely on it. In LL-12 we called this *unfaithfulness to the context*. The model sees the document but still fills in some of the answer from its own memory or general habits. With long documents the risk grows, because the relevant sentence can be buried in pages of text.
+
+One of the most effective ways to reduce this is to ask the model to quote first. The model first pulls the sentences relevant to the question out of the document word for word, then writes the answer based only on those quotes and marks each claim with its source. Anthropic’s guide specifically recommends this for long documents, because the quoting step helps the model focus on the relevant part and ignore the rest. You can follow the process step by step in the figure below.
+
+<Pr11QuoteFirst
+  n={4}
+  label="Quotes first, then the answer"
+  doc={[
+    'Items can be returned within 14 days of delivery.',
+    'For sale items, the return period is 7 days.',
+    'All items can be exchanged for a different size free of charge within 30 days of delivery.',
+    'For an exchange, the item’s box and tags must be kept.',
+    'Return shipping is paid by the customer, exchange shipping is free.',
+    'For purchases made with a gift card, the refund is loaded onto the gift card.',
+  ]}
+  question="The shoes I bought on sale 10 days ago are too small. What can I do?"
+  quotes={[1, 2, 3, 4]}
+  answer={[
+    { t: 'Sale items have a 7-day return period, so your return window has passed.', src: 1 },
+    { t: ' But you can exchange them for a different size free of charge within 30 days.', src: 2 },
+    { t: ' For that, you need to have kept the box and tags.', src: 3 },
+    { t: ' Exchange shipping is free too.', src: 4 },
+    { t: ' We can also set up a 10% discount code for your first purchase.' },
+  ]}
+  stages={[
+    'The model has a six-sentence policy and the customer’s question. In real life this document could be pages long, with the relevant sentences scattered throughout. Our instruction asks it to quote first, then write the answer based on those quotes.',
+    'The model first pulls the four sentences relevant to the question out of the document word for word. It skipped the general 14-day rule and the gift card sentence, because the item was on sale and the question says nothing about gift cards. This step makes the model decide which part of the document it will rely on before writing the answer.',
+    'Now the answer is written, and each sentence ends with the number of the quote it rests on. Look at the last sentence. The model added a discount offer similar to the one in Figure 1, and there’s no source number at the end of it.',
+    'The check. We compare every sentence that has a source number with its quote, and all four hold up. The last sentence, with no source number, stands out immediately. There’s no such discount in the document, so the sentence is made up. That’s the real benefit of asking for quotes and numbers, because it makes the invented part visible.',
+    'You can do this check by hand, or a program can do it. Whether the quotes really appear in the document can be decided with a simple text search, and whether each sentence is tied to a source by looking at the numbers. Delete the unsourced sentence and the reply is now safe to send.',
+  ]}
+  text={{ doc: 'DOCUMENT', q: 'QUESTION', quotes: 'STEP 1 · QUOTES', answer: 'STEP 2 · SOURCED ANSWER', ok: 'supported by a quote', bad: 'no source', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  note="Illustrative: the document and answer were written for this example. I added the unsourced sentence on purpose to show the process; with a good instruction the model often won’t write such a sentence at all, but when it does, this is how you catch it."
+/>
+
+You can apply this technique in a prompt with an instruction like the one below. The last line matters on its own. If you don’t give the model permission to say the answer isn’t in the documents, it will again try to fill the gap from its own memory. That was the first rung of the mitigation ladder in LL-12, and we’ll talk about the “say if you don’t know” permission again alongside other constraints in PR-12.
+
+```text
+First, copy the sentences from the documents above that are relevant to the
+question, word for word, between <quotes> tags, and number each one.
+
+Then write your answer between <answer> tags, based only on these quotes.
+End each sentence with the number of the quote it relies on, for example [2].
+
+If the documents don’t contain the answer, write “This information isn’t in
+the documents I have.” Don’t guess.
+```
+
+If you work with the API, you can use a dedicated feature instead of leaving part of this to the model. With the *Citations* feature in Anthropic’s API, you send the document as a separate block and turn citations on. The model ties the claims in its answer to sentences in the document, and the API returns each citation together with its location in the document. Anthropic’s documentation says this is more reliable than asking for quotes in the prompt, because the citations always point to a real location in the document you sent. The quoted text also doesn’t count toward output tokens. We’ll try this in the code in section 9.
+
+<Callout type="uyari">
+Asking for quotes first reduces fabrication but doesn’t end it. The quotes you ask for in a prompt are still tokens the model generates, so the model can write a sentence as a “quote” even though it isn’t in the document. That’s why, for important work, checking with a text search that the quotes really appear in the document is a good habit. The Citations feature does part of this check for you, because it takes the quoted text from a location in the document rather than from what the model wrote. It’s still up to you to read the quote and see that it really supports the claim.
+</Callout>
+
+## 8. Giving context in a chat window
+
+If you don’t write code, you can apply everything in this station in a chat window. The method I use most is to prepare a short “context card” for tasks I repeat often and paste it at the start of every new chat. The card collects the five parts of context in a few lines.
+
+```text
+Background: I work in customer service at Example Store, an online
+shoe shop.
+Audience: I send the replies you write to customers. Most don’t know
+technical terms and prefer short, warm replies.
+Goal: Keep the customer. If we have to decline a request, always offer
+a suitable alternative.
+Material: Our return and exchange policy is below. Rely only on it,
+don’t promise anything that isn’t in the policy.
+Terms: “Exchange” = swapping for the same item in a different size.
+```
+
+Features like Projects in Claude, or custom instructions and projects in ChatGPT, save you from pasting this card into every chat by hand. They work like a permanent space for instructions and documents, and they’re put on the model’s desk automatically in every chat within that space. We discussed in PR-03 how this behaves like a system prompt.
+
+In long chats there’s one more thing to watch. The context you gave at the start of a chat can, as we saw in LL-10, get trimmed as the desk fills up, or get lost in the crowd. When the topic changes, opening a new chat and giving the context again cleanly usually works better than expecting the model to remember the first message of a 60-message conversation.
+
+## 9. Try it yourself
+
+The first experiment needs no code. Open a new chat in any assistant and, as in Figure 1, paste only the email and say “Write a reply to this email.” Then open another new chat and send the same email together with the context card and policy above. Put the two replies side by side and ask yourself which facts in the first reply were made up, and which missing piece of context each one came from. Then, in a third chat, add “First quote the relevant sentences from the policy, then write the reply” to the end of the card, and check whether the quotes really appear in the policy.
+
+The second experiment does the same thing through the API. The code first sends a request with no context, then repeats it with the policy added as a document block with Citations turned on, and prints every citation in the answer together with its sentence from the document.
+
+```python title="giving_context.py"
+# pip install anthropic
+# Credentials: `ant auth login` or the ANTHROPIC_API_KEY environment variable
+import anthropic
+
+MODEL = "claude-sonnet-5-6"  # checked December 2026; change it in this one line
+client = anthropic.Anthropic()
+
+EMAIL = ("Hi, the running shoes I bought on sale 10 days ago are too small. "
+         "I'd like to return them, what do I need to do? Emma")
+
+POLICY = (
+    "Items can be returned within 14 days of delivery. "
+    "For sale items, the return period is 7 days. "
+    "All items can be exchanged for a different size free of charge within 30 days of delivery. "
+    "For an exchange, the item's box and tags must be kept. "
+    "Return shipping is paid by the customer, exchange shipping is free."
+)
+
+CONTEXT = (
+    "You're writing on behalf of the customer service team of Example Store, an online shoe shop. "
+    "The customer is buying from us for the first time and is a bit worried, so keep it short and warm. "
+    "Our goal is to keep the customer. If a return isn't possible, offer a suitable alternative. "
+    "Rely only on the policy provided and don't promise anything that isn't in it."
+)
+
+# 1) No context: the model has to guess the company, the policy and the goal.
+reply = client.messages.create(
+    model=MODEL,
+    max_tokens=1024,
+    messages=[{"role": "user", "content": f"Write a reply to this email:\n\n{EMAIL}"}],
+)
+print("=== NO CONTEXT ===")
+print(reply.content[-1].text)
+
+# 2) With context: the policy as a document block with Citations on, at the top; the request at the end.
+reply = client.messages.create(
+    model=MODEL,
+    max_tokens=1024,
+    system=CONTEXT,
+    messages=[{
+        "role": "user",
+        "content": [
+            {
+                "type": "document",
+                "source": {"type": "text", "media_type": "text/plain", "data": POLICY},
+                "title": "Example Store return and exchange policy",
+                "citations": {"enabled": True},
+            },
+            {"type": "text", "text": f"Draft a short reply to this email:\n\n{EMAIL}"},
+        ],
+    }],
+)
+print("\n=== WITH CONTEXT + CITATIONS ===")
+for block in reply.content:
+    if block.type != "text":
+        continue
+    print(block.text, end="")
+    for cite in (block.citations or []):
+        print(f'  [source: "{cite.cited_text.strip()}"]', end="")
+print()
+```
+
+There are a few things to watch for when you run it. In the first reply you’ll most likely see some return period or a vague phrase like “according to our policy”, but you won’t see the 7-day rule, because the model can’t know that the item being on sale changes anything. In the second reply you should see the 7-day rule applied and a size exchange offered. Next to the sentences based on the policy, `[source: ...]` will show the relevant sentence from the policy. Sentences without a source are usually greetings and sign-offs. If a sentence that contains a fact or a promise has no source, read it carefully, because this is the code version of the check in Figure 4.
+
+One more detail in the code may catch your eye. We put the context (`CONTEXT`) in the system prompt and the material at the start of the user message. We discussed in PR-03 when the system prompt is the better place. In short, lasting roles and rules go in the system prompt, and material that changes per request goes in the message. The same logic applies to the OpenAI API. Background goes into the system or developer message, and the document and question go into the user message.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why does the model give a wrong but fluent answer on a point where you gave no context?', a: 'The model only sees the tokens on its desk. It fills the missing information with answers that came up often in similar situations in its training data, in other words with the average. If your situation differs from the average, the answer is wrong but still looks fluent and confident.' },
+    { q: 'What’s the difference between an instruction and context?', a: 'An instruction tells the model what to do, for example “reply to this email”. Context describes the world the task lives in, meaning on whose behalf, for whom and with what goal it’s written, and which information holds.' },
+    { q: 'What are the five parts of context?', a: 'Background (on whose behalf, in what situation), audience (who will read it), goal (what you want to achieve), material (concrete information such as a policy, report or record) and terms (words with a special meaning on your team).' },
+    { q: 'In Figure 1, why didn’t giving the company name fix the return period?', a: 'Because knowing a company’s name doesn’t mean knowing its policy. Each piece of context closes a different gap. What fixed the period was putting the policy itself on the desk.' },
+    { q: 'Why isn’t pasting everything you have into the prompt a good idea?', a: 'For three reasons. Every token costs money and latency, the model uses information in the middle of a long context worse, and irrelevant information can distract the model and leak into the answer. The right move is to pick the information that will actually affect the answer.' },
+    { q: 'When asking about a long document, where should the document and the question go in the prompt?', a: 'Document at the top, question and instructions at the end. In Anthropic’s tests, putting the query at the end improved response quality by up to 30 percent. The model uses the beginning and end of its input better, and it reads the question after it has seen the whole document.' },
+    { q: 'What does asking the model to quote first accomplish?', a: 'It makes the model focus on the relevant part of the document before writing the answer, and it ties every claim to a quote. Sentences without a source, which may be invented, become visible and can be checked.' },
+    { q: 'What’s the difference between quotes requested in a prompt and the API’s Citations feature?', a: 'Quotes requested in a prompt are still text the model generates, so the model can present a sentence that isn’t in the document as a quote. With Citations, the quoted text is taken from real locations in the document you sent, so it always points to a place that actually exists in the document.' },
+  ]}
+/>

@@ -5,4 +5,479 @@ line: "pr"
 order: 15
 shortName: "ReAct"
 transfer: ["AG-03"]
+subtitle: Can a model go and look something up instead of guessing? The think, act, observe loop.
+description: "ReAct (Yao et al. 2022): the Thought → Action → Observation loop, combining reasoning and tool use in one trace, stopping the model with a stop sequence so the real observation can be inserted, the paper’s results, a text-based ReAct prompt, and how the same loop is built today with native tool use. With interactive examples."
+why: "Every assistant and agent that uses tools runs the same small loop underneath. Once you have seen the pattern, the design of tool use makes sense."
+quip: "Think, act, look. Then think again."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: BLOG
+    title: "ReAct: Synergizing Reasoning and Acting in Language Models"
+    source: Google Research · blog
+    note: A short, visual summary from the paper’s authors. Read it alongside sections 2 and 4.
+    url: https://research.google/blog/react-synergizing-reasoning-and-acting-in-language-models/
+  - kind: COURSE
+    title: "Thought: Internal Reasoning and the ReAct Approach"
+    source: Hugging Face · Agents Course
+    note: Covers the Thought → Action → Observation loop in the first unit of the agents course. A good bridge when you move on to the AG line.
+    url: https://huggingface.co/learn/agents-course/unit1/thoughts
+  - kind: DOCS
+    title: Tool use with Claude
+    source: Anthropic · docs
+    note: The official guide to defining tools, tool_use and tool_result blocks, stop_reason and the loop. Read it alongside sections 6 and 7.
+    url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview
+  - kind: REPO
+    title: ysymyth/ReAct
+    source: GitHub · code
+    note: The paper’s original prompts and notebooks for the HotpotQA, FEVER and ALFWorld experiments. This is where you can see the real few-shot examples.
+    url: https://github.com/ysymyth/ReAct
+  - kind: GUIDE
+    title: ReAct Prompting
+    source: DAIR.AI · Prompt Engineering Guide
+    note: A short summary of the pattern with example prompts.
+    url: https://www.promptingguide.ai/techniques/react
+papers:
+  - title: "ReAct: Synergizing Reasoning and Acting in Language Models"
+    authors: Yao et al.
+    year: 2022
+    note: This station’s paper, published at ICLR 2023. The idea in section 2 and the tables in section 3 take half an hour to read.
+    url: https://arxiv.org/abs/2210.03629
+  - title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
+    authors: Wei et al.
+    year: 2022
+    note: Where the “Thought” part of ReAct comes from. Covered in PR-07 and LL-19.
+    url: https://arxiv.org/abs/2201.11903
+sideNote: The “Re” in ReAct stands for reasoning and “Act” for acting. The name is spelled like the React JavaScript library, but the two have nothing to do with each other.
+seeAlso: [PR-07, PR-13, PR-14, PR-17, LL-12, LL-19, AG-03]
 ---
+
+import { Steps, Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr15Trace from '../../../../../components/mdx/Pr15Trace.astro';
+import Pr15Compare from '../../../../../components/mdx/Pr15Compare.astro';
+import Pr15Native from '../../../../../components/mdx/Pr15Native.astro';
+
+In PR-07 we saw why it helps to make a model think step by step before it answers. The intermediate steps give the model extra room to compute, and they clearly improve accuracy on multi-step questions. But we deliberately left one thing open in that station. However long the model thinks, its chain of thought still runs inside its own head. It can’t think its way to where an order is right now, to yesterday’s exchange rate or to a customer in your company’s database, because that information isn’t in its weights. As we saw in LL-12, a model in that situation usually doesn’t stay quiet, and it makes up an answer that sounds plausible.
+
+This station covers the idea that fills that gap. In 2022 a team from Princeton and Google proposed letting the model alternate between thinking and doing something in the outside world, all inside the same piece of text, and they called the pattern *ReAct*. By the end of this station you’ll be able to answer these questions. Who writes the Thought, Action and Observation lines, and how does the loop turn? What stops the model from making up its own observations? Why is ReAct better than only thinking or only calling tools? And how do you build the same loop today when you work with Claude or GPT?
+
+## 1. Thinking isn’t enough, you have to look
+
+Let’s go back to the customer email example we use throughout this line. The support team of an online shop receives this email: “Hi, where is my order #4817? It’s a birthday present for Saturday, will it arrive in time?” If you hand this email to a model and ask it to write a reply, you run into two separate problems.
+
+The first problem is that the model has never seen this order. However capable it is, it can’t know whether order #4817 has shipped. If you only tell it to “think step by step”, it writes a polite and confident paragraph. “Orders usually ship within a day or two and delivery takes two to three days, so it will probably arrive by Saturday.” Every one of those sentences is reasonable as general knowledge, but none of them is about this order. In other words, the chain of thought gains nothing here and only makes the made-up answer more convincing.
+
+The second problem comes from the opposite direction. Say you gave the model an order lookup tool and told it to call tools without thinking. The model finds the order and gets back “shipped”, but because it never planned what to do next, it either stops there or calls the wrong tool. The customer’s real question, “will it arrive by Saturday?”, goes unanswered. That’s because choosing the next step, interpreting what came back and deciding when to stop are reasoning tasks too.
+
+ReAct puts the two halves together. The model first thinks about what it needs to do, then calls a tool, reads the result and thinks again based on what it read. The thought helps choose the next action, and the observation that comes back from the action ties the next thought to reality.
+
+## 2. The loop: Thought → Action → Observation
+
+In ReAct, the model writes three kinds of lines while it solves a problem, and they repeat in order. In a *Thought* line, the model summarises the situation for itself and chooses the next step. In an *Action* line, it calls a specific tool with a specific argument. The *Observation* line holds the result that tool returned. The loop continues until the model decides in a Thought line that it has enough information and writes the final answer. In the animation below we solve our customer email step by step with this loop. The three boxes at the top show which stage of the loop we’re in, and the label underneath shows who writes that line.
+
+<Pr15Trace
+  n={1}
+  label="A ReAct trace, step by step"
+  text={{ nodes: ['THOUGHT', 'ACTION', 'OBSERVATION'], model: 'THE MODEL WRITES THIS LINE', tool: 'THE PROGRAM WRITES THIS LINE', cut: 'CUT' }}
+  lines={[
+    { id: 'q', k: 'Q', tag: 'EMAIL', t: '“Where is my order #4817? It’s a birthday present for Saturday, will it arrive in time?”' },
+    { id: 't1', k: 'T', tag: 'THOUGHT 1', t: 'First I need the status of the order. Let me look it up by its number.' },
+    { id: 'a1', k: 'A', tag: 'ACTION 1', t: 'find_order[4817]' },
+    { id: 'o1', k: 'O', tag: 'OBSERVATION 1', t: '{"status": "shipped", "tracking_no": "TR55102"}' },
+    { id: 't2', k: 'T', tag: 'THOUGHT 2', t: 'It has shipped. To know whether it arrives by Saturday, I need to check where the parcel is.' },
+    { id: 'a2', k: 'A', tag: 'ACTION 2', t: 'track_shipment[TR55102]' },
+    { id: 'o2', k: 'O', tag: 'OBSERVATION 2', t: '{"location": "Leeds sorting hub", "estimated_delivery": "Friday"}' },
+    { id: 't3', k: 'T', tag: 'THOUGHT 3', t: 'Estimated delivery is Friday, one day before Saturday. I can write the reply now.' },
+    { id: 'f', k: 'F', tag: 'ANSWER', t: 'Your order has shipped (tracking no. TR55102) and is currently at the Leeds sorting hub. Estimated delivery is Friday, so it should arrive before the birthday.' },
+  ]}
+  frames={[
+    { caption: 'It all starts with the customer’s email. The model has two tools, find_order and track_shipment, but hasn’t called either yet. The faded lines show the trace that is about to fill in.', show: ['q'] },
+    { caption: 'Instead of writing an answer straight away, the model first writes a Thought line. In it, the model notices what it doesn’t know and decides that its first step is to check the order status.', phase: 't', show: ['q', 't1'], hot: ['t1'] },
+    { caption: 'Right after the Thought, the model writes an Action line. Because this line follows a fixed pattern, a program can read it and work out which tool to call with which argument.', phase: 'a', show: ['q', 't1', 'a1'], hot: ['a1'] },
+    { caption: 'Now the model goes quiet and it’s the program’s turn. The program actually runs find_order with 4817 and appends the result to the text as an Observation line. The information on this line comes straight from the database.', phase: 'o', show: ['q', 't1', 'a1', 'o1'], hot: ['o1'] },
+    { caption: 'The model reads the whole text again, observation included, and writes its second Thought. It now knows the order has shipped and concludes that, for the second half of the question, it needs to check where the parcel is.', phase: 't', show: ['q', 't1', 'a1', 'o1', 't2'], hot: ['t2'] },
+    { caption: 'In the second Action, the model uses the tracking number it learned from the first observation. It couldn’t have invented this number, because it came from the tool in the previous step.', phase: 'a', show: ['q', 't1', 'a1', 'o1', 't2', 'a2'], hot: ['a2', 'o1'] },
+    { caption: 'The program runs track_shipment and appends the result as the second Observation. The estimated delivery day is now part of the text.', phase: 'o', show: ['q', 't1', 'a1', 'o1', 't2', 'a2', 'o2'], hot: ['o2'] },
+    { caption: 'In the third Thought, the model notices that Friday comes before Saturday and decides it doesn’t need another tool. That decision is what ends the loop.', phase: 't', show: ['q', 't1', 'a1', 'o1', 't2', 'a2', 'o2', 't3'], hot: ['t3'] },
+    { caption: 'The final answer rests on the two observations, and every fact in it, the status, the tracking number, the location and the day, matches an Observation line in the trace. The model went round the loop twice and answered the question with two tool calls.', show: ['q', 't1', 'a1', 'o1', 't2', 'a2', 'o2', 't3', 'f'], hot: ['f', 'o1', 'o2'] },
+  ]}
+  note="The order, the tracking number and the tool names were made up for this example. The Thought and Action lines are illustrative, while the Observation lines match the real output of the small script in section 9."
+/>
+
+There are three things I’d like you to notice in the animation. First, every Action comes out of the Thought before it. If the model hadn’t thought “I need to check where the parcel is”, it would have had no reason to call track_shipment. Second, every Thought rests on the Observation before it. The tracking number TR55102 didn’t come out of the model’s head, it came from the tool in the previous step. Third, the model also decides when the loop ends. As soon as it says in the third Thought that it has enough information, it writes no new Action and moves on to the answer.
+
+The ReAct paper describes this interleaving as a two-way relationship, “reasoning to act” and “acting to reason”. Thinking helps choose the right action, and the information that comes back from the action keeps the thinking grounded. I think that’s the easiest way to remember ReAct. The model is still thinking, but every now and then it looks outside while it thinks.
+
+<PullQuote>Think, act, look. Then think again.</PullQuote>
+
+## 3. Stopping the model: who writes the Observation?
+
+We moved quickly past one detail in the first figure. As we saw in LL-06, a language model only predicts the next token and extends the text. It can’t run a tool by itself or connect to the internet or a database. So what makes the model that wrote the Action line wait for the tool’s result?
+
+The answer is a small program running around the model. Today this program is often called the *harness* or the *agent loop*. The program watches the model’s output and cuts generation off as soon as the model starts writing “Observation:”. It does this with the *stop sequence* feature that APIs offer. When you give the API the string “Observation:”, generation stops the moment the model tries to produce it. The program then reads the Action line, actually runs the tool, appends the result as an Observation line and hands the longer text back to the model. The model picks up where it left off and writes the next Thought.
+
+This stopping step may look like a small technical detail, but it’s instructive to see what happens when it’s skipped. In the figure below we play the same first step twice. The first time, nobody stops the model.
+
+<Pr15Trace
+  n={2}
+  label="Without and with a stop sequence"
+  text={{ nodes: ['THOUGHT', 'ACTION', 'OBSERVATION'], model: 'THE MODEL WRITES THIS LINE', tool: 'THE PROGRAM WRITES THIS LINE', cut: 'CUT' }}
+  lines={[
+    { id: 'q', k: 'Q', tag: 'EMAIL', t: '“Where is my order #4817? Will it arrive by Saturday?”' },
+    { id: 't1', k: 'T', tag: 'THOUGHT 1', t: 'First I need the status of the order.' },
+    { id: 'a1', k: 'A', tag: 'ACTION 1', t: 'find_order[4817]' },
+    { id: 'fake', k: 'O', tag: 'OBSERVATION 1', t: '{"status": "delivered"}' },
+    { id: 'fakef', k: 'T', tag: 'THOUGHT 2', t: 'It has been delivered, so I’ll tell the customer to check their doorstep.' },
+    { id: 'real', k: 'O', tag: 'OBSERVATION 1', t: '{"status": "shipped", "tracking_no": "TR55102"}' },
+  ]}
+  frames={[
+    { caption: 'The model has written the first Thought and the Action line. So far, everything is the same as in the first figure.', phase: 'a', show: ['q', 't1', 'a1'], hot: ['a1'] },
+    { caption: 'Nobody stops the model, so it keeps writing. It has seen in the few-shot examples that an Observation always follows an Action, so it writes the Observation line itself too. But it has never seen the order, so this line is entirely made up.', phase: 'o', who: 'model', show: ['q', 't1', 'a1', 'fake'], hot: ['fake'] },
+    { caption: 'The model believes the observation it invented and keeps reasoning from it. The tool never ran, yet from the outside the trace looks as if a real lookup happened. This is one of the sneakiest forms of the hallucination we saw in LL-12.', phase: 't', show: ['q', 't1', 'a1', 'fake', 'fakef'], hot: ['fake', 'fakef'] },
+    { caption: 'Now let’s replay the same step with a stop sequence. The moment the model tries to write “Observation:”, the program cuts generation off, so the made-up line and everything after it is thrown away.', phase: 'a', show: ['q', 't1', 'a1', 'fake', 'fakef'], cut: ['fake', 'fakef'] },
+    { caption: 'The program actually runs find_order and appends the real result as the Observation. The model will write its next Thought based on this real information.', phase: 'o', show: ['q', 't1', 'a1', 'real'], hot: ['real'] },
+  ]}
+  note="Illustrative. Whether a model makes up an observation, and what it makes up, depends on the prompt and the model."
+/>
+
+The lesson here sums up all of ReAct. The model writes the Thought and Action lines, and the program always writes the Observation line. If that division of labour breaks, all of ReAct’s benefit is lost, because the model ends up working from what’s in its own head again. Native tool use, which we’ll see in section 6, builds this division of labour into the API itself and removes the need for a stop sequence.
+
+## 4. What did the paper show?
+
+ReAct is a paper by Shunyu Yao and colleagues that went up on arXiv in October 2022 and was published at ICLR 2023. In the experiments the model wasn’t fine-tuned and was guided only by a few examples placed in the prompt. That’s the same few-shot method we saw in PR-06. The main experiments used the PaLM-540B model.
+
+The best-known experiment is question answering over Wikipedia. Questions in the HotpotQA dataset require combining information from more than one Wikipedia page, while FEVER asks whether a claim is true or false. The model had a “Wikipedia API” made of three simple actions. `search[entity]` returned the first five sentences of a page, or suggested five similar titles if the page didn’t exist. `lookup[string]` found the next sentence containing that string in the open page, so it worked like Ctrl+F in a browser. `finish[answer]` ended the task. The prompt contained 6 hand-written example traces for HotpotQA and 3 for FEVER, and the authors note that more examples didn’t improve the results.
+
+In the figure below you can compare the paper’s four approaches on our customer example. Each tab shows how that approach would reply to the same email.
+
+<Pr15Compare
+  n={3}
+  label="One email, four approaches"
+  question="“Where is my order #4817? It’s a birthday present for Saturday, will it arrive in time?”"
+  text={{ q: 'CUSTOMER EMAIL', pick: 'PICK AN APPROACH', ok: 'CORRECT', bad: 'FLAWED' }}
+  modes={[
+    { k: 'STANDARD', t: 'The model reads the email and writes a reply straight away. No thought step and no tools.',
+      lines: [{ tag: 'ANSWER', t: 'Your order is on its way and will be with you within 2-3 working days.' }],
+      ok: false, verdict: 'The reply is fluent but entirely made up. The model never saw the order and produced “on its way” and “2-3 days” from a general pattern.' },
+    { k: 'COT', t: 'The model thinks step by step first (PR-07), but it has no tools.',
+      lines: [
+        { kind: 'T', tag: 'THOUGHT', t: 'Orders usually ship within 1-2 days. Delivery takes another 2-3 days. Since today is Wednesday…' },
+        { tag: 'ANSWER', t: 'Your order will most likely be delivered on Friday or Saturday.' },
+      ],
+      ok: false, verdict: 'The reasoning looks tidy, but every fact it rests on is a guess. In the paper’s error analysis, 56% of the cases where CoT failed came from exactly this kind of hallucination.' },
+    { k: 'ACT', t: 'The model can call tools but never thinks in between.',
+      lines: [
+        { kind: 'A', tag: 'ACTION 1', t: 'find_order[4817]' },
+        { kind: 'O', tag: 'OBSERVATION 1', t: '{"status": "shipped", "tracking_no": "TR55102"}' },
+        { kind: 'A', tag: 'ACTION 2', t: 'find_order[TR55102]' },
+        { kind: 'O', tag: 'OBSERVATION 2', t: '{"error": "order not found"}' },
+        { tag: 'ANSWER', t: 'Your order has shipped.' },
+      ],
+      ok: false, verdict: 'The model reached real information, but because it made no plan it passed the tracking number to the wrong tool and left the customer’s real question, “will it arrive by Saturday?”, unanswered.' },
+    { k: 'REACT', t: 'The model thinks, calls a tool, reads the result and thinks again.',
+      lines: [
+        { kind: 'T', tag: 'THOUGHT 1', t: 'First I need the status of the order.' },
+        { kind: 'A', tag: 'ACTION 1', t: 'find_order[4817]' },
+        { kind: 'O', tag: 'OBSERVATION 1', t: '{"status": "shipped", "tracking_no": "TR55102"}' },
+        { kind: 'T', tag: 'THOUGHT 2', t: 'For the Saturday question I need to check where the parcel is.' },
+        { kind: 'A', tag: 'ACTION 2', t: 'track_shipment[TR55102]' },
+        { kind: 'O', tag: 'OBSERVATION 2', t: '{"location": "Leeds sorting hub", "estimated_delivery": "Friday"}' },
+        { tag: 'ANSWER', t: 'Your order has shipped and is currently at the Leeds sorting hub. Estimated delivery is Friday, so it should arrive by Saturday.' },
+      ],
+      ok: true, verdict: 'Every fact rests on an observation, and the two steps follow a plan. You can check why the answer is what it is by reading the trace.' },
+  ]}
+  note="The traces are illustrative and were written for this example. The 56% figure comes from the paper’s HotpotQA error analysis (Table 2)."
+/>
+
+The paper’s numbers show that the picture is a bit messier, and I think that’s worth knowing. The table below summarises the results with PaLM-540B. HotpotQA is scored by exact match (EM) and FEVER by accuracy.
+
+| Method | HotpotQA (EM) | FEVER (accuracy) |
+|---|---|---|
+| Standard | 28.7 | 57.1 |
+| CoT | 29.4 | 56.3 |
+| Act (acting only) | 25.7 | 58.9 |
+| ReAct | 27.4 | 60.9 |
+| CoT-SC → ReAct | 34.2 | 64.6 |
+| ReAct → CoT-SC | 35.1 | 62.0 |
+
+The first lesson from the table is that ReAct doesn’t always win. On HotpotQA, ReAct on its own (27.4) came in slightly behind plain CoT (29.4). The authors’ error analysis shows why. In 23% of the cases where ReAct failed, the search had returned an unhelpful result and the model couldn’t recover from it. In 47%, the model made a reasoning error, for example getting stuck in a loop that repeated the same search. On the other hand, none of ReAct’s failures came from hallucination, while 56% of CoT’s failures did. In other words, ReAct ties the answer to reality, but it can get stuck if the tool that fetches reality is poor or the model loses track of its plan.
+
+The second lesson is that the best results came from combining the two methods. In the paper, if ReAct didn’t reach an answer within a set number of steps, it fell back to CoT with self-consistency, which we saw in PR-14 (ReAct → CoT-SC). Or the other way round, if the CoT-SC samples produced no clear majority, ReAct took over (CoT-SC → ReAct). On both datasets the top scores came from these combinations. In practice too, a good system doesn’t stick to a single pattern and uses the model’s own knowledge together with information fetched from outside.
+
+The paper’s most striking results came from interactive tasks. ALFWorld is a text-based household simulation in which the model has to complete multi-step tasks such as “put a cool tomato on the countertop”. Here ReAct reached a 71% success rate, while Act, which only acts, stayed at 45% and BUTLER, an imitation learning method trained on many examples, at 37%. On WebShop, a simulated shopping site, ReAct reached a 40% success rate and beat the previous best methods by about 10 points. What’s more, these results came from just one or two examples in the prompt. On long tasks the Thought lines help the model keep the goal in mind and track subgoals, and most of ReAct’s advantage over Act comes from there.
+
+## 5. ReAct as a prompt pattern
+
+What makes ReAct interesting is that when it first appeared it was purely a prompt pattern. There was no special architecture, no separate training and no new API. There was just a well-built prompt and a few lines of code to run it. That’s why in late 2022 and 2023 the first “agents” in libraries such as LangChain were largely built on this pattern. Below is the skeleton of a text-based ReAct prompt. Each part maps to a technique we’ve already seen on this line.
+
+```text
+You are a customer support assistant for an online shop. Answer the
+customer’s question using the tools below.
+
+Tools:
+  find_order[order_no]         Returns the order status and tracking number.
+  track_shipment[tracking_no]  Returns the parcel’s location and estimated delivery day.
+
+Use this format:
+Question: the question to answer
+Thought: think about what to do
+Action: tool_name[argument]
+Observation: the tool’s result (don’t write this yourself, it will be given to you)
+... (Thought / Action / Observation can repeat as many times as needed)
+Thought: I now know the answer.
+Final Answer: the reply to send to the customer
+
+Only rely on information from the Observation lines. If a fact didn’t come
+from a tool, don’t make it up; tell the customer you will check.
+
+Question: {customer_email}
+```
+
+The first line is the role and task definition we saw in PR-03 and PR-04. The tool list tells the model which actions it can take and what each one returns. You can think of it as a kind of context giving from PR-11. The format section puts the output into a pattern a program can read, as in PR-10, because if the Action line isn’t written strictly the program can’t parse it. The “don’t write this yourself” note makes the stop sequence’s job easier, and the last instruction corresponds to the constraints in PR-12 and the “say if you don’t know” permission from LL-12. On top of this, the prompts in the paper contained a few complete hand-written traces, and just like the few-shot examples in PR-06, the model was expected to copy the format and the style of thinking from them.
+
+<Callout type="ipucu">
+You can try this pattern in a chat window without writing any code. I explain how in section 9. You play the tool, so whenever the model writes an Action, you write the Observation line by hand and send it. After a few rounds the logic of the loop becomes very clear.
+</Callout>
+
+## 6. Today: native tool use
+
+Text-based ReAct worked well but had a fragile side. When the model wrote the Action line slightly differently, for example with round brackets instead of square ones, the program couldn’t parse it. The model sometimes drifted out of the format or tried to write the observation itself. So model providers moved the same loop into the API itself. OpenAI released *function calling* in mid-2023, and Anthropic released *tool use* in 2024. Today’s models are also trained specifically to call tools, so the pattern now lives in the model’s training as well as in the prompt.
+
+With native tool use, tools aren’t written into the prompt as plain text. Each tool’s name, description and the JSON schema of its arguments go in a separate `tools` field of the API request. When the model wants to call a tool, it produces a structured `tool_use` block instead of a plain-text Action line, and its response ends with `stop_reason: "tool_use"`. The program runs the tool and sends the result back as a `tool_result` block in the next user message. The figure below shows the same first step in both formats side by side.
+
+<Pr15Native
+  n={4}
+  label="Same step, two formats"
+  a={{ title: '2022 · REACT IN THE TEXT', rows: [
+    { id: 'tools', t: 'In the prompt:\nTools: find_order[order_no] …' },
+    { id: 'thought', t: 'Thought: First I need the status of the order.' },
+    { id: 'action', t: 'Action: find_order[4817]' },
+    { id: 'stop', t: 'The program cuts generation when it sees “Observation:”.' },
+    { id: 'obs', t: 'Observation: {"status": "shipped", …}' },
+  ] }}
+  b={{ title: 'TODAY · NATIVE TOOL USE', rows: [
+    { id: 'tools', t: 'tools=[{"name": "find_order",\n  "description": "…",\n  "input_schema": {…}}]' },
+    { id: 'thought', t: 'assistant · thinking / text:\n“First I need the status of the order.”' },
+    { id: 'action', t: 'assistant · tool_use\n{"name": "find_order",\n "input": {"order_no": "4817"}}' },
+    { id: 'stop', t: 'stop_reason: "tool_use"' },
+    { id: 'obs', t: 'user · tool_result\n{"tool_use_id": "…",\n "content": "{\\"status\\": …}"}' },
+  ] }}
+  frames={[
+    { caption: 'Defining the tools. In text-based ReAct, the tool list sat in the prompt as plain text. With native tool use, each tool is sent together with the JSON schema of its arguments in a separate tools field of the API request.', hot: ['tools'] },
+    { caption: 'The thought. The model used to write this on a line starting with “Thought:”. In today’s models, this thinking happens either in a short piece of text before the tool call or in the thinking blocks we saw in LL-19.', hot: ['thought'] },
+    { caption: 'The action. Instead of a plain-text Action line, the model produces a structured tool_use block. The arguments arrive as a JSON object that matches the schema, so the program no longer has to parse square brackets.', hot: ['action'] },
+    { caption: 'Stopping. A stop sequence used to be needed to stop the model. Now, when the model calls a tool, it ends its response by itself and the API reports this as “tool_use” in the stop_reason field.', hot: ['stop'] },
+    { caption: 'The observation. The program runs the tool and sends the result as a tool_result block in the next user message. The tool_use_id field says which call the result belongs to, and the loop moves on to the next round from here.', hot: ['obs'] },
+  ]}
+  note="The rows in the second panel use the field names of the Anthropic Messages API (checked December 2026). In the OpenAI API, the same structure is built with the tool_calls field and role: “tool” messages."
+/>
+
+Looking at the figure, you can see that native tool use moves ReAct onto firmer ground. The logic of the loop is exactly the same. The model chooses the next step, the program runs the tool, the result goes back to the model and the model continues from there. What changes is that the lines are structured blocks instead of plain text, and the decision to stop is left to the API itself.
+
+There’s one subtlety in the thought step. In Claude’s current models (December 2026), thinking is on by default and the model can also think between tool calls. That thinking happens in the thinking blocks we covered in LL-19, and the API never returns its raw text. By default a thinking block comes back with no text at all, and with `display: "summarized"` you get a summary of it at most. So today the “Thought” line is often not visible in the trace, but it does the same job inside the model. If you want to see in the trace what the model is trying to do, you can ask it in the system prompt to write one short sentence about what it’s going to do before each tool call. Just remember the warning from LL-19, because these sentences aren’t a reliable record of how the model actually made its decision.
+
+## 7. A simple loop
+
+Now let’s build the same loop with the Anthropic Python SDK. The skeleton of the code is made of the five steps below, and these five steps are the code version of the loop we followed in the first figure.
+
+<Steps
+  n={5}
+  caption="The ReAct loop with native tool use"
+  steps={[
+    { label: '1 · Define', code: 'tools=[…]', note: 'A name, a description and a JSON schema for the arguments of each tool.' },
+    { label: '2 · Ask', code: 'messages.create', note: 'Send the message history and the tools to the model.' },
+    { label: '3 · Check', code: 'stop_reason', note: 'If it isn’t “tool_use”, the model is done, so leave the loop.' },
+    { label: '4 · Run', code: 'tool_result', note: 'Run the tool for each tool_use block and send all results back in a single user message.' },
+    { label: '5 · Limit', code: 'MAX_STEPS', note: 'Put an upper limit on the number of rounds in case the model gets stuck in a loop.' },
+  ]}
+/>
+
+```python title="react_native.py"
+# pip install anthropic
+import json
+import anthropic
+
+client = anthropic.Anthropic()   # reads the ANTHROPIC_API_KEY environment variable
+MODEL = "claude-sonnet-5-6"      # current as of December 2026; change it in one place
+
+def find_order(order_no):
+    return {"4817": {"status": "shipped", "tracking_no": "TR55102"}}.get(
+        order_no, {"error": "order not found"})
+
+def track_shipment(tracking_no):
+    return {"TR55102": {"location": "Leeds sorting hub", "estimated_delivery": "Friday"}}.get(
+        tracking_no, {"error": "tracking number not found"})
+
+TOOL_FUNCS = {"find_order": find_order, "track_shipment": track_shipment}
+TOOLS = [
+    {"name": "find_order",
+     "description": "Returns the status and the tracking number of an order, given its order number.",
+     "input_schema": {"type": "object",
+                      "properties": {"order_no": {"type": "string"}},
+                      "required": ["order_no"]}},
+    {"name": "track_shipment",
+     "description": "Returns the parcel’s location and estimated delivery day, given a tracking number.",
+     "input_schema": {"type": "object",
+                      "properties": {"tracking_no": {"type": "string"}},
+                      "required": ["tracking_no"]}},
+]
+SYSTEM = ("You are a customer support assistant for an online shop. Get facts from the tools "
+          "and never make up anything the tools didn’t return. Before each tool call, say in "
+          "one sentence what you are going to do.")
+
+messages = [{"role": "user", "content": "Where is my order #4817? It’s a birthday "
+                                        "present for Saturday, will it arrive in time?"}]
+MAX_STEPS = 6
+for step in range(MAX_STEPS):
+    response = client.messages.create(model=MODEL, max_tokens=4000, system=SYSTEM,
+                                      tools=TOOLS, messages=messages)
+    messages.append({"role": "assistant", "content": response.content})
+    for block in response.content:
+        if block.type == "text":
+            print("Model:", block.text)
+        elif block.type == "tool_use":
+            print("Action:", block.name, block.input)
+    if response.stop_reason != "tool_use":    # end_turn, max_tokens, refusal…
+        break
+    results = []
+    for block in response.content:
+        if block.type == "tool_use":
+            observation = TOOL_FUNCS[block.name](**block.input)
+            print("Observation:", observation)
+            results.append({"type": "tool_result", "tool_use_id": block.id,
+                            "content": json.dumps(observation)})
+    messages.append({"role": "user", "content": results})
+else:
+    print(f"Not finished after {MAX_STEPS} rounds, loop stopped.")
+```
+
+There are a few things I’d like you to notice in the code. We append the model’s response (`response.content`) to the history as it is, without turning it into text, because it contains tool_use and thinking blocks and the model needs to see them on the next request. Since the model can call several tools in one round, we go through all the tool_use blocks and send all the results back in a single user message. We don’t only check for `end_turn` to leave the loop, we leave on anything other than `tool_use`. That way the loop doesn’t keep spinning when the response hits the length limit (`max_tokens`) or the model declines the request (`refusal`). Finally, `MAX_STEPS` puts an upper limit on the number of rounds.
+
+The Anthropic SDK also has a helper that runs this loop for you (the *tool runner*). In a real project it means less code, but writing the loop by hand once is very instructive for seeing what happens and why. We’ll talk about when this loop turns into an agent, and about longer tasks where the model makes its own plan, in AG-03.
+
+## 8. Where does it stumble?
+
+The ReAct loop is simple, but a few problems show up often in real use. What we saw in the paper’s error analysis overlaps a lot with what people run into in today’s systems.
+
+<KeyList
+  items={[
+    { k: 'LOOPS', t: 'Repeating the same step.', d: 'The model may repeat an unhelpful search over and over with small changes. In the paper, this kind of reasoning error was the largest group of ReAct failures. A cap on the number of rounds and catching repeated identical calls both help.' },
+    { k: 'TOOLS', t: 'Bad observation, bad answer.', d: 'If a search comes back empty or irrelevant, the model may not recover. Writing clear tool descriptions and returning helpful error messages such as “not found, try this instead” makes the model’s job easier.' },
+    { k: 'TRUST', t: 'An observation is input too.', d: 'An observation from a web page or an email can contain instructions, and the model may try to follow them. This is indirect prompt injection, which we saw in LL-21 and cover in detail in PR-17.' },
+    { k: 'COST', t: 'Every round grows the context.', d: 'Every Thought, Action and Observation is sent again on the next request. In a long loop the context window fills up quickly and the cost goes up (LL-10). Managing that is the topic of PR-20.' },
+  ]}
+/>
+
+<Callout type="hata">
+A common mistake is to confuse the explanation the model writes in the trace with the tool’s actual result. Seeing a sentence like “I checked the order and it has been delivered” in a trace doesn’t show that the tool was really called. As in the second figure, the model may have made the result up itself. So don’t treat the model’s text as the record in your logs, and look at the tool_use and tool_result entries your program actually executed.
+</Callout>
+
+## 9. Try it yourself
+
+This section has three experiments. The first needs no API key and lets you see the skeleton of the loop on your own computer, especially what the stop sequence cuts away. The second runs the same text-based loop with a real model. The third can be done in a chat window without writing any code.
+
+### 9.1. A ReAct loop without a model
+
+In this script we use pre-written outputs instead of a real model. This fake “model” makes up its own Observation line every time, just like in the second figure. The loop cuts that part away and puts the tool’s real result in its place.
+
+```python title="react_toy.py"
+# No extra packages needed, just Python 3.
+import json
+import re
+
+# Two fake tools: in real life these would be a database or a courier API.
+ORDERS = {"4817": {"status": "shipped", "tracking_no": "TR55102"}}
+SHIPMENTS = {"TR55102": {"location": "Leeds sorting hub", "estimated_delivery": "Friday"}}
+
+def find_order(no):
+    return ORDERS.get(no, {"error": "order not found"})
+
+def track_shipment(no):
+    return SHIPMENTS.get(no, {"error": "tracking number not found"})
+
+TOOLS = {"find_order": find_order, "track_shipment": track_shipment}
+
+# Pre-written outputs instead of a real LLM. Note that the "model" makes up its own
+# Observation line every time. The loop will cut that part away.
+FAKE_MODEL = [
+    'Thought: First I should check the status of the order.\n'
+    'Action: find_order[4817]\n'
+    'Observation: {"status": "delivered"}',
+    'Thought: It has shipped. Let me check where the parcel is.\n'
+    'Action: track_shipment[TR55102]\n'
+    'Observation: {"location": "out for delivery"}',
+    'Thought: Estimated delivery is Friday, one day before Saturday.\n'
+    'Final Answer: Your order has shipped (tracking no. TR55102) and is currently at '
+    'the Leeds sorting hub. Estimated delivery is Friday, so it should arrive by Saturday.',
+]
+
+def model(prompt, step):
+    text = FAKE_MODEL[step]
+    return text.split("\nObservation:")[0]  # what a stop sequence does
+
+prompt = "Question: Will my order #4817 arrive by Saturday?\n"
+MAX_STEPS = 5  # upper limit against an endless loop
+for step in range(MAX_STEPS):
+    output = model(prompt, step)
+    prompt += output + "\n"
+    print(output)
+    if "Final Answer:" in output:
+        break
+    match = re.search(r"Action: (\w+)\[(.*?)\]", output)
+    if not match:
+        observation = {"error": "could not read the Action line"}
+    else:
+        name, argument = match.groups()
+        tool = TOOLS.get(name)
+        observation = tool(argument) if tool else {"error": f"no tool called {name}"}
+    line = "Observation: " + json.dumps(observation)
+    prompt += line + "\n"
+    print(line)
+else:
+    print(f"No answer after {MAX_STEPS} steps, loop stopped.")
+```
+
+When you run the script, you should see the same trace as in the first figure. The made-up `"delivered"` and `"out for delivery"` observations appear nowhere, and the real results from the tools stand in their place. Then try this. Delete the `split` in the `model()` function so it just says `return text`, and run the script again. You’ll see the made-up observations leak into the text, with the real observations appended after them. Next, change the tool in the first element of `FAKE_MODEL` to `search_order[4817]` and watch how the program returns a “no such tool” observation to the model.
+
+### 9.2. The same loop with a real model
+
+To replace the `model()` function from 9.1 with a real API call, you can use the prompt from section 5 as the system prompt and stop the model at the string “Observation:” with the `stop_sequences` parameter. This call needs an API key.
+
+```python title="react_text.py"
+# pip install anthropic
+import anthropic
+
+client = anthropic.Anthropic()
+REACT_PROMPT = "..."  # the prompt from section 5, without the Question line at the end
+
+def model(prompt, step):
+    response = client.messages.create(
+        model="claude-sonnet-5-6", max_tokens=4000,  # thinking tokens count toward this limit
+        system=REACT_PROMPT,
+        stop_sequences=["Observation:"],
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return "".join(b.text for b in response.content if b.type == "text").strip()
+```
+
+In this version the trace grows inside a user message and the model sees the whole text again on every round. Once you’ve seen it work, compare it with the native version in section 7. Both do the same job, but the native version needs neither a regex nor a stop sequence.
+
+### 9.3. Be the tool in a chat window
+
+You can get a feel for the loop without any code too. Open a new chat in Claude or ChatGPT, paste the prompt from section 5 and replace `{customer_email}` with a customer question you make up. Add the sentence “After every Action line, stop and wait for me to write the Observation.” to the end of the prompt. Whenever the model writes an Action, you play the tool and write the Observation line by hand. In one round, deliberately return a bad result, for example “order not found”. Watch how the model reacts in its next Thought, whether it asks the customer for the order number again or makes something up. I think this experiment is the quickest way to see why the Observation line matters so much in ReAct.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why can a model that only uses chain-of-thought get a question about where an order is wrong?', a: 'Because the chain of thought is limited to the model’s own knowledge. The model has never seen this order, so it leans on general patterns while thinking and makes up a plausible situation. Thinking processes the information the model already has, but it doesn’t bring in new information.' },
+    { q: 'Who writes the Thought, Action and Observation lines in ReAct?', a: 'The model writes the Thought and Action lines. The Observation line is always written by the program around the model, after it has actually run the tool.' },
+    { q: 'Why is a stop sequence needed in text-based ReAct?', a: 'If it isn’t stopped, the model keeps writing after the Action and makes up the Observation line itself. The stop sequence cuts generation off the moment the model starts writing “Observation:”, so the program can insert the real result.' },
+    { q: 'In the paper, ReAct on its own came in slightly behind CoT on HotpotQA. Does that mean ReAct doesn’t work?', a: 'No. ReAct’s failures mostly came from unhelpful search results and reasoning that got stuck repeating itself, and none of them were hallucinations. 56% of CoT’s failures, on the other hand, were hallucinations. Combining the two methods gave the best results on both datasets.' },
+    { q: 'Why doesn’t Act (calling tools without thinking) work as well as ReAct?', a: 'Because choosing the next step, interpreting the observation and deciding when to stop all need reasoning too. Without Thought lines the model can lose the goal, call the wrong tool or leave part of the question unanswered. On ALFWorld, ReAct reached a 71% success rate and Act 45%.' },
+    { q: 'What do the Action and Observation lines correspond to in native tool use?', a: 'The Action corresponds to the tool_use block the model produces, and the Observation to the tool_result block the program sends in the next user message. Instead of a stop sequence, the API’s stop_reason: “tool_use” field signals the decision to stop.' },
+    { q: 'Why does a tool use loop use the condition “leave if it isn’t tool_use” instead of only checking for end_turn?', a: 'Because the response can hit the max_tokens limit or the model can decline the request (refusal). In those cases there is no tool_use block, and a loop that only checks for end_turn would keep spinning for nothing.' },
+    { q: 'Why can an Observation from a web page be risky?', a: 'An observation is also text the model reads, and it can contain hidden instructions. The model may take them for the user’s request and follow them. This is indirect prompt injection and the topic of PR-17.' },
+  ]}
+/>

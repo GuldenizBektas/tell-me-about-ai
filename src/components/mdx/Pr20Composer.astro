@@ -1,0 +1,180 @@
+---
+// PR-20 · Context'i elle kurmak: aday parçaları masaya koy ya da kaldır, bütçeyi ve işe yarayan token payını izle.
+//   task: modelin yapacağı iş (bir cümle)
+//   needs: işin ihtiyaç duyduğu bilgiler → { id, name, critical }
+//   items: aday parçalar → { id, t, tok, useful, covers?, on? }
+//     useful: parçanın içindeki işe yarayan token sayısı (temsili)
+//     covers: hangi ihtiyacı karşıladığı (needs.id). Aynı ihtiyacı karşılayan iki parça açıksa işe yarayan kısım bir kez sayılır.
+//   text: arayüz metinleri ({names}, {total}, {pct} yer tutucuları)
+// Bütün metinler props'tan gelir; TR/EN MDX'te durur.
+import Figure from './Figure.astro';
+
+interface Item { id: string; t: string; tok: number; useful: number; covers?: string; on?: boolean }
+interface Need { id: string; name: string; critical: boolean }
+interface Props {
+  n?: number;
+  label?: string;
+  task: string;
+  needs: Need[];
+  items: Item[];
+  text: {
+    task: string; pick: string; total: string; signal: string; tok: string; useful: string; noise: string;
+    needs: string; reset: string; ideal: string;
+    sayMissing: string; sayNoisy: string; sayLean: string; sayGood: string;
+  };
+  ideal: string[];
+  note?: string;
+}
+const { n, label, task, needs, items, text, ideal, note } = Astro.props;
+const data = JSON.stringify({ needs, items, text, ideal });
+---
+
+<pr20-composer data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p20c-ctl">
+      <button type="button" class="pxs" data-reset>{text.reset}</button>
+      <button type="button" class="pxs go" data-ideal>{text.ideal}</button>
+    </div>
+    <div class="p20c-task"><span class="p20c-k">{text.task}</span><p>{task}</p></div>
+    <div class="p20c-grid">
+      <div class="p20c-pick">
+        <span class="p20c-k">{text.pick}</span>
+        <ul class="p20c-items">
+          {items.map((it) => (
+            <li>
+              <button type="button" class="p20c-item" data-id={it.id} aria-pressed="false">
+                <span class="p20c-box" aria-hidden="true"></span>
+                <span class="p20c-it">{it.t}</span>
+                <span class="p20c-tok" data-tok={it.tok}></span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div class="p20c-side">
+        <div class="p20c-meter">
+          <span class="p20c-k">{text.total}</span>
+          <b data-total></b>
+        </div>
+        <div class="p20c-meter">
+          <span class="p20c-k">{text.signal}</span>
+          <b data-pct></b>
+          <div class="p20c-bar" aria-hidden="true"><i data-fill></i></div>
+          <div class="p20c-legend"><span><i class="u"></i>{text.useful}</span><span><i class="x"></i>{text.noise}</span></div>
+        </div>
+        <div class="p20c-needs">
+          <span class="p20c-k">{text.needs}</span>
+          <ul data-needs>
+            {needs.map((nd) => (<li data-need={nd.id} class={nd.critical ? 'crit' : ''}><i></i>{nd.name}</li>))}
+          </ul>
+        </div>
+      </div>
+    </div>
+    <p class="p20c-say" data-say aria-live="polite"></p>
+    {note && <p class="p20c-note">{note}</p>}
+  </Figure>
+</pr20-composer>
+
+<script>
+  type Item = { id: string; t: string; tok: number; useful: number; covers?: string; on?: boolean };
+  type Need = { id: string; name: string; critical: boolean };
+  type D = { needs: Need[]; items: Item[]; text: Record<string, string>; ideal: string[] };
+
+  class Pr20Composer extends HTMLElement {
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const fmt = (v: number) => Math.round(v).toLocaleString(lang);
+      const pctFmt = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: v < 10 ? 1 : 0 });
+      const on = new Set(d.items.filter((i) => i.on).map((i) => i.id));
+      const start = new Set(on);
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-id]')];
+      this.querySelectorAll<HTMLElement>('[data-tok]').forEach((el) => { el.textContent = fmt(Number(el.dataset.tok)); });
+      const totalEl = this.querySelector('[data-total]')!;
+      const pctEl = this.querySelector('[data-pct]')!;
+      const fill = this.querySelector<HTMLElement>('[data-fill]')!;
+      const sayEl = this.querySelector('[data-say]')!;
+      const needEls = new Map([...this.querySelectorAll<HTMLElement>('[data-need]')].map((el) => [el.dataset.need!, el]));
+
+      const render = () => {
+        let total = 0;
+        const best = new Map<string, number>();
+        d.items.forEach((it) => {
+          if (!on.has(it.id)) return;
+          total += it.tok;
+          if (it.covers) best.set(it.covers, Math.max(best.get(it.covers) ?? 0, it.useful));
+        });
+        const useful = [...best.values()].reduce((a, b) => a + b, 0);
+        const pct = total ? (useful / total) * 100 : 0;
+        btns.forEach((b) => b.setAttribute('aria-pressed', String(on.has(b.dataset.id!))));
+        totalEl.textContent = `${fmt(total)} ${d.text.tok}`;
+        pctEl.textContent = lang.startsWith('tr') ? `%${pctFmt(pct)}` : `${pctFmt(pct)}%`;
+        fill.style.width = `${Math.min(100, pct)}%`;
+        const missingCrit: string[] = [];
+        const missingSoft: string[] = [];
+        d.needs.forEach((nd) => {
+          const ok = best.has(nd.id);
+          needEls.get(nd.id)!.classList.toggle('ok', ok);
+          if (!ok) (nd.critical ? missingCrit : missingSoft).push(nd.name);
+        });
+        const fill_ = (s: string, names: string[]) => s.replace('{names}', names.join(', ')).replace('{total}', fmt(total)).replace('{pct}', pctFmt(pct));
+        let say: string;
+        if (missingCrit.length) say = fill_(d.text.sayMissing, missingCrit);
+        else if (pct < 30) say = fill_(d.text.sayNoisy, []);
+        else if (missingSoft.length) say = fill_(d.text.sayLean, missingSoft);
+        else say = fill_(d.text.sayGood, []);
+        sayEl.textContent = say;
+        this.classList.toggle('is-bad', missingCrit.length > 0);
+      };
+      btns.forEach((b) => b.addEventListener('click', () => {
+        const id = b.dataset.id!;
+        if (on.has(id)) on.delete(id); else on.add(id);
+        render();
+      }));
+      this.querySelector('[data-reset]')!.addEventListener('click', () => { on.clear(); start.forEach((i) => on.add(i)); render(); });
+      this.querySelector('[data-ideal]')!.addEventListener('click', () => { on.clear(); d.ideal.forEach((i) => on.add(i)); render(); });
+      render();
+    }
+  }
+  customElements.define('pr20-composer', Pr20Composer);
+</script>
+
+<style>
+  .p20c-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p20c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p20c-ctl .go { background: var(--ink); color: var(--cream); }
+  .p20c-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p20c-task { border: 2px solid var(--ink); background: var(--paper); padding: 10px 14px; }
+  .p20c-task p { margin: 4px 0 0; font-size: 15px; line-height: 1.5; }
+  .p20c-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 22px; align-items: start; }
+  .p20c-items { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p20c-items li { margin: 0; }
+  .p20c-item { width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; align-items: center; text-align: left; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-sans); font-size: 14px; line-height: 1.35; cursor: pointer; min-height: 44px; }
+  .p20c-item[aria-pressed='true'] { background: #D7EADF; }
+  .p20c-box { width: 14px; height: 14px; border: 2px solid var(--ink); background: var(--paper); box-sizing: border-box; }
+  .p20c-item[aria-pressed='true'] .p20c-box { background: var(--pr); }
+  .p20c-tok { font-family: var(--font-mono); font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .p20c-side { display: flex; flex-direction: column; gap: 18px; }
+  .p20c-meter { display: flex; flex-direction: column; gap: 6px; }
+  .p20c-meter b { font-family: var(--font-mono); font-size: 22px; }
+  .p20c-bar { height: 14px; border: 2px solid var(--ink); background: repeating-linear-gradient(135deg, rgba(184, 50, 63, 0.18) 0 6px, var(--paper) 6px 12px); }
+  .p20c-bar i { display: block; height: 100%; width: 0; background: var(--pr); transition: width 0.5s; }
+  .p20c-legend { display: flex; gap: 14px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11px; }
+  .p20c-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .p20c-legend i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .p20c-legend i.u { background: var(--pr); }
+  .p20c-legend i.x { background: repeating-linear-gradient(135deg, rgba(184, 50, 63, 0.35) 0 3px, var(--paper) 3px 6px); }
+  .p20c-needs ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-family: var(--font-mono); font-size: 12px; }
+  .p20c-needs li { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink-2); }
+  .p20c-needs li i { width: 12px; height: 12px; border: 2px solid #B8323F; display: inline-block; flex-shrink: 0; }
+  .p20c-needs li.ok { color: var(--ink); }
+  .p20c-needs li.ok i { border-color: var(--ink); background: var(--pr); }
+  .p20c-needs li.crit:not(.ok) { color: #B8323F; font-weight: 700; }
+  .p20c-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-left: 4px solid var(--pr); padding-left: 12px; }
+  :global(pr20-composer.is-bad) .p20c-say { border-left-color: #B8323F; }
+  .p20c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p20c-grid { grid-template-columns: 1fr; }
+    .p20c-item { font-size: 13px; }
+  }
+</style>

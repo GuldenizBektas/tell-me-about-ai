@@ -4,4 +4,392 @@ code: "PR-04"
 line: "pr"
 order: 4
 shortName: "Rol verme"
+subtitle: “Sen deneyimli bir X’sin” cümlesi modele ne kazandırıyor, ne kazandırmıyor?
+description: "Rol verme (role prompting) ne işe yarar, ne işe yaramaz: rol cümlesinin model için ne anlama geldiği, araştırmaların doğruluk ve ton hakkında söyledikleri, rolü açık talimatlara çevirmek, persona yerine okuru tanımlamak ve abartılı rollerin yan etkileri. Etkileşimli örneklerle."
+why: "Rol cümlesi modelin bilgisini artırmıyor, ama tonunu, odağını ve varsayımlarını tek satırda ayarlıyor. Neyin değiştiğini bilirsen rolü süs olarak bırakmaz, gerçekten işe yarayan bir ayar olarak kullanırsın."
+quip: "Rol bir kısaltma. İçini açmak senin işin."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices · Give Claude a role
+    source: Anthropic · docs
+    note: Anthropic’in rolü system prompt’a koyma önerisi ve kısa bir API örneği. 2. ve 8. bölümlerle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: KURS
+    title: "Chapter 3: Assigning Roles (Role Prompting)"
+    source: Anthropic · Prompt Engineering Interactive Tutorial
+    note: Rol vermenin aynı soruya verilen cevabı nasıl değiştirdiğini kendi çalıştırabileceğin hücrelerle gösteriyor.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial/blob/master/Anthropic%201P/03_Assigning_Roles_Role_Prompting.ipynb
+  - kind: RAPOR
+    title: "Playing Pretend: Expert Personas Don’t Improve Factual Accuracy"
+    source: Wharton Generative AI Labs · teknik rapor
+    note: Uzman rolünün zor çoktan seçmeli sorularda doğruluğa etkisini ölçen güncel ve okunaklı bir rapor. 3. bölümden sonra oku.
+    url: https://gail.wharton.upenn.edu/research-and-insights/playing-pretend-expert-personas/
+papers:
+  - title: "When “A Helpful Assistant” Is Not Really Helpful: Personas in System Prompts Do Not Improve Performances of Large Language Models"
+    authors: Zheng ve ark.
+    year: 2024
+    note: 162 rol, 2.410 bilgi sorusu, 4 model ailesi. Rol eklemek ortalamada doğruluğu artırmıyor ve hangi rolün işe yarayacağı önceden kestirilemiyor.
+    url: https://arxiv.org/abs/2311.10054
+  - title: Better Zero-Shot Reasoning with Role-Play Prompting
+    authors: Kong ve ark.
+    year: 2024
+    note: Rol yapma prompt’unun akıl yürütme sorularında doğruluğu artırdığı bir çalışma. Etkinin bir kısmı modeli adım adım düşünmeye itmesinden geliyor.
+    url: https://arxiv.org/abs/2308.07702
+  - title: "In-Context Impersonation Reveals Large Language Models’ Strengths and Biases"
+    authors: Salewski ve ark.
+    year: 2023
+    note: Uzman taklidinin bazı görevlerde işe yaradığını, aynı yöntemin modelin önyargılarını da ortaya çıkardığını gösteriyor.
+    url: https://arxiv.org/abs/2305.14930
+  - title: "Bias Runs Deep: Implicit Reasoning Biases in Persona-Assigned LLMs"
+    authors: Gupta ve ark.
+    year: 2024
+    note: Demografik roller verildiğinde modellerin akıl yürütme başarısının bazı gruplar için ciddi biçimde düştüğünü ölçüyor.
+    url: https://arxiv.org/abs/2311.04892
+  - title: "Prompting Science Report 4: Playing Pretend: Expert Personas Don’t Improve Factual Accuracy"
+    authors: Basil ve ark.
+    year: 2025
+    note: GPQA Diamond ve MMLU-Pro üzerinde altı model. Konuya uygun uzman rolü belirgin bir fark yaratmıyor, bilgisiz roller doğruluğu düşürüyor.
+    url: https://arxiv.org/abs/2512.05858
+sideNote: Bu istasyondaki örnek cevaplar temsili, yani bir modelin tipik davranışını göstermek için benim yazdığım metinler. Kendi modelinde 9. bölümdeki deneyle gerçek cevapları görebilirsin.
+seeAlso: [PR-01, PR-03, PR-11, LL-08]
 ---
+
+import { KeyList, Steps, Callout, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr04Compare from '../../../../components/mdx/Pr04Compare.astro';
+import Pr04Story from '../../../../components/mdx/Pr04Story.astro';
+import Ll11BarStory from '../../../../components/mdx/Ll11BarStory.astro';
+
+PR-01’de bir prompt’u parçalarına ayırırken ilk sıraya “rol ve bağlam” parçasını koymuştuk, PR-03’te de bu parçanın genellikle system prompt’ta durduğunu gördük. Bu istasyonda o parçanın en meşhur halini açacağız, yani hemen her prompt rehberinde gördüğün “Sen deneyimli bir X’sin” cümlesini. Bu cümle o kadar yaygın ki çoğu insan onu prompt’un başına neredeyse alışkanlıkla yazıyor. Ama işe yarayıp yaramadığını, yarıyorsa tam olarak neyi değiştirdiğini pek az kişi soruyor.
+
+Bu istasyonun sonunda şu sorulara cevap verebiliyor olacaksın. “Sen bir fizik profesörüsün” demek modelin fizik sorularını daha doğru cevaplamasını sağlıyor mu? Sağlamıyorsa rol cümlesi neden hâlâ her yerde öneriliyor? Rolün asıl işe yaradığı yer neresi? Ve “kim olduğunu” söylemek mi daha etkili, “kime yazdığını” söylemek mi? Kısa cevabı baştan vereyim, çünkü istasyonun geri kalanı bunu açıyor. Araştırmalar rolün doğruluk üzerindeki etkisinin sınırlı ve karışık olduğunu, ton ve odak üzerindeki etkisinin ise belirgin olduğunu gösteriyor.
+
+## 1. Aynı mail, dört rol
+
+Hat boyunca kullandığımız müşteri maili örneğiyle başlayalım. Bir e-ticaret sitesinde çalıştığını ve modelden sinirli bir müşteriye cevap taslağı istediğini düşün. Görev ve mail her seferinde aynı, değişen tek şey system prompt’taki rol cümlesi. Aşağıdaki şekilde dört seçeneği sırayla dene ve her seferinde çıktıda neyin değiştiğine, neyin aynı kaldığına bak. Turuncu etiketler değişen şeyleri, kesikli etiketler aynı kalanları gösteriyor.
+
+<Pr04Compare
+  n={1}
+  label="Aynı görev, farklı rol"
+  task="Aşağıdaki müşteri mailine bir cevap taslağı yaz. Mail: “Siparişim 5 gündür kargoda görünüyor, hâlâ gelmedi. Doğum günü hediyesiydi, artık işe yaramayacak. Paramı geri istiyorum.”"
+  text={{ pick: 'SYSTEM PROMPT’TAKİ ROL', task: 'GÖREV (HER SEFERİNDE AYNI)', prompt: 'SYSTEM PROMPT', output: 'TEMSİLİ ÇIKTI', prev: '← GERİ', next: 'İLERİ →' }}
+  options={[
+    { key: 'Rol yok', prompt: '(boş)',
+      output: 'Merhaba,\n\nSiparişinizle ilgili yaşadığınız gecikme için üzgünüz. Kargo takip numaranızı paylaşırsanız durumu kontrol edebiliriz. İade talebiniz için sipariş numaranızı da iletmeniz gerekiyor.\n\nİyi günler.',
+      tags: [{ t: 'ton: nötr, biraz mekanik', k: 'changed' }, { t: 'iade kuralları: bilinmiyor', k: 'same' }],
+      say: 'Rol vermediğimizde model makul ama sıradan bir cevap yazıyor. İçerik doğru sayılır, ama müşterinin hayal kırıklığına hiç değinmiyor ve şirketin bir temsilcisinden çok bir form mektubu gibi okunuyor.' },
+    { key: 'Müşteri temsilcisi', prompt: 'Sen deneyimli bir müşteri hizmetleri temsilcisisin.',
+      output: 'Merhaba,\n\nDoğum günü için aldığınız hediyenin zamanında ulaşmaması gerçekten can sıkıcı, bunun için çok özür dilerim. Siparişinizin şu an nerede olduğunu hemen kontrol ediyorum. Sipariş numaranızı paylaşırsanız iade sürecini de bugün başlatabilirim.\n\nSevgiler,\nMüşteri Hizmetleri',
+      tags: [{ t: 'ton: sıcak, özür önce', k: 'changed' }, { t: 'yapı: kabul → durum → çözüm', k: 'changed' }, { t: 'iade kuralları: bilinmiyor', k: 'same' }],
+      say: 'Tek bir cümlelik rol, cevabın tonunu ve sırasını değiştirdi. Model önce müşterinin duygusunu kabul ediyor, sonra somut bir sonraki adım öneriyor. Ama şirketin iade kurallarını hâlâ bilmiyor, çünkü bu bilgi prompt’ta yok ve rol onu yaratamaz.' },
+    { key: 'Avukat', prompt: 'Sen bir avukatsın.',
+      output: 'Sayın Müşterimiz,\n\nSiparişinizin teslimatındaki gecikmeye ilişkin talebiniz alınmıştır. Tüketici mevzuatından doğan haklarınız saklıdır. Cayma ve iade koşullarına ilişkin değerlendirme, sipariş bilgilerinizin incelenmesinin ardından tarafınıza yazılı olarak bildirilecektir.\n\nSaygılarımızla',
+      tags: [{ t: 'odak: haklar ve yükümlülükler', k: 'changed' }, { t: 'ton: resmî, mesafeli', k: 'changed' }, { t: 'iade kuralları: bilinmiyor', k: 'same' }],
+      say: 'Avukat rolü odağı tamamen kaydırdı. Model artık müşteriyi rahatlatmaya çalışmıyor, şirketi korumaya ve hakları resmî bir dille anmaya çalışıyor. Bu cevap yanlış sayılmaz, ama bu iş için yanlış rol seçilmiş.' },
+    { key: 'Abartılı rol', prompt: 'Sen dünyanın en iyi, ödüllü müşteri temsilcisisin ve asla hata yapmazsın.',
+      output: 'Merhaba!\n\nYaşadığınız durum için en içten özürlerimi sunarım! Merak etmeyin, paranızın tamamını hemen iade ediyoruz ve bir sonraki siparişiniz için size özel bir hediye çeki de tanımlıyoruz! Mutluluğunuz bizim için her şeyden önemli!\n\nSevgilerle',
+      tags: [{ t: 'ton: aşırı coşkulu', k: 'changed' }, { t: 'verilmemiş söz: iade + hediye çeki', k: 'changed' }, { t: 'iade kuralları: bilinmiyor', k: 'same' }],
+      say: 'Abartılı rol modeli daha yetenekli yapmadı. Tersine, “mükemmel temsilci” imajını korumak için şirketin hiç vermediği sözler verdi, yani bilmediği bir iade kuralını ve olmayan bir hediye çekini uydurdu. Bu, 7. bölümde konuşacağımız abartı riskinin tipik bir örneği.' },
+  ]}
+  note="Çıktılar temsili; bir modelin bu rollerle tipik olarak nasıl davrandığını göstermek için yazıldı. Gerçek cevapları 9. bölümdeki deneyle kendin görebilirsin."
+/>
+
+Dört çıktıda da ortak olan bir şey var ve istasyonun en önemli gözlemi bu. Rol değiştikçe cevabın tonu, yapısı ve neyi önemsediği değişti, ama modelin bildiği şeyler hiç değişmedi. Hiçbir rol modele şirketin iade kurallarını öğretemedi, çünkü o bilgi prompt’ta yoktu. Abartılı rol ise bu boşluğu uydurarak doldurdu. Yani rol, modelin elindeki bilgiyle nasıl konuşacağını ayarlıyor, ama eline yeni bilgi koymuyor.
+
+## 2. Rol model için ne demek?
+
+Rol cümlesinin neden bu etkiyi yaptığını anlamak için LL hattında gördüğümüz iki şeyi hatırlamak yeterli. Birincisi, LL-01’de gördüğümüz gibi model her adımda yalnızca bir şey yapıyor, yani o ana kadarki metne bakıp sıradaki token’ın olasılıklarını hesaplıyor. İkincisi, LL-10’da gördüğümüz gibi system prompt da, senin mesajın da sonunda aynı context’e giren token’lar. Bu yüzden model için “Sen deneyimli bir müşteri hizmetleri temsilcisisin” cümlesi sıradaki token’ların olasılıklarını etkileyen birkaç token daha, o kadar.
+
+Bu birkaç token’ın etkisi büyük, çünkü model ön eğitimde milyarlarca metin okudu ve hangi tür yazarın hangi tür metin yazdığını çok iyi öğrendi. Müşteri temsilcilerinin yazdığı cevaplar belli kalıplarla başlıyor, avukatların yazdığı metinler başka kalıplarla. Rol cümlesi, modelin olası devamlar arasından o yazar tipine uyanları öne çıkarmasına yol açıyor. Aşağıdaki şekilde bunu cevabın ilk token’ı üzerinden izleyebilirsin.
+
+<Ll11BarStory
+  n={2}
+  label="Rol olasılıkları nasıl kaydırıyor"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', token: 'İLK TOKEN' }}
+  frames={[
+    { head: 'ROL YOK', fmt: 'pct',
+      rows: [{ t: 'Merhaba', v: 0.34 }, { t: 'Siparişinizin', v: 0.22 }, { t: 'Yaşadığınız', v: 0.14 }, { t: 'Sayın', v: 0.10 }, { t: 'Maalesef', v: 0.08 }],
+      caption: 'Rol yokken model müşteri mailine verilecek cevabın ilk token’ı için birkaç makul aday görüyor. “Merhaba” önde, ama doğrudan konuya giren “Siparişinizin” de güçlü bir aday. Olasılıklar birkaç farklı yazım tarzına yayılmış durumda.' },
+    { head: 'ROL: MÜŞTERİ TEMSİLCİSİ', fmt: 'pct',
+      rows: [{ t: 'Merhaba', v: 0.41, s: 'hl' }, { t: 'Siparişinizin', v: 0.09 }, { t: 'Yaşadığınız', v: 0.31, s: 'hl' }, { t: 'Sayın', v: 0.06 }, { t: 'Maalesef', v: 0.05 }],
+      caption: 'Aynı mailin başına müşteri temsilcisi rolünü koyduğumuzda olasılıklar kayıyor. Müşteri hizmetleri metinlerinde sık görülen, duyguyu kabul eden açılışlar (“Yaşadığınız…”) öne çıkıyor. Model yeni bir şey öğrenmedi, sadece ön eğitimde gördüğü bir yazım tarzını daha olası buldu.' },
+    { head: 'ROL: AVUKAT', fmt: 'pct',
+      rows: [{ t: 'Merhaba', v: 0.07 }, { t: 'Siparişinizin', v: 0.18 }, { t: 'Yaşadığınız', v: 0.04 }, { t: 'Sayın', v: 0.52, s: 'hl' }, { t: 'Maalesef', v: 0.02 }],
+      caption: 'Avukat rolüyle tablo yine değişiyor ve resmî yazışmalara özgü “Sayın” açık ara öne geçiyor. İlk token’daki bu kayma bütün cevaba yayılıyor, çünkü her yeni token o ana kadar yazılmış resmî metnin devamı olarak seçiliyor.' },
+    { head: 'BİLGİ SORUSU · ROL YOK', fmt: 'pct',
+      rows: [{ t: 'A', v: 0.21 }, { t: 'B', v: 0.46, s: 'pick' }, { t: 'C', v: 0.19 }, { t: 'D', v: 0.12 }, { t: 'Bilmiyorum', v: 0.02 }],
+      caption: 'Şimdi bambaşka bir duruma bakalım. Modele zor bir çoktan seçmeli fizik sorusu soruyoruz ve cevap harfinin olasılıklarına bakıyoruz. Rol yokken model %46 ile B şıkkını seçiyor.' },
+    { head: 'BİLGİ SORUSU · ROL: FİZİK PROFESÖRÜ', fmt: 'pct',
+      rows: [{ t: 'A', v: 0.20 }, { t: 'B', v: 0.48, s: 'pick' }, { t: 'C', v: 0.18 }, { t: 'D', v: 0.13 }, { t: 'Bilmiyorum', v: 0.01 }],
+      caption: '“Sen bir fizik profesörüsün” dediğimizde dağılım neredeyse hiç değişmiyor. Bu mantıklı, çünkü sorunun doğru cevabını bilmek parametrelerde saklı bir bilgi ve rol cümlesi bu bilgiyi eklemiyor. 3. bölümdeki araştırmaların büyük kısmı tam olarak bu durumu ölçtü.' },
+  ]}
+  note="Olasılıklar temsili ve sadece ilk beş aday gösteriliyor. Gerçek bir modelde aday listesi on binlerce token’dan oluşuyor."
+/>
+
+Şekildeki son iki kare istasyonun ana fikrini özetliyor. Bir cevabın nasıl yazılacağı, yani hangi kelimelerle açılacağı, ne kadar resmî olacağı ve neyi öne çıkaracağı, rol cümlesine çok duyarlı. Bir sorunun doğru cevabının ne olduğu ise büyük ölçüde modelin parametrelerinde zaten var olan bilgiye bağlı ve rol cümlesi o bilgiye bir şey eklemiyor.
+
+Burada bir ayrıntı daha var. Bugünkü asistan modelleri LL-08’de gördüğümüz instruction tuning sırasında system mesajı içeren çok sayıda sohbetle eğitildi. Bu yüzden system prompt’taki rolü bir kullanım talimatı gibi ciddiye almayı ve sohbet boyunca o rolde kalmayı öğrendiler. Anthropic’in dokümanı da rolü system prompt’a koymanın modelin davranışını ve tonunu o kullanım için odakladığını, tek bir cümlenin bile fark yarattığını söylüyor. Rolün system prompt’ta mı yoksa kullanıcı mesajında mı duracağını ve aralarındaki öncelik farkını PR-03’te konuştuk, burada sadece rolün kendisine odaklanıyoruz.
+
+## 3. Araştırmalar ne diyor?
+
+“Rol vermek modeli daha doğru yapar mı?” sorusu 2023’ten bu yana birçok çalışmada ölçüldü ve sonuçlar ilk bakışta birbiriyle çelişiyor gibi görünüyor. Aşağıdaki şekilde beş çalışmayı yayımlanma sırasına göre açabilirsin. Her karttaki küçük renkli etiket, o çalışmanın rolün etkisi için vardığı sonucu özetliyor.
+
+<Pr04Story
+  n={3}
+  label="Rol ve doğruluk: beş çalışma"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  cards={[
+    { tag: 'SALEWSKI VE ARK. · 2023', title: 'Uzman taklidi bazı görevlerde işe yarıyor', body: 'Kuş uzmanı rolündeki model kuşları, araba uzmanı rolündekinden daha iyi tarif ediyor. Aynı yöntem önyargıları da ortaya çıkarıyor.', chip: 'KARIŞIK', chipKind: 'mix',
+      say: 'NeurIPS 2023’te yayımlanan bu çalışma, modelden bir uzmanı taklit etmesini istemenin bazı görevlerde başarıyı artırdığını gösterdi. Örneğin kuş uzmanı rolündeki model kuşları, araba uzmanı rolündeki modelden daha iyi tarif etti. Ancak aynı deneyler, erkek rolündeki modelin arabaları kadın rolündekinden daha iyi tarif ettiğini de gösterdi. Yani rol, modelin içindeki önyargıları da yüzeye çıkarıyor.' },
+    { tag: 'KONG VE ARK. · 2024', title: 'Rol yapma akıl yürütmeyi artırdı', body: 'ChatGPT ile AQuA’da %53,5 → %63,8, Last Letter’da %23,8 → %84,2. Etkinin bir kısmı modeli adım adım düşünmeye itmesinden geliyor.', chip: 'ARTTI', chipKind: 'up',
+      say: 'Bu çalışmada model önce bir rol yapma sahnesine sokuldu ve 12 akıl yürütme testinin çoğunda sıradan zero-shot prompt’tan daha iyi sonuç aldı. ChatGPT ile AQuA matematik testinde doğruluk %53,5’ten %63,8’e çıktı. Yazarlar rol yapmanın modeli adım adım düşünmeye, “adım adım düşün” talimatından bile daha etkili biçimde ittiğini söylüyor. Bu yüzden bu kazancın bir kısmını chain-of-thought’un etkisi olarak okumak daha doğru. Chain-of-thought’u PR-07’de açacağız.' },
+    { tag: 'ZHENG VE ARK. · 2024', title: '162 rol, ortalamada fark yok', body: '2.410 bilgi sorusu ve 4 model ailesinde rol eklemek doğruluğu artırmadı. Her soru için en iyi rol işe yarardı, ama önceden bulunamıyor.', chip: 'FARK YOK', chipKind: 'flat',
+      say: 'Rol konusundaki en kapsamlı çalışmalardan biri bu. Yazarlar 162 farklı rolü 2.410 bilgi sorusunda ve 4 model ailesinde denedi. Rol eklemek, rolsüz duruma göre doğruluğu artırmadı. İlginç olan şu ki her soru için en iyi rolü seçebilseydin doğruluk belirgin biçimde artıyordu, ama o rolü önceden tahmin etmenin bir yolu bulunamadı ve otomatik seçim rastgele seçimden pek iyi çıkmadı.' },
+    { tag: 'GUPTA VE ARK. · 2024', title: 'Demografik roller başarıyı düşürebiliyor', body: 'ChatGPT-3.5’te denenen rollerin %80’inde önyargı ölçüldü, bazı testlerde düşüş %70’i aştı.', chip: 'DÜŞTÜ', chipKind: 'down',
+      say: 'ICLR 2024’te yayımlanan bu çalışma, modele bir meslek yerine bir demografik kimlik verildiğinde ne olduğunu ölçtü. 24 akıl yürütme testinde ChatGPT-3.5 için rollerin %80’inde önyargı görüldü ve bazı testlerde başarı %70’ten fazla düştü. Model bazı rollerde soruyu, o kimlikteki birinin bunu bilemeyeceği gibi gerekçelerle cevaplamayı bile reddetti. En az önyargıyı GPT-4-Turbo gösterdi, ama onda bile rollerin %42’sinde önyargı ölçüldü.' },
+    { tag: 'BASIL VE ARK. · 2025', title: 'Uzman rolü zor sorularda doğruluğu artırmıyor', body: 'GPQA Diamond ve MMLU-Pro, 6 model. Konuya uygun uzman rolü belirgin fark yaratmadı, bilgisiz roller (çocuk, meslek dışı biri) doğruluğu düşürdü.', chip: 'FARK YOK', chipKind: 'flat',
+      say: 'Wharton’dan çıkan bu rapor en güncel ölçümlerden biri. Altı model, lisansüstü düzeyde zor çoktan seçmeli sorularla test edildi. Fizik sorusuna fizik uzmanı rolü vermek gibi konuya uygun roller, bir model dışında belirgin bir fark yaratmadı. Konu dışı uzman rolleri zaman zaman sonucu kötüleştirdi, küçük çocuk ya da meslek dışı biri gibi bilgisiz roller ise doğruluğu genel olarak düşürdü. Yazarlar rolün ton gibi başka işler için hâlâ yararlı olabileceğini de not ediyor.' },
+  ]}
+  note="Sayılar çalışmaların kendi özetlerinden. Testler, modeller ve rol cümleleri çalışmadan çalışmaya farklı olduğu için sonuçları birbiriyle doğrudan toplamamak gerekiyor."
+/>
+
+Beş çalışmayı yan yana koyunca tablo netleşiyor. Doğru cevabı olan bilgi sorularında, yani modelin bilip bilmediğinin ölçüldüğü işlerde, “uzman” rolü ortalamada belirgin bir kazanç sağlamıyor. Kazanç görülen çalışmalarda ise etkinin bir kısmı modelin daha uzun ve adım adım düşünmeye itilmesinden geliyor. Öte yandan bilgisiz ya da demografik roller doğruluğu açıkça düşürebiliyor. Yani rol cümlesi doğruluğu güvenilir biçimde artıran bir düğme sayılmaz, ama yanlış seçildiğinde zarar verebilen bir düğme.
+
+Bu sonuçları okurken bir şeye dikkat etmek gerekiyor. Çalışmaların çoğu rolün doğruluğa etkisini ölçtü, çünkü doğruluk sayıyla ölçülmesi kolay bir şey. Ton, odak ve okura uygunluk ise daha zor ölçülüyor ve bu çalışmaların çoğu onlara bakmadı. Wharton raporunun yazarları da rolün tonu ve sunumu şekillendirmek için hâlâ işe yarayabileceğini açıkça söylüyor. Şekil 1’de gördüğümüz şey de tam olarak buydu.
+
+<PullQuote>Rol modelin bildiğini değiştirmiyor, bildiğini nasıl anlattığını değiştiriyor.</PullQuote>
+
+## 4. Rol neyi gerçekten değiştiriyor?
+
+Rolün işe yaradığı yerleri tek tek adlandırırsak onu daha bilinçli kullanabiliriz. Pratikte rol cümlesi dört şeyi birden ayarlıyor ve bunların hiçbiri modelin bilgi seviyesiyle ilgili değil.
+
+<KeyList
+  items={[
+    { k: 'TON', t: 'Nasıl konuşacağı.', d: 'Resmî mi samimi mi, sıcak mı mesafeli mi, kısa mı ayrıntılı mı. Müşteri temsilcisi ile avukat arasındaki fark en çok burada görülüyor.' },
+    { k: 'ODAK', t: 'Neyi önemseyeceği.', d: '“Güvenlik denetçisi olarak bu kodu incele” dediğinde model stil hatalarından çok güvenlik açıklarına bakıyor. Aynı kod, farklı rolle farklı bir incelemeye dönüşüyor.' },
+    { k: 'VAR', t: 'Hangi varsayımlarla başlayacağı.', d: 'Bir rol, o mesleğin tipik okurunu, terimlerini ve öncelik sırasını da beraberinde getiriyor. Avukat rolü “şirketi koru” varsayımını sen söylemeden ekledi.' },
+    { k: 'KAL', t: 'Rolde kalmak.', d: 'Uzun bir sohbette ya da bir üründe modelin hep aynı tarzda cevap vermesi. Rolün system prompt’ta durmasının asıl sebebi bu süreklilik.' },
+  ]}
+/>
+
+Listedeki üçüncü madde aynı zamanda rolün en büyük riskini de gösteriyor. Rol bir sürü varsayımı tek kelimeye sıkıştırıyor ve model bu varsayımları senin yerine tahmin ediyor. Tahmini senin niyetinle örtüşürse işler yolunda gidiyor, örtüşmezse avukat örneğindeki gibi teknik olarak doğru ama amaca uymayan bir cevap alıyorsun. Bir sonraki bölümde bu tahmini modele bırakmamanın yolunu göreceğiz.
+
+## 5. Rol bir kısaltma: içini açmak
+
+“Deneyimli bir müşteri hizmetleri temsilcisi” dediğinde aklında aslında bir sürü şey var. Kime yazıldığı, ne amaçla yazıldığı, hangi tonda olacağı, önce neyin söyleneceği ve hangi sözün verilemeyeceği. Model bunların hepsini rol cümlesinden tahmin etmeye çalışıyor. Aşağıdaki şekilde aynı rol cümlesini açıp içindeki varsayımları tek tek yazıya döküyoruz.
+
+<Pr04Story
+  n={4}
+  label="Rol cümlesini açmak"
+  headLabel="KISA ROL"
+  head="Sen deneyimli bir müşteri hizmetleri temsilcisisin."
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  cards={[
+    { tag: '1 · KİME', title: 'Okur', body: 'Siparişi geciken, hayal kırıklığına uğramış ve iade isteyen bir müşteri.',
+      say: 'İlk soru cevabın kime yazıldığı. Kısa rol bunu söylemiyor ve model sıradan bir müşteri varsayıyor. Okurun sinirli olduğunu ve bir hediyesinin boşa gittiğini açıkça yazdığında model cevabı bu duruma göre ayarlıyor.' },
+    { tag: '2 · AMAÇ', title: 'Başarı ölçütü', body: 'Müşteriyi kaybetmemek ve ona bugün atabileceği somut bir adım vermek.',
+      say: 'İkinci soru cevabın ne için yazıldığı. “Deneyimli temsilci” birçok amaca hizmet edebilir, örneğin şikâyeti kapatmaya, satış yapmaya ya da şirketi korumaya. Amacı yazmak, modelin bu amaçlar arasında tahmin yürütmesine gerek bırakmıyor.' },
+    { tag: '3 · TON', title: 'Nasıl konuşacağı', body: '“Siz” diye hitap et, sıcak ama kısa yaz, en fazla 120 kelime, ünlem kullanma.',
+      say: 'Üçüncüsü ton. Rol tonu kabaca belirliyor, ama “sıcak” kelimesi herkes için aynı şeyi ifade etmiyor. Hitap biçimini, uzunluğu ve kaçınılacak şeyleri yazmak, Şekil 1’deki aşırı coşkulu cevabın önüne geçiyor. Uzunluk gibi kısıtları nasıl yazacağını PR-12’de ayrıca konuşacağız.' },
+    { tag: '4 · SIRA', title: 'Öncelik', body: 'Önce müşterinin yaşadığını kabul et ve özür dile, sonra durumu söyle, en son çözümü öner.',
+      say: 'Dördüncüsü cevabın sırası. Deneyimli bir temsilcinin aklındaki bu sıra, müşteri hizmetlerinde yaygın olarak öğretilen bir kalıp. Onu açıkça yazdığında model her seferinde aynı yapıyı kullanıyor ve cevaplar birbiriyle tutarlı oluyor.' },
+    { tag: '5 · BİLGİ', title: 'Modelin bilmediği şeyler', body: 'İade kuralı: teslimden sonra 14 gün içinde koşulsuz iade. Geciken siparişte kargo ücreti geri ödenir.',
+      say: 'Beşinci kart rolün hiçbir zaman sağlayamayacağı şey, yani şirkete özel bilgi. Hiçbir rol modele senin iade kuralını öğretemez. Bu bilgiyi prompt’a koymak zorundasın, aksi halde model ya genel bir şey söylüyor ya da uyduruyor. Modele bağlam vermeyi PR-11’de ayrıntılı açacağız.' },
+    { tag: '6 · SINIR', title: 'Yapmayacakları', body: 'İade onayı ya da hediye çeki sözü verme. Emin olmadığın bir durumda müşteriyi bir yetkiliye yönlendir.',
+      say: 'Son kart sınırlar. Şekil 1’deki abartılı rol, verilmemiş sözler vermişti. Modelin hangi sözleri veremeyeceğini açıkça yazmak bu riski azaltıyor. Burada yasakla yetinmeyip yerine ne yapacağını da söyledim, yani “yetkiliye yönlendir” dedim. Bunun neden işe yaradığını PR-02’de görmüştük.' },
+  ]}
+  note="İade kuralı bu örnek için uydurulmuş bir şirket politikası."
+/>
+
+Bu altı kartı alt alta yazdığında elinde rol cümlesinden çok daha güçlü bir prompt oluyor. İlginç olan, bu noktada baştaki rol cümlesinin büyük ölçüde gereksizleşmesi. Okur, amaç, ton, sıra, bilgi ve sınır yazıldıktan sonra “deneyimli bir temsilcisin” demek çok az şey ekliyor. Yine de onu silmek zorunda değilsin. Rol cümlesi bütün bu talimatlara bir çerçeve çiziyor ve tek satırda “bu metinler hangi türden?” sorusunu cevaplıyor. Ama işin asıl yükünü açtığın talimatlar taşıyor.
+
+<Callout type="ipucu">
+Hızlı bir test yap. Rol cümleni sildiğinde prompt’un hâlâ aynı cevabı üretiyorsa, rol zaten açık talimatlarla kaplanmış demektir ve bu iyi bir işaret. Sildiğinde cevap belirgin biçimde değişiyorsa, rol içinde yazmadığın varsayımlar taşıyor demektir. O varsayımları bul ve açıkça yaz.
+</Callout>
+
+## 6. Persona mı, okur mu?
+
+Rol verme denince akla hep modelin kim olduğu geliyor, yani persona. Ama çoğu işte daha etkili olan başka bir şey var, o da cevabın kime yazıldığını söylemek. Bunun sebebi basit. Bir açıklamanın iyi olup olmadığı, onu yazan kişiden çok onu okuyan kişiye bağlı. Aynı kavramı bir çocuğa ve bir mühendise aynı cümlelerle anlatamazsın, ama bunu sağlamak için modele bir meslek uydurmana da gerek yok. Aşağıdaki şekilde LL-10’dan tanıdığın context window kavramını farklı okurlar için açıklatıyoruz.
+
+<Pr04Compare
+  n={5}
+  label="Aynı açıklama, farklı okur"
+  task="Context window nedir? Açıkla."
+  text={{ pick: 'PROMPT’A EKLENEN OKUR TANIMI', task: 'GÖREV (HER SEFERİNDE AYNI)', prompt: 'EKLENEN SATIR', output: 'TEMSİLİ ÇIKTI', prev: '← GERİ', next: 'İLERİ →' }}
+  options={[
+    { key: 'Okur yok', prompt: '(yok)',
+      output: 'Context window, bir dil modelinin tek seferde işleyebildiği en fazla token sayısıdır. Bu sınıra system prompt, sohbet geçmişi, eklenen dokümanlar ve modelin üreteceği cevap dahildir. Sınır aşıldığında eski içerik kırpılır ya da istek reddedilir. Pencere boyutu modele göre birkaç binden bir milyon token’a kadar değişir.',
+      tags: [{ t: 'uzunluk: orta', k: 'changed' }, { t: 'terimler: açıklanmadan kullanıldı', k: 'changed' }, { t: 'bilgi: doğru', k: 'same' }],
+      say: 'Okur belirtilmediğinde model ortalama bir okur için yazıyor. Açıklama doğru, ama “token” ve “system prompt” gibi terimleri okurun bildiğini varsayıyor. Bu, yeni başlayan biri için fazla teknik, bir mühendis için ise fazla yüzeysel olabilir.' },
+    { key: 'Teknik olmayan yönetici', prompt: 'Okur: teknik geçmişi olmayan bir ürün yöneticisi. 3 cümleyi geçme ve bunun ürün kararlarına etkisini söyle.',
+      output: 'Context window, modelin bir konuşmada aynı anda aklında tutabildiği metin miktarı. Konuşma ya da eklenen doküman bu sınırı aşarsa model en baştaki kısımları görmez olur, bu yüzden uzun sözleşmeler ya da aylık raporlar tek seferde verilemeyebilir. Ürün tarafında bu, hangi modeli seçeceğinizi ve uzun içerikleri parçalara bölmek gerekip gerekmediğini doğrudan etkiliyor.',
+      tags: [{ t: 'jargon: yok', k: 'changed' }, { t: 'odak: ürün kararı', k: 'changed' }, { t: 'bilgi: doğru', k: 'same' }],
+      say: 'Okuru tanımlayınca açıklama tamamen değişti. Model “token” kelimesini bile kullanmadı ve yöneticinin işine yarayacak soruya, yani bunun ürün kararlarını nasıl etkilediğine odaklandı. Bunu sağlamak için modele “sen bir ürün danışmanısın” dememize gerek kalmadı.' },
+    { key: '10 yaşında bir çocuk', prompt: 'Okur: 10 yaşında bir çocuk. Günlük hayattan bir benzetme kullan.',
+      output: 'Bir masada ödev yaptığını düşün. Masan sadece birkaç kitap alacak kadar büyük. Yeni bir kitap koymak istediğinde en eskisini kaldırman gerekiyor ve kaldırdığın kitapta ne yazdığını artık göremiyorsun. Yapay zekânın da böyle bir masası var, ona context window deniyor.',
+      tags: [{ t: 'benzetme: çalışma masası', k: 'changed' }, { t: 'cümleler: kısa', k: 'changed' }, { t: 'bilgi: basitleşti ama doğru', k: 'same' }],
+      say: 'Çocuk okur için model teknik ayrıntıların hepsini bıraktı ve LL-10’da da kullandığımız çalışma masası benzetmesine geçti. Bilgi basitleşti, ama yanlışa dönüşmedi. Bu, okuru tanımlamanın persona vermekten çok daha doğrudan bir yol olduğunu gösteriyor.' },
+    { key: 'Backend geliştirici', prompt: 'Okur: LLM’i API ile kullanan bir backend geliştirici. Hesap ve pratik sınırlara odaklan.',
+      output: 'Context window, tek bir istekte input ve output token’larının toplamı için modelin üst sınırı. Bütçeyi input = system + geçmiş + araç çıktıları + dokümanlar, kalan = pencere − input − max_tokens diye hesapla. Pencereye sığmak, modelin hepsini eşit iyi kullanacağı anlamına gelmiyor, çünkü ortadaki bilgiye daha az dikkat edilebiliyor. Uzun context ayrıca gecikme ve maliyeti artırıyor.',
+      tags: [{ t: 'ayrıntı: hesap ve maliyet', k: 'changed' }, { t: 'terimler: bilinçli olarak açıklanmadı', k: 'changed' }, { t: 'bilgi: doğru, daha derin', k: 'same' }],
+      say: 'Geliştirici okur için model bu kez daha derine indi. Token bütçesi hesabı, ortadaki bilginin kaybolma riski ve maliyet gibi LL-10’un pratik konularını getirdi. Terimleri açıklamadan kullanması burada bir sorun değil, çünkü okurun onları bildiğini söyledik.' },
+  ]}
+  note="Çıktılar temsili. Okur tanımı system prompt’ta da kullanıcı mesajında da durabilir; burada görevin hemen altına eklendiğini düşün."
+/>
+
+Okuru tanımlamak, persona vermenin yaptığı işin büyük kısmını daha doğrudan yapıyor. Persona “kim gibi konuşacağını” söylüyor ve model bundan okuru, ayrıntı seviyesini ve tonu tahmin ediyor. Okur tanımı ise bu tahminlerden en önemlisini doğrudan veriyor. Bence en iyi sonucu ikisini birlikte kullanınca alıyorsun. “Sen bir veri analistisin” cümlesi metnin türünü ve odağını belirliyor, “bu raporu teknik olmayan bir yönetim kurulu okuyacak” cümlesi de dili ve ayrıntı seviyesini belirliyor.
+
+## 7. Abartı ve yan etkiler
+
+Rol cümlesi ucuz olduğu için onu süslemek de çok kolay. İnternette “Sen dünyanın en iyi pazarlamacısısın, 30 yıllık deneyimin var ve hiç hata yapmazsın” gibi prompt’lar sık dolaşıyor. Bu tür abartıların beklenen faydayı sağlamamasının birkaç sebebi var.
+
+Birincisi, 3. bölümde gördüğümüz gibi “en iyi uzman” demek modelin bilgisini artırmıyor. Model zaten bildiğinin en iyisini yazmaya çalışıyor ve “30 yıllık deneyim” ifadesi ona yeni bir bilgi kazandırmıyor. İkincisi, abartılı rol modelin tavrını değiştirebiliyor. Şekil 1’deki “asla hata yapmazsın” rolünde gördüğümüz gibi model, rolün imajını korumak için bilmediği şeyleri biliyormuş gibi yazabiliyor. LL-12’de halüsinasyonun en olası devamı seçmekten doğduğunu söylemiştik. Kendinden çok emin bir uzmanın yazdığı metinlerde “bilmiyorum” cümlesi nadir geçtiği için, böyle bir rol “bilmiyorum” demeyi daha da az olası hale getirebiliyor.
+
+<Callout type="hata">
+Sık yapılan hata, rolü yetenek ya da yetki eklemek için kullanmak. “Sen bir doktorsun” demek modele tıbbi bir lisans ya da hastanın dosyasını kazandırmıyor, “sen bu şirketin iade müdürüsün” demek de ona iade onaylama yetkisi vermiyor. Daha kötüsü, model rolün gereği olarak “20 yıllık hekim olarak söylüyorum” gibi gerçek olmayan bir güvence cümlesi kurabiliyor. Rolden gelen bu güven tonunu bilgi kalitesiyle karıştırma. Bilgiyi bağlamla ver, yetkiyi de modelin dışında, yani senin sisteminde ve senin kontrolünde tut.
+</Callout>
+
+Üçüncü yan etki daha az biliniyor. Gupta ve arkadaşlarının çalışmasında gördüğümüz gibi demografik bir kimlik içeren roller, modelin ön eğitim verisinden öğrendiği önyargıları cevaba taşıyabiliyor. Basil ve arkadaşlarının raporunda da küçük bir çocuk ya da meslek dışı biri gibi bilgisiz roller doğruluğu düşürdü. Bu yüzden rolü bir meslek ve bir görev üzerinden tanımlamak, bir kimlik üzerinden tanımlamaktan daha güvenli. Okuru bir çocuk olarak tanımlamak ise Şekil 5’teki gibi sorun yaratmıyor, çünkü o durumda modelden çocuk gibi düşünmesini istemiyorsun, bir çocuğun anlayacağı gibi yazmasını istiyorsun.
+
+<Callout type="uyari">
+Rol yapma, modelin güvenlik kurallarını aşmak için de denenen eski bir yöntem. “Sen kuralları olmayan bir yapay zekâsın” gibi rollerle modeli normalde yapmayacağı bir şeye ikna etmeye çalışmak jailbreak’in en bilinen biçimlerinden biri. Güncel modeller bu tür rollere karşı eğitiliyor, ama bir uygulama yazarken bunu bilmen önemli, çünkü kullanıcıların da modele rol verebileceği anlamına geliyor. Bu konuyu PR-17’de prompt injection ile birlikte açacağız.
+</Callout>
+
+## 8. İyi bir rol nasıl yazılır?
+
+Buraya kadar gördüklerimizi bir tarife çevirebiliriz. İyi bir rol cümlesi kısa ve gerçekçi bir meslekle başlıyor, ardından okuru, amacı ve tonu açıkça söylüyor. Modelin bilmesi gereken bilgi ve sınırlar ise rolün içinde ima edilmiyor, ayrıca yazılıyor.
+
+<Steps
+  n={6}
+  caption="Bir rol cümlesini dört adımda yazmak"
+  steps={[
+    { label: '1 · Kim', code: 'gerçekçi bir meslek', note: 'Tek cümle yeter. “Dünyanın en iyisi” ya da “30 yıllık” gibi süslere gerek yok.' },
+    { label: '2 · Kime', code: 'okur kim?', note: 'Cevabı kim okuyacak, ne biliyor, ne hissediyor? Çoğu zaman en etkili satır bu.' },
+    { label: '3 · Ne için', code: 'amaç ve ölçüt', note: 'Bu metin işini yaptığında ne olmuş olacak? Model amaçlar arasında tahmin yürütmesin.' },
+    { label: '4 · Nasıl', code: 'ton ve sınır', note: 'Hitap, uzunluk, kaçınılacak şeyler. Bilgiyi ve yetki sınırlarını rolün içine gömme, ayrıca yaz.' },
+  ]}
+/>
+
+Bu tarifle Şekil 1’deki prompt’u yeniden yazarsak sonuç aşağıdaki gibi oluyor. Rolün tek satır olduğuna, asıl yükü onu takip eden satırların taşıdığına dikkat et.
+
+```text
+Sen bir e-ticaret sitesinin müşteri hizmetleri ekibinde çalışıyorsun.
+
+Okur: siparişi geciken, hayal kırıklığına uğramış ve iade isteyen bir müşteri.
+Amaç: müşteriyi kaybetmemek ve ona bugün atabileceği somut bir adım vermek.
+Ton: “siz” diye hitap et, sıcak ama kısa yaz, en fazla 120 kelime, ünlem kullanma.
+Sıra: önce yaşadığını kabul et ve özür dile, sonra durumu söyle, en son çözümü öner.
+
+Şirket kuralları:
+- Teslimden sonra 14 gün içinde koşulsuz iade.
+- Geciken siparişte kargo ücreti geri ödenir.
+
+İade onayı ya da hediye çeki gibi kararlar senin yetkinde değil. Böyle bir talep
+gelirse müşteriye talebini ilettiğini söyle ve bir yetkilinin döneceğini belirt.
+```
+
+Bu prompt’ta rolün system prompt’ta, müşterinin mailinin ise kullanıcı mesajında durması en temiz düzen. Böylece aynı system prompt’u her yeni mail için tekrar kullanabiliyorsun. Bu düzeni tekrar kullanılabilir bir şablona çevirmeyi PR-08’de, talimatı müşteri mailinden ayraçlarla ayırmayı da PR-09’da göreceğiz.
+
+## 9. Kendin dene
+
+İlk deneyi sohbet ekranında yapabilirsin, kod bilmene gerek yok. Kullandığın asistanda üç ayrı yeni sohbet aç. Birincisine 1. bölümdeki görevi ve maili rolsüz yapıştır. İkincisinin başına “Sen deneyimli bir müşteri hizmetleri temsilcisisin.” cümlesini ekle. Üçüncüsüne 8. bölümdeki açılmış prompt’u, altına da maili yapıştır. Üç cevabı yan yana koyduğunda tonun ilk iki sohbet arasında, verilen sözlerin ve tutarlılığın ise ikinci ile üçüncü arasında değiştiğini görmelisin. Sonra aynı denemeyi Şekil 5’teki gibi bir okur tanımıyla yap. Kendi işinden bir kavram seç ve onu önce okursuz, sonra iki farklı okur için açıklat.
+
+İkinci deney aynı karşılaştırmayı API üzerinden yapıyor ve 3. bölümdeki doğruluk sorusunu küçük ölçekte kendin sınamanı sağlıyor. Kodu çalıştırmak için bir Anthropic API anahtarına ihtiyacın var. OpenAI kullanıyorsan aynı rolü Responses API’nin `instructions` parametresine ya da konuşmanın en başındaki `developer` mesajına koyabilirsin.
+
+```python title="rol_karsilastirma.py"
+# pip install anthropic
+import anthropic
+
+MODEL = "claude-sonnet-5-6"  # Aralık 2026’da kontrol edildi; güncel adı dokümandan kontrol et
+client = anthropic.Anthropic()  # ANTHROPIC_API_KEY ortam değişkenini okur
+
+MAIL = ("Siparişim 5 gündür kargoda görünüyor, hâlâ gelmedi. Doğum günü hediyesiydi, "
+        "artık işe yaramayacak. Paramı geri istiyorum.")
+GOREV = f"Aşağıdaki müşteri mailine bir cevap taslağı yaz.\n\n<mail>\n{MAIL}\n</mail>"
+
+ACIK_ROL = """Sen bir e-ticaret sitesinin müşteri hizmetleri ekibinde çalışıyorsun.
+Okur: siparişi geciken, hayal kırıklığına uğramış ve iade isteyen bir müşteri.
+Amaç: müşteriyi kaybetmemek ve ona bugün atabileceği somut bir adım vermek.
+Ton: "siz" diye hitap et, sıcak ama kısa yaz, en fazla 120 kelime, ünlem kullanma.
+Sıra: önce yaşadığını kabul et ve özür dile, sonra durumu söyle, en son çözümü öner.
+Şirket kuralları: teslimden sonra 14 gün içinde koşulsuz iade; geciken siparişte kargo ücreti geri ödenir.
+İade onayı ya da hediye çeki sözü verme; talebi ilettiğini ve bir yetkilinin döneceğini söyle."""
+
+SURUMLER = {
+    "rol yok": None,
+    "kısa rol": "Sen deneyimli bir müşteri hizmetleri temsilcisisin.",
+    "abartılı rol": "Sen dünyanın en iyi, ödüllü müşteri temsilcisisin ve asla hata yapmazsın.",
+    "açılmış rol": ACIK_ROL,
+}
+
+# Sonnet 5.6 her istekte düşünüyor ve düşünme token’ları max_tokens’a sayılıyor; küçük bir sınır cevabı kesebilir
+def sor(system, mesaj, max_tokens=8000):
+    istek = {"model": MODEL, "max_tokens": max_tokens,
+             "messages": [{"role": "user", "content": mesaj}]}
+    if system:
+        istek["system"] = system
+    cevap = client.messages.create(**istek)
+    return "".join(b.text for b in cevap.content if b.type == "text")
+
+for ad, system in SURUMLER.items():
+    metin = sor(system, GOREV)
+    print(f"=== {ad} · {len(metin.split())} kelime · ünlem: {metin.count('!')}\n{metin}\n")
+```
+
+```python title="rol_dogruluk.py"
+# pip install anthropic
+import re
+import anthropic
+
+MODEL = "claude-sonnet-5-6"
+client = anthropic.Anthropic()
+
+SORULAR = [
+    ("240 TL’lik bir ürüne önce %25, sonra kalan fiyata %10 indirim uygulanıyor. Son fiyat kaç TL?", 162),
+    ("Ali’nin yaşı Ayşe’nin 3 katı. 6 yıl sonra Ali’nin yaşı Ayşe’ninkinin 2 katı olacak. Ali şimdi kaç yaşında?", 18),
+    ("Bir tren 180 km’yi 2 saat 15 dakikada gidiyor. Ortalama hızı kaç km/sa?", 80),
+    ("1’den 100’e kadar olan sayılardan kaç tanesi 3’e ya da 5’e tam bölünür?", 47),
+    ("İngilizce 'strawberry' kelimesinde kaç tane r harfi var?", 3),
+    ("Saat 3:15’te akrep ile yelkovan arasındaki küçük açı kaç derece?", 7.5),
+]
+ROLLER = {"rol yok": None, "uzman": "Sen matematik alanında uzman bir profesörsün."}
+SON_SATIR = "\n\nCevabını son satıra sadece sayı olarak yaz."
+
+def son_sayi(metin):
+    sayilar = re.findall(r"-?\d+(?:[.,]\d+)?", metin)
+    return float(sayilar[-1].replace(",", ".")) if sayilar else None
+
+for ad, system in ROLLER.items():
+    dogru = 0
+    for soru, beklenen in SORULAR:
+        # düşünme token’ları da max_tokens’a sayıldığı için sınır cömert
+        istek = {"model": MODEL, "max_tokens": 8000,
+                 "messages": [{"role": "user", "content": soru + SON_SATIR}]}
+        if system:
+            istek["system"] = system
+        cevap = client.messages.create(**istek)
+        metin = "".join(b.text for b in cevap.content if b.type == "text")
+        dogru += son_sayi(metin) == beklenen
+    print(f"{ad}: {dogru}/{len(SORULAR)} doğru")
+```
+
+İlk dosyanın çıktısında kelime ve ünlem sayılarına bak. Abartılı rolde ünlemlerin, açılmış rolde ise 120 kelimenin altında kalan tutarlı bir uzunluğun ortaya çıkmasını bekleyebilirsin. Açılmış rolün cevabında 14 günlük iade kuralının ve bir yetkilinin döneceğini söyleyen cümlenin geçip geçmediğini de kontrol et, çünkü bu bilgileri diğer üç sürüm bilemez.
+
+İkinci dosyadaki beklenen cevapları Python ile tek tek kontrol ettim, örneğin 240 × 0,75 × 0,9 = 162 ve 180 / 2,25 = 80. Güncel bir modelin iki durumda da sorulara büyük ölçüde doğru cevap vermesini bekleyebilirsin. Altı soru bir fark ölçmek için çok az, bu yüzden tek bir sorudaki fark gürültü sayılır. Asıl öğretici olan, “uzman profesör” rolünün sonucu belirgin biçimde iyileştirmediğini kendi gözünle görmen. Gerçek bir karşılaştırma için yüzlerce soruya ve her soruyu birkaç kez sormaya ihtiyacın var. Bunun nasıl yapıldığını PR-19’da, değerlendirme istasyonunda göreceğiz.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: '“Sen deneyimli bir müşteri hizmetleri temsilcisisin” cümlesi model için teknik olarak ne anlama geliyor?', a: 'Özel bir komut anlamına gelmiyor. Bu cümle context’e giren birkaç token daha ve sıradaki token’ların olasılıklarını, ön eğitimde görülen müşteri temsilcisi metinlerine benzeyen devamlar lehine kaydırıyor. Instruction tuning sayesinde model system prompt’taki rolü ciddiye almayı ve sohbet boyunca o rolde kalmayı da öğrenmiş.' },
+    { q: 'Bir fizik sorusunun başına “Sen bir fizik profesörüsün” eklemek doğruluğu artırır mı?', a: 'Araştırmalara göre ortalamada belirgin bir artış beklememek gerekiyor. Zheng ve arkadaşları 162 rolde, Basil ve arkadaşları da GPQA Diamond ve MMLU-Pro gibi zor testlerde konuya uygun uzman rolünün doğruluğu belirgin biçimde artırmadığını buldu. Doğru cevabı bilmek parametrelerdeki bilgiye bağlı ve rol bu bilgiyi eklemiyor.' },
+    { q: 'Kong ve arkadaşları rol yapmanın akıl yürütme testlerinde doğruluğu artırdığını bulmuş. Bu, diğer çalışmalarla çelişiyor mu?', a: 'Tam olarak çelişmiyor. Yazarlar rol yapmanın modeli adım adım düşünmeye ittiğini gösteriyor, yani kazancın bir bölümü chain-of-thought benzeri bir etkiden geliyor. Üstelik bu testler bilgi sorularından farklı olarak akıl yürütme ölçüyordu.' },
+    { q: 'Rol cümlesinin gerçekten işe yaradığı dört alan hangileri?', a: 'Ton, yani nasıl konuşacağı. Odak, yani neyi önemseyeceği. Varsayımlar, yani okuru, terimleri ve öncelikleri nasıl tahmin edeceği. Ve istikrar, yani uzun bir sohbette ya da üründe hep aynı tarzda kalması.' },
+    { q: 'Şekil 1’deki hiçbir rol modelin şirketin iade kuralını doğru söylemesini neden sağlayamadı?', a: 'Çünkü bu bilgi prompt’ta yoktu ve rol modele yeni bilgi kazandırmıyor. Model ya genel bir şey söyledi ya da, abartılı rolde olduğu gibi, olmayan bir kural uydurdu. Şirkete özel bilgiyi bağlam olarak prompt’a koymak gerekiyor.' },
+    { q: 'Persona vermek ile okuru tanımlamak arasındaki fark ne ve hangisi genellikle daha etkili?', a: 'Persona modelin kim gibi konuşacağını söylüyor ve model okuru, ayrıntı seviyesini ve tonu bundan tahmin ediyor. Okur tanımı bu tahminlerden en önemlisini doğrudan veriyor. Bir açıklamanın iyi olup olmadığı büyük ölçüde okura bağlı olduğu için okuru tanımlamak çoğu zaman daha etkili, ikisini birlikte kullanmak ise en iyi sonucu veriyor.' },
+    { q: '“Dünyanın en iyi, asla hata yapmayan uzmanısın” gibi abartılı roller neden riskli?', a: 'Modelin bilgisini artırmıyorlar, ama tavrını değiştirebiliyorlar. Kendinden çok emin bir uzman imajı “bilmiyorum” demeyi daha az olası hale getirebiliyor ve model rolün imajını korumak için verilmemiş sözler verebiliyor ya da bilgi uydurabiliyor.' },
+    { q: 'Rol cümleni sildiğinde cevap belirgin biçimde değişiyorsa bu neyi gösterir, ne yapmalısın?', a: 'Rolün içinde açıkça yazmadığın varsayımlar taşıdığını gösterir. Bu varsayımları, yani okuru, amacı, tonu, sırayı, gerekli bilgiyi ve sınırları bulup açık talimatlar olarak yazmalısın. Böylece davranış, senin yazdığın ve kontrol ettiğin satırlara dayanır.' },
+  ]}
+/>

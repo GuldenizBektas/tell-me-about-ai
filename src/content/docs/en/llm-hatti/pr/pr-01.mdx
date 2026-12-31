@@ -4,4 +4,368 @@ code: "PR-01"
 line: "pr"
 order: 1
 shortName: "Prompt anatomy"
+subtitle: What parts is a prompt made of, and how does the model see those parts?
+description: "The six parts of a prompt (role and context, task, input data, example, output format, constraints), turning a bad prompt into a good one piece by piece, how the parts are split across system and user messages in the API, why a prompt is really just tokens in the context for the model, and a map of the Prompt & Context line. With interactive examples."
+quip: "The model reads what’s on the desk, not what’s in your head."
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompt engineering overview
+    source: Anthropic · Claude documentation
+    note: The landing page of Anthropic’s prompting guide. We’ll come back to its subpages often in this line; for now, skimming the table of contents is enough.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview
+  - kind: COURSE
+    title: "Prompt Engineering Interactive Tutorial · Chapter 9: Complex Prompts from Scratch"
+    source: Anthropic · GitHub course
+    note: Builds a complex prompt from a ten-part skeleton. It’s a more detailed version of the six parts in section 2 of this station, so read it after section 2. The course was written for models that have since been retired and is no longer maintained (the repo is being archived in December 2026). The skeleton is still a good thinking tool, but follow the current guide for model-specific details.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial/blob/master/Anthropic%201P/09_Complex_Prompts_from_Scratch.ipynb
+  - kind: DOCS
+    title: Prompt engineering
+    source: OpenAI · API documentation
+    note: Says a developer message generally contains Identity, Instructions, Examples and Context sections. Good for seeing how a different provider arrives at the same idea.
+    url: https://developers.openai.com/api/docs/guides/prompt-engineering
+  - kind: GUIDE
+    title: Elements of a Prompt
+    source: DAIR.AI · Prompt Engineering Guide
+    note: A short, plain page that splits a prompt into four elements (instruction, context, input data, output indicator).
+    url: https://www.promptingguide.ai/introduction/elements
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown et al.
+    year: 2020
+    note: The GPT-3 paper. It brought the idea of describing a task without changing any weights, using only instructions and examples written into the prompt, to a wide audience. More in PR-06.
+    url: https://arxiv.org/abs/2005.14165
+sideNote: The part names in this station aren’t a standard. Anthropic’s course counts ten parts, OpenAI’s guide four, and DAIR.AI’s guide four as well. They’re all after answers to the same questions; they just group those questions differently.
+seeAlso: [LL-06, LL-08, LL-10, PR-02, PR-03, PR-20]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr01Anatomy from '../../../../../components/mdx/Pr01Anatomy.astro';
+import Pr01Rebuild from '../../../../../components/mdx/Pr01Rebuild.astro';
+import Pr01Tokens from '../../../../../components/mdx/Pr01Tokens.astro';
+import Pr01Map from '../../../../../components/mdx/Pr01Map.astro';
+
+In the LLM line we opened up a language model piece by piece. In LL-06 we saw that at every step the model only predicts the next token, in LL-08 that a base model learns to follow instructions through instruction tuning, and in LL-10 that the model’s entire world is a work desk called the context window. This line is built on those three ideas. We won’t change anything inside the model. We’ll only change what we put on the desk, and we’ll see how big a difference that makes.
+
+This first station is the entrance to the line. By the end of it you’ll be able to answer a few questions. What parts is a prompt made of, and what does each part tell the model? How do you turn a one-line request into a good prompt using those parts? How does the tidy prompt you split up with headings actually reach the model? And finally, which of these parts do the remaining twenty stations of the line go deeper into? We’ll stick with a single example throughout the station, routing a customer email that arrives at a store to the right team. You’ll run into this kind of email-classification example often in other stations of the line too.
+
+## 1. Let’s start with a wish
+
+Say you work at a small online kitchenware store and you want to route the hundreds of emails that arrive every day to the shipping, returns or payments team. You open a chat window and type the first thing that comes to mind:
+
+```text
+Classify this email:
+
+Hi, my order #48213 from December 3 still hasn’t arrived. Tracking has
+said “at transfer hub” for 5 days. Saturday is my mom’s birthday and it
+was a gift. If it won’t make it in time, I want to cancel and get my
+money back.
+```
+
+The model will most likely give you a fluent, confident answer, and that answer won’t be much use to you. It will invent a category like “Delivery Issue” or “Complaint”, add a few sentences of commentary, and if you send the same request again tomorrow it will probably answer in a different shape. The reason is mostly that the information you gave it is incomplete. Your head is full of things like “we have five categories, the answer goes to a program, if there are two topics pick the one the customer actually wants”, and none of that is in the prompt.
+
+Remember LL-06. At every step the model picks the most likely continuation of the text in front of it. If that text is vague, it fills the gaps with the patterns it saw most often in its training data. In LL-12 we saw that hallucination largely comes from the same place. In other words, a bad answer to a bad prompt usually comes from the model completing missing information with its most reasonable guess. That’s exactly why the main idea of this line matters. You have to put everything the model needs to know on the desk yourself, because the model can’t know something that isn’t on the desk.
+
+<PullQuote>The model reads what’s on the desk, not what’s in your head.</PullQuote>
+
+## 2. Six parts
+
+So what do you need to put on the desk? When you look at well-written prompts, you see the same questions being answered again and again. Who is the model and what situation is it working in? What exactly is it being asked to do? What data will it work on? What does a good answer look like? What shape should the answer take? Which limits must it stay within? Each of these six questions corresponds to one part of the prompt.
+
+In the figure below you can see the wish from section 1 rewritten with six parts. When you pick a part with the buttons at the top, that part is highlighted in the prompt and its purpose is explained underneath.
+
+<Pr01Anatomy
+  n={1}
+  label="The six parts of a prompt"
+  parts={[
+    { k: 'rol', name: 'Role and context', color: '#6A3FA3', ink: '#FBF8F2', say: 'The role and context part tells the model who it is and what situation it’s working in. Here the model learns that it’s on the support team of a kitchenware store and that its label will send the email to the right team. Without this, the word “classify” could mean almost anything.' },
+    { k: 'gorev', name: 'Task', color: '#D9731F', say: 'The task part says exactly what the model is being asked to do. Instead of a single verb like “classify”, we ask for three concrete things, namely one category, an urgency level and a one-sentence summary. A clear task decides up front what the answer has to contain.' },
+    { k: 'kisit', name: 'Constraints', color: '#B23A48', ink: '#FBF8F2', say: 'The constraints part draws the edges of the answer. Categories are limited to five options, it’s clear which one to pick when there are two topics, and when the model isn’t sure it can say “other” instead of inventing a category. That last permission looks small, but it’s one of the cheapest ways to reduce made-up answers.' },
+    { k: 'ornek', name: 'Example', color: '#2C7A51', ink: '#FBF8F2', say: 'The example part shows what a good answer looks like instead of describing it. The model takes examples very seriously and copies their shape, their length and even their word choices. That’s why a single example can change the output all at once.' },
+    { k: 'format', name: 'Output format', color: '#C9A227', say: 'The output format part states the shape of the answer precisely. If a program is going to read the answer, the shape has to be the same every time, because the program always expects the same field names and values. In this example we ask for JSON only and tell the model to write nothing else.' },
+    { k: 'girdi', name: 'Input data', color: '#2A5BA8', ink: '#FBF8F2', say: 'The input data is the material the model works on, the customer’s email. We put it between <email> tags so it’s clear where the instructions end and the data begins. The rest of the prompt stays the same for every email, and only this part changes.' },
+  ]}
+  segments={[
+    { k: 'rol', text: 'You work on the customer support team of Thyme Kitchen, an online kitchenware store. We route incoming emails to the right team, and the label you assign decides whose desk an email lands on.' },
+    { k: 'gorev', text: 'Read the customer email below. Assign it to a single category, decide how urgent it is, and summarize what the customer wants in one sentence.' },
+    { k: 'kisit', text: 'Use only these categories: shipping, return, payment, product_question, other. If the email touches on more than one topic, pick the one the customer actually wants resolved. If you’re not sure, say “other” and don’t invent a new category.' },
+    { k: 'ornek', text: '<example>\nEmail: The pan I bought yesterday arrived scratched, I’d like to exchange it.\nAnswer: {"category": "return", "urgency": "medium", "summary": "The customer wants to exchange a pan that arrived scratched."}\n</example>' },
+    { k: 'format', text: 'Reply only in this JSON format and write nothing else:\n{"category": "...", "urgency": "low | medium | high", "summary": "..."}' },
+    { k: 'girdi', text: '<email>\nHi, my order #48213 from December 3 still hasn’t arrived. Tracking has said “at transfer hub” for 5 days. Saturday is my mom’s birthday and it was a gift. If it won’t make it in time, I want to cancel and get my money back.\n</email>' },
+  ]}
+  text={{ all: 'ALL', doc: 'PROMPT', hint: 'Pick a part. It will be highlighted in the prompt, and its purpose will appear here.' }}
+  note="Thyme Kitchen is a made-up store. The colors are only there to make reading easier; the text that goes to the model has no colors and no part names."
+/>
+
+Let’s walk through the six parts in the figure once more in plain words, because the rest of the line goes deeper into each of them separately.
+
+*Role and context* tells the model who it is and what situation it’s working in. “You work on a support team” doesn’t work miracles on its own, but the sentence after it, “your label decides whose desk an email lands on”, tells the model the purpose of the work, and once the purpose is clear, ambiguous decisions get made more consistently. In section 4 we’ll see that this part usually goes into the system prompt in the API.
+
+*Task* says what you want from the model. The most common mistake here is squeezing the job in your head into a single verb. “Classify”, “summarize” or “fix” may be clear to you, but to the model they can mean dozens of different things. A good task lists, one by one, which pieces of information the answer has to contain.
+
+*Input data* is the material the model works on. It could be an email, a product review, meeting notes or a long contract. This part has one important difference from the others, because while the rest of the prompt stays fixed, it’s usually the part that changes with every request. That’s why separating data from instructions, for example by wrapping it in tags like `<email>`, both makes the model’s job easier and lets you turn this prompt into a template later.
+
+*Example* shows what a good answer looks like. Examples are usually the strongest part, because the model reads them as a pattern to copy. You’ll see both the upside and the downside of this in the animation in section 3.
+
+*Output format* says what shape the answer takes. If you’re the one reading the answer, shape is a matter of taste, but if a program is reading it, the shape has to be exactly the same every time.
+
+*Constraints* draw the edges of the answer. Length, tone, scope, the allowed options and the “say so if you’re not sure” permission all belong here. Constraints narrow the task and shrink the space the model has to guess in.
+
+The names and the number of these parts aren’t a standard. Anthropic’s prompting course builds a complex prompt from ten parts and splits the task into finer pieces such as “task context”, “detailed task description and rules” and “immediate task description or request”. OpenAI’s guide says a developer message generally contains Identity, Instructions, Examples and Context sections. The groupings differ, but the questions being answered are the same. The six parts in this station are a handy way to keep those questions in mind.
+
+## 3. From a bad prompt to a good one
+
+Instead of describing what each part does one at a time, let’s grow the wish from section 1 piece by piece and watch how the output changes. In the animation below, each step adds a new part to the prompt. The OUTPUT panel shows a typical answer to that prompt and why it is or isn’t good enough. Parts that haven’t been added yet are marked with a dashed line.
+
+<Pr01Rebuild
+  n={2}
+  label="From a wish to a six-part prompt"
+  parts={[
+    { k: 'rol', name: 'Role and context', color: '#6A3FA3', ink: '#FBF8F2' },
+    { k: 'gorev', name: 'Task', color: '#D9731F' },
+    { k: 'kisit', name: 'Constraints', color: '#B23A48', ink: '#FBF8F2' },
+    { k: 'ornek', name: 'Example', color: '#2C7A51', ink: '#FBF8F2' },
+    { k: 'format', name: 'Output format', color: '#C9A227' },
+    { k: 'girdi', name: 'Input data', color: '#2A5BA8', ink: '#FBF8F2' },
+  ]}
+  segments={[
+    { k: 'gorev', text: 'Classify this email:', from: 0, to: 1 },
+    { k: 'rol', text: 'You work on the customer support team of Thyme Kitchen, an online kitchenware store. We route incoming emails to the right team, and the label you assign decides whose desk an email lands on.', from: 1 },
+    { k: 'gorev', text: 'Read the customer email below. Assign it to a single category, decide how urgent it is, and summarize what the customer wants in one sentence.', from: 2 },
+    { k: 'kisit', text: 'Use only these categories: shipping, return, payment, product_question, other. If the email touches on more than one topic, pick the one the customer actually wants resolved. If you’re not sure, say “other” and don’t invent a new category.', from: 3 },
+    { k: 'ornek', text: '<example>\nEmail: The pan I bought yesterday arrived scratched, I’d like to exchange it.\nAnswer: {"category": "return", "urgency": "medium", "summary": "The customer wants to exchange a pan that arrived scratched."}\n</example>', from: 4 },
+    { k: 'format', text: 'Reply only in this JSON format and write nothing else:\n{"category": "...", "urgency": "low | medium | high", "summary": "..."}', from: 5 },
+    { k: 'girdi', text: 'Hi, my order #48213 from December 3 still hasn’t arrived. Tracking has said “at transfer hub” for 5 days. Saturday is my mom’s birthday and it was a gift. If it won’t make it in time, I want to cancel and get my money back.', from: 0, to: 4 },
+    { k: 'girdi', text: '<email>\nHi, my order #48213 from December 3 still hasn’t arrived. Tracking has said “at transfer hub” for 5 days. Saturday is my mom’s birthday and it was a gift. If it won’t make it in time, I want to cancel and get my money back.\n</email>', from: 5, quiet: true },
+  ]}
+  frames={[
+    { level: 0,
+      caption: 'At the start all we have is a wish and an email. The model doesn’t know which categories exist, who will read the answer or what the answer should look like, so it fills the gaps with its most likely guess and invents its own category.',
+      output: 'This email falls under “Delivery Issue / Complaint”. The customer is unhappy about the delay and wants the gift to arrive on time. They are also considering cancelling for a refund. Responding to emails like this quickly and with empathy is important for customer satisfaction.',
+      verdict: 'It invented a category, added advice nobody asked for, and tomorrow it may answer the same email in a different shape. Neither a team nor a program can use this output directly.' },
+    { level: 1,
+      caption: 'We added the role and context part. The model now knows it works on a store’s support team and that its label is used to send the email to the right team, so it started thinking about the answer in terms of teams.',
+      output: 'This email should go to the shipping team, because the delivery is late. However, since the customer also mentions cancelling and a refund, it would be good to let the returns team know too. Delivery before Saturday seems important.',
+      verdict: 'It now looks at the email the way a support team would. But what exactly it’s being asked to do is still vague, and the answer is still free text.' },
+    { level: 1,
+      caption: 'We deleted the vague “classify” wish and wrote a clear task that asks the model for exactly three things. The model now knows it has to give one category, an urgency level and a one-sentence summary.',
+      output: 'Category: Delivery delay / Cancellation request\nUrgency: High, because the gift needs to arrive by Saturday.\nSummary: The customer wants the late order to arrive by Saturday, or else to cancel and get a refund.',
+      verdict: 'The three pieces we asked for are there. But it made up the category names itself and picked two categories at once.' },
+    { level: 1,
+      caption: 'The constraints part narrows the choice. The categories are limited to five options, it’s spelled out which one to pick when there are two topics, and the model is allowed to say “other” instead of inventing a category when it isn’t sure.',
+      output: 'Category: shipping\nUrgency: high\nSummary: The customer wants the order to arrive by Saturday, and if it won’t, wants to cancel and get their money back.',
+      verdict: 'It picked a single category from the list. The shape, though, is still up to the model, and for the next email it may write the headings differently.' },
+    { level: 1,
+      caption: 'We added a single example. An example is the shortest way to show what we want instead of describing it, and the model’s answer immediately fell into the example’s pattern.',
+      output: 'Answer: {"category": "shipping", "urgency": "high", "summary": "The customer wants to cancel for a refund if the late order won’t arrive by Saturday."}',
+      verdict: 'It copied the example’s shape and even took the “Answer:” at the start. That small extra breaks any program that tries to read the output as JSON.' },
+    { level: 2,
+      caption: 'In the last step we wrote out the output format explicitly and wrapped the email in <email> tags, so it’s clear where the instructions end and the data begins. The prompt grew from 71 tokens to 274, and each part we added closed a gap the model would otherwise have had to guess at.',
+      output: '{"category": "shipping", "urgency": "high", "summary": "The customer wants to cancel and get a refund if the late order won’t arrive by Saturday."}',
+      verdict: 'A single line of JSON that code can read directly. The category comes from the list, the urgency fits the email, and the summary is one sentence.' },
+  ]}
+  text={{ prompt: 'PROMPT', output: 'OUTPUT (ILLUSTRATIVE)', pending: 'not added yet', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  note="Outputs are illustrative. A real model’s answers won’t match word for word, but the direction of change at each step is typical. Token counts were measured with GPT-4o’s tokenizer (o200k_base); 274 is the sum of the token counts of the six parts. The Turkish version of the same prompt comes to 345 tokens."
+/>
+
+I want you to notice two things in the animation. First, we never changed the model. The same model gave answers of completely different quality for the same email, and the whole difference came from the text we put on the desk. Second, each part solved a different problem. The role changed the lens through which the model looked at the work. The task decided what the answer would contain. The constraints narrowed the options. The example showed the shape but came with a side effect. And the format cleaned up that side effect. In other words, the parts don’t replace each other; each one closes a separate gap.
+
+The extra “Answer:” in the example step is a small but instructive detail. The model took the example very seriously and copied it like a template. That shows how powerful examples are, and it also explains why they need to be chosen carefully. We’ll talk about the number, variety and order of examples in PR-06, and about sturdier ways to guarantee JSON output in PR-10. As you’ll see there, beyond politely asking in the prompt for output that matches a schema, you can also enforce it with the API’s structured outputs feature.
+
+## 4. How does the model see these parts?
+
+So far we’ve thought of the prompt as colored, labeled parts. That’s a very useful way for us to think, but it isn’t what the model sees. Following the path the prompt takes on its way to the model will help you understand where some practical rules come from. In the animation below, we carry the final prompt from section 3 to the model step by step.
+
+<Pr01Tokens
+  n={3}
+  label="From parts to tokens"
+  parts={[
+    { k: 'rol', name: 'Role and context', color: '#6A3FA3', ink: '#FBF8F2' },
+    { k: 'gorev', name: 'Task', color: '#D9731F' },
+    { k: 'kisit', name: 'Constraints', color: '#B23A48', ink: '#FBF8F2' },
+    { k: 'ornek', name: 'Example', color: '#2C7A51', ink: '#FBF8F2' },
+    { k: 'format', name: 'Output format', color: '#C9A227' },
+    { k: 'girdi', name: 'Input data', color: '#2A5BA8', ink: '#FBF8F2' },
+  ]}
+  cards={[
+    { k: 'rol', text: 'You work on the customer support team of Thyme Kitchen…' },
+    { k: 'gorev', text: 'Read the customer email below…' },
+    { k: 'kisit', text: 'Use only these categories…' },
+    { k: 'ornek', text: '<example> Email: The pan I bought…' },
+    { k: 'format', text: 'Reply only in this JSON format…' },
+    { k: 'girdi', text: '<email> Hi, my order #48213…' },
+  ]}
+  api={{ system: ['rol'], user: ['gorev', 'kisit', 'ornek', 'format', 'girdi'] }}
+  tokens={[
+    { k: 'rol', toks: ['You', ' work', ' on', ' the', ' customer', ' support'], n: 40 },
+    { k: 'gorev', toks: ['Read', ' the', ' customer', ' email', ' below', '.'], n: 29 },
+    { k: 'kisit', toks: ['Use', ' only', ' these', ' categories', ':', ' shipping'], n: 53 },
+    { k: 'ornek', toks: ['<', 'example', '>\n', 'Email', ':', ' The'], n: 54 },
+    { k: 'format', toks: ['Reply', ' only', ' in', ' this', ' JSON', ' format'], n: 32 },
+    { k: 'girdi', toks: ['<', 'email', '>\n', 'Hi', ',', ' my'], n: 66 },
+  ]}
+  next={'{"'}
+  stages={[
+    'From your point of view the prompt is made of six separate parts. Each part has a name and a job, and the colors are there to help you tell them apart.',
+    'When we send it to the API, we put the parts in two places. Role and context go into the system field, which stays the same for every request. The task, constraints, example, format and email go inside the user message. We’ll look at this split in detail in PR-03.',
+    'The model doesn’t see these two fields as separate boxes. The chat template we saw in LL-08 lines everything up into a single text with special markers that say “the system is speaking here” and “the user is speaking here”, and puts a “now it’s the assistant’s turn” marker at the end.',
+    'That single text is split into tokens, just as we saw in LL-02. With GPT-4o’s tokenizer this prompt comes to 274 tokens. The colors are only for us, because the model has no part names, only tokens lined up one after another.',
+    'The model looks at all of these tokens together and does one thing, it predicts the next token. A good prompt makes {" the most likely first token, in other words it makes an answer that starts straight with JSON the most likely option.',
+  ]}
+  text={{
+    l0: 'WHAT YOU WROTE', l1: 'API REQUEST', l2: 'THE TEXT THE MODEL SEES', l3: 'TOKENS (FIRST 6 OF EACH PART)', l4: 'NEXT TOKEN',
+    sys: 'system', user: 'messages · user', mSys: '<|system|>', mUser: '<|user|>', mAsst: '<|assistant|>',
+    more: '… +{n}', total: 'TOTAL {n} TOKENS', prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →',
+  }}
+  note="The tokens and counts are real, from GPT-4o’s tokenizer (o200k_base). Claude’s tokenizer splits the same text into a different number of tokens. Markers like <|system|> are illustrative; every model’s chat template uses its own special tokens, and those aren’t included in the count."
+/>
+
+The last two steps of the animation carry what may be the most important idea of this station. To you, the prompt has a role, a task and an example. To the model, the prompt is just tokens lined up in the context, and the model looks at all of them together to predict the next token. The parts aren’t processed separately inside the model, and they don’t carry a label saying “this is a constraint, follow it more closely”. The effect of a part depends entirely on how the model reading it saw that kind of text during training.
+
+A few practical consequences follow from this simple fact. First, every token in the prompt takes up space on the same desk. As we saw in LL-10, the desk is limited, and a long prompt is both more expensive and slower. So before adding any part, it’s worth asking “which gap does this part close?” Second, the order and boundaries of the parts matter. Since the model can only tell where a part starts and ends from the text itself, headings, blank lines and tags like `<email>` genuinely help. We’ll look at this in detail in PR-09. Third, the “lost in the middle” result from LL-10 applies to prompts too. An instruction buried in the middle of a long document can get overlooked, so putting long data at the top and the actual question at the end usually works better.
+
+One last note about the system field. You don’t see the system prompt in a chat window, but chat apps put their own system prompt in front of every message. The persistent instructions you write into Claude’s Projects feature or ChatGPT’s custom instructions are also passed to the model along with your messages in every chat, though exactly where in the context they go differs from app to app. When you work with the API, you fill in the system field yourself. What goes into the system field, what goes into the user message, and how the two are prioritized is the subject of PR-03.
+
+## 5. Not every prompt needs six parts
+
+I don’t want you to leave this station thinking “every prompt must have six parts”, because that wouldn’t be true. Anthropic’s course makes the same point and says not every prompt needs every element of its skeleton. The course’s advice is to first get the prompt working with many parts, then slim it down by removing the ones you don’t need.
+
+What decides which parts you need is the gaps the model would otherwise have to guess at. In “What is the capital of France?” there’s no such gap, because both the task and the input are inside the question and the shape of the answer doesn’t matter. But if an answer is going to a program, the format part becomes mandatory. If the model doesn’t know your company, your reader or your rules, you need a role and context part. If the model does the same job slightly differently each time, adding an example is usually the fastest fix. The list below collects the questions that will help you decide.
+
+<KeyList
+  items={[
+    { k: 'ROLE', t: 'Does the model know who it is and why it’s working?', d: 'If there’s something it needs to know about your company, your reader or your situation, add a role and context part.' },
+    { k: 'TASK', t: 'Can what you want mean only one thing?', d: 'If a colleague handed the same sentence might do something else, break the task into concrete steps and the pieces of information you expect.' },
+    { k: 'INPUT', t: 'Is the data separated from the instructions?', d: 'The model should be able to see where the email starts and ends. If the data is long or changes with every request, wrap it in tags.' },
+    { k: 'EXAMPLE', t: 'Is the output slightly different every time?', d: 'If there’s a shape or tone you can’t describe, show one or two examples. Remember that examples get copied.' },
+    { k: 'FORMAT', t: 'Will a program read the answer?', d: 'If so, write the shape out precisely. Where possible, enforce it with a schema instead of asking for it in the prompt (PR-10).' },
+    { k: 'LIMITS', t: 'Is there room for the model to make things up?', d: 'Limit the options and leave it a way out to say when it isn’t sure.' },
+  ]}
+/>
+
+<Callout type="hata">
+A common mistake is to think of writing a good prompt as finding “magic words”. Plenty of tricks like “add this sentence and your answers get twice as good” circulate online, but what improves a prompt is usually filling in missing information. In the animation in section 3 we didn’t use a single magic word at any step. We simply put what was in our heads, the categories, the purpose, the shape and the limits, on the desk. And when you change a prompt, you need to measure whether it really got better with a test set. We’ll do that in PR-18 and PR-19.
+</Callout>
+
+## 6. A map of the line
+
+In this station we only introduced the six parts, and the depth of each one lives in the later stations of the line. In the map below, when you pick a part, the stations that go deeper into it are highlighted. Besides the six parts, there are three more groups that make up the second half of the line. They are techniques that combine several calls, measuring and securing prompts, and context engineering, the line’s final lesson. Click a station tile to go to that station.
+
+<Pr01Map
+  n={4}
+  label="Map of the Prompt & Context line"
+  filters={[
+    { k: 'rol', name: 'Role and context', color: '#6A3FA3', ink: '#FBF8F2', codes: ['PR-03', 'PR-04', 'PR-11'], say: 'The role and context part goes deeper in three stations. We see where the system prompt is written and how it works in PR-03, what saying “you are an experienced X” actually does in PR-04, and how to give the model the background information it needs in PR-11.' },
+    { k: 'gorev', name: 'Task', color: '#D9731F', codes: ['PR-02', 'PR-05', 'PR-07'], say: 'For the task part, we first learn to write clear, measurable instructions in PR-02. Then we see when asking without examples is enough in PR-05, and how to make the model think step by step in PR-07.' },
+    { k: 'kisit', name: 'Constraints', color: '#B23A48', ink: '#FBF8F2', codes: ['PR-12', 'PR-02'], say: 'We open up limits like length, tone, scope and the “say you don’t know if you don’t know” permission in PR-12. Why saying what to do works better than negative sentences is something we look at in PR-02.' },
+    { k: 'ornek', name: 'Example', color: '#2C7A51', ink: '#FBF8F2', codes: ['PR-06', 'PR-08'], say: 'We look at the number, variety and order of examples, and at how the model copies them, in PR-06. Reusable prompt templates that include examples are the subject of PR-08.' },
+    { k: 'format', name: 'Output format', color: '#C9A227', codes: ['PR-10'], say: 'In PR-10 we build up, step by step, getting JSON that matches a schema, enforcing the schema with structured outputs, and catching broken output and retrying.' },
+    { k: 'girdi', name: 'Input data', color: '#2A5BA8', ink: '#FBF8F2', codes: ['PR-09', 'PR-11', 'PR-17'], say: 'We separate data from instructions with tags in PR-09 and give the model the right document in PR-11. The danger of instructions hidden inside the data, known as prompt injection, is the subject of PR-17.' },
+    { k: 'akis', name: 'Multiple calls', color: '#4A4458', ink: '#FBF8F2', codes: ['PR-13', 'PR-14', 'PR-15', 'PR-16'], say: 'Techniques that combine several calls where a single prompt isn’t enough. We break the work into steps in PR-13, ask the same question several times and take a vote in PR-14, look at a reasoning loop that uses tools in PR-15, and tune the randomness of the output to the task in PR-16.' },
+    { k: 'olc', name: 'Testing and security', color: '#8C6D46', ink: '#FBF8F2', codes: ['PR-17', 'PR-18', 'PR-19', 'PR-21'], say: 'Measuring whether a prompt really works and testing it against malicious input. We do the improvement loop in PR-18, evaluation in PR-19, injection in PR-17, and the mini project that combines them all in PR-21.' },
+    { k: 'ctx', name: 'Context', color: '#1B1530', ink: '#FBF8F2', codes: ['PR-20'], say: 'The line’s final lesson. We stop thinking of the prompt as a single text and design everything that goes into the context window together, chat history, tool outputs, documents and memory. PR-20 builds on the desk idea from LL-10.' },
+  ]}
+  stations={[
+    { code: 'PR-02', name: 'Clear instructions', href: '/en/llm-hatti/pr/pr-02/' },
+    { code: 'PR-03', name: 'System prompt', href: '/en/llm-hatti/pr/pr-03/' },
+    { code: 'PR-04', name: 'Role prompting', href: '/en/llm-hatti/pr/pr-04/' },
+    { code: 'PR-05', name: 'Zero-shot', href: '/en/llm-hatti/pr/pr-05/' },
+    { code: 'PR-06', name: 'Few-shot', href: '/en/llm-hatti/pr/pr-06/' },
+    { code: 'PR-07', name: 'Chain-of-thought', href: '/en/llm-hatti/pr/pr-07/' },
+    { code: 'PR-08', name: 'Templates', href: '/en/llm-hatti/pr/pr-08/' },
+    { code: 'PR-09', name: 'Delimiters', href: '/en/llm-hatti/pr/pr-09/' },
+    { code: 'PR-10', name: 'JSON output', href: '/en/llm-hatti/pr/pr-10/' },
+    { code: 'PR-11', name: 'Giving context', href: '/en/llm-hatti/pr/pr-11/' },
+    { code: 'PR-12', name: 'Constraints', href: '/en/llm-hatti/pr/pr-12/' },
+    { code: 'PR-13', name: 'Prompt chaining', href: '/en/llm-hatti/pr/pr-13/' },
+    { code: 'PR-14', name: 'Self-consistency', href: '/en/llm-hatti/pr/pr-14/' },
+    { code: 'PR-15', name: 'ReAct', href: '/en/llm-hatti/pr/pr-15/' },
+    { code: 'PR-16', name: 'Temperature', href: '/en/llm-hatti/pr/pr-16/' },
+    { code: 'PR-17', name: 'Prompt injection', href: '/en/llm-hatti/pr/pr-17/' },
+    { code: 'PR-18', name: 'Try, improve', href: '/en/llm-hatti/pr/pr-18/' },
+    { code: 'PR-19', name: 'Evaluation', href: '/en/llm-hatti/pr/pr-19/' },
+    { code: 'PR-20', name: 'Context engineering', href: '/en/llm-hatti/pr/pr-20/' },
+    { code: 'PR-21', name: 'Mini project', href: '/en/llm-hatti/pr/pr-21/' },
+  ]}
+  text={{ all: 'ALL', hint: 'Pick a part or a group, and the stations that go deeper into it will be highlighted.' }}
+/>
+
+Keep one thing in mind as you read the map. The first half of the line, the stations from PR-02 to PR-12, is about writing a single prompt better, and you can apply all of it in the chat window you use every day. The second half starts to matter once you use the model inside an application. There you’re no longer designing one prompt; you’re designing calls that connect to each other, test sets, and in the end everything that goes onto the model’s desk. That’s also why the line ends with context engineering, because writing a single prompt means arranging a small corner of the desk, and in the last station we’ll look at the whole desk.
+
+## 7. Try it yourself
+
+There are two experiments in this section. The first needs no code, just a chat window. The second is a small Python script that builds the prompt from its parts, measures how many tokens each part takes and, if you want, sends it to Claude.
+
+**In a chat window.** Open a new chat in Claude, ChatGPT or Gemini and send the bad prompt from section 1 as is. Then open another new chat and send the six-part prompt from Figure 1. Put the two answers side by side and ask yourself a few questions. Did the category come from the list? Could you copy the answer and paste it into a spreadsheet? When you send the same prompt again, does the shape stay the same? Then remove only the example part from the six-part prompt, try again and see what changes. Removing a part and watching the result is the fastest way to see what that part really does.
+
+**With Python.** The first half of the script below needs no API key and runs as is. It builds the prompt from six parts and measures how many tokens each part takes. The second half sends the same prompt to Claude with the Anthropic SDK once you set `SEND = True`. Role and context go into the system field and the rest go into the user message, so the second step of Figure 3 appears in the code exactly as drawn.
+
+```python title="prompt_anatomy.py"
+# pip install tiktoken anthropic
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")   # GPT-4o’s tokenizer (LL-02)
+
+parts = {
+    "role": "You work on the customer support team of Thyme Kitchen, an online kitchenware store. "
+            "We route incoming emails to the right team, and the label you assign decides whose desk an email lands on.",
+    "task": "Read the customer email below. Assign it to a single category, decide how urgent it is, "
+            "and summarize what the customer wants in one sentence.",
+    "constraints": "Use only these categories: shipping, return, payment, product_question, other. "
+                   "If the email touches on more than one topic, pick the one the customer actually wants resolved. "
+                   "If you’re not sure, say “other” and don’t invent a new category.",
+    "example": "<example>\nEmail: The pan I bought yesterday arrived scratched, I’d like to exchange it.\n"
+               "Answer: {\"category\": \"return\", \"urgency\": \"medium\", \"summary\": \"The customer wants to exchange a pan that arrived scratched.\"}\n</example>",
+    "format": "Reply only in this JSON format and write nothing else:\n"
+              "{\"category\": \"...\", \"urgency\": \"low | medium | high\", \"summary\": \"...\"}",
+    "input": "<email>\nHi, my order #48213 from December 3 still hasn’t arrived. "
+             "Tracking has said “at transfer hub” for 5 days. Saturday is my mom’s birthday "
+             "and it was a gift. If it won’t make it in time, I want to cancel and get my money back.\n</email>",
+}
+
+# 1) How many tokens is each part? (no API key needed)
+total = 0
+for name, text in parts.items():
+    ids = enc.encode(text)
+    total += len(ids)
+    print(f"{name:<12} {len(ids):>4} tokens   first 6: {[enc.decode([i]) for i in ids[:6]]}")
+print("total:", total, "tokens")
+print("bad prompt:", len(enc.encode("Classify this email: " + parts["input"])), "tokens")
+
+# 2) Send the same prompt to Claude (needs an API key or `ant auth login`)
+SEND = False
+MODEL = "claude-sonnet-5-6"   # checked December 2026; confirm the current name in the docs
+
+if SEND:
+    import anthropic
+    client = anthropic.Anthropic()
+    user = "\n\n".join(parts[k] for k in ["task", "constraints", "example", "format", "input"])
+    reply = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        system=parts["role"],                              # role and context → system
+        messages=[{"role": "user", "content": user}],      # everything else → user
+    )
+    print("".join(b.text for b in reply.content if b.type == "text"))
+```
+
+When you run the first half of the script, you’ll see these numbers. Role and context take 40 tokens, the task 29, the constraints 53, the example 54, the format 32 and the email 66, for a total of 274 tokens. The bad prompt is 71 tokens. The Turkish version of the same prompt comes to 345 tokens, because, as we saw in LL-02, Turkish text takes more tokens than English text with the same content. In the token lists you’ll notice that common English words like “customer” and “categories” stay whole as single tokens. These numbers belong to GPT-4o’s tokenizer, and Claude’s tokenizer splits the same text into a different number of tokens. For Claude, you can get the exact count with Anthropic’s token counting API (`client.messages.count_tokens`).
+
+If you run the second half, you can expect the answer to be a single line of JSON like the last frame of Figure 2. Then delete one part from the `parts` dictionary, run the script again and watch how the answer changes. Notice that the code joins only the `text` blocks of the reply. Current Claude models can also return thinking blocks inside the reply, and we’ll open that topic in PR-07. The structure is similar in the OpenAI SDK, except that the role and context part usually goes into a message with the `developer` role or into the `instructions` field.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Why does the answer to “Classify this email” contain a made-up category?', a: 'The model doesn’t know which categories exist. As we saw in LL-06, it picks the most likely continuation of the text in front of it and fills in missing information with patterns it saw often in training. Since the category list isn’t in the prompt, it invents its own category.' },
+    { q: 'What are the six parts in this station, and which question does each one answer?', a: 'Role and context say who the model is and what situation it’s working in, the task says what it’s being asked to do, the input data is the material it works on, the example shows what a good answer looks like, the output format gives the shape of the answer, and the constraints set its limits.' },
+    { q: 'In Figure 2, adding an example put the word “Answer:” at the start of the output. What does that show?', a: 'It shows that the model copies examples like a template. Examples are a very strong signal, and they need to be chosen knowing that their shape, and even their extras, can get copied. An explicit output format instruction cleaned up that extra.' },
+    { q: 'Does the model process the constraints part of a prompt as something separate from the other parts?', a: 'No. To the model, the whole prompt is tokens lined up into a single text by the chat template. The parts carry no labels or priority markers. The effect of a part depends on how it’s worded and on how the model saw that kind of text during training.' },
+    { q: 'In the API, where does the role and context part usually go, and where do the other parts go?', a: 'Role and context go into the system field, which stays the same for every request. The task, constraints, example, format and the changing input data go inside the user message. More in PR-03.' },
+    { q: 'Why does wrapping the email in <email> tags help?', a: 'The model can only tell where a part starts and ends from the text itself. The tags clearly show where the instructions end and the data begins, and they separate the part that changes with every request from the fixed part. More in PR-09.' },
+    { q: 'Do you need a six-part prompt for “What is the capital of France?”', a: 'No. The task and the input are already inside the question and the shape of the answer doesn’t matter, so there’s no gap for the model to guess at. The test for adding a part is whether it closes a gap the model would otherwise have to guess at.' },
+    { q: 'The prompt grew from 71 tokens to 274. Do those extra tokens have a cost?', a: 'Yes. As we saw in LL-10, every token takes up space on the same desk, and long prompts are more expensive and slower. So every part should be there because the gap it closes is worth that cost.' },
+  ]}
+/>

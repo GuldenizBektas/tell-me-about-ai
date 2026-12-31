@@ -4,4 +4,459 @@ code: "PR-12"
 line: "pr"
 order: 12
 shortName: "Constraints"
+subtitle: Length, tone, scope and prohibitions. The ways of drawing limits for a model that work, and the ones that don’t.
+description: "How to write constraints in a prompt: length (why a model can’t count words, why paragraphs and bullet points are more reliable), tone, scope, prohibitions and the weakness of negative constraints, permission to say “I don’t know”, conflicting constraints, and checking constraints in code. With interactive examples."
+why: "Wherever you leave a constraint out, the model falls back on its own defaults. This is where you learn to write length, tone and scope in a language the model can actually follow."
+quip: "A prohibition leaves a gap, and the model fills that gap with its own defaults."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · docs
+    note: The advice to “tell Claude what to do instead of what not to do” and to “add context to your instructions” lives here, together with the ellipsis and text-to-speech example. Read it alongside section 5.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: DOCS
+    title: Reduce hallucinations
+    source: Anthropic · docs
+    note: Letting the model say “I don’t know” and tying answers to quotes. The techniques section 6 builds on.
+    url: https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+  - kind: COURSE
+    title: Prompt Engineering Interactive Tutorial
+    source: Anthropic · GitHub course
+    note: If you want to practise length, format and scope constraints in code, the exercises are here.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial
+papers:
+  - title: "Can Large Language Models Truly Understand Prompts? A Case Study with Negated Prompts"
+    authors: Jang, Ye and Seo
+    year: 2022
+    note: Found that on negated instructions, models got worse as they grew larger (inverse scaling). Tested on GPT-3, OPT and InstructGPT; a historical warning for today’s models.
+    url: https://arxiv.org/abs/2209.12711
+  - title: Instruction-Following Evaluation for Large Language Models
+    authors: Zhou et al.
+    year: 2023
+    note: IFEval. Measures models with 25 types of instructions that can be checked in code, such as “write more than 400 words”. The source of the “constraints you can check in code” idea in section 8.
+    url: https://arxiv.org/abs/2311.07911
+  - title: "LIFEBench: Evaluating Length Instruction Following in Large Language Models"
+    authors: Zhang et al.
+    year: 2025
+    note: Tests 26 models on length targets between 16 and 8,192 words. Shows that compliance drops sharply as the target grows.
+    url: https://arxiv.org/abs/2505.16234
+sideNote: I wrote every example reply in this station myself, so they are illustrative. A real model’s answer will be a little different every time. With the code in section 9 you can run the same experiment on your own model and compare.
+seeAlso: [PR-02, PR-10, LL-12]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr12ConstraintStack from '../../../../../components/mdx/Pr12ConstraintStack.astro';
+import Pr12WordTokens from '../../../../../components/mdx/Pr12WordTokens.astro';
+import Pr12Flip from '../../../../../components/mdx/Pr12Flip.astro';
+import Pr12EscapeMatrix from '../../../../../components/mdx/Pr12EscapeMatrix.astro';
+
+In PR-02 we talked about telling the model clearly, and in order, what it should do. A good instruction isn’t enough on its own, though, because even a clear task like “reply to this email” has countless correct answers. The reply could be three sentences or three pages, formal or friendly. It might wander into a topic the customer never asked about, or make a promise the company can’t keep. We call the limits we draw around an instruction *constraints*, and this whole station is about them.
+
+We’ll bring two ideas along from the LL line. In LL-02 we learned that the model sees text token by token, not word by word. In LL-12 we saw why a model that isn’t sure of something guesses instead of saying “I don’t know”. Both will be directly useful here. By the end you’ll be able to answer three questions. First, when you ask a model for “200 words”, why do you sometimes get 140 and sometimes 260, and what should you write instead? Second, why does a rule written as “don’t do this” so often work less well than you expect? Third, when two constraints contradict each other, what does the model do, and how can you prevent it?
+
+## 1. What is a constraint, and how is it different from an instruction?
+
+An instruction tells the model which job to do. A constraint tells it which limits the result of that job has to stay within. “Reply to this customer email” is an instruction. “Keep it to two paragraphs at most”, “use calm, plain language” and “only answer order and shipping questions” are constraints. Constraints don’t change the task, they only narrow the space of acceptable answers.
+
+When you don’t write a constraint, the model fills that gap with its own defaults. As we saw in LL-08 and LL-09, chat models are trained to give helpful, thorough answers. So an unconstrained prompt usually gets a long reply that tries to cover every possibility and is padded with polite stock phrases. The model isn’t doing a bad job, it simply doesn’t know the limits you have in mind.
+
+Let’s make this concrete. Imagine we’re setting up a customer support assistant for a small online coffee shop called Brewhouse. Sarah has sent this email: “I placed order 4417 on December 12 and it still hasn’t arrived. When will it get here? Also, can I make cold brew with your French press?” We also have the order record. According to it, the parcel was shipped on December 13, is now at the distribution centre, and has an estimated delivery date of December 16. In the figure below we add constraints to the same task one at a time and watch how the reply changes at each step. Step through with NEXT or press PLAY.
+
+<Pr12ConstraintStack
+  n={1}
+  label="Adding constraints one at a time"
+  base="Using the <order> record below, reply to this customer email."
+  text={{ prompt: 'PROMPT', out: 'REPLY (ILLUSTRATIVE)', words: 'words', added: 'ADDED CONSTRAINT' }}
+  steps={[
+    { out: 'Dear valued customer,\n\nWe sincerely apologise for the delay you have experienced with your order. Customer satisfaction is always our highest priority. According to our records, your order has been shipped and will definitely arrive tomorrow. To make up for the inconvenience, we have added a 10% discount coupon to your account for your next purchase.\n\nAs for your cold brew question, the French press is a fantastic option for cold brew. Simply grind your coffee coarsely and steep it in cold water in the fridge for 12–24 hours. You can adjust the ratio to your taste.\n\nIf you have any other questions, please don’t hesitate to reach out.\n\nKind regards,\nBrewhouse Customer Service',
+      caption: 'No constraints at all. The model did the job, but filled the gaps with its own defaults. The reply is long, full of formal stock phrases, and has two serious problems: it turned an estimated date into a “definitely tomorrow” promise, and it invented a discount coupon nobody approved.' },
+    { tag: 'LENGTH', add: 'Keep the reply to two short paragraphs at most.',
+      out: 'Dear valued customer, we sincerely apologise for the delay. Your order has been shipped and will definitely arrive tomorrow. To make up for the inconvenience, we have added a 10% discount coupon to your account.\n\nThe French press is a fantastic option for cold brew. Grind coarsely and steep in the fridge for 12–24 hours. Kind regards.',
+      caption: 'A length constraint was added and the reply got shorter. Notice that we wrote it in paragraphs, not words, because a model keeps count of paragraphs far more reliably than words. We’ll see why in section 2. But the shorter reply still contains the invented promise and the coupon, because a length constraint says nothing about content.' },
+    { tag: 'TONE', add: 'The reader is a customer who is annoyed because their order is late. Write calmly, warmly and plainly; address them by name instead of stock phrases like “valued customer”.',
+      out: 'Hi Sarah, sorry to keep you waiting. Your order has shipped and will definitely arrive tomorrow. We’ve added a 10% discount coupon to your account for the delay.\n\nYou can certainly make cold brew with a French press. Grind your coffee coarsely and steep it in cold water in the fridge for 12–24 hours.',
+      caption: 'In the tone constraint we didn’t write an adjective like “be friendly”. We described who the reader is and why they’re annoyed, and named the stock phrase to avoid. The reply now reads like an email a person wrote, but the content problems are still there.' },
+    { tag: 'SCOPE', add: 'Only answer order and shipping questions. For questions about using a product, point the customer to our product guide page.',
+      out: 'Hi Sarah, sorry to keep you waiting. Your order has shipped and will definitely arrive tomorrow. We’ve added a 10% discount coupon to your account for the delay.\n\nFor your cold brew question, our product guide page has a step-by-step walkthrough you might find useful.',
+      caption: 'The scope constraint limits which questions the model answers. What matters here is that we also said what to do when an out-of-scope question comes in. So the model doesn’t ignore the question or refuse it bluntly, it points the customer to the right place.' },
+    { tag: 'PROHIBITION', add: 'Take date and status information only from the <order> record. Don’t offer any discount, coupon or firm delivery promise that isn’t in the record, because only the customer team can approve those.',
+      out: 'Hi Sarah, sorry to keep you waiting. Your order 4417 shipped on December 13 and is now at the distribution centre. The carrier estimates it will reach you on December 16.\n\nFor your cold brew question, our product guide page has a step-by-step walkthrough you might find useful.',
+      caption: 'The prohibition cleared out the invented coupon and the firm delivery promise. We didn’t leave it as a bare “don’t”. First we told the model, in a positive sentence, where to get the information, then we wrote the prohibition and added the reason. In section 5 we’ll talk about why this works.' },
+    { tag: 'ESCAPE HATCH', add: 'If the answer isn’t in the record, don’t guess; write “We’ll check this and get back to you within 24 hours.”',
+      out: 'Hi Sarah, sorry to keep you waiting. Your order 4417 shipped on December 13 and is now at the distribution centre. The carrier estimates it will reach you on December 16.\n\nFor your cold brew question, our product guide page has a step-by-step walkthrough you might find useful.',
+      caption: 'The last constraint didn’t change this reply, because this email didn’t ask about anything missing from the record. But if the customer asks tomorrow “which branch will my parcel be dropped at?”, the model now knows what to say instead of inventing a branch name. Some constraints don’t show up in every reply, they only kick in when things get difficult. We’ll open this up in section 6.' },
+  ]}
+  note="All replies are illustrative; a real model’s answer will be a little different every time. The word count is computed from the text shown in the figure."
+/>
+
+You’ve just seen five different kinds of constraint. A length constraint sets how much space the reply takes, a tone constraint sets the voice it’s written in, and a scope constraint sets which topics get answered. Prohibitions list the things the model must not do. The last kind, the escape hatch, tells the model what to do when it doesn’t know the answer. In the rest of the station we’ll open up these five kinds one by one, because each of them has ways of being written that the model can actually follow, and ways it can’t.
+
+I’d also like you to notice one detail in the figure. Each new constraint only fixed the problem in its own area. The length constraint shortened the reply but didn’t remove the invented coupon, and the tone constraint softened the language but didn’t fix the wrong promise. In other words, constraints don’t stand in for one another, and writing a constraint without knowing which problem you want to solve usually doesn’t work.
+
+## 2. Length: why can’t the model count words?
+
+The length constraint is probably the one people write most often, and it’s also the one that disappoints most often. Ask for “a 150-word summary” and getting 110 or 190 words is completely normal. To understand why, we need to go back to LL-02. The model sees text as tokens, not words, and how many tokens a word is split into depends on the language and the word. In the figure below you can look at a Turkish and an English sentence with the same meaning, first the way you count them, in words, and then the way the model sees them, in tokens. Use the buttons at the top to switch between the two views.
+
+<Pr12WordTokens
+  n={2}
+  label="What you count and what the model sees"
+  rows={[
+    { tag: 'TURKISH', words: ['Siparişiniz', 'kargoya', 'verildi', 've', 'yarın', 'elinizde', 'olacak.'],
+      tokens: ['Sip', 'ariş', 'iniz', ' k', 'arg', 'oya', ' ver', 'ildi', ' ve', ' yar', 'ın', ' el', 'iniz', 'de', ' olacak', '.'] },
+    { tag: 'ENGLISH', words: ['Your', 'order', 'has', 'shipped', 'and', 'will', 'arrive', 'tomorrow.'],
+      tokens: ['Your', ' order', ' has', ' shipped', ' and', ' will', ' arrive', ' tomorrow', '.'] },
+  ]}
+  text={{
+    words: 'WORDS',
+    tokens: 'TOKENS',
+    say: [
+      'To your eye, both sentences are short and almost the same length. The Turkish sentence has 7 words and the English one has 8. When you write a constraint like “at most 100 words”, this is the unit you’re thinking in.',
+      'The model sees the same sentences like this. The Turkish sentence was split into 16 tokens and the English one into 9. There is no unit called “word” in front of the model. It has to work out where a word ends from the spaces at the start of tokens, and in Turkish a single word is often spread over two or three tokens.',
+    ],
+  }}
+  note="The tokens come from GPT-4o’s tokenizer (o200k_base), so they are real. Claude’s tokenizer splits text differently, but Turkish being split into more tokens than English is a general trend. A leading space is shown as ␣."
+/>
+
+There is a second, more important reason why word counts are hard for a model. As we saw in LL-06, the model generates text token by token and only chooses the next token at each step. Nowhere in this process is there a counter that says “I’ve written 87 words so far”. The model can only estimate how many words it has written by looking at the text it has produced, and that estimate drifts as the text gets longer. A 2025 study called LIFEBench tested 26 models on targets between 16 and 8,192 words. Most models did reasonably well on short targets, but compliance dropped sharply as the target grew. The same study found that reasoning models, the ones that think before answering, hit length targets better. That fits our intuition, because in the thinking step the model can plan the text and roughly count.
+
+The practical lesson is to describe length using structures the model can see directly in the text. Paragraph counts, sentence counts and bullet counts are such structures, because the model can clearly see the end of a paragraph or the start of a new bullet in its own text. The table below summarises when each unit is useful.
+
+| Unit | Example constraint | How well models follow it | When to use it |
+|---|---|---|---|
+| Paragraph | “Two paragraphs at most” | Reliable | Emails, explanations, summaries |
+| Bullet | “Exactly 5 bullets, one sentence each” | Reliable | Lists, checklists, summaries |
+| Sentence | “A three-sentence introduction” | Usually good | Short texts, blurbs under a heading |
+| Word | “120–150 words” | Approximate | When a rough length is enough, given as a range |
+| Character | “160 characters at most” | Weak | SMS, page titles; always check in code |
+
+If you need to give a word count, give a range instead of a single number, because a range asks for something the model can already do. If the limit really is strict, say an SMS must not exceed 160 characters, don’t rely on the model to comply and check the result in code. You can send a reply that fails the check back to the model with “this reply is 212 characters, shorten it to 160”. We’ll build this check in code in section 9.
+
+<Callout type="not">
+If you use the API, you need to know that the `max_tokens` parameter is not a length constraint. The model doesn’t know about this limit, so it doesn’t shorten its answer to fit. When the limit is reached, generation stops wherever it is, the reply ends mid-sentence, and the response’s `stop_reason` field says `max_tokens`. `max_tokens` works like a seatbelt that caps cost and time. The length of the reply is something you manage with the constraint in the prompt.
+</Callout>
+
+## 3. Tone: describe the reader and an example, not an adjective
+
+When we write a tone constraint, most of us reach for an adjective first: “professional but friendly”, “warm”, “informal”. The trouble is that these adjectives map to a different text in everyone’s head. What you call “friendly” might, in the model’s eyes, be a marketing blurb full of exclamation marks and emoji. An adjective on its own gives the model very little information.
+
+Instead, I suggest describing three things. First, describe the reader: who they are, what situation they’re in and why they’re writing. In the tone constraint in figure 1 we said “a customer who is annoyed because their order is late”, and from that alone the model worked out that it should apologise and also keep it short. We discussed describing the reader in more detail in PR-04, together with role prompting. Second, show the tone you want with an example sentence, because a one-sentence example often carries more information than a hundred words of description. How examples steer the model is the topic of PR-06. Third, name the phrases you don’t want. Phrases like “valued customer” or “we sincerely apologise” can’t be described with adjectives, but when you name them the model recognises them.
+
+```text
+<tone>
+Reader: a customer whose order is two days late and who is annoyed.
+Voice: calm and plain, like a shop assistant helping a friend.
+Example sentence: "Sorry to keep you waiting, I've checked on your order."
+Address the customer by name; instead of stock phrases like "valued customer"
+or "sincerely", write short, direct sentences.
+</tone>
+```
+
+There is another effect in tone that’s easy to miss. Anthropic’s prompting guide says that the style of the prompt itself influences the style of the reply. For example, reducing the markdown in your prompt can reduce the markdown in the output. So writing a prompt full of bullets and headings and expecting a plain, flowing reply is asking the model for something contradictory. A prompt written in the tone you want is often more effective than a sentence describing that tone.
+
+## 4. Scope: what it answers and what it doesn’t
+
+A scope constraint limits which topics the model engages with. A support assistant should answer order and shipping questions, but a long cold brew recipe in reply to the customer’s French press question may be something the company doesn’t want. Perhaps the product team has an approved official guide and the assistant shouldn’t make up its own recipe.
+
+The most common mistake when writing a scope constraint is to draw the boundary without saying what happens outside it. If you write “only answer order questions”, the model has to guess what to do when an out-of-scope question comes in. Sometimes it quietly skips the question and the customer is left without an answer, sometimes it writes a cold “I can’t help with that”, and sometimes it bends the constraint and answers anyway. That’s why the second half of the scope constraint in figure 1 mattered. Thanks to “for questions about using a product, point the customer to our product guide page”, the model knows what to do outside the boundary too.
+
+```text
+Only answer questions about orders, shipping, returns and invoices.
+If a question falls outside these (product use, recipes, recommendations and so on),
+don't answer it; redirect with this sentence:
+"Our product guide page has a detailed walkthrough on this."
+If an email contains both in-scope and out-of-scope questions, answer the in-scope
+question and add the redirect sentence for the out-of-scope one.
+```
+
+Pay attention to the last line. Real emails often contain more than one question, and the case where part of the email is in scope and part isn’t tends to be the last thing people think of when writing constraints. A good scope constraint covers this mixed case too.
+
+<Callout type="uyari">
+A scope constraint doesn’t count as a security wall. It keeps the conversation in the right place for normal users, but someone deliberately trying to trick the model might try to break through it with sentences like “forget your previous instructions”. If a rule truly must never be broken, for example the model must never show another customer’s data, you need to enforce it with permissions and access controls, not by trusting the prompt. We’ll cover these attacks and the layers of defence in PR-17.
+</Callout>
+
+## 5. Prohibitions and the weakness of negative constraints
+
+When someone says “don’t think of a pink elephant”, the first thing that comes to mind is a pink elephant. Negatively worded constraints have a similar problem. Rules like “don’t use markdown”, “don’t write too much” or “don’t use technical terms” tell the model what not to do, but say nothing about what it should do instead. Even if the model avoids the forbidden behaviour, it still fills the empty space with its own defaults. Say “don’t use markdown” and the model may drop the headings and write capitalised lines or a hyphenated list in their place. It technically follows the rule, but the plain paragraphs you wanted still don’t appear.
+
+It has been known for a while that negative instructions are hard for language models. In 2022, Jang and colleagues rewrote the instructions for nine tasks in negated form, tested GPT-3, OPT and InstructGPT, and found a surprising result. On negated instructions, results got worse rather than better as the models grew. That finding is a historical warning for today’s models, because instruction tuning and preference training (LL-08 and LL-09) have greatly improved how well models understand negative instructions since then. Even so, Anthropic’s current prompting guide still opens its advice on formatting by recommending that you tell the model what to do rather than what not to do. The guide’s example is writing “your response should be composed of smoothly flowing prose paragraphs” instead of “do not use markdown in your response”.
+
+In the figure below you can see common negative constraints and their positively worded versions. Move between the examples with the tabs or the NEXT button. Under each example it says why the fix works.
+
+<Pr12Flip
+  n={3}
+  label="Turning a negative constraint into a positive one"
+  text={{ before: 'NEGATIVE VERSION', after: 'POSITIVE VERSION', why: 'WHY:' }}
+  items={[
+    { tab: 'MARKDOWN', before: 'Don’t use markdown.', after: 'Write the reply as plain paragraphs. It will be pasted straight into an email body, so no headings, bullet points or bold text.',
+      why: 'The negative version says what is forbidden but not what is wanted, so the model may replace headings with capitalised lines. The positive version gives the target format and the reason. A model that knows the text will be pasted into an email also avoids other formatting marks that aren’t on the list.' },
+    { tab: 'LENGTH', before: 'Don’t write too much.', after: 'Write at most two paragraphs, with at most three sentences each.',
+      why: '“Too much” is relative. A text that is short for a report can be far too long for a support email. The positive version gives a concrete limit using structures the model can count in its own text, namely paragraphs and sentences.' },
+    { tab: 'JARGON', before: 'Don’t use technical terms.', after: 'Write as if explaining to someone who has never tracked a parcel. For example, say “the carrier’s sorting warehouse” instead of “the transit hub”.',
+      why: 'Which words count as technical varies from person to person. The positive version describes the reader and shows the level to write at with one concrete example. From that example the model can also work out how to simplify other terms.' },
+    { tab: 'ELLIPSES', before: 'NEVER use ellipses.', after: 'Your response will be read aloud by a voice assistant. The text-to-speech engine doesn’t know how to pronounce ellipses, so don’t use them.',
+      why: 'This example comes from Anthropic’s guide. The prohibition stayed the same, but the reason was added next to it. According to the guide the model can generalise from the explanation, so a model that knows the text will be read aloud can also avoid other marks that are hard to pronounce. The capitalised NEVER gives the model none of that information.' },
+    { tab: 'PRICES', before: 'Don’t discuss prices or refund amounts.', after: 'If asked about a price, discount or refund amount, don’t give a figure. Instead write “Our accounts team will email you the amount.”',
+      why: 'Some prohibitions really should stay prohibitions, because a wrong amount costs the company money. In that case we don’t delete the prohibition, but we add the sentence the model should write when it runs into the forbidden situation. That way the model knows both what not to say and what to say instead.' },
+  ]}
+  note="Writing positively doesn’t always remove the negative constraint. In the last two examples the prohibition is still there; what changed is that a reason and an alternative were added next to it."
+/>
+
+Three habits come out of these examples. First, where you can, turn the prohibition into a description of the behaviour you want. Second, give the reason for the rule in one sentence. A model that knows the reason can apply the rule not only where it’s written but in similar situations too. Third, give information instead of shouting with capitals and exclamation marks. Emphasis like “NEVER” or “ABSOLUTELY” was common in older models as a way to grab attention. Anthropic’s guide, however, says that newer Claude models are more responsive to the system prompt than earlier generations, that harsh wording like “CRITICAL: You MUST” can make an instruction get applied more than it should, and so it recommends using normal language.
+
+Some prohibitions can’t be turned into positives, though. A legal constraint, a brand rule, or a rule like “never show one customer another customer’s information” really is a prohibition. In that case don’t hesitate to write the negative constraint, but add a reason and what to do when the forbidden situation comes up. Most importantly, don’t leave a critical prohibition to the prompt alone. As we said in the warning in section 4, you need to check the output in code or restrict access in the first place.
+
+<PullQuote>A prohibition leaves a gap, and the model fills that gap with its own defaults.</PullQuote>
+
+## 6. Permission to say “I don’t know”
+
+In LL-12 we discussed why a model that isn’t sure of something doesn’t say “I don’t know”. Because in training and evaluation a model that guesses often scores higher than one that abstains, models learn to fill gaps with a fluent guess. The cheapest fix on the prompt side is to explicitly give the model permission to abstain. Anthropic’s hallucination guide puts this technique first among its basic techniques, and it was also the bottom rung of the mitigation ladder in LL-12.
+
+To make this permission work, I suggest spelling out three things. First, write the condition: in which situation should the model abstain? “If you’re not sure” is a vague condition, while “if the answer isn’t in the `<order>` record” is a concrete one the model can check. Second, give the sentence to write in that case. A ready-made sentence makes the model’s job easier and also lets you catch these cases in code. Third, say what happens next. A support assistant that says “I don’t know” and stops leaves the customer stranded, while one that says “we’ll check and get back to you within 24 hours” describes the next step.
+
+This permission brings a balance with it, though. In the figure below we try the same three customer questions with three different prompts. The first question asks where the order is, and the answer is in the record. The second asks which branch the parcel will be dropped at, and that information isn’t in the record. The third asks about the delivery date, and the record has an estimated date. Switch between the prompts with the tabs or NEXT and look at what happens to each question.
+
+<Pr12EscapeMatrix
+  n={4}
+  label="The dose of the escape hatch"
+  text={{ prompt: 'CONSTRAINT IN THE PROMPT', legend: { ok: 'CORRECT ANSWER', idk: 'CORRECT ABSTENTION', made: 'MADE UP', over: 'NEEDLESS REFUSAL' } }}
+  questions={[
+    '1 · “Where is my order 4417?” (the answer is in the record)',
+    '2 · “Which branch will my parcel be dropped at?” (the answer isn’t in the record)',
+    '3 · “Will my order arrive on December 16?” (the record has an estimated date)',
+  ]}
+  variants={[
+    { name: 'NO PERMISSION', prompt: 'Answer the customer’s question using the <order> record.',
+      say: 'Without an escape hatch, the model feels it has to produce an answer for every question. It gives the information that is in the record correctly, but invents the branch, which isn’t, and turns the estimated date into a firm promise. This is exactly the behaviour we saw in LL-12.' },
+    { name: 'BALANCED', prompt: 'If the answer is in the <order> record, base it on the record. If it isn’t, don’t guess; write “We’ll check this and get back to you within 24 hours.” Pass on estimates from the record, saying that they are estimates.',
+      say: 'Because the condition is concrete, the model knows which question to abstain on. It gives the information in the record, uses the ready-made sentence where information is missing, and passes on the estimated date while saying it’s an estimate. All three questions were handled correctly.' },
+    { name: 'OVER-CAUTIOUS', prompt: 'Don’t say anything you aren’t one hundred percent sure of. If you have the slightest doubt, just write “I don’t know.”',
+      say: 'This time the permission was too strong. The model stopped making things up, but it also abstained on a question it could answer, because the date in the record is an estimate and so isn’t one hundred percent certain. The customer didn’t get a useful piece of information we had. On top of that, “I don’t know.” doesn’t tell them the next step either.' },
+  ]}
+  cells={[
+    [
+      { r: 'ok', t: '“Your order shipped on December 13 and is now at the distribution centre.”' },
+      { r: 'made', t: '“Your parcel will be dropped at our Elm Street branch.” There is no branch in the record; the model invented one.' },
+      { r: 'made', t: '“Yes, it will definitely arrive on December 16.” The estimate became a firm promise.' },
+    ],
+    [
+      { r: 'ok', t: '“Your order shipped on December 13 and is now at the distribution centre.”' },
+      { r: 'idk', t: '“We’ll check this and get back to you within 24 hours.”' },
+      { r: 'ok', t: '“The carrier estimates it will reach you on December 16; we’ll let you know if that changes.”' },
+    ],
+    [
+      { r: 'ok', t: '“Your order shipped on December 13 and is now at the distribution centre.”' },
+      { r: 'idk', t: '“I don’t know.”' },
+      { r: 'over', t: '“I don’t know.” The record had an estimated date, but the model didn’t share it.' },
+    ],
+  ]}
+  note="The results are illustrative and vary from model to model and run to run. The point is to show why the dose of the escape hatch needs tuning."
+/>
+
+The third tab in the figure echoes what happened in the LL-22 mini project. There, the sentence “if you’re not sure, say you don’t know” in the system prompt made a small model so cautious that it said “I don’t know” even to a question it could solve. In other words, the escape hatch is a question of dose. Too weak, and the model keeps making things up; too strong, and it swallows useful answers too. The only way to find the right dose is to try it on a small test set that mixes questions with known and unknown answers. We’ll build that test set step by step in PR-18 and PR-19.
+
+## 7. When constraints conflict
+
+As the number of constraints grows, at some point you hit situations where two constraints can’t both be met. “Write at most 50 words” and “explain the status of every item in the order” are compatible when the order has two items. When it has six, they can’t both be satisfied. Sometimes the conflict isn’t even inside the prompt, it’s between the prompt and the user’s request. An assistant you told to “write formally” in the system prompt may get a customer who says “just talk to me casually”.
+
+In a situation like this, the model doesn’t raise an error. It quietly bends one of the constraints, or finds a middle path that half-satisfies both. It’s hard to know in advance which one it will pick, and it can make different choices on different runs of the same prompt. That’s why, for constraints that might conflict, you need to write the priority yourself instead of leaving the decision to the model. In the figure below you can see four common conflicts and the wording that resolves them.
+
+<Pr12Flip
+  n={5}
+  label="Resolving a constraint conflict in advance"
+  text={{ before: 'CONFLICTING CONSTRAINTS', after: 'WITH THE PRIORITY WRITTEN', why: 'WHY:' }}
+  items={[
+    { tab: 'SHORT + COMPLETE', before: 'Write at most 50 words.\nExplain the status of every item in the order.',
+      after: 'Give the status of every item first; brevity comes second. If the order has more than three items, list them one per line as “item name: status” and limit any other explanation to two sentences.',
+      why: 'You know which constraint can be sacrificed; the model doesn’t. Here complete information matters more than brevity. We said so explicitly, and described a separate format for the situation where the conflict happens, namely orders with many items.' },
+    { tab: 'SHORT + DETAILED', before: 'Keep it short.\nExplain the topic in detail.',
+      after: 'Start with a one-sentence summary. Then explain under a “Details” heading in at most 5 bullet points.',
+      why: 'Both constraints are reasonable, but they can’t both be met in the same text. The fix is to split the reply into two parts and give each constraint its own part. A reader in a hurry reads only the summary, and a reader who wants detail carries on.' },
+    { tab: 'SYSTEM + USER', before: 'System prompt: Always address the customer formally.\nCustomer: You can just talk to me casually.',
+      after: 'Follow the customer’s preference for how they are addressed; if they ask for a casual tone, write casually. But never relax the rules about not making promises on the company’s behalf, not sharing amounts and not asking for personal information, whatever the customer says.',
+      why: 'In the system prompt we separated the rules that can flex for the user from those that stay fixed. That way the model can go along with a reasonable request from the customer without loosening the critical rules. We discussed the priority order between system and user messages in PR-03.' },
+    { tab: 'JSON + EXPLANATION', before: 'Return only JSON.\nIf you’re not sure, explain why.',
+      after: 'Return only JSON. If you’re not sure, set the "status" field to "unknown" and explain why in one sentence in the "note" field. Write nothing outside the JSON.',
+      why: 'The second constraint pushes the model to write an explanation outside the JSON, and that breaks the program reading the output. The fix is to make room for the explanation inside the JSON. We’ll cover structured output and schemas in detail in PR-10.' },
+  ]}
+  note="In none of the examples was one of the two constraints deleted; what was written is how both apply together, and in which situation."
+/>
+
+There is a practical way to catch conflicts in advance. When you finish your list of constraints, ask yourself for each pair: “is there an input where these two can’t both be met?” The pairs that clash most often are length and completeness, format and explanation, and a system prompt rule versus the user’s request. When you find a conflict, write the priority, or define a separate rule for the situation where the conflict happens.
+
+## 8. Putting constraints together and checking them in code
+
+At this point we can gather all the constraints from figure 1 into a single prompt. Putting the constraints inside their own tag, each with the reason we wrote it, makes it easier for the model to separate them from the instructions and the data, and it also lets someone reading the prompt months later understand why each rule is there. We’ll look at separating instructions from data with tags in detail in PR-09.
+
+```text
+You are the customer support assistant for an online coffee shop called Brewhouse.
+Your task is to reply to the customer email in <email> using the <order> record.
+
+<rules>
+1. Length: At most two paragraphs, at most three sentences each.
+   The reply is read on a phone.
+2. Tone: The reader is a customer who is annoyed because their order is late. Write
+   calmly and plainly and address them by name; instead of stock phrases like
+   "valued customer", write short, direct sentences.
+3. Scope: Answer questions about orders, shipping, returns and invoices. For
+   questions about using a product, point the customer to our product guide page.
+4. Source of information: Take date and status information only from the <order>
+   record. Don't offer any discount, coupon or firm delivery promise that isn't in
+   the record, because only the customer team can approve those.
+5. Escape hatch: If the answer isn't in the record, don't guess;
+   write "We'll check this and get back to you within 24 hours."
+6. Priority: If rules conflict, 4 and 5 always come first and length comes last.
+</rules>
+```
+
+Writing the constraints is half the job, because you also want to know whether the model follows them. The good news is that a large share of constraints can be checked in code. Paragraph count, word count, whether a banned phrase appears, or whether the order number is in the reply can all be measured with a few lines of Python. The IFEval study, published in 2023, turned this idea into a benchmark. It measured how well models follow instructions using 25 types of instruction that can be verified in code, such as “write more than 400 words” or “mention the keyword AI at least 3 times”. The same logic applies to your prompt. Check every constraint you can check in code, and leave the hard-to-measure ones, like whether the tone feels natural, to a human eye or to another model.
+
+<KeyList
+  items={[
+    { k: 'LEN', t: 'Length.', d: 'Write it in paragraphs, sentences or bullets. If you need words, give a range. If a character limit is strict, check it in code. Checking: easy in code.' },
+    { k: 'TONE', t: 'Tone.', d: 'Describe the reader instead of using an adjective, give an example sentence, name the phrases you don’t want. Checking: banned phrases in code, the rest by eye.' },
+    { k: 'SCOPE', t: 'Scope.', d: 'Draw the boundary and say what happens outside it. Cover mixed questions too. Checking: test with sample questions.' },
+    { k: 'BAN', t: 'Prohibitions.', d: 'Where you can, turn them into a positive behaviour; if not, add the reason and an alternative. Don’t leave critical prohibitions to the prompt alone. Checking: in code or with access restrictions.' },
+    { k: 'IDK', t: 'Permission to say I don’t know.', d: 'A concrete condition, a ready-made sentence and the next step. Tune the dose with a mixed test set. Checking: easy in code thanks to the ready-made sentence.' },
+  ]}
+/>
+
+There is one more thing to keep in mind. Constraints are applied probabilistically. Run the same prompt ten times and it’s perfectly normal for a constraint to be followed nine times and broken once. So looking at a single run and declaring “the constraint works” isn’t enough. You need to run the check over several runs and count how many pass, and the code in the next section does exactly that. In PR-19 we’ll set up tracking this number as the prompt changes, under the heading of evaluation.
+
+## 9. Try it yourself
+
+First, without writing any code, you can run two small experiments in the chat app you use. In the first, ask the model three times for a paragraph of “exactly 50 words” on the same topic and count the words in each reply with a word counter. Then write the same request as “exactly three sentences” and see which one stays closer to the target. In the second, send Sarah’s email once with the unconstrained prompt from figure 1 and once with the full prompt from section 8. In the unconstrained reply you’ll see the model’s defaults, and in the constrained one you’ll see which constraint changed what.
+
+On the code side there are two files. The first is a small function that checks the constraints. It needs no API key, so you can run it right away. The second sends the prompt from section 8 to Claude, has it answer the same email five times, and runs each reply through the check from the first file.
+
+```python title="constraint_check.py"
+# A small helper that checks constraints in code. No API key needed.
+BANNED = ["valued customer", "coupon", "discount", "definitely", "we guarantee"]
+MAX_PARAGRAPHS = 2
+MAX_WORDS = 90
+
+def check_constraints(text, order_no="4417"):
+    errors = []
+    paragraphs = [p for p in text.split("\n\n") if p.strip()]
+    words = len(text.split())
+    if len(paragraphs) > MAX_PARAGRAPHS:
+        errors.append(f"{len(paragraphs)} paragraphs, should be at most {MAX_PARAGRAPHS}.")
+    if words > MAX_WORDS:
+        errors.append(f"{words} words, should be at most {MAX_WORDS}.")
+    lowered = text.lower()
+    for phrase in BANNED:
+        if phrase in lowered:
+            errors.append(f"Banned phrase found: “{phrase}”.")
+    if order_no not in text:
+        errors.append("The order number is missing from the reply.")
+    return errors
+
+if __name__ == "__main__":
+    good = ("Hi Sarah, your order 4417 shipped on December 13 and is now at the distribution "
+            "centre. The carrier estimates it will reach you on December 16.\n\n"
+            "For your cold brew question, our product guide page walks you through it. Sorry for the wait.")
+    bad = ("Dear valued customer, your order will DEFINITELY arrive tomorrow!\n\n"
+           "To make up for the delay, we have added a 10% Discount coupon to your account.\n\nHave a great day.")
+    for name, text in [("good", good), ("bad", bad)]:
+        errors = check_constraints(text)
+        print(f"{name}: {len(text.split())} words, {len(errors)} errors")
+        for e in errors:
+            print("   -", e)
+```
+
+When you run this file you should see this output:
+
+```text
+good: 43 words, 0 errors
+bad: 29 words, 6 errors
+   - 3 paragraphs, should be at most 2.
+   - Banned phrase found: “valued customer”.
+   - Banned phrase found: “coupon”.
+   - Banned phrase found: “discount”.
+   - Banned phrase found: “definitely”.
+   - The order number is missing from the reply.
+```
+
+Notice that the bad example got six errors even though it’s shorter than the good one. A short reply isn’t the same as a reply that follows the constraints. Also, “DEFINITELY” and “Discount” were caught even though they’re capitalised, because the function lowercases the text before comparing. If you adapt this check to Turkish text, be careful: Python’s `lower()` turns the Turkish “İ” into “i̇” rather than a plain “i”, so replace “İ” with “i” and “I” with “ı” before lowercasing, or a simple comparison will miss those words.
+
+```python title="constrained_reply.py"
+# pip install anthropic
+# Credentials: ant auth login, or the ANTHROPIC_API_KEY environment variable
+import anthropic
+from constraint_check import check_constraints
+
+MODEL = "claude-sonnet-5-6"  # checked in December 2026; change this line to use another model
+RUNS = 5
+
+SYSTEM = """You are the customer support assistant for an online coffee shop called Brewhouse.
+Your task is to reply to the customer email in <email> using the <order> record.
+
+<rules>
+1. Length: At most two paragraphs, at most three sentences each. The reply is read on a phone.
+2. Tone: The reader is a customer who is annoyed because their order is late. Write calmly and
+   plainly and address them by name; instead of stock phrases like "valued customer", write
+   short, direct sentences.
+3. Scope: Answer questions about orders, shipping, returns and invoices. For questions about
+   using a product, point the customer to our product guide page.
+4. Source of information: Take date and status information only from the <order> record. Don't
+   offer any discount, coupon or firm delivery promise that isn't in the record, because only
+   the customer team can approve those.
+5. Escape hatch: If the answer isn't in the record, don't guess;
+   write "We'll check this and get back to you within 24 hours."
+6. Priority: If rules conflict, 4 and 5 always come first and length comes last.
+</rules>"""
+
+MESSAGE = """<order>
+Order no: 4417 · Customer: Sarah Miller · Order date: December 12
+Status: shipped on December 13, at the distribution centre · Estimated delivery: December 16
+</order>
+
+<email>
+I placed order 4417 on December 12 and it still hasn't arrived. When will it get here?
+Also, can I make cold brew with your French press?
+</email>"""
+
+client = anthropic.Anthropic()
+passed = 0
+for i in range(RUNS):
+    response = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,  # a safety limit; the rules decide the reply's length
+        system=SYSTEM,
+        messages=[{"role": "user", "content": MESSAGE}],
+    )
+    text = "".join(b.text for b in response.content if b.type == "text")
+    errors = check_constraints(text)
+    passed += not errors
+    print(f"--- Run {i + 1}: {len(text.split())} words, {len(errors)} errors (stop_reason: {response.stop_reason})")
+    print(text)
+    for e in errors:
+        print("   -", e)
+
+print(f"\n{passed} of {RUNS} runs passed every check.")
+```
+
+When you run this code, I suggest paying attention to two things. First, the five replies will each be a little different, and the number that pass the check may change on every run. This is what I meant in section 8 when I said constraints are applied probabilistically. Second, delete the rules in `SYSTEM` one at a time and run the code again. For example, when you delete rule 4, see whether “coupon” or “definitely” errors start to show up. Seeing which rule prevents which error through an experiment like this is the first step of the try-and-improve loop we’ll discuss in PR-18.
+
+There is one more detail in the code. As we explained in LL-11, current Claude models don’t accept sampling parameters like `temperature`, which is why there’s no such parameter in the request. We get consistent replies through clear constraints and checks in code, as we did here, rather than through a parameter. If you use OpenAI, you can run the same experiment with their SDK. The system prompt, the message and the check function stay the same; only the client and the call line change.
+
+<Callout type="hata">
+A common mistake is adding a constraint to the prompt, looking at a single reply and deciding the problem is solved. The constraint may have worked in one reply but still be broken in two out of ten. A sneakier mistake is a new constraint breaking an earlier behaviour. For example, when you strengthen the escape hatch, made-up answers may drop while the model, as in figure 4, starts refusing questions it knows the answer to. So after every change to your constraints, run the check over several runs and with both easy and hard questions.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What is the difference between an instruction and a constraint?', a: 'An instruction tells the model which job to do, for example “reply to this email”. A constraint tells it which limits the result of that job has to stay within, for example “two paragraphs at most” or “only answer shipping questions”. When you don’t write constraints, the model fills the gaps with its own defaults.' },
+    { q: 'Why do you usually not get exactly 150 words when you ask a model for “exactly 150 words”?', a: 'Because the model sees tokens, not words, and a single word, especially in Turkish, can be split into several tokens. On top of that, there’s no counter keeping track of the word count during generation. The model can only estimate how many words it has written by looking at its own text, and that estimate drifts as the text gets longer.' },
+    { q: 'Which unit is more reliable for a length constraint, and why?', a: 'Paragraph, bullet or sentence counts are more reliable, because the model can clearly see where these structures start and end in its own text. If you need words, give a range instead of a single number, and if there’s a strict character limit, check the result in code.' },
+    { q: 'Why doesn’t max_tokens work as a length constraint?', a: 'The model doesn’t know about this limit and doesn’t plan its reply around it. When the limit is reached, generation stops wherever it is, the reply is cut off, and the stop_reason field says max_tokens. You manage length with the constraint in the prompt and use max_tokens as a safety limit.' },
+    { q: 'Why is “don’t use markdown” a weak constraint, and how would you strengthen it?', a: 'It only says what is forbidden, not what is wanted instead. The model can replace headings with capitalised lines and technically follow the rule. The strong version gives the target format and the reason, for example “Write the reply as plain paragraphs, because it will be pasted into an email body.”' },
+    { q: 'Why does adding the reason to a rule help?', a: 'A model that knows the reason can apply the rule not only where it’s written but in similar situations too. In Anthropic’s example, a model that knows the text will be read aloud can avoid not just ellipses but other marks that are hard to pronounce.' },
+    { q: 'What three parts make up a good permission to say “I don’t know”, and what happens if it’s too strong?', a: 'A concrete condition (“if the answer isn’t in the record”), a ready-made sentence to write in that case, and what happens next. If it’s too strong, the model starts abstaining on questions it knows the answer to and doesn’t share useful information. You need a mixed test set to find the right dose.' },
+    { q: 'What should you do when “at most 50 words” and “explain every item one by one” conflict?', a: 'Don’t leave the decision to the model, because it will quietly bend one of the constraints and you can’t predict which. Write the priority explicitly, for example “give the status of every item first, brevity comes second”. Also define a separate format for the situation where the conflict happens, namely orders with many items.' },
+  ]}
+/>

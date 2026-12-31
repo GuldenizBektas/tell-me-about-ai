@@ -1,0 +1,110 @@
+---
+// PR-19: Puanlayıcı merdiveni. Aynı doğru cevaba (gold) karşı modelin farklı çıktıları seçilir;
+// her puanlayıcı (exact match, normalize, içerir, JSON şema, LLM hakem) sırayla karar verir ve
+// kararını bir cümleyle açıklar. Kararlar ve açıklamalar MDX'ten props ile gelir.
+//   outputs[i].v[j]: j. puanlayıcının kararı (true = geçti), outputs[i].why[j]: açıklama cümlesi
+import Figure from './Figure.astro';
+
+interface Grader { name: string; rule: string }
+interface Out { label: string; text: string; v: boolean[]; why: string[]; sum: string }
+interface Props {
+  n?: number;
+  label?: string;
+  gold: string;
+  graders: Grader[];
+  outputs: Out[];
+  text: { pick: string; gold: string; output: string; pass: string; fail: string };
+  note?: string;
+}
+const { n, label, gold, graders, outputs, text, note } = Astro.props;
+const data = JSON.stringify({ graders, outputs, text });
+---
+
+<pr19-grader-ladder data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p19g-top">
+      <span class="p19g-lab">{text.pick}</span>
+      <div class="p19g-btns" data-btns>
+        {outputs.map((o, i) => <button type="button" class="pxs" data-i={i}>{o.label}</button>)}
+      </div>
+    </div>
+    <div class="p19g-io">
+      <div><span class="p19g-lab">{text.gold}</span><code class="p19g-gold">{gold}</code></div>
+      <div><span class="p19g-lab">{text.output}</span><pre class="p19g-out" data-out></pre></div>
+    </div>
+    <ol class="p19g-ladder" data-ladder>
+      {graders.map((g, j) => (
+        <li data-j={j}>
+          <div class="p19g-name"><b>{g.name}</b><span>{g.rule}</span></div>
+          <span class="p19g-v" data-v></span>
+          <p class="p19g-why" data-why></p>
+        </li>
+      ))}
+    </ol>
+    <p class="p19g-say" data-say aria-live="polite"></p>
+    {note && <p class="p19g-note">{note}</p>}
+  </Figure>
+</pr19-grader-ladder>
+
+<script>
+  type Out = { label: string; text: string; v: boolean[]; why: string[]; sum: string };
+  class Pr19GraderLadder extends HTMLElement {
+    timers: number[] = [];
+    connectedCallback() {
+      const { outputs, text } = JSON.parse(this.dataset.demo!) as { outputs: Out[]; text: Record<string, string> };
+      const out = this.querySelector<HTMLElement>('[data-out]')!;
+      const say = this.querySelector<HTMLElement>('[data-say]')!;
+      const rows = [...this.querySelectorAll<HTMLElement>('[data-ladder] li')];
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-btns] button')];
+      const clear = () => { this.timers.forEach(clearTimeout); this.timers = []; };
+      const show = (i: number, animate: boolean) => {
+        clear();
+        const o = outputs[i];
+        btns.forEach((b, k) => b.classList.toggle('on', k === i));
+        out.textContent = o.text;
+        say.textContent = '';
+        rows.forEach((r) => { r.className = 'wait'; r.querySelector('[data-v]')!.textContent = '…'; r.querySelector('[data-why]')!.textContent = ''; });
+        const reveal = (j: number) => {
+          const r = rows[j];
+          const ok = o.v[j];
+          r.className = ok ? 'ok' : 'bad';
+          r.querySelector('[data-v]')!.textContent = ok ? '✓ ' + text.pass : '✗ ' + text.fail;
+          r.querySelector('[data-why]')!.textContent = o.why[j] ?? '';
+          if (j === rows.length - 1) say.textContent = o.sum;
+        };
+        if (!animate) { rows.forEach((_, j) => reveal(j)); return; }
+        rows.forEach((_, j) => this.timers.push(window.setTimeout(() => reveal(j), 250 + j * 650)));
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => show(i, true)));
+      show(0, false);
+    }
+    disconnectedCallback() { this.timers.forEach(clearTimeout); }
+  }
+  customElements.define('pr19-grader-ladder', Pr19GraderLadder);
+</script>
+
+<style>
+  .p19g-lab { display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; margin-bottom: 6px; color: var(--ink-2); }
+  .p19g-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p19g-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p19g-btns button.on { background: var(--ink); color: var(--cream); }
+  .p19g-io { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 14px; }
+  .p19g-gold { display: inline-block; padding: 8px 10px; border: 2px solid var(--ink); background: rgba(44, 122, 81, 0.18); font-family: var(--font-mono); font-size: 13px; }
+  .p19g-out { margin: 0; min-height: 44px; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+  .p19g-ladder { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p19g-ladder li { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'n v' 'w w'; gap: 4px 10px; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); transition: background 0.35s; margin: 0; }
+  .p19g-ladder li.ok { background: rgba(44, 122, 81, 0.16); }
+  .p19g-ladder li.bad { background: rgba(184, 50, 63, 0.14); }
+  .p19g-ladder li.wait { opacity: 0.55; }
+  .p19g-name { grid-area: n; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .p19g-name b { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; }
+  .p19g-name span { font-size: 13px; color: var(--ink-2); }
+  .p19g-v { grid-area: v; font-family: var(--font-mono); font-size: 12px; font-weight: 700; white-space: nowrap; }
+  li.ok .p19g-v { color: #2C7A51; }
+  li.bad .p19g-v { color: #B8323F; }
+  .p19g-why { grid-area: w; margin: 0; font-size: 14px; line-height: 1.5; }
+  .p19g-why:empty { display: none; }
+  .p19g-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; padding-left: 12px; border-left: 3px solid var(--ll); }
+  .p19g-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .p19g-io { grid-template-columns: 1fr; } }
+</style>

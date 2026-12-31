@@ -1,0 +1,121 @@
+---
+// PR-06 · Örnek ekledikçe çıktı nasıl değişiyor? Adım k'da prompt'ta ilk k örnek görünür,
+// henüz eklenmemiş örnekler soluk yer tutucu olarak durur. Çıktı ve anlatım her adımda değişir.
+//   instruction: string, examples: { in, out }[], input: string
+//   steps: { out, say }[]  (steps.length = examples.length + 1; steps[k] = k örnekli prompt)
+//   text: { prev, play, next, prompt, output, count, inLabel, outLabel, ask }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  instruction: string;
+  examples: { in: string; out: string }[];
+  input: string;
+  steps: { out: string; say: string }[];
+  text: { prev: string; play: string; next: string; prompt: string; output: string; count: string; inLabel: string; outLabel: string };
+  note?: string;
+}
+const { n, label, instruction, examples, input, steps, text, note } = Astro.props;
+const data = JSON.stringify({ steps, count: text.count });
+---
+
+<pr06-shot-ladder data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p6l-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p6l-grid">
+      <div class="p6l-col">
+        <span class="p6l-k">{text.prompt} <b data-count></b></span>
+        <div class="p6l-prompt">
+          <p class="p6l-ins">{instruction}</p>
+          {examples.map((e, i) => (
+            <p class="p6l-ex" data-ex={i}>
+              <span>{text.inLabel} {e.in}</span>
+              <span>{text.outLabel} <b>{e.out}</b></span>
+            </p>
+          ))}
+          <p class="p6l-ex p6l-q">
+            <span>{text.inLabel} {input}</span>
+            <span>{text.outLabel} <i class="p6l-caret"></i></span>
+          </p>
+        </div>
+      </div>
+      <div class="p6l-col">
+        <span class="p6l-k">{text.output}</span>
+        <pre class="p6l-out" data-out></pre>
+      </div>
+    </div>
+    <div class="p6l-foot">
+      <span class="p6l-dots">{steps.map(() => <i></i>)}</span>
+      <p class="p6l-say" data-say aria-live="polite"></p>
+    </div>
+    {note && <p class="p6l-note">{note}</p>}
+  </Figure>
+</pr06-shot-ladder>
+
+<script>
+  class Pr06ShotLadder extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { steps, count } = JSON.parse(this.dataset.demo!) as { steps: { out: string; say: string }[]; count: string };
+      const exs = [...this.querySelectorAll<HTMLElement>('[data-ex]')];
+      const dots = [...this.querySelectorAll<HTMLElement>('.p6l-dots i')];
+      const out = this.querySelector('[data-out]')!, say = this.querySelector('[data-say]')!, cnt = this.querySelector('[data-count]')!;
+      const show = (i: number) => {
+        this.i = i;
+        exs.forEach((e, j) => { e.classList.toggle('on', j < i); e.classList.toggle('new', j === i - 1); });
+        dots.forEach((d, j) => d.classList.toggle('on', j <= i));
+        cnt.textContent = count.replace('{k}', String(i));
+        out.textContent = steps[i].out;
+        out.classList.remove('flash'); void (out as HTMLElement).offsetWidth; out.classList.add('flash');
+        say.textContent = steps[i].say;
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(steps.length - 1, this.i + 1)); });
+      this.querySelector('[data-play]')!.addEventListener('click', () => {
+        stop(); show(0);
+        this.timer = window.setInterval(() => { if (this.i >= steps.length - 1) stop(); else show(this.i + 1); }, 4200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr06-shot-ladder', Pr06ShotLadder);
+</script>
+
+<style>
+  .p6l-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p6l-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p6l-ctl .go { background: var(--ink); color: var(--cream); }
+  .p6l-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }
+  .p6l-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .p6l-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+  .p6l-k b { color: var(--pr); }
+  .p6l-prompt { border: 2px solid var(--ink); background: var(--paper); padding: 12px; display: flex; flex-direction: column; gap: 8px; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; }
+  .p6l-prompt p { margin: 0; overflow-wrap: anywhere; }
+  .p6l-ins { color: var(--ink); }
+  .p6l-ex { display: flex; flex-direction: column; padding: 6px 8px; border: 1px dashed var(--ink-2); opacity: 0.28; transition: opacity 0.4s, background 0.4s; }
+  .p6l-ex:global(.on) { opacity: 1; border-style: solid; border-color: var(--pr); }
+  .p6l-ex:global(.new) { background: #E3F0E8; }
+  .p6l-ex b { color: var(--pr); }
+  .p6l-q { opacity: 1; border: 2px solid var(--ink); }
+  .p6l-caret { display: inline-block; width: 7px; height: 1em; vertical-align: text-bottom; background: var(--pr); animation: p6l-blink 0.9s steps(2) infinite; }
+  @keyframes p6l-blink { 50% { opacity: 0; } }
+  .p6l-out { margin: 0; flex: 1; min-height: 8em; padding: 12px; border: 2px solid var(--pr); box-shadow: 4px 4px 0 var(--pr); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p6l-out:global(.flash) { animation: p6l-in 0.5s ease-out; }
+  @keyframes p6l-in { from { background: #E3F0E8; } to { background: var(--paper); } }
+  .p6l-foot { display: flex; flex-direction: column; gap: 8px; }
+  .p6l-dots { display: flex; gap: 6px; }
+  .p6l-dots i { width: 22px; height: 6px; background: var(--lavender); }
+  .p6l-dots i:global(.on) { background: var(--pr); }
+  .p6l-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-left: 4px solid var(--pr); padding-left: 12px; }
+  .p6l-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .p6l-caret, .p6l-out:global(.flash) { animation: none; } }
+  @media (max-width: 700px) { .p6l-grid { grid-template-columns: 1fr; } .p6l-out { min-height: 0; } }
+</style>

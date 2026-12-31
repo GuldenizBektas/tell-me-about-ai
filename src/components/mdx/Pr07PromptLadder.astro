@@ -1,0 +1,144 @@
+---
+// PR-07 · Aynı görev, dört prompt. Sekmeler (ya da GERİ/İLERİ) arasında gezilir; her sekmede
+// prompt'un kendisi, modelin (temsili) çıktısı, üretilen token sayısı, kullanıcıya giden kısım,
+// istek başına maliyet ve doğru/yanlış rozeti görünür. Altta tam cümlelik açıklama var.
+//   task: { k, body }                     ortak girdi (müşteri maili + politika)
+//   variants: [{ tab, prompt, think?, out, ok, tokens, say }]
+//     think: çıktının "düşünce" kısmı (kesikli kutuda), out: kullanıcıya gidecek kısım
+//   price: 1 milyon output token'ının fiyatı ($), per: maliyetin kaç istek için hesaplanacağı
+//   text: { task, prompt, output, think, tokens, cost, costTpl, ok, bad, prev, next }
+import Figure from './Figure.astro';
+
+interface Variant { tab: string; prompt: string; think?: string; out: string; ok: boolean; tokens: number; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  task: { k: string; body: string };
+  variants: Variant[];
+  price: number;
+  per: number;
+  text: { task: string; prompt: string; output: string; think: string; tokens: string; cost: string; costTpl: string; ok: string; bad: string; prev: string; next: string };
+  note?: string;
+}
+const { n, label, task, variants, price, per, text, note } = Astro.props;
+const data = JSON.stringify({ variants, price, per, costTpl: text.costTpl, ok: text.ok, bad: text.bad });
+---
+
+<pr07-prompt-ladder data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p7l-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+
+    <details class="p7l-task">
+      <summary><span class="p7l-k">{text.task}</span> <span class="p7l-tk">{task.k}</span></summary>
+      <p class="p7l-body">{task.body}</p>
+    </details>
+
+    <div class="p7l-tabs" role="tablist">
+      {variants.map((v, i) => (
+        <button type="button" role="tab" data-tab={i}><span>{i + 1}</span>{v.tab}</button>
+      ))}
+    </div>
+
+    <div class="p7l-grid">
+      <div class="p7l-box">
+        <span class="p7l-k">{text.prompt}</span>
+        <p class="p7l-pre" data-prompt></p>
+      </div>
+      <div class="p7l-box out">
+        <span class="p7l-k">{text.output}</span>
+        <div class="p7l-think" data-thinkbox>
+          <span class="p7l-k">{text.think}</span>
+          <p class="p7l-pre" data-think></p>
+        </div>
+        <p class="p7l-pre p7l-out" data-out></p>
+      </div>
+    </div>
+
+    <div class="p7l-stats">
+      <div><span class="p7l-k">{text.tokens}</span><b data-tokens></b><span class="p7l-bar"><i data-bar></i></span></div>
+      <div><span class="p7l-k">{text.cost}</span><b data-cost></b></div>
+      <div class="p7l-verdict" data-verdict></div>
+    </div>
+
+    <p class="p7l-cap" data-cap aria-live="polite"></p>
+    {note && <p class="p7l-note">{note}</p>}
+  </Figure>
+</pr07-prompt-ladder>
+
+<script>
+  type V = { tab: string; prompt: string; think?: string; out: string; ok: boolean; tokens: number; say: string };
+  class Pr07PromptLadder extends HTMLElement {
+    i = 0;
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!) as { variants: V[]; price: number; per: number; costTpl: string; ok: string; bad: string };
+      const lang = document.documentElement.lang || 'tr';
+      const max = Math.max(...d.variants.map((v) => v.tokens));
+      const q = <T extends HTMLElement>(s: string) => this.querySelector<T>(s)!;
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const show = (i: number) => {
+        this.i = i;
+        const v = d.variants[i];
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
+        q('[data-prompt]').textContent = v.prompt;
+        q('[data-thinkbox]').hidden = !v.think;
+        q('[data-think]').textContent = v.think ?? '';
+        q('[data-out]').textContent = v.out;
+        q('[data-tokens]').textContent = v.tokens.toLocaleString(lang);
+        q('[data-bar]').style.width = `${(v.tokens / max) * 100}%`;
+        const cost = (v.tokens * d.per * d.price) / 1_000_000;
+        q('[data-cost]').textContent = d.costTpl.replace('{v}', cost.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+        const verdict = q('[data-verdict]');
+        verdict.textContent = v.ok ? d.ok : d.bad;
+        verdict.dataset.ok = v.ok ? '1' : '0';
+        q('[data-cap]').textContent = v.say;
+      };
+      tabs.forEach((t, j) => t.addEventListener('click', () => show(j)));
+      q('[data-prev]').addEventListener('click', () => show(Math.max(0, this.i - 1)));
+      q('[data-next]').addEventListener('click', () => show(Math.min(d.variants.length - 1, this.i + 1)));
+      show(0);
+    }
+  }
+  customElements.define('pr07-prompt-ladder', Pr07PromptLadder);
+</script>
+
+<style>
+  .p7l-ctl { display: flex; gap: 6px; }
+  .p7l-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p7l-ctl .go { background: var(--ink); color: var(--cream); }
+  .p7l-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p7l-task { border: 2px solid var(--ink); background: var(--paper); padding: 10px 14px; }
+  .p7l-task summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+  .p7l-tk { font-size: 15px; font-weight: 600; }
+  .p7l-body { margin: 10px 0 0; font-size: 15px; line-height: 1.6; white-space: pre-line; }
+  .p7l-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p7l-tabs button { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); min-height: 40px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+  .p7l-tabs button span { display: inline-grid; place-items: center; width: 20px; height: 20px; background: var(--lavender); font-size: 11px; }
+  .p7l-tabs :global(button.on) { background: var(--ink); color: var(--cream); }
+  .p7l-tabs :global(button.on) span { background: var(--line, var(--pr)); color: var(--paper); }
+  .p7l-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .p7l-box { border: 2px solid var(--ink); background: var(--paper); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .p7l-pre { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p7l-think { border: 2px dashed var(--ink-2); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--cream); }
+  .p7l-think[hidden] { display: none; }
+  .p7l-think .p7l-pre { color: var(--ink-2); }
+  .p7l-out { font-weight: 700; }
+  .p7l-stats { display: grid; grid-template-columns: 1.4fr 1fr auto; gap: 14px; align-items: end; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .p7l-stats > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .p7l-stats b { font-family: var(--font-mono); font-size: 18px; }
+  .p7l-bar { height: 10px; border: 2px solid var(--ink); background: var(--cream); display: block; }
+  .p7l-bar i { display: block; height: 100%; width: 0; background: var(--line, var(--pr)); transition: width 0.6s; }
+  .p7l-verdict { font-family: var(--font-mono); font-size: 12px; font-weight: 700; padding: 6px 10px; border: 2px solid var(--ink); color: #fff; align-self: end; }
+  .p7l-verdict[data-ok='1'] { background: #2C7A51; }
+  .p7l-verdict[data-ok='0'] { background: #B8323F; }
+  .p7l-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p7l-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p7l-grid { grid-template-columns: minmax(0, 1fr); }
+    .p7l-stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .p7l-verdict { grid-column: 1 / -1; justify-self: start; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p7l-bar i { transition: none; } }
+</style>

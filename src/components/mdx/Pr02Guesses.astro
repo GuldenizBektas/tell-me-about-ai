@@ -1,0 +1,158 @@
+---
+// PR-02 · Belirsizlik ızgarası. Her açık soru 3 seçenekli; n soru = 3^n olası yorum.
+// Kare k'da ilk k soru cevaplanmış olur: prompt'a o cümle eklenir, ızgarada uyumsuz yorumlar söner.
+//   base: başlangıç prompt'u
+//   questions: [{ q, opts: [a, b, c], pick: 0-2, clause }]  clause: prompt'a eklenen cümle
+//   captions: kare başına anlatım (questions.length + 1 tane)
+//   text: { prompt, count, questions, prev, play, next }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Q { q: string; opts: string[]; pick: number; clause: string }
+interface Props {
+  n?: number;
+  label?: string;
+  base: string;
+  questions: Q[];
+  captions: string[];
+  text: { prompt: string; count: string; questions: string; prev?: string; play?: string; next?: string };
+  note?: string;
+}
+const { n, label, base, questions, captions, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const total = Math.pow(3, questions.length);
+const data = JSON.stringify({ questions: questions.map((q) => q.pick), captions });
+---
+
+<pr02-guesses data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p2g-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+
+    <div class="p2g-prompt">
+      <span class="p2g-k">{text.prompt}</span>
+      <p><span>{base}</span>{questions.map((q, i) => <span class="p2g-clause" data-clause={i}> {q.clause}</span>)}</p>
+    </div>
+
+    <div class="p2g-body">
+      <div class="p2g-gridbox">
+        <div class="p2g-count"><span class="p2g-k">{text.count}</span><b data-count>{total}</b></div>
+        <div class="p2g-grid" aria-hidden="true">
+          {Array.from({ length: total }, () => <i></i>)}
+        </div>
+      </div>
+      <ol class="p2g-qs" aria-label={text.questions}>
+        {questions.map((q, i) => (
+          <li data-q={i}>
+            <span class="p2g-q">{q.q}</span>
+            <span class="p2g-opts">{q.opts.map((o, j) => <span class="p2g-opt" data-opt={j}>{o}</span>)}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+
+    <div class="p2g-foot">
+      <span class="p2g-dots" data-dots>{captions.map(() => <i></i>)}</span>
+      <p class="p2g-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p2g-note">{note}</p>}
+  </Figure>
+</pr02-guesses>
+
+<script>
+  class Pr02Guesses extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const d: { questions: number[]; captions: string[] } = JSON.parse(this.dataset.demo!);
+      const picks = d.questions;
+      const nq = picks.length;
+      const cells = [...this.querySelectorAll<HTMLElement>('.p2g-grid i')];
+      const clauses = [...this.querySelectorAll<HTMLElement>('[data-clause]')];
+      const qs = [...this.querySelectorAll<HTMLElement>('[data-q]')];
+      const count = this.querySelector('[data-count]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const fmt = new Intl.NumberFormat(document.documentElement.lang || 'tr');
+      // hücre c'nin j. sorudaki seçeneği: c'nin 3 tabanındaki j. basamağı
+      const digit = (c: number, j: number) => Math.floor(c / Math.pow(3, j)) % 3;
+
+      const show = (k: number) => {
+        this.i = k;
+        let alive = 0;
+        cells.forEach((el, c) => {
+          let ok = true;
+          for (let j = 0; j < k; j++) if (digit(c, j) !== picks[j]) { ok = false; break; }
+          el.classList.toggle('off', !ok);
+          if (ok) alive++;
+        });
+        count.textContent = fmt.format(alive);
+        clauses.forEach((el, j) => {
+          el.classList.toggle('on', j < k);
+          el.classList.toggle('new', j === k - 1);
+        });
+        qs.forEach((li, j) => {
+          li.classList.toggle('done', j < k);
+          li.classList.toggle('cur', j === k - 1);
+          li.querySelectorAll<HTMLElement>('[data-opt]').forEach((o, m) => o.classList.toggle('pick', j < k && m === picks[j]));
+        });
+        cap.textContent = d.captions[k] ?? '';
+        dots.forEach((el, j) => el.classList.toggle('on', j === k));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(nq, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= nq ? stop() : show(this.i + 1)), 4200);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr02-guesses', Pr02Guesses);
+</script>
+
+<style>
+  .p2g-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p2g-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p2g-ctl .go { background: var(--ink); color: var(--paper); }
+  .p2g-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .p2g-prompt { border: 2px solid var(--ink); background: var(--paper); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .p2g-prompt p { margin: 0; font-family: var(--font-mono); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+  .p2g-clause { display: none; }
+  :global(pr02-guesses .p2g-clause.on) { display: inline; }
+  :global(pr02-guesses .p2g-clause.new) { background: rgba(44, 122, 81, 0.18); }
+  .p2g-body { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
+  .p2g-gridbox { display: flex; flex-direction: column; gap: 8px; }
+  .p2g-count { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .p2g-count b { font-family: var(--font-mono); font-size: 28px; color: var(--pr); }
+  .p2g-grid { display: grid; grid-template-columns: repeat(27, minmax(0, 1fr)); gap: 2px; }
+  .p2g-grid i { aspect-ratio: 1; background: var(--pr); transition: opacity 0.5s, background 0.5s; }
+  :global(pr02-guesses .p2g-grid i.off) { background: var(--ink); opacity: 0.1; }
+  .p2g-qs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .p2g-qs li { margin: 0; border: 2px solid var(--ink); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--paper); transition: box-shadow 0.3s; }
+  :global(pr02-guesses .p2g-qs li.cur) { box-shadow: 0 0 0 3px var(--pr); }
+  .p2g-q { font-size: 14px; font-weight: 700; }
+  .p2g-opts { display: flex; flex-wrap: wrap; gap: 5px; }
+  .p2g-opt { font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border: 1px dashed var(--ink); }
+  :global(pr02-guesses li.done .p2g-opt) { opacity: 0.35; text-decoration: line-through; }
+  :global(pr02-guesses li.done .p2g-opt.pick) { opacity: 1; text-decoration: none; background: var(--pr); color: var(--paper); border-style: solid; border-color: var(--pr); }
+  .p2g-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p2g-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p2g-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p2g-dots :global(i.on) { background: var(--pr); }
+  .p2g-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p2g-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 700px) {
+    .p2g-body { grid-template-columns: minmax(0, 1fr); }
+    .p2g-foot { flex-direction: column; gap: 8px; }
+  }
+</style>

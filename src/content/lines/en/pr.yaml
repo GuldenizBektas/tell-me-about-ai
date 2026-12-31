@@ -4,9 +4,26 @@ shortName: Prompt & Context
 order: 2
 color: "#2C7A51"
 ink: "#FBF8F2"
-status: next
+status: open
 week: 2
 blurb: Writing a prompt isn’t making a wish, it’s setting up the model’s workbench. The last stop is context engineering, because that’s where the real work is.
 lead: Writing a prompt isn’t making a wish, it’s setting up the model’s *workbench*. The last stop is context engineering, because that’s where the real work is.
+intro: This line is written for people who don’t code, too. The first 12 stations help in the chat window you use every day. From PR-13 on, things matter most if you’ll use the model inside an application.
 transfers: [ll, ag, mc]
+resources:
+  - { kind: DOCS, title: Prompt engineering overview, source: Anthropic · docs, url: "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview" }
+  - { kind: DOCS, title: Prompting best practices, source: Anthropic · docs, url: "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices" }
+  - { kind: DOCS, title: Prompt engineering, source: OpenAI · docs, url: "https://developers.openai.com/api/docs/guides/prompt-engineering" }
+  - { kind: GUIDE, title: Prompt Engineering Guide, source: DAIR.AI · guide, url: "https://www.promptingguide.ai/" }
+  - { kind: BLOG, title: Effective context engineering for AI agents, source: Anthropic · blog, url: "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" }
+miniProject:
+  title: One prompt, twenty examples, three versions.
+  duration: ONE EVENING
+  body: Pick a real task (sorting incoming emails, pulling JSON out of product reviews), build a small test set of twenty examples and improve your prompt over three versions. Measure every version on the same set. This is where you see that prompting isn’t guesswork, it’s an *experiment*.
+passCriteria:
+  - You wrote a prompt for a real task with a system prompt, instructions, examples and delimiters.
+  - You get the output as JSON that fits a schema, and you have a check that catches broken output.
+  - You have a test set of at least twenty examples and compared three prompt versions on it with numbers.
+  - You tested your prompt against at least one prompt injection attempt and wrote down the result.
+  - You can explain in a one-page note which change fixed what.
 next: rg

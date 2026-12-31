@@ -4,9 +4,26 @@ shortName: Prompt & Context
 order: 2
 color: "#2C7A51"
 ink: "#FBF8F2"
-status: next
+status: open
 week: 2
 blurb: Prompt yazmak dilek cümlesi kurmak değil, modele çalışma masası hazırlamak. Son durak context engineering, çünkü asıl iş orada.
 lead: Prompt yazmak dilek cümlesi kurmak değil, modele *çalışma masası* hazırlamak. Son durak context engineering, çünkü asıl iş orada.
+intro: Bu hat kod bilmeyenler için de yazıldı. İlk 12 istasyon her gün kullandığın sohbet ekranında işine yarar. PR-13’ten sonrası, modeli bir uygulamanın içinde kullanacaksan önem kazanıyor.
 transfers: [ll, ag, mc]
+resources:
+  - { kind: DOKÜMAN, title: Prompt engineering overview, source: Anthropic · doküman, url: "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview" }
+  - { kind: DOKÜMAN, title: Prompting best practices, source: Anthropic · doküman, url: "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices" }
+  - { kind: DOKÜMAN, title: Prompt engineering, source: OpenAI · doküman, url: "https://developers.openai.com/api/docs/guides/prompt-engineering" }
+  - { kind: REHBER, title: Prompt Engineering Guide, source: DAIR.AI · rehber, url: "https://www.promptingguide.ai/" }
+  - { kind: BLOG, title: Effective context engineering for AI agents, source: Anthropic · blog, url: "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" }
+miniProject:
+  title: Bir prompt, yirmi örnek, üç sürüm.
+  duration: BİR AKŞAM
+  body: Gerçek bir iş seç (gelen mailleri sınıflandırmak, ürün yorumundan JSON çıkarmak gibi), yirmi örneklik küçük bir test seti hazırla ve prompt’unu üç sürümde iyileştir. Her sürümü aynı sette ölç. Prompt yazmanın tahmin değil *deney* olduğunu burada göreceksin.
+passCriteria:
+  - Gerçek bir iş için system prompt, talimat, örnek ve ayraç içeren bir prompt yazdın.
+  - Çıktıyı şemaya uyan JSON olarak alıyorsun ve bozuk çıktıyı yakalayan bir kontrolün var.
+  - En az yirmi örneklik bir test setin var ve üç prompt sürümünü bu sette sayıyla karşılaştırdın.
+  - Prompt’unu en az bir prompt injection denemesine karşı test ettin ve sonucu yazdın.
+  - Hangi değişikliğin neyi düzelttiğini tek sayfalık bir notta anlatabiliyorsun.
 next: rg

@@ -4,4 +4,454 @@ code: "PR-13"
 line: "pr"
 order: 13
 shortName: "Prompt chaining"
+subtitle: Büyük bir işi tek bir prompt’a sıkıştırmak yerine küçük adımlara bölersen ne kazanırsın, karşılığında ne ödersin?
+description: "Prompt chaining nedir, büyük bir iş adımlara nasıl bölünür, bir adımın çıktısı diğerine nasıl verilir, adımlar arasına neden kod kontrolü (kapı) konur, hata ayıklama neden kolaylaşır, bağımsız adımlar nasıl paralel çalıştırılır ve Anthropic’in “Building effective agents” yazısındaki chaining, routing ve parallelization kalıpları. Etkileşimli örnekler ve çalışan Python kodu ile."
+why: "Modeli bir uygulamanın içinde kullanmaya başladığında işlerin çoğu tek bir istekle bitmiyor. Zincir, her adımı ayrı ayrı görebildiğin, test edebildiğin ve düzeltebildiğin en basit yapı."
+quip: "Bir dev prompt yerine dört küçük, okunabilir adım."
+readingMinutes: 30
+practiceMinutes: 30
+updated: 2026-12-30
+resources:
+  - kind: BLOG
+    title: Building effective agents
+    source: Anthropic · mühendislik blogu (Aralık 2024)
+    note: Workflow ile agent farkını ve bu istasyonun 6. bölümündeki chaining, routing, parallelization kalıplarını anlatan yazı. Bu istasyonu bitirdikten sonra oku; orchestrator-workers ve evaluator-optimizer kısımları AG hattına hazırlık.
+    url: https://www.anthropic.com/engineering/building-effective-agents
+  - kind: DOCS
+    title: Prompting best practices · Chain complex prompts
+    source: Anthropic · doküman
+    note: Güncel Claude modellerinde zincirin ne zaman hâlâ işe yaradığını ve en yaygın zincir olan taslak, inceleme, düzeltme kalıbını anlatan bölüm. 7. bölümle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: REPO
+    title: "claude-cookbooks · patterns/agents/basic_workflows.ipynb"
+    source: Anthropic · GitHub defteri
+    note: Chaining, routing ve parallelization kalıplarının kısa Python uygulamaları. 9. bölümdeki koddan sonra bak.
+    url: https://github.com/anthropics/claude-cookbooks/blob/main/patterns/agents/basic_workflows.ipynb
+  - kind: REHBER
+    title: Prompt Chaining
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Bir belgeden önce alıntı çıkarıp ardından bu alıntılarla soru cevaplayan iki adımlı bir zincir örneği.
+    url: https://www.promptingguide.ai/techniques/prompt_chaining
+papers:
+  - title: "AI Chains: Transparent and Controllable Human-AI Interaction by Chaining Large Language Model Prompts"
+    authors: Wu, Terry, Cai
+    year: 2022
+    note: Zincir fikrini adıyla tanıtan çalışma. 20 kişilik kullanıcı deneyinde zincirin hem sonucu iyileştirdiğini hem de sistemi daha şeffaf ve kontrol edilebilir yaptığını gösteriyor.
+    url: https://arxiv.org/abs/2110.01691
+  - title: Least-to-Most Prompting Enables Complex Reasoning in Large Language Models
+    authors: Zhou ve ark.
+    year: 2022
+    note: Zor bir problemi önce alt problemlere bölüp sonra onları sırayla çözdürmek. Zincirin akıl yürütme tarafındaki akrabası.
+    url: https://arxiv.org/abs/2205.10625
+sideNote: Bu istasyondaki örnek, bir e-ticaret şirketinin müşteri maillerine cevap veren küçük bir zincir. Şirket, politika ve mailler uydurma; şekillerdeki model çıktıları da temsili. 9. bölümdeki kodu kendi anahtarınla çalıştırırsan gerçek çıktıları görürsün.
+seeAlso: [PR-08, PR-10, PR-14, PR-19, AG-01, AG-11]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Pr13Chain from '../../../../components/mdx/Pr13Chain.astro';
+import Pr13Gate from '../../../../components/mdx/Pr13Gate.astro';
+import Pr13Timing from '../../../../components/mdx/Pr13Timing.astro';
+import Pr13Patterns from '../../../../components/mdx/Pr13Patterns.astro';
+
+Hattın ilk on iki istasyonunda hep tek bir prompt’u iyileştirdik. PR-01’de bir prompt’u parçalarına ayırdık, PR-02’de talimatı netleştirdik, PR-09’da talimatı veriden ayraçlarla ayırdık, PR-10’da çıktıyı JSON olarak almayı öğrendik. Bunların hepsi bir modelden tek seferde iyi bir cevap almanın yollarıydı. Bu istasyonda bir adım geri çekilip başka bir soru soracağız: iş tek bir istekle yapılamayacak kadar büyükse ne yapmalı?
+
+Cevap şaşırtıcı derecede sade. İşi adımlara bölüyorsun, her adım için ayrı bir model çağrısı yapıyorsun ve bir adımın çıktısını bir sonraki adımın girdisi olarak veriyorsun. Bu yapıya *prompt chaining*, yani prompt zinciri deniyor. Bu istasyonun sonunda şu sorulara cevap verebiliyor olacaksın. Bir işi ne zaman tek prompt’la, ne zaman zincirle yapmalısın? Bir işi adımlara nasıl bölersin ve adımlar birbirine ne verir? Adımların arasına neden kodla yazılmış bir kontrol koyarsın? Zincir hata ayıklamayı neden kolaylaştırır? Hangi adımları aynı anda çalıştırabilirsin? Chaining, routing ve parallelization arasındaki fark ne ve bunların hiçbiri neden henüz bir agent sayılmaz?
+
+PR-13’ten itibaren hat biraz daha modeli bir uygulamanın içinde kullananlara yöneliyor. Yine de bu istasyondaki fikirlerin hepsini sohbet ekranında da deneyebilirsin, 9. bölümde bunun nasıl yapılacağını göstereceğim.
+
+## 1. Her şeyi tek bir prompt’a yüklemek
+
+Bütün istasyon boyunca aynı örnekle ilerleyelim. Küçük bir e-ticaret şirketinde çalışıyorsun ve gelen müşteri maillerine ilk cevabı bir modelin hazırlamasını istiyorsun. Bir mail geldiğinde yapılması gereken işler belli. Önce mailin ne hakkında olduğunu, sipariş numarasını ve müşterinin ne istediğini anlamak gerekiyor. Sonra şirket politikasına uygun bir cevap yazmak, ardından bu cevabın politikada olmayan bir söz vermediğini ve tonunun düzgün olduğunu kontrol etmek gerekiyor.
+
+İlk akla gelen, bütün bunları tek bir prompt’ta istemek. PR-01’den PR-12’ye kadar öğrendiklerimizle bu prompt’u gayet düzgün de yazabilirsin:
+
+```text
+Bir e-ticaret şirketinin müşteri temsilcisisin.
+Aşağıdaki maili oku. Konusunu (iade, teknik, kargo, diğer), sipariş
+numarasını ve müşterinin talebini belirle. Sonra <politika> içindeki
+kurallara uyan, kısa ve sıcak bir cevap yaz. Politikada olmayan bir
+söz verme. Yazdıktan sonra cevabını tonu ve politikaya uygunluğu
+açısından kontrol et, gerekirse düzelt. Sonunda hem çıkardığın
+bilgiyi JSON olarak hem de cevabı ver.
+
+<politika> … </politika>
+<mail> … </mail>
+```
+
+Bu prompt çoğu mailde işini görecek. Sorun, görmediği maillerde başlıyor. Diyelim ki model bir mailde sipariş numarasını yanlış okudu ve cevapta yanlış siparişten bahsetti. Elindeki tek şey son cevap olduğu için hatanın nerede doğduğunu bilemiyorsun. Model maili mi yanlış anladı, politikayı mı yanlış uyguladı, yoksa kontrol adımını hiç yapmadı mı? Model “kontrol et” talimatını gerçekten uyguladı mı, yoksa sadece uygulamış gibi mi yaptı, bunu da göremiyorsun. Prompt’ta bir şeyi düzelttiğinde başka bir şeyin bozulup bozulmadığını anlamak da zorlaşıyor, çünkü her değişiklik bütün işi aynı anda etkiliyor.
+
+Tek prompt’un bir zayıf noktası daha var. Bir prompt’a ne kadar çok iş yüklersen, model her birine o kadar az dikkat ayırıyor ve bazı adımları sessizce atlayabiliyor. Talimatın ortalarındaki “politikada olmayan bir söz verme” kuralı, hem maili anlamaya hem de cevabı yazmaya çalışan bir modelin gözünden kaçabiliyor.
+
+## 2. Zincir: işi adımlara bölmek
+
+Prompt zinciri bu sorunları işi küçük parçalara ayırarak çözüyor. Her parça kendi model çağrısında, kendi kısa prompt’uyla yapılıyor. Anthropic’in “Building effective agents” yazısındaki tanım da tam olarak bu. Prompt chaining bir işi adımlar dizisine bölüyor ve her model çağrısı bir öncekinin çıktısını işliyor. Bizim mail örneğimiz için zincir şöyle görünüyor. Önce bir çağrı mailden bilgiyi çıkarıyor, sonra kod bu bilgiyi kontrol ediyor, ardından ikinci bir çağrı cevap taslağını yazıyor, üçüncü adım taslağı denetliyor ve gerekirse dördüncü adım taslağı düzeltiyor.
+
+Aşağıdaki şekilde bu zinciri gerçek bir mail üzerinde adım adım izleyebilirsin. Koyu renkli BİR SONRAKİ ADIMA GİDEN kutusu, o adımın bir sonraki adıma ne verdiğini, yani zincirin halkaları arasında akan veriyi gösteriyor. İLERİ düğmesiyle adım adım ilerleyebilir ya da OYNAT’a basıp baştan sona izleyebilirsin.
+
+<Pr13Chain
+  n={1}
+  label="Bir müşteri mailinin zincirdeki yolculuğu"
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', handoff: 'BİR SONRAKİ ADIMA GİDEN', empty: 'Henüz bir adım çalışmadı.', llm: 'MODEL', code: 'KOD', io: 'VERİ' }}
+  nodes={[
+    { k: 'mail', t: 'Gelen mail', sub: 'müşterinin yazdığı metin', kind: 'io' },
+    { k: 'cikar', t: '1 · Bilgiyi çıkar', sub: 'mail → JSON', kind: 'llm' },
+    { k: 'kapi', t: 'Kapı', sub: 'JSON geçerli mi, sipariş no mailde var mı?', kind: 'code' },
+    { k: 'taslak', t: '2 · Cevap taslağı yaz', sub: 'JSON + politika → mail', kind: 'llm' },
+    { k: 'kontrol', t: '3 · Taslağı denetle', sub: 'söz kontrolü ‖ ton kontrolü', kind: 'llm' },
+    { k: 'duzelt', t: '4 · Gerekirse düzelt', sub: 'taslak + sorunlar → yeni taslak', kind: 'llm' },
+    { k: 'sonuc', t: 'Temsilcinin onayına giden cevap', kind: 'io' },
+  ]}
+  frames={[
+    { on: ['mail'], from: 'mail', handoff: 'Merhaba, 12 Aralık’ta verdiğim 48213 numaralı siparişteki kahve makinesi kutusundan kırık çıktı. Hediye olarak almıştım, çok üzüldüm. Ne yapabilirim?', caption: 'Zincir bir müşteri mailiyle başlıyor. Bu metin olduğu gibi ilk adıma gidiyor ve henüz hiçbir model çağrısı yapılmadı.' },
+    { on: ['cikar'], done: ['mail'], from: '1 · çıkar', handoff: '{\n  "konu": "iade",\n  "siparis_no": "48213",\n  "urun": "kahve makinesi",\n  "talep": "kırık gelen ürün için çözüm istiyor"\n}', caption: 'İlk çağrının tek bir işi var, o da maili okuyup dört alanlı bir JSON çıkarmak. Prompt kısa olduğu ve cevap yazmak gibi başka bir iş istemediği için model bütün dikkatini bu işe veriyor.' },
+    { on: ['kapi'], done: ['mail', 'cikar'], from: 'kapı', handoff: 'JSON okundu ✓\nkonu bilinen değerlerden biri ✓\n"48213" mailin içinde geçiyor ✓\n→ zincir devam ediyor', caption: 'Kapı birkaç satırlık bir Python kodu ve hiçbir model çağrısı yapmıyor. JSON’un okunabildiğini, konunun izin verilen değerlerden biri olduğunu ve sipariş numarasının gerçekten mailde geçtiğini kontrol ediyor. Üçü de geçtiği için zincir devam ediyor.' },
+    { on: ['taslak'], done: ['mail', 'cikar', 'kapi'], from: '2 · taslak', handoff: 'Merhaba, kahve makinenizin kırık gelmesine çok üzüldük. 48213 numaralı siparişiniz için ücretsiz iade kodunuzu hemen gönderiyoruz. Yeni makineniz de yarın kargoda olacak!', caption: 'İkinci çağrı maili hiç görmüyor. Ona sadece ilk adımın çıkardığı JSON ve şirket politikası veriliyor. Taslak sıcak ve düzgün görünüyor, ama son cümlesinde politikada olmayan bir söz var.' },
+    { on: ['kontrol'], done: ['mail', 'cikar', 'kapi', 'taslak'], from: '3 · denetim', handoff: 'söz kontrolü → "Yeni makinenin yarın kargolanacağı sözü politikada yok."\nton kontrolü → TAMAM', caption: 'Üçüncü adımda iki ayrı kısa prompt taslağı denetliyor. Biri sadece politikada olmayan bir söz var mı diye bakıyor, diğeri sadece tona bakıyor. Söz kontrolü sorunu yakaladı. Bu iki denetim birbirine bağlı olmadığı için aynı anda çalışabiliyor, bunu 5. bölümde açacağız.' },
+    { on: ['duzelt'], done: ['mail', 'cikar', 'kapi', 'taslak', 'kontrol'], from: '4 · düzelt', handoff: 'Merhaba, kahve makinenizin kırık gelmesine çok üzüldük. 48213 numaralı siparişiniz için ücretsiz iade kodunuzu hemen gönderiyoruz. Ürün depomuza ulaştıktan sonra 5 iş günü içinde ödemeniz iade edilecek.', caption: 'Denetim bir sorun bulduğu için dördüncü adım çalışıyor. Bu çağrıya taslak ve bulunan sorun veriliyor, model de sadece o cümleyi politikaya uygun hale getiriyor. Denetim TAMAM deseydi bu adım hiç çalışmayacaktı.' },
+    { on: ['sonuc'], done: ['mail', 'cikar', 'kapi', 'taslak', 'kontrol', 'duzelt'], from: 'sonuç', handoff: '5 model çağrısı: çıkar, taslak, 2 paralel denetim, düzelt\nher adımın girdisi ve çıktısı kayıtta', caption: 'Sonuçta temsilcinin önüne politikaya uygun bir cevap geliyor. Tek prompt’la da benzer bir sonuç alabilirdin, ama bu sefer her adımın ne aldığını ve ne verdiğini görüyorsun. Bir şey ters giderse hangi halkada koptuğunu kayıtlara bakarak bulabilirsin.' },
+  ]}
+  note="Mail, şirket ve politika uydurma; model çıktıları temsili. Aynı zinciri 9. bölümdeki kodla gerçek bir modelle çalıştırabilirsin."
+/>
+
+Şekilde olanı bir de yazıyla toparlayalım. Zincirdeki her model çağrısı, tek prompt’taki işin sadece bir parçasını yapıyor ve bu yüzden her biri daha kolay bir iş. Anthropic’in yazısı bunu bir takas olarak anlatıyor. Zincirle biraz gecikme ödüyorsun, çünkü birden fazla çağrı yapıyorsun, ama karşılığında her çağrıyı daha kolay bir işe dönüştürdüğün için doğruluk kazanıyorsun.
+
+Şekildeki ikinci çağrının maili hiç görmediğine dikkat et. Bu bilinçli bir tercih. Taslağı yazan adım için gereken tek şey ilk adımın çıkardığı bilgi ve politika. Maili de verseydik model yine işini yapardı, ama işine yaramayan metin context’i büyütür ve dikkati dağıtırdı. Her adıma ihtiyaç duyduğu bilgiyi verip fazlasını vermemek, PR-11’de konuştuğumuz bağlam verme fikrinin zincirdeki karşılığı. Bunun tersi de bir hata. Bir adım ihtiyaç duyduğu bir bilgiyi alamazsa onu tahmin etmeye başlar ve LL-12’de gördüğümüz gibi bu tahminler halüsinasyona açık.
+
+Adımlar arasında akan verinin biçimi de önemli. Şekilde ilk adım JSON üretiyor, çünkü bir sonraki adımda bu çıktıyı kodla okuyup kontrol etmek istiyoruz. Serbest metinden sipariş numarasını bulmaya çalışmak yerine `bilgi["siparis_no"]` demek çok daha güvenilir. Çıktıyı şemaya uyan JSON olarak almanın sağlam yollarını PR-10’da gördük. Bir adımın çıktısını bir sonraki prompt’a yerleştirirken de PR-09’daki ayraçları kullanıyoruz. Örneğin taslak yazan adıma JSON’u `<bilgi>` etiketleri arasında veriyoruz, böylece model hangi kısmın talimat, hangi kısmın önceki adımdan gelen veri olduğunu karıştırmıyor. Her adımın prompt’unu ayrı bir şablon olarak tutmak da PR-08’deki şablon fikriyle birebir örtüşüyor.
+
+<PullQuote>Bir dev prompt yerine dört küçük, okunabilir adım.</PullQuote>
+
+## 3. Adımlar arasındaki kapı
+
+Zincirin tek prompt’a göre en büyük avantajı, adımların arasına girebilmen. Bir adımın çıktısı bir sonraki adıma gitmeden önce onu kodla kontrol edebilirsin. Anthropic’in yazısında bu kontrole *gate*, yani kapı deniyor ve amacı sürecin hâlâ doğru yolda olduğundan emin olmak.
+
+Kapı çoğu zaman çok basit bir koddur. JSON okunabiliyor mu, zorunlu alanlar dolu mu, bir değer izin verilen seçeneklerden biri mi, modelin metinden aldığını söylediği bir bilgi gerçekten metinde geçiyor mu? Bu kontroller model çağrısı gerektirmediği için neredeyse bedava ve her seferinde aynı sonucu veriyor. Kapı bir sorun bulduğunda zincirin önünde birkaç seçenek var. Zinciri durdurup işi bir insana devredebilir, aynı adımı bir kez daha deneyebilir ya da işi başka bir yola, örneğin müşteriden eksik bilgiyi isteyen hazır bir mesaja yönlendirebilirsin.
+
+Kapının neden önemli olduğunu en iyi bozuk bir girdiyle görüyorsun. Aşağıdaki şekilde iki mail arasından birini seç ve kapıyı açıp kapat. İkinci mailde sipariş numarası yok, yani iade işlemi için gereken bir bilgi eksik.
+
+<Pr13Gate
+  n={2}
+  label="Kapı açıkken ve kapalıyken aynı zincir"
+  text={{ input: 'GELEN MAİL', gate: 'KAPI', on: 'AÇIK', off: 'KAPALI', mail: 'MAİL', result: 'MÜŞTERİYE GİDECEK OLAN', status: { ok: 'ÇALIŞTI', bad: 'HATALI', skip: 'ATLANDI', stop: 'DURDURDU' } }}
+  inputs={[
+    { k: 'a', label: 'SİPARİŞ NO VAR', mail: '“Merhaba, 48213 numaralı siparişteki kahve makinesi kırık geldi. Ne yapabilirim?”' },
+    { k: 'b', label: 'SİPARİŞ NO YOK', mail: '“Geçen hafta aldığım kahve makinesi kırık geldi, iade etmek istiyorum.”' },
+  ]}
+  steps={[
+    { k: 'cikar', t: '1 · Bilgiyi çıkar', kind: 'llm' },
+    { k: 'kapi', t: 'Kapı (kod)', kind: 'code' },
+    { k: 'taslak', t: '2 · Cevap taslağı yaz', kind: 'llm' },
+  ]}
+  scenarios={{
+    'a-on': { good: true,
+      rows: { cikar: { status: 'ok', out: '{"konu": "iade", "siparis_no": "48213", …}' }, kapi: { status: 'ok', out: 'sipariş no mailde geçiyor ✓ → devam' }, taslak: { status: 'ok', out: '“48213 numaralı siparişiniz için ücretsiz iade kodunuzu gönderiyoruz…”' } },
+      verdict: 'Doğru siparişe atıf yapan, politikaya uygun bir cevap.',
+      caption: 'Her şey yolunda olduğunda kapının varlığını fark etmiyorsun bile. Kontroller geçiyor ve zincir hiç durmadan cevaba ulaşıyor.' },
+    'a-off': { good: true,
+      rows: { cikar: { status: 'ok', out: '{"konu": "iade", "siparis_no": "48213", …}' }, kapi: { status: 'skip', out: 'kapı yok' }, taslak: { status: 'ok', out: '“48213 numaralı siparişiniz için ücretsiz iade kodunuzu gönderiyoruz…”' } },
+      verdict: 'Doğru siparişe atıf yapan, politikaya uygun bir cevap.',
+      caption: 'Girdi temiz olduğunda kapıyı kapatmak bir şey değiştirmiyor. Kapının değeri ancak bir şeyler ters gittiğinde ortaya çıkıyor, şimdi ikinci maili seç.' },
+    'b-on': { good: true,
+      rows: { cikar: { status: 'ok', out: '{"konu": "iade", "siparis_no": null, …}' }, kapi: { status: 'stop', out: 'konu iade ama sipariş no yok → zincir durdu, mail insan temsilciye düştü' }, taslak: { status: 'skip', out: 'çalışmadı, model çağrısı yapılmadı' } },
+      verdict: 'Taslak yazılmadı. Mail, eksik bilgiyi müşteriden isteyecek bir temsilcinin kuyruğuna düştü.',
+      caption: 'İlk adım işini doğru yaptı ve sipariş numarası olmadığını null ile söyledi. Kapı bu durumu yakalayıp zinciri durdurdu. Böylece hem yanlış bir cevap gitmedi hem de gereksiz bir model çağrısı yapılmadı.' },
+    'b-off': { good: false,
+      rows: { cikar: { status: 'ok', out: '{"konu": "iade", "siparis_no": null, …}' }, kapi: { status: 'skip', out: 'kapı yok' }, taslak: { status: 'bad', out: '“İade talebinizi oluşturduk, kargo kodunuz birkaç dakika içinde e-postanıza gelecek.”' } },
+      verdict: 'Yerine getirilemeyecek bir söz. Ortada bir sipariş kaydı olmadığı için kargo kodu hiç gelmeyecek.',
+      caption: 'Kapı olmadığında taslak adımı eksik bilgiyle çalışmak zorunda kaldı ve boşluğu kendisi doldurdu. İade talebi oluşturulmadığı halde oluşturulmuş gibi yazdı. İlk adım doğru çalışmıştı, hata eksik bilginin kontrol edilmeden bir sonraki adıma geçmesiyle doğdu.' },
+  }}
+  note="Temsili model çıktıları. Kapının kodu 9. bölümde ve sadece birkaç satır."
+/>
+
+Şekildeki son senaryo zincirlerde çok sık görülen bir hatayı gösteriyor. İlk adım aslında doğru çalıştı ve sipariş numarası olmadığını açıkça söyledi. Sorun, bu “bilmiyorum” bilgisinin bir sonraki adımda kaybolması. Taslak yazan model elindeki bilgiyle bir cevap üretmek zorunda olduğu için eksik kısmı makul görünen bir şeyle doldurdu. Kapı tam bu noktada, yani bir adımın belirsizliği bir sonraki adımın kesinliğine dönüşmeden önce devreye giriyor.
+
+Kapının her zaman kod olması gerekmiyor. Bazı kontroller kodla yazılamayacak kadar yorum gerektirir, örneğin “bu taslak politikada olmayan bir söz veriyor mu?” sorusu. O zaman kontrolü de bir model çağrısına yaptırabilirsin, şekil 1’deki üçüncü adım tam olarak buydu. Yine de kodla yazılabilen her kontrolü kodla yazmanı öneririm, çünkü kod yorulmuyor, her seferinde aynı cevabı veriyor ve ücretsiz.
+
+## 4. Hata ayıklama neden kolaylaşıyor?
+
+Zincirin günlük işte en çok hissedilen faydası hata ayıklama. Tek prompt’ta bir cevap yanlış çıktığında elinde sadece girdi ve son çıktı var. Zincirde ise her halkanın girdisini ve çıktısını kaydedebiliyorsun. Bir müşteri yanlış bir cevap aldığında kayda bakıyor ve hatanın hangi adımda başladığını görüyorsun. Çıkarılan JSON’da sipariş numarası yanlışsa sorun birinci adımda, JSON doğru ama taslak yanlışsa sorun ikinci adımda.
+
+Bu yerelleştirme düzeltmeyi de kolaylaştırıyor. Hatanın birinci adımda olduğunu bildiğinde sadece o adımın prompt’unu değiştiriyorsun ve diğer adımlar hiç etkilenmiyor. Her adımı ayrı ayrı da test edebiliyorsun. Örneğin bilgi çıkaran adım için yirmi mailden oluşan küçük bir test seti hazırlayıp sadece o adımın çıktısını ölçebilirsin. Yazılımdaki birim testine çok benzeyen bu yaklaşımı, zincir fikrini tanıtan 2022 tarihli “AI Chains” çalışmasındaki kullanıcılar da kendiliğinden geliştirmiş. Araştırmacılar 20 kişilik bir deneyde zincirin hem sonucun kalitesini artırdığını hem de kullanıcılara sistemin içini görme ve onu kontrol etme imkânı verdiğini raporluyor. Kullanıcılar beklenmedik bir çıktıyla karşılaştıklarında zincirin parçalarını tek tek “birim testinden geçirerek” hatayı ayıklamışlar. Prompt’u adım adım iyileştirmeyi PR-18’de, bir test setiyle ölçmeyi PR-19’da ayrıntılı göreceğiz.
+
+Zincirin bir de bedeli var ve onu bilmen gerekiyor, çünkü hatalar zincir boyunca birikiyor. Her adımın kendi başına %95 doğru çalıştığını ve adımların hatalarının birbirinden bağımsız olduğunu varsayalım. Bu durumda dört adımlı bir zincirin baştan sona doğru çalışma olasılığı şöyle hesaplanıyor:
+
+```text
+P(hepsi doğru) = 0,95 × 0,95 × 0,95 × 0,95 = 0,95⁴ ≈ 0,81
+8 adımda:        0,95⁸ ≈ 0,66
+```
+
+Yani tek tek bakınca iyi görünen dört adım, birlikte her beş mailden yaklaşık birinde bir yerde hata yapıyor. Bu hesap temsili, çünkü gerçek adımların hataları birbirinden bağımsız değil ve bir adım kolaylaştıkça doğruluğu genellikle tek prompt’taki halinden yüksek çıkıyor. Yine de verdiği ders gerçek. Zincire gereksiz adım eklemek hata fırsatı eklemek demek ve kapılar tam da bu birikimi durdurmak için var. Kapı bir hatayı yakalayıp zinciri durdurduğunda o hata sonraki adımlara taşınıp büyümüyor.
+
+## 5. Paralel adımlar
+
+Şekil 1’deki üçüncü adımda iki denetim vardı, biri söz kontrolü, diğeri ton kontrolü. Bu iki denetim birbirinin sonucuna ihtiyaç duymuyor. İkisi de aynı taslağı okuyor ve kendi sorusunu cevaplıyor. Bir adımın girdisi başka bir adımın çıktısına bağlı değilse, o iki adımı sırayla beklemek zorunda değilsin ve aynı anda çalıştırabilirsin.
+
+Bunun etkisini aşağıdaki şekilde görebilirsin. Zincirimize üçüncü bir denetim ekledik ve cevapta müşterinin kişisel bilgilerinin, örneğin telefon numarasının geçip geçmediğine bakıyoruz. SIRALI ve PARALEL düğmeleri arasında geçiş yap ve toplam sürenin nasıl değiştiğine bak.
+
+<Pr13Timing
+  n={3}
+  label="Aynı zincir, sıralı ve paralel"
+  text={{ seq: 'SIRALI', par: 'PARALEL', total: 'TOPLAM SÜRE', calls: 'MODEL ÇAĞRISI', unit: 'sn', axis: 'ZAMAN →' }}
+  tasks={[
+    { t: '1 · Bilgiyi çıkar', s: 2 },
+    { t: '2 · Taslak yaz', s: 5 },
+    { t: '3a · Söz kontrolü', s: 4, par: true },
+    { t: '3b · Ton kontrolü', s: 3, par: true },
+    { t: '3c · Kişisel veri taraması', s: 2, par: true },
+  ]}
+  captions={{
+    seq: 'Sıralı çalıştığında her çağrı bir öncekinin bitmesini bekliyor ve süreler toplanıyor. Beş çağrı toplam {total} sürüyor. Üç denetim aslında birbirini beklemek zorunda değil, ama kod onları yine de sırayla çalıştırıyor.',
+    par: 'Paralelde üç denetim aynı anda başlıyor ve en uzun süren denetim (4 sn) bitince adım tamamlanıyor. Toplam süre {total}. Model çağrısı sayısı ve ödediğin token miktarı değişmedi, sadece bekleme süresi kısaldı.',
+  }}
+  note="Süreler temsili. Gerçek süre modelin hızına, prompt’un uzunluğuna ve özellikle üretilen token sayısına bağlı (LL-16)."
+/>
+
+Şekildeki hesap çok basit. Sıralı çalışmada süreler toplanıyor, paralel bir adımın süresi ise o adımdaki en uzun işin süresine eşit oluyor:
+
+```text
+sıralı : 2 + 5 + 4 + 3 + 2       = 16 sn
+paralel: 2 + 5 + max(4, 3, 2)    = 11 sn
+```
+
+Paralelleştirme bekleme süresini kısaltıyor ama maliyeti düşürmüyor, çünkü yine aynı sayıda çağrı yapıyor ve aynı token’lar için ödüyorsun. Bir de paralel çalışan adımların sonuçlarını bir araya getirmen gerekiyor. Bizim örneğimizde bu birleştirme çok basit, üç denetimden herhangi biri bir sorun bulduysa düzeltme adımına gidiyoruz. Bu tür birleştirmeleri çoğu zaman birkaç satır kod yapıyor.
+
+Anthropic’in yazısı paralelleştirmenin iki türünden bahsediyor. Bizim yaptığımız türe *sectioning*, yani bölümlere ayırma deniyor. İşi birbirinden bağımsız alt işlere bölüyor ve her birini aynı anda çalıştırıyorsun. Yazıdaki örneklerden biri bize çok yakın. Bir model kullanıcının sorusuna cevap verirken, ikinci bir model aynı anda o soruyu uygunsuz içerik açısından tarıyor. Diğer türe *voting*, yani oylama deniyor. Burada aynı işi birkaç kez çalıştırıp farklı cevapları karşılaştırıyorsun. Oylamanın arkasındaki fikri ve neden işe yaradığını PR-14’te, self-consistency istasyonunda ayrıntılı göreceğiz.
+
+## 6. Üç workflow kalıbı: chaining, routing, parallelization
+
+Buraya kadar gördüklerimiz, Anthropic’in Aralık 2024’te yayımladığı “Building effective agents” yazısındaki bir ayrımın içine oturuyor. Yazı, modelleri kullanan sistemleri iki gruba ayırıyor. *Workflow*’larda modeller ve araçlar önceden kodla belirlenmiş yollar üzerinden çalıştırılıyor, yani hangi adımın ne zaman çalışacağına sen karar veriyorsun. *Agent*’larda ise model kendi sürecini ve hangi aracı ne zaman kullanacağını kendisi yönetiyor. Bu istasyonda anlattığımız her şey workflow tarafında duruyor, çünkü zincirin yolunu sen çiziyorsun ve model sadece her adımın içindeki işi yapıyor.
+
+Yazı workflow’lar için birkaç temel kalıp tanımlıyor ve bunlardan üçü bu istasyonun konusu. Aşağıdaki şekilde sekmeler arasında geçiş yaparak her kalıbın akışını izleyebilirsin. Akış satır satır yanıyor ve TEKRAR OYNAT düğmesiyle baştan başlıyor.
+
+<Pr13Patterns
+  n={4}
+  label="ÜÇ WORKFLOW KALIBI"
+  text={{ when: 'NE ZAMAN', example: 'ÖRNEK', replay: 'TEKRAR OYNAT ↻' }}
+  patterns={[
+    { k: 'chain', tab: 'CHAINING', rows: [
+        { boxes: ['mail'], kind: 'io' }, { boxes: ['1 · bilgiyi çıkar'] }, { boxes: ['kapı'], kind: 'code' }, { boxes: ['2 · taslak yaz'] }, { boxes: ['cevap'], kind: 'io' } ],
+      desc: 'İş sabit bir adım dizisine bölünüyor. Her model çağrısı bir öncekinin çıktısını alıyor ve adımların arasına kodla kontroller konabiliyor.',
+      when: 'İş önceden bilinen, temiz biçimde ayrılabilen alt işlere bölünebiliyorsa. Biraz gecikmeye karşılık her adımı kolaylaştırıp doğruluk kazanmak istiyorsan.',
+      example: 'Maili önce JSON’a çevirip sonra cevap yazmak. Anthropic’in yazısındaki örnekler, pazarlama metnini yazıp sonra başka bir dile çevirmek ya da önce bir dokümanın ana hatlarını çıkarıp ölçütlere uyduğunu kontrol ettikten sonra dokümanı yazmak.' },
+    { k: 'route', tab: 'ROUTING', rows: [
+        { boxes: ['mail'], kind: 'io' }, { boxes: ['sınıflandır: konu ne?'] }, { boxes: ['iade', 'teknik', 'kargo'], hl: 0 }, { boxes: ['cevap'], kind: 'io' } ],
+      desc: 'İlk adım girdiyi sınıflandırıyor ve kod, sınıfa göre girdiyi o tür işe özel hazırlanmış bir sonraki adıma gönderiyor. Her yolun kendi prompt’u, hatta kendi modeli olabiliyor.',
+      when: 'Girdiler, ayrı ayrı ele alındığında daha iyi sonuç veren belirgin kategorilere ayrılıyorsa. Tek bir prompt’u bütün kategorilere birden uydurmaya çalışmak birini iyileştirirken diğerini bozuyorsa.',
+      example: 'İade, teknik destek ve kargo maillerini farklı prompt’lara göndermek. Kolay soruları küçük ve ucuz bir modele, zor soruları daha güçlü bir modele yönlendirmek de aynı kalıp.' },
+    { k: 'par', tab: 'PARALLELIZATION', rows: [
+        { boxes: ['taslak'], kind: 'io' }, { boxes: ['söz kontrolü', 'ton kontrolü', 'kişisel veri'] }, { boxes: ['sonuçları birleştir'], kind: 'code' }, { boxes: ['karar'], kind: 'io' } ],
+      desc: 'Birden fazla model çağrısı aynı anda çalışıyor ve sonuçları kodla birleştiriliyor. Bağımsız alt işlere bölmeye sectioning, aynı işi birkaç kez yaptırmaya voting deniyor.',
+      when: 'Alt işler birbirini beklemek zorunda değilse ve hız önemliyse. Ya da her biri tek bir şeye odaklanan birkaç bakış, hepsini birden yapan tek bir bakıştan daha güvenilir sonuç veriyorsa.',
+      example: 'Taslağı üç ayrı ölçüte göre aynı anda denetlemek. Yazıdaki örnekler, bir model soruya cevap verirken diğerinin aynı soruyu uygunsuz içerik için taraması ya da birkaç farklı prompt’un aynı kodu güvenlik açıkları için incelemesi.' },
+  ]}
+  note="Tanımlar ve örnekler Anthropic’in “Building effective agents” yazısından (Aralık 2024), mail örneği bu istasyondan. Düz kenarlı kutular model çağrısı, kesikli kenarlı kutular kod, mono yazılı kutular veri."
+/>
+
+Routing’i bu istasyonda sadece tanıtıyoruz, çünkü sınıflandırmaya göre yol seçmek ve farklı yollara farklı modeller koymak AG hattında, AG-11’de ayrıntılı ele alınıyor. Yazıdaki diğer iki workflow kalıbı da AG hattında. *Orchestrator-workers* kalıbında merkezdeki bir model işi alt işlere kendisi bölüyor ve bu bölme önceden belli değil, bunu AG-10’da göreceğiz. *Evaluator-optimizer* kalıbında ise bir model üretiyor, diğeri değerlendirip geri bildirim veriyor ve bu bir döngü içinde tekrarlanıyor. Bizim zincirimizdeki “denetle, gerekirse bir kez düzelt” adımları bu kalıbın döngüsüz, tek turluk bir hali. Döngülü halini AG-08’de konuşacağız.
+
+Peki zincir ile agent arasındaki çizgi tam olarak nerede? Zincirde adımların sırası ve sayısı koda yazılı. Model “şimdi şu aracı kullanayım” ya da “bir adım daha atayım” diye karar vermiyor. Bir sistemde model bir sonraki adımı kendisi seçmeye başladığı anda workflow’dan agent’a geçmiş oluyorsun. Bu farkı AG-01’de açacağız. Anthropic’in yazısının en akılda kalan tavsiyesi de bu sınırla ilgili. Yazı, mümkün olan en basit çözümü bulup karmaşıklığı ancak gerektiğinde artırmayı öneriyor. Önce tek bir iyi prompt dene, yetmezse zincir kur, o da yetmezse agent’a geç.
+
+## 7. Ne zaman zincir, ne zaman tek prompt?
+
+Zincir her derde deva değil ve bunu açıkça söylemek gerekiyor. Her yeni adım bir model çağrısı daha demek. Bu da daha fazla gecikme, daha fazla kod ve çoğu zaman daha fazla token anlamına geliyor, çünkü her adıma politikayı ya da önceki adımın çıktısını yeniden göndermen gerekebiliyor. Kısa ve tek parçalı bir işi, örneğin bir maili sadece sınıflandırmayı zincire bölmek işini zorlaştırmaktan başka bir şey yapmaz.
+
+Güncel modellerde bir şey daha değişti. LL-19’da gördüğümüz reasoning modeller ve Claude’un adaptive thinking özelliği, çok adımlı düşünmenin büyük kısmını modelin kendi içinde yapıyor. Eskiden bir matematik problemini “önce planla”, “sonra çöz”, “sonra kontrol et” diye üç çağrıya bölmek ciddi fark yaratabiliyordu. Bugün model bu adımları tek bir çağrının içinde, düşünme token’larıyla kendisi atabiliyor. Anthropic’in güncel prompt dokümanı da bunu söylüyor. Adaptive thinking ile Claude çok adımlı akıl yürütmenin çoğunu kendi içinde hallediyor ve açık bir zincir en çok ara çıktıları incelemen ya da belirli bir akışı zorunlu kılman gerektiğinde işe yarıyor. Yani bugün zincir kurmanın asıl sebebi süreci görünür ve kontrol edilebilir yapmak. Aşağıdaki liste zincirin hâlâ açıkça kazandırdığı durumları topluyor.
+
+<KeyList
+  items={[
+    { k: 'GÖR', t: 'Ara çıktıyı görmek istiyorsan.', d: 'Her adımın girdisini ve çıktısını kaydedip hata çıktığında hangi halkada koptuğunu bulmak için.' },
+    { k: 'KAPI', t: 'Adımlar arasında kontrol gerekiyorsa.', d: 'Bir adımın çıktısı şemaya uymuyorsa, eksikse ya da şüpheliyse zinciri durdurmak, yeniden denemek ya da işi bir insana devretmek için.' },
+    { k: 'AKIŞ', t: 'Belirli bir sırayı zorunlu kılmak istiyorsan.', d: 'Örneğin denetim adımının her mailde gerçekten çalıştığından emin olmak için. Tek prompt’ta model “kontrol et” talimatını atlayabilir, zincirde denetim kendi çağrısı olduğu için atlanamaz.' },
+    { k: 'MODEL', t: 'Adımlara farklı model koymak istiyorsan.', d: 'Bilgi çıkarmak gibi basit bir adımda küçük ve hızlı bir model, cevap yazmak gibi zor bir adımda daha güçlü bir model kullanmak için.' },
+    { k: 'ARA', t: 'Adımların arasına kod ya da veri girecekse.', d: 'Örneğin çıkarılan sipariş numarasıyla veritabanından siparişin durumunu çekip bir sonraki adıma vermek için.' },
+  ]}
+/>
+
+Zincirin en yaygın biçimlerinden biri, şekil 1’in son adımlarında gördüğün taslak, inceleme ve düzeltme sırası. Anthropic’in dokümanı da en yaygın zincir kalıbı olarak bunu gösteriyor. Model önce bir taslak üretiyor, sonra ayrı bir çağrıda bu taslağı ölçütlere göre inceliyor, en sonunda da incelemeye göre taslağı düzeltiyor. Her adım ayrı bir çağrı olduğu için her noktada kayıt tutabilir, ölçebilir ya da farklı bir yola sapabilirsin.
+
+## 8. Bir zinciri tasarlamak
+
+Kendi zincirini kurarken aşağıdaki dört adımlık sırayı izlemeni öneririm. Bu sıra hem gereksiz adım eklemeni engelliyor hem de her adımın test edilebilir olmasını sağlıyor.
+
+<Steps
+  n={5}
+  caption="Bir prompt zincirini tasarlamanın dört adımı"
+  steps={[
+    { label: '1 · Tek prompt’la başla', code: 'önce dene', note: 'İşi tek bir iyi prompt’la yap ve nerede başarısız olduğuna bak. Zincire ancak tek prompt yetmediğinde geç.' },
+    { label: '2 · Dikişten böl', code: 'iş → adımlar', note: 'İşi, ara sonucun kendi başına anlamlı olduğu yerlerden böl. “Mailden bilgi çıkar” iyi bir adım, çünkü sonucu tek başına okunup kontrol edilebiliyor.' },
+    { label: '3 · Arayüzü belirle', code: 'adım → JSON', note: 'Her adımın ne alıp ne vereceğini yaz. Koda girecek çıktıları JSON yap, prompt’a girecekleri ayraçlarla sar.' },
+    { label: '4 · Kapı koy, ayrı test et', code: 'kontrol + kayıt', note: 'Her adımın arkasına kodla yazılabilen kontrolleri koy, her adımın girdisini ve çıktısını kaydet, her adımı kendi küçük test setiyle ölç.' },
+  ]}
+/>
+
+İkinci adımdaki dikiş fikri bence en önemli kısım. İyi bir bölme noktası, ara sonucun bir insan tarafından da okunup “bu doğru mu?” diye kontrol edilebildiği yerdir. Mailden çıkarılan JSON’a bakıp doğru olup olmadığını hemen söyleyebilirsin, bu yüzden orası iyi bir dikiş. Kontrol edemediğin bir ara sonuç ise zincire görünürlük katmadan sadece bir çağrı daha ekliyor.
+
+<Callout type="hata">
+Sık yapılan hata, her adıma bir öncekinin çıktısının tamamını, hatta bütün konuşma geçmişini körlemesine aktarmak. Bu, zincirin kazandırdığı odağı geri alıyor. Her adım yine her şeyi görüyor, context büyüyor ve maliyet artıyor. Bunun tersi de aynı derecede sık görülüyor. Adımlar arasında bir bilgi düşüyor, örneğin taslak yazan adım ürünün hediye olarak alındığını bilmiyor ve cevap bu yüzden soğuk çıkıyor. Her adım için “bu adımın işini yapmak için hangi bilgiye ihtiyacı var?” diye sor ve tam olarak onu ver. Context’e neyin girip neyin girmeyeceğini yönetmek, hattın son dersi olan PR-20’nin konusu.
+</Callout>
+
+## 9. Kendin dene
+
+İlk deneyi sohbet ekranında, hiç kod yazmadan yapabilirsin. Bir modelle konuşurken zinciri elle kurmuş olacaksın.
+
+1. Yeni bir sohbet aç ve bir müşteri maili ile şu talimatı yapıştır: “Bu mailden konu (iade, teknik, kargo, diğer), sipariş numarası (yoksa null), ürün ve müşterinin talebini çıkar. Sadece JSON yaz.”
+2. Çıkan JSON’u kendin kontrol et. Şu an zincirin kapısı sensin. Sipariş numarası gerçekten mailde geçiyor mu?
+3. Başka bir sohbet aç ve maili bu sefer verme. Sadece JSON’u ve iki üç cümlelik bir iade politikası yaz, bir cevap maili iste.
+4. Üçüncü bir sohbette cevabı ve politikayı ver ve sadece “Bu mail politikada olmayan bir söz veriyor mu? Yoksa TAMAM yaz.” diye sor.
+
+Aynı işi tek bir sohbette tek prompt’la da yaptır ve iki sonucu karşılaştır. Bir de sipariş numarası olmayan bir mail dene ve sen araya girmezsen ikinci adımın ne yazdığına bak.
+
+İkinci deney aynı zincirin Python ile yazılmış hali. Anthropic’in Python SDK’sını kullanıyor ve şekil 1’deki adımları birebir uyguluyor. Önce bilgi çıkarılıyor, sonra kodla yazılmış kapı çalışıyor, ardından taslak yazılıyor, iki denetim paralel çalışıyor ve gerekirse tek bir düzeltme yapılıyor. Çalıştırmak için bir API anahtarına ihtiyacın var. Model adını dosyanın başındaki tek satırdan değiştirebilirsin.
+
+```python title="zincir.py"
+# pip install anthropic
+# Kimlik: ANTHROPIC_API_KEY ortam değişkeni ya da `ant auth login`
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import anthropic
+
+MODEL = "claude-sonnet-5-6"  # Aralık 2026'da kontrol edildi, tek satırdan değiştir
+client = anthropic.Anthropic()
+
+POLITIKA = """İade: teslimattan sonraki 14 gün içinde. Kırık gelen üründe kargo ücretsiz.
+Para iadesi, ürün depoya ulaştıktan sonra 5 iş günü içinde yapılır."""
+
+MAIL = """Merhaba, 12 Aralık'ta verdiğim 48213 numaralı siparişteki kahve makinesi
+kutusundan kırık çıktı. Hediye olarak almıştım, çok üzüldüm. Ne yapabilirim?"""
+
+
+def llm(prompt: str, max_tokens: int = 2000) -> str:
+    """Tek bir model çağrısı. Zincirin her adımı bunu kullanıyor."""
+    # max_tokens düşünme token'larını da kapsıyor, bu yüzden çok küçük tutma.
+    r = client.messages.create(
+        model=MODEL,
+        max_tokens=max_tokens,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    # Güncel modeller önce thinking bloğu döndürebilir, sadece metni al.
+    return "".join(b.text for b in r.content if b.type == "text").strip()
+
+
+def json_oku(metin: str) -> dict:
+    """Model JSON'u ```json bloğuna sarsa bile oku (sağlam yol için PR-10)."""
+    metin = metin.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
+    return json.loads(metin)
+
+
+# 1. adım: maildeki bilgiyi çıkar
+def cikar(mail: str) -> dict:
+    return json_oku(llm(f"""Aşağıdaki müşteri mailinden bilgi çıkar.
+Sadece JSON döndür. Alanlar:
+"konu": "iade" | "teknik" | "kargo" | "diger",
+"siparis_no": metinde geçen sipariş numarası, yoksa null,
+"urun": ürün adı,
+"talep": müşterinin ne istediği, tek cümle.
+
+<mail>
+{mail}
+</mail>"""))
+
+
+# Kapı: kodla yapılan kontrol, model çağrısı yok
+def kapi(bilgi: dict, mail: str) -> list[str]:
+    sorunlar = []
+    if bilgi.get("konu") not in {"iade", "teknik", "kargo", "diger"}:
+        sorunlar.append(f"bilinmeyen konu: {bilgi.get('konu')}")
+    no = bilgi.get("siparis_no")
+    if no and str(no) not in mail:
+        sorunlar.append("sipariş numarası mailde geçmiyor, uydurulmuş olabilir")
+    if bilgi.get("konu") == "iade" and not no:
+        sorunlar.append("iade için sipariş numarası gerekli")
+    return sorunlar
+
+
+# 2. adım: cevap taslağı (maili değil, sadece çıkarılan bilgiyi görüyor)
+def taslak(bilgi: dict) -> str:
+    return llm(f"""Bir e-ticaret şirketinin müşteri temsilcisisin.
+Aşağıdaki bilgiye ve politikaya dayanarak kısa, sıcak bir cevap maili yaz.
+Politikada olmayan bir söz verme.
+
+<bilgi>{json.dumps(bilgi, ensure_ascii=False)}</bilgi>
+<politika>{POLITIKA}</politika>""")
+
+
+# 3. adım: iki bağımsız denetim, paralel
+def kontrol(soru: str, metin: str) -> str:
+    return llm(f"""{soru}
+Sorun yoksa sadece TAMAM yaz. Varsa her sorunu tek satırda yaz.
+
+<politika>{POLITIKA}</politika>
+<mail>{metin}</mail>""")
+
+
+def kontroller(metin: str) -> list[str]:
+    sorular = [
+        "Bu cevap maili politikada olmayan bir söz veriyor mu?",
+        "Bu cevap mailinin tonu kaba, soğuk ya da fazla resmi mi?",
+    ]
+    with ThreadPoolExecutor() as ex:
+        sonuclar = list(ex.map(lambda s: kontrol(s, metin), sorular))
+    return [s for s in sonuclar if s.strip().upper() != "TAMAM"]
+
+
+# 4. adım: gerekirse bir kez düzelt
+def duzelt(metin: str, sorunlar: list[str]) -> str:
+    liste = "\n".join(f"- {s}" for s in sorunlar)
+    return llm(f"""Aşağıdaki cevap mailini şu sorunları gidererek yeniden yaz.
+Sadece yeni maili döndür.
+
+<sorunlar>
+{liste}
+</sorunlar>
+<politika>{POLITIKA}</politika>
+<mail>{metin}</mail>""")
+
+
+def zincir(mail: str) -> str:
+    bilgi = cikar(mail)
+    print("1. ÇIKAR  →", bilgi)
+
+    sorunlar = kapi(bilgi, mail)
+    print("   KAPI   →", sorunlar or "geçti")
+    if sorunlar:
+        return "Taslak yazılmadı, insan temsilciye devredildi: " + "; ".join(sorunlar)
+
+    metin = taslak(bilgi)
+    print("2. TASLAK →", metin[:80].replace("\n", " "), "…")
+
+    bulunan = kontroller(metin)
+    print("3. KONTROL→", bulunan or "TAMAM")
+    if bulunan:
+        metin = duzelt(metin, bulunan)
+        print("4. DÜZELT → yapıldı")
+    return metin
+
+
+if __name__ == "__main__":
+    print("\n--- SONUÇ ---\n" + zincir(MAIL))
+    print("\n--- EKSİK BİLGİLİ MAİL ---")
+    print(zincir("Geçen hafta aldığım kahve makinesi kırık geldi, iade etmek istiyorum."))
+```
+
+Kodu çalıştırdığında her adımın çıktısı ekrana basılacak ve zincirin hangi yoldan geçtiğini satır satır göreceksin. İkinci mailde kapı devreye girecek ve hiç taslak yazılmadan zincir duracak, yani o mail için sadece bir model çağrısı yapılacak. Birinci mailde denetimlerin bir sorun bulup bulmaması modele göre değişebilir. Bulmazlarsa düzeltme adımı hiç çalışmaz.
+
+Koddaki birkaç ayrıntıya dikkat çekmek istiyorum. `llm` fonksiyonu sadece metin bloklarını topluyor, çünkü güncel Claude modelleri cevabın başında bir thinking bloğu döndürebiliyor. Kodda `temperature` gibi bir ayar yok, çünkü LL-11’de gördüğümüz gibi güncel Claude modelleri bu parametrelerde varsayılan dışında bir değeri kabul etmiyor (ayrıntısı PR-16’da). `json_oku` fonksiyonu bilerek basit tutuldu, gerçek bir uygulamada JSON’u şemaya zorlamak için PR-10’daki structured outputs özelliğini kullanmanı öneririm. Paralel denetimler `ThreadPoolExecutor` ile aynı anda çalışıyor. Aynı işi `anthropic.AsyncAnthropic` ve `asyncio.gather` ile de yapabilirsin. OpenAI SDK’sını kullanıyorsan zincirin mantığı birebir aynı kalıyor, sadece `llm` fonksiyonunun içindeki çağrı değişiyor.
+
+Son olarak kendine şu deneyi ver. `kapi` fonksiyonunun içindeki iade kontrolünü yorum satırı yap, ikinci maili tekrar çalıştır ve taslak adımının eksik bilgiyle ne yazdığına bak. Şekil 2’deki dördüncü senaryoyu kendi gözünle görmüş olacaksın.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Prompt chaining nedir, tek cümleyle?', a: 'Bir işi adımlara bölüp her adımı ayrı bir model çağrısıyla yapmak ve bir adımın çıktısını bir sonraki adımın girdisi olarak vermek.' },
+    { q: 'Her şeyi tek bir prompt’ta istemek neden hata ayıklamayı zorlaştırır?', a: 'Elinde sadece girdi ve son cevap olduğu için hatanın hangi aşamada doğduğunu göremezsin. Zincirde her adımın girdisini ve çıktısını kaydedip hatanın başladığı halkayı bulabilir ve sadece o adımın prompt’unu düzeltebilirsin.' },
+    { q: 'Kapı (gate) nedir ve neden çoğu zaman kodla yazılır?', a: 'Bir adımın çıktısı bir sonraki adıma geçmeden önce yapılan kontrol. Kodla yazılabilen kontroller (JSON geçerli mi, alan dolu mu, değer metinde geçiyor mu) her seferinde aynı sonucu verir, model çağrısı gerektirmez ve neredeyse bedavadır.' },
+    { q: 'Şekil 2’de kapı kapalıyken ve sipariş numarası yokken hata hangi adımda doğdu?', a: 'İlk adım doğru çalıştı ve sipariş numarası olmadığını null ile söyledi. Hata, bu eksikliğin kontrol edilmeden taslak adımına geçmesiyle doğdu. Taslak adımı boşluğu uydurma bir sözle doldurdu.' },
+    { q: 'Her biri %95 doğru çalışan dört bağımsız adımlık bir zincir baştan sona hangi olasılıkla doğru çalışır?', a: '0,95⁴ ≈ 0,81, yani yaklaşık her beş girdiden birinde bir yerde hata olur. Bu yüzden gereksiz adım eklememek ve hataları kapılarla erken yakalamak önemli.' },
+    { q: 'İki adımı ne zaman paralel çalıştırabilirsin ve bu neyi değiştirir?', a: 'Birinin girdisi diğerinin çıktısına bağlı değilse. Paralel çalıştırmak bekleme süresini kısaltır, çünkü adımın süresi en uzun işin süresine iner. Çağrı sayısını ve token maliyetini ise değiştirmez.' },
+    { q: 'Chaining, routing ve parallelization arasındaki fark nedir?', a: 'Chaining işi sabit bir adım dizisine böler. Routing girdiyi sınıflandırıp o sınıfa özel bir yola gönderir. Parallelization birden fazla çağrıyı aynı anda çalıştırıp sonuçları kodla birleştirir. Bağımsız alt işlere bölmeye sectioning, aynı işi birkaç kez yaptırmaya voting denir.' },
+    { q: 'Prompt zinciri neden bir agent sayılmaz?', a: 'Zincirde adımların sırası ve sayısı koda yazılı ve hangi adımın ne zaman çalışacağına sen karar veriyorsun. Agent’ta ise model bir sonraki adımı ve hangi aracı kullanacağını kendisi seçer.' },
+    { q: 'Adaptive thinking ve reasoning modeller varken zincir kurmaya hâlâ neden ihtiyaç duyarsın?', a: 'Çok adımlı düşünmenin çoğunu model artık kendi içinde yapabiliyor. Ama ara çıktıları görmek, adımlar arasında kod kontrolü yapmak, belirli bir akışı zorunlu kılmak, adımlara farklı model koymak ya da araya veritabanı gibi bir kaynak sokmak için hâlâ zincir gerekiyor.' },
+  ]}
+/>

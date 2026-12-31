@@ -1,0 +1,82 @@
+---
+// PR-01 · Bir prompt’un parçaları. Üstteki parça düğmelerinden birine basınca prompt’ta o parça
+// vurgulanıyor, diğerleri soluklaşıyor ve altta o parçanın ne işe yaradığı tam cümleyle yazıyor.
+// parts: parça tanımları (k, name, color, ink?, say). segments: prompt’un sırasıyla metin parçaları.
+// Bütün görünen metinler props’tan gelir.
+import Figure from './Figure.astro';
+
+interface Part { k: string; name: string; color: string; ink?: string; say: string }
+interface Seg { k: string; text: string }
+interface Props {
+  n?: number;
+  label?: string;
+  parts: Part[];
+  segments: Seg[];
+  text: { all: string; hint: string; doc: string };
+  note?: string;
+}
+const { n, label, parts, segments, text, note } = Astro.props;
+const byK = Object.fromEntries(parts.map((p) => [p.k, p]));
+const data = JSON.stringify({ say: Object.fromEntries(parts.map((p) => [p.k, p.say])), hint: text.hint });
+---
+
+<air-pr01-anatomy data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p01a-chips" role="group">
+      <button type="button" class="p01a-chip all on" data-k="">{text.all}</button>
+      {parts.map((p) => (
+        <button type="button" class="p01a-chip" data-k={p.k} style={`--c:${p.color};--ci:${p.ink ?? 'var(--ink)'}`}>{p.name}</button>
+      ))}
+    </div>
+    <div class="p01a-doc">
+      <span class="p01a-k">{text.doc}</span>
+      {segments.map((s) => (
+        <div class="p01a-seg" data-k={s.k} style={`--c:${byK[s.k]?.color ?? '#999'};--ci:${byK[s.k]?.ink ?? 'var(--ink)'}`}>
+          <span class="p01a-tag">{byK[s.k]?.name}</span>
+          <p>{s.text}</p>
+        </div>
+      ))}
+    </div>
+    <p class="p01a-say" data-say aria-live="polite">{text.hint}</p>
+    {note && <p class="p01a-note">{note}</p>}
+  </Figure>
+</air-pr01-anatomy>
+
+<script>
+  class AirPr01Anatomy extends HTMLElement {
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!);
+      const chips = [...this.querySelectorAll<HTMLButtonElement>('.p01a-chip')];
+      const segs = [...this.querySelectorAll<HTMLElement>('.p01a-seg')];
+      const say = this.querySelector('[data-say]')!;
+      const pick = (k: string) => {
+        chips.forEach((c) => c.classList.toggle('on', c.dataset.k === k));
+        segs.forEach((s) => {
+          s.classList.toggle('dim', !!k && s.dataset.k !== k);
+          s.classList.toggle('hl', !!k && s.dataset.k === k);
+        });
+        say.textContent = k ? d.say[k] : d.hint;
+      };
+      chips.forEach((c) => c.addEventListener('click', () => pick(c.dataset.k || '')));
+    }
+  }
+  customElements.define('air-pr01-anatomy', AirPr01Anatomy);
+</script>
+
+<style>
+  .p01a-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p01a-chip { border: 2px solid var(--ink); min-height: 36px; padding: 0 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; background: var(--paper); color: var(--ink); cursor: pointer; border-left: 8px solid var(--c, var(--ink)); }
+  .p01a-chip.all { border-left-width: 2px; }
+  .p01a-chip.on { background: var(--c, var(--ink)); color: var(--ci, var(--cream)); }
+  .p01a-chip.all.on { background: var(--ink); color: var(--cream); }
+  .p01a-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 8px; }
+  .p01a-doc { border: 2px solid var(--ink); background: var(--paper); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .p01a-seg { border-left: 6px solid var(--c); padding: 2px 0 2px 10px; transition: opacity 0.35s, background 0.35s; min-width: 0; }
+  .p01a-seg p { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p01a-tag { display: inline-block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; padding: 1px 6px; margin-bottom: 4px; background: var(--c); color: var(--ci); }
+  .p01a-seg.dim { opacity: 0.22; }
+  .p01a-seg.hl { background: color-mix(in srgb, var(--c) 14%, transparent); }
+  .p01a-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p01a-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .p01a-seg { transition: none; } }
+</style>

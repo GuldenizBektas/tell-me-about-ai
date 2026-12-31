@@ -1,0 +1,129 @@
+---
+// PR-07 · "Bu işte CoT işe yarar mı?" tahmin oyunu. Her adımda bir görev; okur üç seçenekten birini
+// seçer (yarar / fark etmez / zarar verebilir), sonra doğru cevap ve tam cümlelik gerekçe açılır.
+// Puan altta tutulur. Kartlar GERİ/İLERİ ile gezilir.
+//   tasks: [{ t, v: 'help'|'same'|'hurt', why }]
+//   text: { task, help, same, hurt, right, wrong, pending, score: '{c} / {n}', prev, next }
+import Figure from './Figure.astro';
+
+interface Task { t: string; v: 'help' | 'same' | 'hurt'; why: string }
+interface Props {
+  n?: number;
+  label?: string;
+  tasks: Task[];
+  text: { task: string; help: string; same: string; hurt: string; right: string; wrong: string; pending: string; score: string; prev: string; next: string };
+  note?: string;
+}
+const { n, label, tasks, text, note } = Astro.props;
+const data = JSON.stringify({ tasks, text });
+---
+
+<pr07-task-sorter data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p7t-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+
+    <div class="p7t-top">
+      <span class="p7t-k" data-idx></span>
+      <span class="p7t-dots" data-dots>{tasks.map(() => <i></i>)}</span>
+    </div>
+    <p class="p7t-task" data-task></p>
+
+    <div class="p7t-opts">
+      <button type="button" data-g="help">{text.help}</button>
+      <button type="button" data-g="same">{text.same}</button>
+      <button type="button" data-g="hurt">{text.hurt}</button>
+    </div>
+
+    <div class="p7t-res" data-res>
+      <span class="p7t-badge" data-badge></span>
+      <p class="p7t-why" data-why aria-live="polite"></p>
+    </div>
+
+    <p class="p7t-score" data-score></p>
+    {note && <p class="p7t-note">{note}</p>}
+  </Figure>
+</pr07-task-sorter>
+
+<script>
+  type Task = { t: string; v: 'help' | 'same' | 'hurt'; why: string };
+  type Text = Record<string, string>;
+  class Pr07TaskSorter extends HTMLElement {
+    i = 0;
+    connectedCallback() {
+      const { tasks, text } = JSON.parse(this.dataset.demo!) as { tasks: Task[]; text: Text };
+      const lang = document.documentElement.lang || 'tr';
+      const guesses: (string | null)[] = tasks.map(() => null);
+      const q = <T extends HTMLElement>(s: string) => this.querySelector<T>(s)!;
+      const opts = [...this.querySelectorAll<HTMLButtonElement>('[data-g]')];
+      const dots = [...this.querySelectorAll<HTMLElement>('[data-dots] i')];
+      const show = (i: number) => {
+        this.i = i;
+        const tk = tasks[i];
+        const g = guesses[i];
+        q('[data-idx]').textContent = `${text.task} ${(i + 1).toLocaleString(lang)} / ${tasks.length.toLocaleString(lang)}`;
+        q('[data-task]').textContent = tk.t;
+        opts.forEach((o) => {
+          o.classList.toggle('picked', o.dataset.g === g);
+          o.classList.toggle('answer', !!g && o.dataset.g === tk.v);
+        });
+        const res = q('[data-res]');
+        res.classList.toggle('open', !!g);
+        const badge = q('[data-badge]');
+        if (g) {
+          badge.textContent = g === tk.v ? text.right : text.wrong;
+          badge.dataset.ok = g === tk.v ? '1' : '0';
+          q('[data-why]').textContent = tk.why;
+        } else {
+          badge.textContent = '?';
+          badge.dataset.ok = '';
+          q('[data-why]').textContent = text.pending;
+        }
+        dots.forEach((d, j) => {
+          d.classList.toggle('on', j === i);
+          d.dataset.st = guesses[j] ? (guesses[j] === tasks[j].v ? 'ok' : 'bad') : '';
+        });
+        const done = guesses.filter(Boolean).length;
+        const correct = guesses.filter((x, j) => x === tasks[j].v).length;
+        q('[data-score]').textContent = text.score.replace('{c}', correct.toLocaleString(lang)).replace('{n}', done.toLocaleString(lang));
+      };
+      opts.forEach((o) => o.addEventListener('click', () => { guesses[this.i] = o.dataset.g!; show(this.i); }));
+      q('[data-prev]').addEventListener('click', () => show(Math.max(0, this.i - 1)));
+      q('[data-next]').addEventListener('click', () => show(Math.min(tasks.length - 1, this.i + 1)));
+      show(0);
+    }
+  }
+  customElements.define('pr07-task-sorter', Pr07TaskSorter);
+</script>
+
+<style>
+  .p7t-ctl { display: flex; gap: 6px; }
+  .p7t-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p7t-ctl .go { background: var(--ink); color: var(--cream); }
+  .p7t-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p7t-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .p7t-dots { display: flex; gap: 5px; }
+  .p7t-dots i { width: 12px; height: 12px; border: 2px solid var(--ink); display: inline-block; }
+  .p7t-dots :global(i.on) { outline: 2px solid var(--line, var(--pr)); outline-offset: 2px; }
+  .p7t-dots :global(i[data-st='ok']) { background: #2C7A51; }
+  .p7t-dots :global(i[data-st='bad']) { background: #B8323F; }
+  .p7t-task { margin: 0; font-size: 18px; line-height: 1.5; font-weight: 600; min-height: 3em; }
+  .p7t-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .p7t-opts button { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); min-height: 44px; padding: 6px 10px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; cursor: pointer; }
+  .p7t-opts :global(button.picked) { background: var(--lavender); }
+  .p7t-opts :global(button.answer) { background: var(--ink); color: var(--cream); box-shadow: 4px 4px 0 var(--line, var(--pr)); }
+  .p7t-res { display: flex; gap: 12px; align-items: flex-start; border: 2px dashed var(--ink-2); padding: 12px 14px; background: var(--cream); }
+  :global(.p7t-res.open) { border-style: solid; border-color: var(--ink); background: var(--paper); }
+  .p7t-badge { flex: none; font-family: var(--font-mono); font-size: 12px; font-weight: 700; padding: 4px 8px; border: 2px solid var(--ink); background: var(--lavender); }
+  .p7t-badge[data-ok='1'] { background: #2C7A51; color: #fff; }
+  .p7t-badge[data-ok='0'] { background: #B8323F; color: #fff; }
+  .p7t-why { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p7t-score { margin: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+  .p7t-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p7t-opts { grid-template-columns: minmax(0, 1fr); }
+    .p7t-res { flex-direction: column; }
+  }
+</style>

@@ -1,0 +1,122 @@
+---
+// PR-19: Test seti büyüklüğü ve gürültü. Gerçek başarısı p1 ve p2 olan iki prompt sürümü,
+// seçilen sayıda örnekle 10 kez değerlendirilir (binom örnekleme). Her sürüm için gerçek değer,
+// ±1,96·√(p(1−p)/n) aralığı ve 10 çalıştırmanın skorları çizilir.
+//   text.say: {n} {ci1} {ci2} {k} {runs}   text.work: {n} {p} {ci}
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  p1?: number;
+  p2?: number;
+  sizes?: number[];
+  start?: number;
+  text: { size: string; run: string; v1: string; v2: string; truth: string; band: string; dots: string; say: string; work: string };
+  note?: string;
+}
+const { n, label, p1 = 0.8, p2 = 0.85, sizes = [20, 50, 100, 200, 500], start = 20, text, note } = Astro.props;
+const data = JSON.stringify({ p1, p2, sizes, start, text });
+---
+
+<pr19-noise-demo data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p19n-ctl">
+      <span class="p19n-lab">{text.size}</span>
+      <div class="p19n-sizes" data-sizes>
+        {sizes.map((s) => <button type="button" class="pxs" data-s={s}>{s}</button>)}
+      </div>
+      <button type="button" class="pxs go" data-run>{text.run}</button>
+    </div>
+    <div class="p19n-chart" data-chart>
+      <div class="p19n-row" data-row="0"><span class="p19n-name">{text.v1}</span><div class="p19n-track"><i class="band"></i><i class="truth"></i></div></div>
+      <div class="p19n-row" data-row="1"><span class="p19n-name">{text.v2}</span><div class="p19n-track"><i class="band"></i><i class="truth"></i></div></div>
+      <div class="p19n-axis" data-axis></div>
+    </div>
+    <div class="p19n-legend"><span><i class="truth"></i>{text.truth}</span><span><i class="band"></i>{text.band}</span><span><i class="dot"></i>{text.dots}</span></div>
+    <pre class="p19n-work" data-work></pre>
+    <p class="p19n-say" data-say aria-live="polite"></p>
+    {note && <p class="p19n-note">{note}</p>}
+  </Figure>
+</pr19-noise-demo>
+
+<script>
+  class Pr19NoiseDemo extends HTMLElement {
+    connectedCallback() {
+      const { p1, p2, sizes, start, text } = JSON.parse(this.dataset.demo!);
+      const lang = document.documentElement.lang || 'tr';
+      const MIN = 0.5, MAX = 1;
+      const x = (v: number) => (((Math.min(MAX, Math.max(MIN, v)) - MIN) / (MAX - MIN)) * 100).toFixed(2) + '%';
+      const f1 = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+      const f2 = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+      const ps = [p1, p2];
+      let size = start;
+      let seed = 12345;
+      const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+      const ci = (p: number, n: number) => 1.96 * Math.sqrt((p * (1 - p)) / n);
+      const axis = this.querySelector<HTMLElement>('[data-axis]')!;
+      axis.innerHTML = [0.5, 0.6, 0.7, 0.8, 0.9, 1].map((v) => `<b style="left:${x(v)}">${Math.round(v * 100)}</b>`).join('');
+      const rows = [...this.querySelectorAll<HTMLElement>('[data-row]')];
+      const fill = (t: string, m: Record<string, string | number>) => t.replace(/\{(\w+)\}/g, (_, k) => String(m[k] ?? `{${k}}`));
+      const run = () => {
+        const RUNS = 10;
+        const scores = ps.map((p) => Array.from({ length: RUNS }, () => { let c = 0; for (let i = 0; i < size; i++) if (rnd() < p) c++; return c / size; }));
+        rows.forEach((r, k) => {
+          const tr = r.querySelector<HTMLElement>('.p19n-track')!;
+          tr.querySelectorAll('.dot').forEach((d) => d.remove());
+          const w = ci(ps[k], size);
+          const band = tr.querySelector<HTMLElement>('.band')!;
+          band.style.left = x(ps[k] - w);
+          band.style.width = `calc(${x(ps[k] + w)} - ${x(ps[k] - w)})`;
+          tr.querySelector<HTMLElement>('.truth')!.style.left = x(ps[k]);
+          scores[k].forEach((s, i) => {
+            const d = document.createElement('i');
+            d.className = 'dot';
+            d.style.left = x(s);
+            d.style.top = `${8 + (i % 5) * 6}px`;
+            d.style.transitionDelay = `${i * 40}ms`;
+            tr.appendChild(d);
+          });
+        });
+        const k = scores[0].filter((s, i) => s >= scores[1][i]).length;
+        this.querySelectorAll<HTMLButtonElement>('[data-sizes] button').forEach((b) => b.classList.toggle('on', +b.dataset.s! === size));
+        this.querySelector('[data-work]')!.textContent =
+          fill(text.work, { n: size, p: f2(p1), ci: f1(ci(p1, size) * 100) }) + '\n' + fill(text.work, { n: size, p: f2(p2), ci: f1(ci(p2, size) * 100) });
+        this.querySelector('[data-say]')!.textContent = fill(text.say, { n: size, ci1: f1(ci(p1, size) * 100), ci2: f1(ci(p2, size) * 100), k, runs: RUNS });
+      };
+      this.querySelectorAll<HTMLButtonElement>('[data-sizes] button').forEach((b) => b.addEventListener('click', () => { size = +b.dataset.s!; run(); }));
+      this.querySelector('[data-run]')!.addEventListener('click', run);
+      run();
+    }
+  }
+  customElements.define('pr19-noise-demo', Pr19NoiseDemo);
+</script>
+
+<style>
+  .p19n-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .p19n-lab { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); }
+  .p19n-sizes { display: flex; flex-wrap: wrap; gap: 4px; }
+  .p19n-ctl button { border: 0; min-height: 36px; min-width: 40px; padding: 0 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p19n-ctl button.on { background: var(--ll); color: #FBF8F2; }
+  .p19n-ctl .go { background: var(--ink); color: var(--cream); }
+  .p19n-chart { display: flex; flex-direction: column; gap: 10px; padding-bottom: 20px; }
+  .p19n-row { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 8px; }
+  .p19n-name { font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .p19n-track { position: relative; height: 46px; border: 2px solid var(--ink); background: var(--paper); }
+  .p19n-track :global(.band) { position: absolute; top: 0; bottom: 0; background: rgba(106, 63, 163, 0.18); transition: left 0.4s, width 0.4s; }
+  .p19n-track :global(.truth) { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #6A3FA3; }
+  .p19n-track :global(.dot) { position: absolute; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--ll); border: 1.5px solid var(--ink); transition: left 0.4s; }
+  .p19n-axis { position: relative; height: 14px; margin-left: 82px; }
+  .p19n-axis :global(b) { position: absolute; transform: translateX(-50%); font-family: var(--font-mono); font-size: 10px; font-weight: 400; color: var(--ink-2); }
+  .p19n-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .p19n-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .p19n-legend i { display: inline-block; width: 14px; height: 12px; }
+  .p19n-legend .truth { width: 3px; background: #6A3FA3; }
+  .p19n-legend .band { background: rgba(106, 63, 163, 0.25); }
+  .p19n-legend .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ll); border: 1.5px solid var(--ink); }
+  .p19n-work { margin: 0; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+  .p19n-say { margin: 0; font-size: 15px; line-height: 1.6; padding-left: 12px; border-left: 3px solid var(--ll); }
+  .p19n-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .p19n-row { grid-template-columns: 1fr; gap: 4px; } .p19n-axis { margin-left: 0; } }
+  @media (max-width: 560px) { .p19n-work { font-size: 11px; padding: 8px 10px; } }
+</style>

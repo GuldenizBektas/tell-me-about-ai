@@ -1,0 +1,149 @@
+---
+// PR-03 · Bir sohbetin aslında her istekte baştan gönderilen bir mesaj listesi olduğunu kare kare gösterir.
+//   roles: rol adı → { name, color, ink? }  (system / user / assistant)
+//   frames: { caption, req?, msgs?: { role, text, st? }[], flat?: string }
+//     st: 'new' → bu karede eklendi (vurgulu), 'reply' → modelin yeni cevabı
+//     flat: verilirse mesaj listesi yerine modelin gördüğü düz metin (chat template) gösterilir
+// Bütün metinler props'tan gelir; TR/EN MDX'te durur.
+import Figure from './Figure.astro';
+
+interface Msg { role: string; text: string; st?: 'new' | 'reply' }
+interface Props {
+  n?: number;
+  label?: string;
+  roles: Record<string, { name: string; color: string; ink?: string }>;
+  frames: { caption: string; req?: string; msgs?: Msg[]; flat?: string }[];
+  text: { prev: string; play: string; next: string; payload: string; flat: string };
+  note?: string;
+}
+const { n, label, roles, frames, text, note } = Astro.props;
+const data = JSON.stringify({ roles, frames, text });
+---
+
+<pr03-conv data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p03c-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p03c-box">
+      <div class="p03c-top">
+        <span class="p03c-k" data-k></span>
+        <span class="p03c-req" data-req></span>
+      </div>
+      <ol class="p03c-list" data-list></ol>
+      <pre class="p03c-flat" data-flat hidden></pre>
+    </div>
+    <div class="p03c-foot">
+      <span class="p03c-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p03c-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p03c-note">{note}</p>}
+  </Figure>
+</pr03-conv>
+
+<script>
+  type Msg = { role: string; text: string; st?: string };
+  type D = {
+    roles: Record<string, { name: string; color: string; ink?: string }>;
+    frames: { caption: string; req?: string; msgs?: Msg[]; flat?: string }[];
+    text: Record<string, string>;
+  };
+
+  class Pr03Conv extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const d: D = JSON.parse(this.dataset.demo!);
+      const list = this.querySelector<HTMLOListElement>('[data-list]')!;
+      const flat = this.querySelector<HTMLPreElement>('[data-flat]')!;
+      const k = this.querySelector('[data-k]')!;
+      const req = this.querySelector('[data-req]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+
+      const show = (i: number) => {
+        this.i = i;
+        const f = d.frames[i];
+        req.textContent = f.req ?? '';
+        if (f.flat) {
+          k.textContent = d.text.flat;
+          list.hidden = true;
+          flat.hidden = false;
+          flat.textContent = f.flat;
+        } else {
+          k.textContent = d.text.payload;
+          list.hidden = false;
+          flat.hidden = true;
+          list.innerHTML = '';
+          (f.msgs ?? []).forEach((m) => {
+            const r = d.roles[m.role];
+            const li = document.createElement('li');
+            li.className = 'p03c-msg' + (m.st ? ` is-${m.st}` : '');
+            const tag = document.createElement('span');
+            tag.className = 'p03c-role';
+            tag.textContent = r.name;
+            tag.style.background = r.color;
+            tag.style.color = r.ink ?? '#1B1522';
+            const body = document.createElement('span');
+            body.className = 'p03c-text';
+            body.textContent = m.text;
+            li.append(tag, body);
+            li.style.borderLeftColor = r.color;
+            list.appendChild(li);
+          });
+        }
+        cap.textContent = f.caption;
+        dots.forEach((dd, j) => dd.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(d.frames.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= d.frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr03-conv', Pr03Conv);
+</script>
+
+<style>
+  .p03c-ctl { display: flex; gap: 6px; }
+  .p03c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p03c-ctl .go { background: var(--ink); color: var(--cream); }
+  .p03c-box { border: 2px solid var(--ink); background: var(--paper); min-height: 330px; display: flex; flex-direction: column; }
+  .p03c-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 2px solid var(--ink); background: var(--cream); }
+  .p03c-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p03c-req { font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--pr); color: var(--paper); padding: 2px 8px; }
+  .p03c-req:empty { display: none; }
+  .p03c-list { list-style: none; margin: 0; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  :global(.p03c-msg) { margin: 0; display: flex; gap: 10px; align-items: flex-start; border-left: 6px solid var(--ink); padding: 8px 10px; background: var(--cream); transition: background 0.4s; }
+  :global(.p03c-msg.is-new) { background: var(--lavender); outline: 2px solid var(--ink); }
+  :global(.p03c-msg.is-reply) { background: #FBE7D3; outline: 2px dashed var(--ink); }
+  :global(.p03c-role) { flex-shrink: 0; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; padding: 2px 6px; border: 2px solid var(--ink); min-width: 74px; text-align: center; }
+  :global(.p03c-text) { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+  .p03c-list[hidden], .p03c-flat[hidden] { display: none; }
+  .p03c-flat { margin: 0; padding: 14px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--paper); color: var(--ink); }
+  .p03c-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p03c-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; flex-wrap: wrap; max-width: 120px; }
+  .p03c-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p03c-dots :global(i.on) { background: var(--pr); }
+  .p03c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p03c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p03c-foot { flex-direction: column; gap: 8px; }
+    :global(.p03c-msg) { flex-direction: column; gap: 6px; }
+    .p03c-ctl button { padding: 0 9px; }
+  }
+</style>

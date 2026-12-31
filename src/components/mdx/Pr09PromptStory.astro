@@ -1,0 +1,172 @@
+---
+// PR-09 · Bir prompt’un kare kare (ya da sekme sekme) görünümü.
+// Her kare, prompt’u parçalar (segs) halinde gösterir; parçanın türü (k) rengini belirler:
+//   ins: talimat · data: veri · q: soru · tag: ayraç işareti · bad: talimat gibi görünen veri
+//   flat: renksiz (modelin gördüğü düz metin) · big: büyük blok yer tutucusu (uzun doküman)
+// out: { t, ok } modelin cevabı (temsili). mode="tabs": düğmeler kareleri adlarıyla seçer (frame.tab).
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+interface Seg { k: 'ins' | 'data' | 'q' | 'tag' | 'bad' | 'flat' | 'big'; t: string }
+interface Frame { tab?: string; caption: string; segs: Seg[]; out?: { t: string; ok?: boolean } }
+interface Props {
+  n?: number;
+  label?: string;
+  mode?: 'steps' | 'tabs';
+  frames: Frame[];
+  text: {
+    prompt: string; out: string; legend: Record<string, string>;
+    ok?: string; bad?: string; prev?: string; play?: string; next?: string; wait?: string;
+  };
+  note?: string;
+}
+const { n, label, mode = 'steps', frames, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const hasOut = frames.some((f) => f.out);
+const data = JSON.stringify({ mode });
+---
+
+<pr09-prompt-story data-demo={data}>
+  <Figure n={n} label={label}>
+    {mode === 'steps' && (
+      <div slot="controls" class="p9ps-ctl">
+        <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+        <button type="button" class="pxs" data-play>{text.play ?? M.play}</button>
+        <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+      </div>
+    )}
+    {mode === 'tabs' && (
+      <div class="p9ps-tabs" role="tablist">
+        {frames.map((f, i) => (<button type="button" class="pxs" role="tab" data-tab={i}>{f.tab}</button>))}
+      </div>
+    )}
+
+    <div class="p9ps-legend">
+      {Object.entries(text.legend).map(([k, v]) => (<span class={`p9ps-lg k-${k}`}><i></i>{v}</span>))}
+    </div>
+
+    <div class={`p9ps-panes${hasOut ? '' : ' solo'}`}>
+      <div class="p9ps-pane">
+        <span class="p9ps-k">{text.prompt}</span>
+        {frames.map((f, i) => (
+          <pre class="p9ps-prompt" data-f={i}>{f.segs.map((s) => (<span class={`p9ps-s k-${s.k}`}>{s.t}</span>))}</pre>
+        ))}
+      </div>
+      {hasOut && (
+        <div class="p9ps-pane">
+          <span class="p9ps-k">{text.out}</span>
+          {frames.map((f, i) => (
+            <div class={`p9ps-out${f.out ? (f.out.ok ? ' ok' : ' bad') : ' empty'}`} data-f={i}>
+              {f.out && <span class="p9ps-badge">{f.out.ok ? text.ok : text.bad}</span>}
+              <p>{f.out ? f.out.t : (text.wait ?? '…')}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+
+    <div class="p9ps-foot">
+      {mode === 'steps' && <span class="p9ps-dots" data-dots>{frames.map(() => <i></i>)}</span>}
+      <div class="p9ps-caps" aria-live="polite">
+        {frames.map((f, i) => (<p class="p9ps-cap" data-f={i}>{f.caption}</p>))}
+      </div>
+    </div>
+    {note && <p class="p9ps-note">{note}</p>}
+  </Figure>
+</pr09-prompt-story>
+
+<script>
+  class Pr09PromptStory extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { mode } = JSON.parse(this.dataset.demo!);
+      const views = [...this.querySelectorAll<HTMLElement>('[data-f]')];
+      const count = new Set(views.map((v) => v.dataset.f)).size;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const show = (i: number) => {
+        this.i = i;
+        views.forEach((v) => v.classList.toggle('on', Number(v.dataset.f) === i));
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+        tabs.forEach((t, j) => { t.classList.toggle('go', j === i); t.setAttribute('aria-selected', String(j === i)); });
+      };
+      if (mode === 'tabs') {
+        tabs.forEach((t, j) => t.addEventListener('click', () => show(j)));
+      } else {
+        const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+        const playLabel = play.textContent;
+        const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+        this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+        this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(count - 1, this.i + 1)); });
+        play.addEventListener('click', () => {
+          if (this.timer) return stop();
+          show(0);
+          play.textContent = '❚❚';
+          this.timer = window.setInterval(() => (this.i >= count - 1 ? stop() : show(this.i + 1)), 6000);
+        });
+      }
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr09-prompt-story', Pr09PromptStory);
+</script>
+
+<style>
+  .p9ps-ctl, .p9ps-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p9ps-ctl button, .p9ps-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p9ps-ctl .go, .p9ps-tabs :global(button.go) { background: var(--ink); color: var(--cream, var(--paper)); }
+
+  .k-ins { --c: #2C7A51; --bg: rgba(44, 122, 81, 0.12); }
+  .k-data { --c: #8a7f96; --bg: rgba(138, 127, 150, 0.14); }
+  .k-q { --c: #2A5BA8; --bg: rgba(42, 91, 168, 0.12); }
+  .k-tag { --c: #6A3FA3; --bg: rgba(106, 63, 163, 0.12); }
+  .k-bad { --c: #C0392B; --bg: rgba(192, 57, 43, 0.14); }
+  .k-big { --c: #8a7f96; --bg: rgba(138, 127, 150, 0.22); }
+  .k-flat { --c: var(--ink); --bg: transparent; }
+
+  .p9ps-legend { display: flex; gap: 14px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11px; }
+  .p9ps-lg { display: inline-flex; align-items: center; gap: 6px; }
+  .p9ps-lg i { width: 12px; height: 12px; background: var(--c); border: 1.5px solid var(--ink); display: inline-block; }
+
+  .p9ps-panes { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+  .p9ps-panes.solo { grid-template-columns: minmax(0, 1fr); }
+  .p9ps-pane { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .p9ps-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+
+  .p9ps-prompt, .p9ps-out { display: none; }
+  .p9ps-prompt:global(.on), .p9ps-out:global(.on) { display: block; animation: p9ps-in 0.45s ease; }
+  @keyframes p9ps-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  .p9ps-prompt { margin: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p9ps-s { background: var(--bg); box-shadow: inset 3px 0 0 var(--c); padding: 1px 0 1px 4px; }
+  .p9ps-s.k-flat { box-shadow: none; padding-left: 0; }
+  .p9ps-s.k-tag { color: #6A3FA3; font-weight: 700; box-shadow: none; padding-left: 0; }
+  .p9ps-s.k-bad { color: #9B2C1F; font-weight: 700; }
+  .p9ps-s.k-big { display: block; padding: 22px 8px; margin: 2px 0; text-align: center; font-style: italic; border: 2px dashed var(--c); box-shadow: none; }
+
+  .p9ps-out { border: 2px solid var(--ink); background: var(--paper); padding: 10px 12px; position: relative; }
+  .p9ps-out p { margin: 0; font-size: 14.5px; line-height: 1.55; overflow-wrap: anywhere; }
+  .p9ps-out.ok { border-left: 8px solid #2C7A51; }
+  .p9ps-out.bad { border-left: 8px solid #C0392B; }
+  .p9ps-out.empty p { color: var(--ink-2); }
+  .p9ps-badge { display: inline-block; margin-bottom: 6px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; padding: 2px 6px; border: 1.5px solid var(--ink); }
+  .p9ps-out.ok .p9ps-badge { background: rgba(44, 122, 81, 0.18); }
+  .p9ps-out.bad .p9ps-badge { background: rgba(192, 57, 43, 0.18); }
+
+  .p9ps-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p9ps-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p9ps-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p9ps-dots :global(i.on) { background: var(--ll); }
+  .p9ps-caps { flex: 1; min-width: 0; }
+  .p9ps-cap { display: none; margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p9ps-cap:global(.on) { display: block; }
+  .p9ps-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+
+  @media (max-width: 720px) { .p9ps-panes { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 560px) {
+    .p9ps-foot { flex-direction: column; gap: 8px; }
+    .p9ps-prompt { font-size: 11.5px; padding: 10px; }
+  }
+</style>

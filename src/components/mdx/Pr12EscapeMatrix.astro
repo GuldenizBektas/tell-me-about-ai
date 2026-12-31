@@ -1,0 +1,99 @@
+---
+// PR-12 · "Bilmiyorum" izni: üç prompt sürümü × üç soru. Her hücrede temsili sonuç.
+//   variants: [{ name, prompt, say }]   questions: string[]
+//   cells[v][q]: { r: 'ok' | 'idk' | 'made' | 'over', t }
+//   text: { prompt, legend: { ok, idk, made, over }, prev?, next? }
+import Figure from './Figure.astro';
+import { i18n } from '../../i18n';
+
+type R = 'ok' | 'idk' | 'made' | 'over';
+interface Props {
+  n?: number;
+  label?: string;
+  variants: { name: string; prompt: string; say: string }[];
+  questions: string[];
+  cells: { r: R; t: string }[][];
+  text: { prompt: string; legend: Record<R, string>; prev?: string; next?: string };
+  note?: string;
+}
+const { n, label, variants, questions, cells, text, note } = Astro.props;
+const M = i18n(Astro.url).t.mdx;
+const mark: Record<R, string> = { ok: '✓', idk: '✓', made: '✗', over: '✗' };
+---
+
+<pr12-escape-matrix>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p12e-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev ?? M.prev}</button>
+      <button type="button" class="pxs go" data-next>{text.next ?? M.next}</button>
+    </div>
+    <div class="p12e-tabs">
+      {variants.map((v, i) => <button type="button" class="pxs" data-t={i}>{v.name}</button>)}
+    </div>
+    {variants.map((v, i) => (
+      <div class="p12e-panel" data-c={i} hidden={i !== 0}>
+        <div class="p12e-prompt"><span class="p12e-k">{text.prompt}</span><p>{v.prompt}</p></div>
+        <ol class="p12e-qs">
+          {questions.map((q, k) => (
+            <li class={`p12e-row r-${cells[i][k].r}`}>
+              <p class="p12e-q">{q}</p>
+              <p class="p12e-a"><b>{mark[cells[i][k].r]} {text.legend[cells[i][k].r]}</b><span>{cells[i][k].t}</span></p>
+            </li>
+          ))}
+        </ol>
+        <p class="p12e-say">{v.say}</p>
+      </div>
+    ))}
+    {note && <p class="p12e-note">{note}</p>}
+  </Figure>
+</pr12-escape-matrix>
+
+<script>
+  class Pr12EscapeMatrix extends HTMLElement {
+    i = 0;
+    connectedCallback() {
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-t]')];
+      const panels = [...this.querySelectorAll<HTMLElement>('[data-c]')];
+      const show = (i: number) => {
+        this.i = i;
+        tabs.forEach((t, j) => t.classList.toggle('on', j === i));
+        panels.forEach((p, j) => (p.hidden = j !== i));
+      };
+      tabs.forEach((t, j) => t.addEventListener('click', () => show(j)));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => show(Math.max(0, this.i - 1)));
+      this.querySelector('[data-next]')!.addEventListener('click', () => show(Math.min(panels.length - 1, this.i + 1)));
+      show(0);
+    }
+  }
+  customElements.define('pr12-escape-matrix', Pr12EscapeMatrix);
+</script>
+
+<style>
+  .p12e-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p12e-ctl button, .p12e-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p12e-ctl .go { background: var(--ink); color: var(--paper); }
+  .p12e-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p12e-tabs :global(button.on) { background: var(--pr); color: var(--paper); }
+  .p12e-panel { display: flex; flex-direction: column; gap: 12px; }
+  .p12e-panel[hidden] { display: none; }
+  .p12e-prompt { border: 2px solid var(--ink); background: var(--paper); padding: 10px 12px; }
+  .p12e-prompt p { margin: 6px 0 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+  .p12e-k { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; }
+  .p12e-qs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .p12e-row { border: 2px solid var(--ink); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+  .p12e-q { margin: 0; padding: 10px 12px; font-size: 14px; line-height: 1.5; border-right: 2px solid var(--ink); background: var(--paper); }
+  .p12e-a { margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.5; }
+  .p12e-a b { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; }
+  .r-ok .p12e-a, .r-idk .p12e-a { background: rgba(44, 122, 81, 0.14); }
+  .r-ok b, .r-idk b { color: var(--pr); }
+  .r-made .p12e-a { background: rgba(217, 115, 31, 0.18); }
+  .r-made b { color: #A4500F; }
+  .r-over .p12e-a { background: rgba(106, 63, 163, 0.14); }
+  .r-over b { color: #6A3FA3; }
+  .p12e-say { margin: 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .p12e-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 600px) {
+    .p12e-row { grid-template-columns: minmax(0, 1fr); }
+    .p12e-q { border-right: 0; border-bottom: 2px solid var(--ink); }
+  }
+</style>

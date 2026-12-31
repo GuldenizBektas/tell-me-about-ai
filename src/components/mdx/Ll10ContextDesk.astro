@@ -104,6 +104,18 @@ const data = JSON.stringify({ capacity, kinds, frames, text });
         let y = 0, used = 0;
         const present = new Set<string>();
         const out: Block[] = [];
+        // İnce bloklar okunabilsin diye en az MIN px; aradaki fark büyük bloklardan orantılı düşülür.
+        const MIN = 18;
+        const live = f.blocks.filter((b) => b.st !== 'drop');
+        const raw = new Map(live.map((b) => [b.id, px(b.tok)]));
+        const extra = live.reduce((s, b) => s + Math.max(0, MIN - raw.get(b.id)!), 0);
+        const bigSum = live.reduce((s, b) => s + (raw.get(b.id)! > MIN * 3 ? raw.get(b.id)! : 0), 0);
+        const height = (b: Block) => {
+          const r = raw.get(b.id)!;
+          if (r < MIN) return MIN;
+          if (r > MIN * 3 && bigSum > 0) return r - extra * (r / bigSum);
+          return r;
+        };
         f.blocks.forEach((b) => {
           const el = els.get(b.id)!;
           present.add(b.id);
@@ -117,7 +129,7 @@ const data = JSON.stringify({ capacity, kinds, frames, text });
             return;
           }
           el.classList.remove('gone');
-          const h = px(b.tok);
+          const h = height(b);
           el.style.top = `${y}px`;
           el.style.height = `${h}px`;
           el.classList.toggle('over', y + h > H + 0.5);

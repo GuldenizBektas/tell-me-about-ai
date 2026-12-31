@@ -1,0 +1,83 @@
+---
+// PR-06 · Model örneklerin formatını, uzunluğunu ve üslubunu kopyalıyor. Her sekmede aynı girdi için
+// iki örnek seti yan yana: tekdüze örnekler ve çeşitli örnekler. Altta tam cümlelik anlatım.
+//   cases: { tab, input, a: { ex, out }, b: { ex, out }, say }
+//   text: { input, a, b, ex, out }
+import Figure from './Figure.astro';
+
+interface Side { ex: string; out: string }
+interface Props {
+  n?: number;
+  label?: string;
+  cases: { tab: string; input: string; a: Side; b: Side; say: string }[];
+  text: { input: string; a: string; b: string; ex: string; out: string };
+  note?: string;
+}
+const { n, label, cases, text, note } = Astro.props;
+---
+
+<pr06-copycat>
+  <Figure n={n} label={label}>
+    <div class="p6c-tabs" role="tablist">
+      {cases.map((c, i) => <button type="button" role="tab" data-tab={i} class={i === 0 ? 'on' : ''} aria-selected={i === 0 ? 'true' : 'false'}>{c.tab}</button>)}
+    </div>
+    {cases.map((c, i) => (
+      <div class="p6c-case" data-case={i} hidden={i !== 0}>
+        <div class="p6c-in"><span class="p6c-k">{text.input}</span><p>{c.input}</p></div>
+        <div class="p6c-cols">
+          <div class="p6c-col">
+            <span class="p6c-k">{text.a}</span>
+            <span class="p6c-sub">{text.ex}</span>
+            <pre class="p6c-ex">{c.a.ex}</pre>
+            <span class="p6c-sub">{text.out}</span>
+            <pre class="p6c-out">{c.a.out}</pre>
+          </div>
+          <div class="p6c-col p6c-good">
+            <span class="p6c-k">{text.b}</span>
+            <span class="p6c-sub">{text.ex}</span>
+            <pre class="p6c-ex">{c.b.ex}</pre>
+            <span class="p6c-sub">{text.out}</span>
+            <pre class="p6c-out">{c.b.out}</pre>
+          </div>
+        </div>
+        <p class="p6c-say">{c.say}</p>
+      </div>
+    ))}
+    {note && <p class="p6c-note">{note}</p>}
+  </Figure>
+</pr06-copycat>
+
+<script>
+  class Pr06Copycat extends HTMLElement {
+    connectedCallback() {
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const cases = [...this.querySelectorAll<HTMLElement>('[data-case]')];
+      tabs.forEach((t, j) => t.addEventListener('click', () => {
+        tabs.forEach((x, k) => { x.classList.toggle('on', k === j); x.setAttribute('aria-selected', String(k === j)); });
+        cases.forEach((c, k) => { c.hidden = k !== j; });
+      }));
+    }
+  }
+  customElements.define('pr06-copycat', Pr06Copycat);
+</script>
+
+<style>
+  .p6c-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p6c-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p6c-tabs button:global(.on) { background: var(--pr); color: #fff; }
+  .p6c-case { display: flex; flex-direction: column; gap: 14px; }
+  .p6c-case[hidden] { display: none; }
+  .p6c-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+  .p6c-sub { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .p6c-in { display: flex; flex-direction: column; gap: 6px; }
+  .p6c-in p { margin: 0; font-family: var(--font-mono); font-size: 13px; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); overflow-wrap: anywhere; }
+  .p6c-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .p6c-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .p6c-ex, .p6c-out { margin: 0; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p6c-ex { color: var(--ink-2); border-style: dashed; }
+  .p6c-out { border-color: #B3261E; box-shadow: 4px 4px 0 #B3261E; }
+  .p6c-good .p6c-out { border-color: var(--pr); box-shadow: 4px 4px 0 var(--pr); }
+  .p6c-say { margin: 0; font-size: 15px; line-height: 1.6; border-left: 4px solid var(--pr); padding-left: 12px; }
+  .p6c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 700px) { .p6c-cols { grid-template-columns: 1fr; } }
+</style>

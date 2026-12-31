@@ -4,4 +4,454 @@ code: "PR-13"
 line: "pr"
 order: 13
 shortName: "Prompt chaining"
+subtitle: What do you gain by splitting a big job into small steps instead of squeezing it into one prompt, and what do you pay for it?
+description: "What prompt chaining is, how to split a big job into steps, how one step’s output becomes the next step’s input, why you put a code check (a gate) between steps, why debugging gets easier, how to run independent steps in parallel, and the chaining, routing and parallelization patterns from Anthropic’s “Building effective agents”. With interactive examples and working Python code."
+why: "Once you use a model inside an application, most jobs no longer finish in a single request. A chain is the simplest structure that lets you see, test and fix every step on its own."
+quip: "Four small, readable steps instead of one giant prompt."
+readingMinutes: 30
+practiceMinutes: 30
+updated: 2026-12-30
+resources:
+  - kind: BLOG
+    title: Building effective agents
+    source: Anthropic · engineering blog (December 2024)
+    note: The post that separates workflows from agents and describes the chaining, routing and parallelization patterns in section 6 of this station. Read it after this station; the orchestrator-workers and evaluator-optimizer parts prepare you for the AG line.
+    url: https://www.anthropic.com/engineering/building-effective-agents
+  - kind: DOCS
+    title: Prompting best practices · Chain complex prompts
+    source: Anthropic · docs
+    note: The section on when explicit chaining still pays off with current Claude models, and on the most common chain, draft, review, refine. Read it alongside section 7.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: REPO
+    title: "claude-cookbooks · patterns/agents/basic_workflows.ipynb"
+    source: Anthropic · GitHub notebook
+    note: Short Python implementations of chaining, routing and parallelization. Look at it after the code in section 9.
+    url: https://github.com/anthropics/claude-cookbooks/blob/main/patterns/agents/basic_workflows.ipynb
+  - kind: GUIDE
+    title: Prompt Chaining
+    source: DAIR.AI · Prompt Engineering Guide
+    note: A two-step chain that first pulls quotes from a document and then answers a question using only those quotes.
+    url: https://www.promptingguide.ai/techniques/prompt_chaining
+papers:
+  - title: "AI Chains: Transparent and Controllable Human-AI Interaction by Chaining Large Language Model Prompts"
+    authors: Wu, Terry, Cai
+    year: 2022
+    note: The paper that named the idea. In a 20-person user study, chaining improved the results and made the system noticeably more transparent and controllable.
+    url: https://arxiv.org/abs/2110.01691
+  - title: Least-to-Most Prompting Enables Complex Reasoning in Large Language Models
+    authors: Zhou et al.
+    year: 2022
+    note: Break a hard problem into subproblems first, then solve them in order. The reasoning-side cousin of chaining.
+    url: https://arxiv.org/abs/2205.10625
+sideNote: The running example in this station is a small chain that replies to customer emails for an online store. The store, the policy and the emails are made up, and the model outputs in the figures are illustrative. Run the code in section 9 with your own key to see real outputs.
+seeAlso: [PR-08, PR-10, PR-14, PR-19, AG-01, AG-11]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Pr13Chain from '../../../../../components/mdx/Pr13Chain.astro';
+import Pr13Gate from '../../../../../components/mdx/Pr13Gate.astro';
+import Pr13Timing from '../../../../../components/mdx/Pr13Timing.astro';
+import Pr13Patterns from '../../../../../components/mdx/Pr13Patterns.astro';
+
+For the first twelve stations of this line we kept improving a single prompt. In PR-01 we took a prompt apart, in PR-02 we sharpened the instruction, in PR-09 we separated instructions from data with delimiters, and in PR-10 we learned to get the output back as JSON. All of these were ways to get a good answer from a model in one go. In this station we step back and ask a different question: what do you do when the job is too big for a single request?
+
+The answer is surprisingly plain. You split the job into steps, make a separate model call for each step, and pass the output of one step in as the input of the next. This structure is called *prompt chaining*. By the end of this station you’ll be able to answer these questions. When should a job be one prompt, and when should it be a chain? How do you split a job into steps, and what do the steps hand to each other? Why do you put a check written in code between steps? Why does a chain make debugging easier? Which steps can run at the same time? What is the difference between chaining, routing and parallelization, and why is none of them an agent yet?
+
+From PR-13 on, the line leans a little more toward people who use a model inside an application. You can still try every idea in this station in a chat window, and section 9 shows you how.
+
+## 1. Loading everything into one prompt
+
+Let’s stay with one example for the whole station. You work at a small online store and you want a model to draft the first reply to incoming customer emails. When an email arrives, the work is clear. First you need to understand what the email is about, the order number and what the customer wants. Then you need to write a reply that follows the store’s policy, and finally check that the reply doesn’t promise anything the policy doesn’t cover and that its tone is right.
+
+The first idea is to ask for all of this in one prompt. With what we learned from PR-01 to PR-12, you can even write that prompt quite well:
+
+```text
+You are a customer support agent at an online store.
+Read the email below. Identify its topic (return, technical, shipping,
+other), the order number and what the customer wants. Then write a
+short, warm reply that follows the rules in <policy>. Do not promise
+anything the policy does not cover. After writing, check your reply
+for tone and policy compliance and fix it if needed. At the end, give
+both the extracted information as JSON and the reply.
+
+<policy> … </policy>
+<email> … </email>
+```
+
+This prompt will handle most emails. The trouble starts with the ones it doesn’t. Say the model misreads an order number in one email and the reply mentions the wrong order. All you have is the final reply, so you can’t tell where the error was born. Did the model misunderstand the email, misapply the policy, or skip the check entirely? You also can’t see whether the model actually followed the “check your reply” instruction or only acted as if it had. And when you fix something in the prompt, it becomes harder to tell whether something else broke, because every change touches the whole job at once.
+
+A single prompt has one more weak spot. The more work you load into a prompt, the less attention the model gives each piece, and it can quietly skip some steps. The “do not promise anything the policy does not cover” rule in the middle of the instruction can slip past a model that is busy both understanding the email and writing the reply.
+
+## 2. A chain: splitting the job into steps
+
+A prompt chain solves these problems by cutting the job into small pieces. Each piece runs in its own model call with its own short prompt. That is exactly the definition in Anthropic’s “Building effective agents” post. Prompt chaining decomposes a task into a sequence of steps, and each model call processes the output of the previous one. For our email example the chain looks like this. First a call extracts the facts from the email, then code checks those facts, then a second call writes a draft reply, a third step reviews the draft, and if needed a fourth step fixes it.
+
+In the figure below you can follow this chain step by step on a real email. The dark PASSED TO THE NEXT STEP box shows what each step hands to the next one, in other words the data flowing between the links of the chain. Step through with NEXT, or press PLAY to watch it from start to finish.
+
+<Pr13Chain
+  n={1}
+  label="One customer email travelling through the chain"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', handoff: 'PASSED TO THE NEXT STEP', empty: 'No step has run yet.', llm: 'MODEL', code: 'CODE', io: 'DATA' }}
+  nodes={[
+    { k: 'mail', t: 'Incoming email', sub: 'the text the customer wrote', kind: 'io' },
+    { k: 'cikar', t: '1 · Extract the facts', sub: 'email → JSON', kind: 'llm' },
+    { k: 'kapi', t: 'Gate', sub: 'is the JSON valid, is the order no. in the email?', kind: 'code' },
+    { k: 'taslak', t: '2 · Draft a reply', sub: 'JSON + policy → email', kind: 'llm' },
+    { k: 'kontrol', t: '3 · Review the draft', sub: 'promise check ‖ tone check', kind: 'llm' },
+    { k: 'duzelt', t: '4 · Fix if needed', sub: 'draft + problems → new draft', kind: 'llm' },
+    { k: 'sonuc', t: 'Reply sent for the agent’s approval', kind: 'io' },
+  ]}
+  frames={[
+    { on: ['mail'], from: 'email', handoff: 'Hi, the coffee machine from order 48213, which I placed on December 12, came out of the box broken. It was a gift and I’m really upset. What can I do?', caption: 'The chain starts with a customer email. This text goes to the first step as it is, and no model call has been made yet.' },
+    { on: ['cikar'], done: ['mail'], from: '1 · extract', handoff: '{\n  "topic": "return",\n  "order_no": "48213",\n  "product": "coffee machine",\n  "request": "wants a solution for an item that arrived broken"\n}', caption: 'The first call has one job, which is to read the email and extract a JSON object with four fields. The prompt is short and asks for nothing else, such as writing a reply, so the model can give this job its full attention.' },
+    { on: ['kapi'], done: ['mail', 'cikar'], from: 'gate', handoff: 'JSON parsed ✓\ntopic is one of the allowed values ✓\n"48213" appears in the email ✓\n→ the chain continues', caption: 'The gate is a few lines of Python and makes no model call. It checks that the JSON parses, that the topic is one of the allowed values and that the order number really appears in the email. All three pass, so the chain continues.' },
+    { on: ['taslak'], done: ['mail', 'cikar', 'kapi'], from: '2 · draft', handoff: 'Hi, we’re so sorry your coffee machine arrived broken. We’re sending you a free return label for order 48213 right away. Your new machine will also ship tomorrow!', caption: 'The second call never sees the email. It only gets the JSON from the first step and the store policy. The draft looks warm and tidy, but its last sentence makes a promise the policy doesn’t cover.' },
+    { on: ['kontrol'], done: ['mail', 'cikar', 'kapi', 'taslak'], from: '3 · review', handoff: 'promise check → "The policy does not cover shipping a new machine tomorrow."\ntone check → OK', caption: 'In the third step two separate short prompts review the draft. One only looks for promises the policy doesn’t cover, the other only looks at tone. The promise check caught the problem. These two reviews don’t depend on each other, so they can run at the same time, which we unpack in section 5.' },
+    { on: ['duzelt'], done: ['mail', 'cikar', 'kapi', 'taslak', 'kontrol'], from: '4 · fix', handoff: 'Hi, we’re so sorry your coffee machine arrived broken. We’re sending you a free return label for order 48213 right away. Your refund will be issued within 5 business days after the item reaches our warehouse.', caption: 'Because the review found a problem, the fourth step runs. This call gets the draft and the problem that was found, and the model rewrites only that sentence to fit the policy. If the review had said OK, this step would never have run.' },
+    { on: ['sonuc'], done: ['mail', 'cikar', 'kapi', 'taslak', 'kontrol', 'duzelt'], from: 'result', handoff: '5 model calls: extract, draft, 2 parallel reviews, fix\nevery step’s input and output is logged', caption: 'In the end the agent sees a reply that follows the policy. A single prompt might have produced something similar, but this time you can see what every step received and what it returned. If something goes wrong, the logs tell you which link broke.' },
+  ]}
+  note="The email, the store and the policy are made up; the model outputs are illustrative. You can run the same chain against a real model with the code in section 9."
+/>
+
+Let’s put what happened in the figure into words. Each model call in the chain does only a part of the work the single prompt had to do, so each one is an easier task. Anthropic’s post describes this as a trade. With a chain you pay some latency, because you make more than one call, and in return you gain accuracy, because you turn every call into an easier task.
+
+Notice that the second call never sees the email. That’s deliberate. The only things the drafting step needs are the facts from the first step and the policy. If we had passed the email as well, the model would still do its job, but text it doesn’t need would grow the context and pull its attention around. Giving each step the information it needs and nothing more is the chain version of the context idea from PR-11. The opposite is also a mistake. If a step doesn’t receive information it needs, it starts guessing, and as we saw in LL-12, those guesses are where hallucinations come from.
+
+The format of the data flowing between steps matters too. In the figure the first step produces JSON, because the next step reads and checks that output in code. Writing `facts["order_no"]` is far more reliable than trying to find the order number in free text. We covered the robust ways to get schema-valid JSON in PR-10. When we place one step’s output into the next prompt, we use the delimiters from PR-09. For example, we give the drafting step its JSON between `<facts>` tags, so the model doesn’t confuse the instruction with data that came from an earlier step. Keeping each step’s prompt as a separate template lines up exactly with the template idea in PR-08.
+
+<PullQuote>Four small, readable steps instead of one giant prompt.</PullQuote>
+
+## 3. The gate between steps
+
+The biggest advantage of a chain over a single prompt is that you can step in between the steps. Before one step’s output goes to the next, you can check it in code. Anthropic’s post calls this check a *gate*, and its purpose is to make sure the process is still on track.
+
+A gate is usually very simple code. Does the JSON parse, are the required fields filled in, is a value one of the allowed options, does a fact the model claims to have taken from the text really appear in the text? These checks need no model call, so they are nearly free and give the same answer every time. When a gate finds a problem, the chain has a few options. You can stop the chain and hand the job to a person, retry the same step once, or send the job down a different path, for example to a ready-made message that asks the customer for the missing information.
+
+You see why a gate matters most clearly with a broken input. In the figure below, pick one of two emails and switch the gate on and off. The second email has no order number, so a piece of information the return needs is missing.
+
+<Pr13Gate
+  n={2}
+  label="The same chain with the gate on and off"
+  text={{ input: 'INCOMING EMAIL', gate: 'GATE', on: 'ON', off: 'OFF', mail: 'EMAIL', result: 'WHAT THE CUSTOMER WOULD GET', status: { ok: 'RAN', bad: 'WRONG', skip: 'SKIPPED', stop: 'STOPPED' } }}
+  inputs={[
+    { k: 'a', label: 'HAS ORDER NO.', mail: '“Hi, the coffee machine from order 48213 arrived broken. What can I do?”' },
+    { k: 'b', label: 'NO ORDER NO.', mail: '“The coffee machine I bought last week arrived broken, I want to return it.”' },
+  ]}
+  steps={[
+    { k: 'cikar', t: '1 · Extract the facts', kind: 'llm' },
+    { k: 'kapi', t: 'Gate (code)', kind: 'code' },
+    { k: 'taslak', t: '2 · Draft a reply', kind: 'llm' },
+  ]}
+  scenarios={{
+    'a-on': { good: true,
+      rows: { cikar: { status: 'ok', out: '{"topic": "return", "order_no": "48213", …}' }, kapi: { status: 'ok', out: 'order no. appears in the email ✓ → continue' }, taslak: { status: 'ok', out: '“We’re sending you a free return label for order 48213…”' } },
+      verdict: 'A reply that refers to the right order and follows the policy.',
+      caption: 'When everything is fine, you don’t even notice the gate. The checks pass and the chain reaches the reply without stopping.' },
+    'a-off': { good: true,
+      rows: { cikar: { status: 'ok', out: '{"topic": "return", "order_no": "48213", …}' }, kapi: { status: 'skip', out: 'no gate' }, taslak: { status: 'ok', out: '“We’re sending you a free return label for order 48213…”' } },
+      verdict: 'A reply that refers to the right order and follows the policy.',
+      caption: 'With a clean input, turning the gate off changes nothing. A gate only shows its value when something goes wrong, so now pick the second email.' },
+    'b-on': { good: true,
+      rows: { cikar: { status: 'ok', out: '{"topic": "return", "order_no": null, …}' }, kapi: { status: 'stop', out: 'topic is return but there is no order no. → chain stopped, email goes to a human agent' }, taslak: { status: 'skip', out: 'did not run, no model call made' } },
+      verdict: 'No draft was written. The email landed in the queue of an agent who will ask the customer for the missing information.',
+      caption: 'The first step did its job correctly and said there is no order number by returning null. The gate caught that and stopped the chain. No wrong reply went out, and no unnecessary model call was made.' },
+    'b-off': { good: false,
+      rows: { cikar: { status: 'ok', out: '{"topic": "return", "order_no": null, …}' }, kapi: { status: 'skip', out: 'no gate' }, taslak: { status: 'bad', out: '“We’ve created your return request, and your shipping label will arrive in your inbox in a few minutes.”' } },
+      verdict: 'A promise that can’t be kept. There is no order on record, so the shipping label will never arrive.',
+      caption: 'Without a gate, the drafting step had to work with missing information and filled the gap itself. It wrote as if a return request had been created when none had. The first step had worked correctly, and the error came from the missing information passing unchecked into the next step.' },
+  }}
+  note="Illustrative model outputs. The gate’s code is in section 9, and it is only a few lines long."
+/>
+
+The last scenario in the figure shows a mistake that is very common in chains. The first step actually worked and said plainly that there was no order number. The problem is that this “I don’t know” got lost in the next step. The drafting model had to produce a reply from whatever it had, so it filled the missing part with something plausible. The gate steps in at exactly this point, before one step’s uncertainty turns into the next step’s confident claim.
+
+A gate doesn’t always have to be code. Some checks need too much judgment to write in code, for example “does this draft promise anything the policy doesn’t cover?”. In that case you can hand the check to a model call as well, and that is exactly what the third step in figure 1 was. Still, I recommend writing every check that can be written in code as code, because code doesn’t get tired, gives the same answer every time and costs nothing.
+
+## 4. Why debugging gets easier
+
+The benefit of a chain you feel most in day-to-day work is debugging. When a single prompt gives a wrong answer, all you have is the input and the final output. In a chain you can log the input and output of every link. When a customer gets a wrong reply, you look at the log and see which step the error started in. If the order number in the extracted JSON is wrong, the problem is in step one; if the JSON is right but the draft is wrong, it’s in step two.
+
+Locating the error this way makes fixing it easier too. Once you know the error is in step one, you change only that step’s prompt, and the other steps aren’t affected at all. You can also test each step on its own. For example, you can build a small test set of twenty emails for the extraction step and measure only that step’s output. Users in the 2022 “AI Chains” paper, which introduced the idea of chaining, arrived at this approach on their own, and it looks a lot like unit testing in software. In a 20-person study, the researchers report that chaining improved the quality of the results and gave users a way to see inside the system and control it. When users hit an unexpected output, they debugged it by “unit-testing” the parts of the chain one by one. We’ll look at improving a prompt step by step in PR-18 and at measuring it against a test set in PR-19.
+
+A chain also has a cost you need to know about, because errors pile up along the chain. Suppose each step on its own is 95% correct and the steps’ errors are independent of each other. Then the probability that a four-step chain works correctly from start to finish is:
+
+```text
+P(all correct) = 0.95 × 0.95 × 0.95 × 0.95 = 0.95⁴ ≈ 0.81
+with 8 steps:    0.95⁸ ≈ 0.66
+```
+
+In other words, four steps that each look good on their own make a mistake somewhere in roughly one email out of five. This calculation is illustrative, because real steps don’t fail independently, and a step that has become easier is usually more accurate than the same work inside a single prompt. The lesson is real, though. Adding an unnecessary step to a chain adds another chance to fail, and gates exist precisely to stop this pile-up. When a gate catches an error and stops the chain, that error doesn’t travel on and grow in later steps.
+
+## 5. Parallel steps
+
+The third step in figure 1 had two reviews, a promise check and a tone check. Neither review needs the other’s result. Both read the same draft and answer their own question. When one step’s input doesn’t depend on another step’s output, you don’t have to wait for them one after the other and can run them at the same time.
+
+You can see the effect in the figure below. We added a third review to our chain, which looks for the customer’s personal details, such as a phone number, in the reply. Switch between SEQUENTIAL and PARALLEL and watch how the total time changes.
+
+<Pr13Timing
+  n={3}
+  label="The same chain, sequential and parallel"
+  text={{ seq: 'SEQUENTIAL', par: 'PARALLEL', total: 'TOTAL TIME', calls: 'MODEL CALLS', unit: 's', axis: 'TIME →' }}
+  tasks={[
+    { t: '1 · Extract the facts', s: 2 },
+    { t: '2 · Draft a reply', s: 5 },
+    { t: '3a · Promise check', s: 4, par: true },
+    { t: '3b · Tone check', s: 3, par: true },
+    { t: '3c · Personal data scan', s: 2, par: true },
+  ]}
+  captions={{
+    seq: 'When everything runs in sequence, each call waits for the previous one to finish and the times add up. The five calls take {total} in total. The three reviews don’t actually need to wait for each other, but the code still runs them one after another.',
+    par: 'In parallel, the three reviews start at the same time and the step finishes when the longest review (4 s) is done. The total is {total}. The number of model calls and the tokens you pay for stay the same; only the waiting got shorter.',
+  }}
+  note="Times are illustrative. Real times depend on the model’s speed, the prompt length and above all the number of tokens generated (LL-16)."
+/>
+
+The arithmetic in the figure is simple. In sequence the times add up, while a parallel step takes as long as the longest job inside it:
+
+```text
+sequential: 2 + 5 + 4 + 3 + 2       = 16 s
+parallel:   2 + 5 + max(4, 3, 2)    = 11 s
+```
+
+Parallelization shortens the wait but doesn’t lower the cost, because you still make the same number of calls and pay for the same tokens. You also have to combine the results of the steps that ran in parallel. In our example the combination is very simple: if any of the three reviews found a problem, we go to the fix step. A few lines of code usually do this kind of combining.
+
+Anthropic’s post describes two kinds of parallelization. What we did is called *sectioning*. You split the work into independent subtasks and run each one at the same time. One of the post’s examples is very close to ours. One model answers the user’s question while a second model screens the same question for inappropriate content. The other kind is called *voting*. Here you run the same task several times and compare the different answers. We look at the idea behind voting and why it works in PR-14, the self-consistency station.
+
+## 6. Three workflow patterns: chaining, routing, parallelization
+
+Everything so far fits into a distinction from Anthropic’s “Building effective agents” post, published in December 2024. The post splits systems that use models into two groups. In *workflows*, models and tools run through code paths defined in advance, so you decide which step runs when. In *agents*, the model directs its own process and decides for itself which tool to use and when. Everything in this station sits on the workflow side, because you draw the path of the chain and the model only does the work inside each step.
+
+The post defines several basic patterns for workflows, and three of them are the subject of this station. In the figure below you can switch between the tabs and watch the flow of each pattern. The flow lights up row by row, and the REPLAY button starts it over.
+
+<Pr13Patterns
+  n={4}
+  label="Three workflow patterns"
+  text={{ when: 'WHEN', example: 'EXAMPLE', replay: 'REPLAY ↻' }}
+  patterns={[
+    { k: 'chain', tab: 'CHAINING', rows: [
+        { boxes: ['email'], kind: 'io' }, { boxes: ['1 · extract the facts'] }, { boxes: ['gate'], kind: 'code' }, { boxes: ['2 · draft a reply'] }, { boxes: ['reply'], kind: 'io' } ],
+      desc: 'The job is split into a fixed sequence of steps. Each model call takes the output of the previous one, and checks written in code can sit between the steps.',
+      when: 'When the job can be split cleanly into subtasks you know in advance. When you want to trade a little latency for accuracy by making each step easier.',
+      example: 'Turning the email into JSON first and writing the reply after. The examples in Anthropic’s post are writing marketing copy and then translating it, or writing an outline for a document, checking it against criteria, and then writing the document.' },
+    { k: 'route', tab: 'ROUTING', rows: [
+        { boxes: ['email'], kind: 'io' }, { boxes: ['classify: what topic?'] }, { boxes: ['return', 'technical', 'shipping'], hl: 0 }, { boxes: ['reply'], kind: 'io' } ],
+      desc: 'The first step classifies the input, and code sends it to a follow-up step built for that kind of work. Each path can have its own prompt, even its own model.',
+      when: 'When inputs fall into distinct categories that work better when handled separately. When tuning one prompt for every category at once fixes one and breaks another.',
+      example: 'Sending return, technical support and shipping emails to different prompts. Sending easy questions to a small, cheap model and hard ones to a more capable model is the same pattern.' },
+    { k: 'par', tab: 'PARALLELIZATION', rows: [
+        { boxes: ['draft'], kind: 'io' }, { boxes: ['promise check', 'tone check', 'personal data'] }, { boxes: ['combine results'], kind: 'code' }, { boxes: ['decision'], kind: 'io' } ],
+      desc: 'Several model calls run at the same time and their results are combined in code. Splitting into independent subtasks is called sectioning; running the same task several times is called voting.',
+      when: 'When the subtasks don’t need to wait for each other and speed matters. Or when several looks, each focused on one thing, give a more reliable result than one look that tries to do everything.',
+      example: 'Reviewing the draft against three criteria at once. The post’s examples are one model answering a question while another screens the same question for inappropriate content, or several different prompts reviewing the same code for security vulnerabilities.' },
+  ]}
+  note="Definitions and examples from Anthropic’s “Building effective agents” (December 2024); the email example is from this station. Solid boxes are model calls, dashed boxes are code, boxes in monospace are data."
+/>
+
+We only introduce routing in this station, because choosing a path based on a classification and putting different models on different paths is covered in detail in AG-11 on the AG line. The post’s other two workflow patterns are on the AG line as well. In *orchestrator-workers*, a central model breaks the job into subtasks itself, and that split isn’t known in advance; we get to it in AG-10. In *evaluator-optimizer*, one model generates, another evaluates and gives feedback, and this repeats in a loop. The “review, fix once if needed” steps in our chain are a single-round version of that pattern without the loop. We discuss the looping version in AG-08.
+
+So where exactly is the line between a chain and an agent? In a chain, the order and number of steps are written in code. The model never decides “now I’ll use this tool” or “I’ll take one more step”. The moment a model starts choosing its own next step, you have moved from a workflow to an agent. We open up that difference in AG-01. The most memorable advice in Anthropic’s post is about this boundary. It recommends finding the simplest solution possible and adding complexity only when it is needed. Try one good prompt first, build a chain if that isn’t enough, and move to an agent only if the chain isn’t enough either.
+
+## 7. When a chain, when one prompt?
+
+A chain is no cure-all, and that’s worth saying plainly. Every new step is one more model call. That means more latency, more code and often more tokens, because you may have to send the policy or the previous step’s output again with every step. Splitting a short, single-piece job into a chain, such as simply classifying an email, only makes the work harder.
+
+Something else has changed with current models. The reasoning models we saw in LL-19 and Claude’s adaptive thinking do most multi-step thinking inside the model. It used to make a real difference to split a math problem into three calls, “plan first”, “then solve”, “then check”. Today the model can take those steps itself inside one call, with thinking tokens. Anthropic’s current prompting docs say this too. With adaptive thinking, Claude handles most multi-step reasoning internally, and an explicit chain is most useful when you need to inspect intermediate outputs or enforce a specific pipeline. So today the main reason to build a chain is to make the process visible and controllable. The list below collects the cases where a chain still clearly pays off.
+
+<KeyList
+  items={[
+    { k: 'SEE', t: 'You want to see intermediate output.', d: 'To log every step’s input and output and find which link broke when something goes wrong.' },
+    { k: 'GATE', t: 'You need checks between steps.', d: 'To stop the chain, retry or hand the job to a person when a step’s output doesn’t match the schema, is incomplete or looks suspicious.' },
+    { k: 'FLOW', t: 'You want to enforce a specific order.', d: 'For example, to be sure the review really runs on every email. In a single prompt the model can skip “check your reply”; in a chain the review is its own call, so it can’t be skipped.' },
+    { k: 'MODEL', t: 'You want different models for different steps.', d: 'A small, fast model for a simple step like extraction and a more capable model for a hard step like writing the reply.' },
+    { k: 'BETWEEN', t: 'Code or data needs to come in between steps.', d: 'For example, to use the extracted order number to look up the order status in a database and pass it to the next step.' },
+  ]}
+/>
+
+One of the most common shapes of a chain is the draft, review and refine sequence you saw in the last steps of figure 1. Anthropic’s docs name it as the most common chaining pattern. The model first produces a draft, then reviews it against criteria in a separate call, and finally refines the draft based on the review. Because each step is a separate call, you can log, measure or branch at any point.
+
+## 8. Designing a chain
+
+When you build your own chain, I recommend following the four steps below. This order keeps you from adding needless steps and makes sure every step can be tested.
+
+<Steps
+  n={5}
+  caption="Four steps for designing a prompt chain"
+  steps={[
+    { label: '1 · Start with one prompt', code: 'try first', note: 'Do the job with one good prompt and see where it fails. Move to a chain only when one prompt isn’t enough.' },
+    { label: '2 · Cut at the seams', code: 'job → steps', note: 'Split the job where the intermediate result makes sense on its own. “Extract the facts from the email” is a good step, because its result can be read and checked by itself.' },
+    { label: '3 · Define the interface', code: 'step → JSON', note: 'Write down what each step takes and returns. Make outputs that go into code JSON, and wrap outputs that go into a prompt in delimiters.' },
+    { label: '4 · Add gates, test separately', code: 'check + log', note: 'Put every check that can be written in code after each step, log every step’s input and output, and measure each step with its own small test set.' },
+  ]}
+/>
+
+The idea of a seam in the second step is, I think, the most important part. A good place to cut is one where a person could also read the intermediate result and ask “is this right?”. You can look at the JSON extracted from an email and tell at once whether it’s correct, which makes it a good seam. An intermediate result you can’t check adds one more call to the chain without adding any visibility.
+
+<Callout type="hata">
+A common mistake is to blindly pass each step the entire output of the previous one, or even the whole conversation history. That takes back the focus the chain was supposed to give you. Every step sees everything again, the context grows and the cost goes up. The opposite mistake is just as common. A piece of information falls out between steps, for example the drafting step doesn’t know the item was a gift, and the reply comes out cold because of it. For each step, ask “what information does this step need to do its job?” and give it exactly that. Managing what goes into the context and what stays out is the subject of PR-20, the final lesson of this line.
+</Callout>
+
+## 9. Try it yourself
+
+You can run the first experiment in a chat window without writing any code. You’ll be building the chain by hand while talking to a model.
+
+1. Open a new chat and paste a customer email with this instruction: “From this email, extract the topic (return, technical, shipping, other), the order number (null if there is none), the product and what the customer wants. Write only JSON.”
+2. Check the JSON yourself. Right now you are the chain’s gate. Does the order number really appear in the email?
+3. Open another chat and don’t give it the email this time. Give it only the JSON and a two- or three-sentence return policy, and ask for a reply email.
+4. In a third chat, give it the reply and the policy and ask only: “Does this email promise anything the policy doesn’t cover? If not, write OK.”
+
+Have the same job done with a single prompt in one chat too, and compare the two results. Then try an email without an order number and see what the second step writes if you don’t step in.
+
+The second experiment is the same chain written in Python. It uses Anthropic’s Python SDK and follows the steps in figure 1 one to one. First the facts are extracted, then the gate written in code runs, then the draft is written, two reviews run in parallel, and if needed one fix is made. You need an API key to run it. You can change the model name in one line at the top of the file.
+
+```python title="chain.py"
+# pip install anthropic
+# Credentials: the ANTHROPIC_API_KEY environment variable or `ant auth login`
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import anthropic
+
+MODEL = "claude-sonnet-5-6"  # checked December 2026, change it in one line
+client = anthropic.Anthropic()
+
+POLICY = """Returns: within 14 days of delivery. Free return shipping for items that arrive broken.
+Refunds are issued within 5 business days after the item reaches our warehouse."""
+
+EMAIL = """Hi, the coffee machine from order 48213, which I placed on December 12,
+came out of the box broken. It was a gift and I'm really upset. What can I do?"""
+
+
+def llm(prompt: str, max_tokens: int = 2000) -> str:
+    """One model call. Every step in the chain uses this."""
+    # max_tokens also covers thinking tokens, so don't set it too low.
+    r = client.messages.create(
+        model=MODEL,
+        max_tokens=max_tokens,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    # Current models may return a thinking block first, keep only the text.
+    return "".join(b.text for b in r.content if b.type == "text").strip()
+
+
+def read_json(text: str) -> dict:
+    """Read JSON even if the model wraps it in a ```json block (robust way: PR-10)."""
+    text = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
+    return json.loads(text)
+
+
+# Step 1: extract the facts from the email
+def extract(email: str) -> dict:
+    return read_json(llm(f"""Extract information from the customer email below.
+Return only JSON. Fields:
+"topic": "return" | "technical" | "shipping" | "other",
+"order_no": the order number that appears in the text, or null,
+"product": product name,
+"request": what the customer wants, in one sentence.
+
+<email>
+{email}
+</email>"""))
+
+
+# Gate: a check written in code, no model call
+def gate(facts: dict, email: str) -> list[str]:
+    problems = []
+    if facts.get("topic") not in {"return", "technical", "shipping", "other"}:
+        problems.append(f"unknown topic: {facts.get('topic')}")
+    no = facts.get("order_no")
+    if no and str(no) not in email:
+        problems.append("order number does not appear in the email, may be made up")
+    if facts.get("topic") == "return" and not no:
+        problems.append("a return needs an order number")
+    return problems
+
+
+# Step 2: draft a reply (sees only the extracted facts, not the email)
+def draft(facts: dict) -> str:
+    return llm(f"""You are a customer support agent at an online store.
+Write a short, warm reply email based on the facts and the policy below.
+Do not promise anything the policy does not cover.
+
+<facts>{json.dumps(facts)}</facts>
+<policy>{POLICY}</policy>""")
+
+
+# Step 3: two independent checks, in parallel
+def check(question: str, text: str) -> str:
+    return llm(f"""{question}
+If there is no problem, write only OK. Otherwise write each problem on its own line.
+
+<policy>{POLICY}</policy>
+<email>{text}</email>""")
+
+
+def checks(text: str) -> list[str]:
+    questions = [
+        "Does this reply promise anything the policy does not cover?",
+        "Is the tone of this reply rude, cold or overly formal?",
+    ]
+    with ThreadPoolExecutor() as ex:
+        results = list(ex.map(lambda q: check(q, text), questions))
+    return [r for r in results if r.strip().upper() != "OK"]
+
+
+# Step 4: fix once if needed
+def fix(text: str, problems: list[str]) -> str:
+    bullet_list = "\n".join(f"- {p}" for p in problems)
+    return llm(f"""Rewrite the reply email below so that it fixes these problems.
+Return only the new email.
+
+<problems>
+{bullet_list}
+</problems>
+<policy>{POLICY}</policy>
+<email>{text}</email>""")
+
+
+def chain(email: str) -> str:
+    facts = extract(email)
+    print("1. EXTRACT →", facts)
+
+    problems = gate(facts, email)
+    print("   GATE    →", problems or "passed")
+    if problems:
+        return "No draft written, handed to a human agent: " + "; ".join(problems)
+
+    text = draft(facts)
+    print("2. DRAFT   →", text[:80].replace("\n", " "), "…")
+
+    found = checks(text)
+    print("3. CHECK   →", found or "OK")
+    if found:
+        text = fix(text, found)
+        print("4. FIX     → done")
+    return text
+
+
+if __name__ == "__main__":
+    print("\n--- RESULT ---\n" + chain(EMAIL))
+    print("\n--- EMAIL WITH MISSING INFO ---")
+    print(chain("The coffee machine I bought last week arrived broken, I want to return it."))
+```
+
+When you run it, every step’s output is printed and you can follow the chain’s path line by line. For the second email the gate kicks in and the chain stops before any draft is written, so only one model call is made for that email. For the first email, whether the reviews find a problem can vary from model to model. If they don’t, the fix step never runs.
+
+A few details in the code are worth pointing out. The `llm` function collects only text blocks, because current Claude models can return a thinking block at the start of the response. There is no setting like `temperature` in the code, because, as we saw in LL-11, current Claude models don’t accept non-default values for those parameters (more on this in PR-16). The `read_json` function is deliberately simple; in a real application I recommend forcing the JSON to a schema with the structured outputs feature from PR-10. The parallel reviews run at the same time through `ThreadPoolExecutor`. You can do the same with `anthropic.AsyncAnthropic` and `asyncio.gather`. If you use the OpenAI SDK, the chain logic stays exactly the same and only the call inside `llm` changes.
+
+Finally, give yourself this experiment. Comment out the return check inside `gate`, run the second email again and look at what the drafting step writes with missing information. You’ll have seen the fourth scenario of figure 2 with your own eyes.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What is prompt chaining, in one sentence?', a: 'Splitting a job into steps, doing each step with a separate model call, and passing one step’s output in as the next step’s input.' },
+    { q: 'Why does asking for everything in one prompt make debugging harder?', a: 'All you have is the input and the final answer, so you can’t see at which stage the error was born. In a chain you can log every step’s input and output, find the link where the error started, and fix only that step’s prompt.' },
+    { q: 'What is a gate, and why is it usually written in code?', a: 'A check made on one step’s output before it goes to the next step. Checks that can be written in code (does the JSON parse, is a field filled in, does a value appear in the text) give the same result every time, need no model call and are nearly free.' },
+    { q: 'In figure 2, with the gate off and no order number, at which step was the error born?', a: 'The first step worked correctly and said there was no order number by returning null. The error came from that gap passing unchecked into the drafting step, which filled it with a made-up promise.' },
+    { q: 'With what probability does a chain of four independent steps, each 95% correct, work correctly from start to finish?', a: '0.95⁴ ≈ 0.81, so roughly one input in five goes wrong somewhere. That’s why it matters not to add needless steps and to catch errors early with gates.' },
+    { q: 'When can you run two steps in parallel, and what does it change?', a: 'When neither step’s input depends on the other’s output. Running them in parallel shortens the wait, because the step takes only as long as its longest job. It doesn’t change the number of calls or the token cost.' },
+    { q: 'What is the difference between chaining, routing and parallelization?', a: 'Chaining splits a job into a fixed sequence of steps. Routing classifies the input and sends it down a path built for that class. Parallelization runs several calls at the same time and combines their results in code. Splitting into independent subtasks is called sectioning, and running the same task several times is called voting.' },
+    { q: 'Why is a prompt chain not an agent?', a: 'In a chain, the order and number of steps are written in code, and you decide which step runs when. In an agent, the model chooses its next step and which tool to use by itself.' },
+    { q: 'With adaptive thinking and reasoning models around, why would you still build a chain?', a: 'The model can now do most multi-step thinking internally. But you still need a chain to see intermediate outputs, run code checks between steps, enforce a specific flow, use different models for different steps, or bring in a source such as a database between steps.' },
+  ]}
+/>

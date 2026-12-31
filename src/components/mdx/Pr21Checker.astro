@@ -1,0 +1,154 @@
+---
+// PR-21: JSON kontrolü adım adım. Bir ham model çıktısı seç, kontroller sırayla çalışsın.
+//   checks: kontrol adları (sırayla)
+//   samples[i]: tab (sekme adı), raw (ham çıktı), fail (ilk başarısız kontrolün sırası; -1 = hepsi geçti),
+//               code (hata kodu ya da geçti etiketi), say (tam cümlelik anlatım)
+// Bütün metinler props'tan gelir, TR/EN MDX'te durur.
+import Figure from './Figure.astro';
+
+interface Sample { tab: string; raw: string; fail: number; code: string; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  text: { prev: string; play: string; next: string; raw: string; checks: string; pass: string; caught: string; skipped: string; ok: string; no: string };
+  checks: string[];
+  samples: Sample[];
+  note?: string;
+}
+const { n, label, text, checks, samples, note } = Astro.props;
+const data = JSON.stringify({ samples, text: { pass: text.pass, caught: text.caught, skipped: text.skipped, ok: text.ok, no: text.no } });
+---
+
+<pr21-checker data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p21c-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="p21c-tabs" role="tablist">
+      {samples.map((s, i) => (<button type="button" role="tab" class="p21c-tab" data-tab={i}>{s.tab}</button>))}
+    </div>
+    <div class="p21c-body">
+      <div class="p21c-raw">
+        <span class="p21c-h">{text.raw}</span>
+        <pre data-raw></pre>
+      </div>
+      <div class="p21c-checks">
+        <span class="p21c-h">{text.checks}</span>
+        <ol>
+          {checks.map((c, i) => (<li data-check={i}><span class="p21c-name">{c}</span><b data-mark></b></li>))}
+        </ol>
+        <div class="p21c-verdict" data-verdict></div>
+      </div>
+    </div>
+    <div class="p21c-foot">
+      <span class="p21c-dots" data-dots>{samples.map(() => <i></i>)}</span>
+      <p class="p21c-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p21c-note">{note}</p>}
+  </Figure>
+</pr21-checker>
+
+<script>
+  type S = { tab: string; raw: string; fail: number; code: string; say: string };
+  class Pr21Checker extends HTMLElement {
+    i = 0;
+    timer = 0;
+    anim: number[] = [];
+    connectedCallback() {
+      const { samples, text } = JSON.parse(this.dataset.demo!) as { samples: S[]; text: Record<string, string> };
+      const raw = this.querySelector('[data-raw]')!;
+      const items = [...this.querySelectorAll<HTMLElement>('[data-check]')];
+      const verdict = this.querySelector<HTMLElement>('[data-verdict]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const show = (i: number) => {
+        this.i = i;
+        this.anim.forEach(clearTimeout);
+        this.anim = [];
+        const s = samples[i];
+        raw.textContent = s.raw;
+        items.forEach((li) => { li.dataset.s = 'wait'; li.querySelector('[data-mark]')!.textContent = ''; });
+        verdict.dataset.s = 'wait';
+        verdict.textContent = '';
+        const last = s.fail < 0 ? items.length - 1 : s.fail;
+        const step = reduce ? 0 : 260;
+        items.forEach((li, j) => {
+          this.anim.push(window.setTimeout(() => {
+            const mark = li.querySelector('[data-mark]')!;
+            if (j < last || (j === last && s.fail < 0)) { li.dataset.s = 'ok'; mark.textContent = text.ok; }
+            else if (j === last) { li.dataset.s = 'no'; mark.textContent = text.no; }
+            else { li.dataset.s = 'skip'; mark.textContent = text.skipped; }
+          }, step * (j + 1)));
+        });
+        this.anim.push(window.setTimeout(() => {
+          verdict.dataset.s = s.fail < 0 ? 'pass' : 'caught';
+          verdict.textContent = `${s.fail < 0 ? text.pass : text.caught} · ${s.code}`;
+        }, step * (items.length + 1)));
+        cap.textContent = s.say;
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      tabs.forEach((t, j) => t.addEventListener('click', () => { stop(); show(j); }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(samples.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= samples.length - 1) return stop();
+          show(this.i + 1);
+        }, 7000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); this.anim.forEach(clearTimeout); }
+  }
+  customElements.define('pr21-checker', Pr21Checker);
+</script>
+
+<style>
+  .p21c-ctl { display: flex; gap: 6px; }
+  .p21c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p21c-ctl .go { background: var(--ink); color: var(--cream); }
+  .p21c-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p21c-tab { font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 6px 10px; min-height: 34px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); cursor: pointer; }
+  .p21c-tab.on { background: var(--ink); color: var(--cream); }
+
+  .p21c-body { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; }
+  .p21c-h { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; margin-bottom: 6px; color: var(--ink-2); }
+  .p21c-raw { min-width: 0; }
+  .p21c-raw pre { margin: 0; padding: 12px; min-height: 9em; background: var(--ink); color: var(--cream); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; border: 0; }
+  .p21c-checks { min-width: 0; display: flex; flex-direction: column; }
+  .p21c-checks ol { list-style: none; margin: 0; padding: 0; border: 2px solid var(--ink); background: var(--paper); }
+  .p21c-checks li { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0; padding: 7px 10px; border-bottom: 1px solid var(--rule); font-family: var(--font-mono); font-size: 12px; transition: background 0.3s, opacity 0.3s; }
+  .p21c-checks li:last-child { border-bottom: 0; }
+  .p21c-checks li[data-s='wait'] { opacity: 0.4; }
+  .p21c-checks li[data-s='ok'] { background: #DCEFE3; }
+  .p21c-checks li[data-s='no'] { background: #F6D9D2; font-weight: 700; }
+  .p21c-checks li[data-s='skip'] { opacity: 0.45; text-decoration: line-through; }
+  .p21c-checks li b { flex: none; font-size: 11px; }
+  .p21c-name { min-width: 0; word-break: break-word; }
+  .p21c-verdict { margin-top: 10px; min-height: 2.6em; padding: 8px 10px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; border: 2px dashed var(--rule); word-break: break-word; }
+  .p21c-verdict[data-s='pass'] { border: 2px solid var(--pr); background: #DCEFE3; }
+  .p21c-verdict[data-s='caught'] { border: 2px solid #6A3FA3; background: var(--lavender); }
+
+  .p21c-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p21c-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p21c-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p21c-dots :global(i.on) { background: var(--pr); }
+  .p21c-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p21c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 720px) {
+    .p21c-body { grid-template-columns: minmax(0, 1fr); }
+    .p21c-ctl button { padding: 0 8px; }
+  }
+</style>

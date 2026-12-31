@@ -1,0 +1,147 @@
+---
+// PR-17 · Geliştiricinin gördüğü ile modelin gördüğü. Kare kare ve anlatımlı.
+// Prompt, kaynağına göre renklenmiş parçalardan kuruluyor; "blind" karelerde renkler ve
+// etiketler kalkıyor, çünkü model için hepsi aynı token dizisi.
+//   segs:   { id, src: 'sys' | 'user' | 'data', t }
+//   srcs:   { sys, user, data } için görünen kaynak adı
+//   frames: { caption, show: seg id’leri, hot?: seg id’leri, blind?: boolean, out?: modelin çıktısı }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  segs: { id: string; src: 'sys' | 'user' | 'data'; t: string }[];
+  srcs: { sys: string; user: string; data: string };
+  frames: { caption: string; show: string[]; hot?: string[]; blind?: boolean; out?: string }[];
+  text: { prompt: string; blind: string; out: string; prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, segs, srcs, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames });
+---
+
+<pr17-two-views data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p17v-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+
+    <div class="p17v-legend" data-legend>
+      <span class="p17v-chip sys">{srcs.sys}</span>
+      <span class="p17v-chip user">{srcs.user}</span>
+      <span class="p17v-chip data">{srcs.data}</span>
+    </div>
+
+    <div class="p17v-box">
+      <span class="p17v-k" data-k-normal>{text.prompt}</span>
+      <span class="p17v-k p17v-hide" data-k-blind>{text.blind}</span>
+      <div class="p17v-stream" data-stream>
+        {segs.map((s) => (
+          <div class={`p17v-seg ${s.src}`} data-seg={s.id}>
+            <span class="p17v-src">{srcs[s.src]}</span>
+            <span class="p17v-t">{s.t}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div class="p17v-out p17v-hide" data-outbox>
+      <span class="p17v-k">{text.out}</span>
+      <p data-out></p>
+    </div>
+
+    <div class="p17v-foot">
+      <span class="p17v-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p17v-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p17v-note">{note}</p>}
+  </Figure>
+</pr17-two-views>
+
+<script>
+  type F = { caption: string; show: string[]; hot?: string[]; blind?: boolean; out?: string };
+  class Pr17TwoViews extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: F[] };
+      const segs = [...this.querySelectorAll<HTMLElement>('[data-seg]')];
+      const stream = this.querySelector<HTMLElement>('[data-stream]')!;
+      const legend = this.querySelector<HTMLElement>('[data-legend]')!;
+      const kN = this.querySelector<HTMLElement>('[data-k-normal]')!;
+      const kB = this.querySelector<HTMLElement>('[data-k-blind]')!;
+      const outbox = this.querySelector<HTMLElement>('[data-outbox]')!;
+      const out = this.querySelector<HTMLElement>('[data-out]')!;
+      const cap = this.querySelector<HTMLElement>('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        segs.forEach((s) => {
+          const id = s.dataset.seg!;
+          s.classList.toggle('in', f.show.includes(id));
+          s.classList.toggle('hot', (f.hot ?? []).includes(id));
+        });
+        stream.classList.toggle('blind', !!f.blind);
+        legend.classList.toggle('p17v-fade', !!f.blind);
+        kN.classList.toggle('p17v-hide', !!f.blind);
+        kB.classList.toggle('p17v-hide', !f.blind);
+        outbox.classList.toggle('p17v-hide', !f.out);
+        out.textContent = f.out ?? '';
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => (this.i >= frames.length - 1 ? stop() : show(this.i + 1)), 6000);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr17-two-views', Pr17TwoViews);
+</script>
+
+<style>
+  .p17v-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p17v-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p17v-ctl .go { background: var(--ink); color: var(--cream); }
+  .p17v-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p17v-hide { display: none !important; }
+  .p17v-legend { display: flex; flex-wrap: wrap; gap: 6px; transition: opacity 0.5s; }
+  :global(.p17v-legend.p17v-fade) { opacity: 0.25; }
+  .p17v-chip { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; padding: 3px 8px; border: 2px solid var(--ink); }
+  .p17v-chip.sys, .p17v-seg.sys { background: var(--paper); }
+  .p17v-chip.user, .p17v-seg.user { background: var(--lavender); }
+  .p17v-chip.data, .p17v-seg.data { background: #FBE3CF; border-style: dashed; }
+  .p17v-box { display: flex; flex-direction: column; gap: 8px; }
+  .p17v-stream { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 2px solid var(--ink); background: var(--paper); min-height: 4em; }
+  .p17v-seg { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; padding: 8px 10px; border: 2px solid var(--ink); font-size: 14px; line-height: 1.45; transition: background 0.6s, border-color 0.6s, box-shadow 0.3s; }
+  .p17v-seg:not(.in) { display: none; }
+  :global(.p17v-seg.hot) { box-shadow: 0 0 0 3px var(--ll); }
+  .p17v-src { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; transition: opacity 0.5s; }
+  .p17v-t { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 13px; }
+  :global(.p17v-stream.blind) .p17v-seg { background: #ECE9E2; border-style: solid; border-color: #9a968e; grid-template-columns: minmax(0, 1fr); }
+  :global(.p17v-stream.blind) .p17v-src { display: none; }
+  .p17v-out { display: flex; flex-direction: column; gap: 4px; }
+  .p17v-out p { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; padding: 10px 12px; background: var(--lavender); border-left: 4px solid var(--ll); overflow-wrap: anywhere; }
+  .p17v-foot { display: flex; gap: 14px; align-items: flex-start; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p17v-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p17v-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p17v-dots :global(i.on) { background: var(--ll); }
+  .p17v-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p17v-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p17v-seg { grid-template-columns: 1fr; gap: 4px; }
+    .p17v-dots { display: none; }
+  }
+</style>

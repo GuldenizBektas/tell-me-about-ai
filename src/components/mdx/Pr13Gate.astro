@@ -1,0 +1,149 @@
+---
+// PR-13: adımlar arasındaki kapının (gate) etkisi. Okur bir girdi ve kapı açık/kapalı seçer,
+// zincirin her adımının ne yaptığı ve sonuç gösterilir. Bütün senaryolar props'tan gelir:
+//   scenarios["<inputKey>-on"] ve scenarios["<inputKey>-off"]
+//   her satır: { status: 'ok' | 'bad' | 'skip' | 'stop', out: string }
+import Figure from './Figure.astro';
+
+type Status = 'ok' | 'bad' | 'skip' | 'stop';
+interface Scenario { rows: Record<string, { status: Status; out: string }>; verdict: string; good: boolean; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  text: {
+    input: string; gate: string; on: string; off: string; mail: string; result: string;
+    status: Record<Status, string>;
+  };
+  inputs: { k: string; label: string; mail: string }[];
+  steps: { k: string; t: string; kind: 'llm' | 'code' }[];
+  scenarios: Record<string, Scenario>;
+  note?: string;
+}
+const { n, label, text, inputs, steps, scenarios, note } = Astro.props;
+const data = JSON.stringify({ inputs, scenarios, status: text.status });
+---
+
+<pr13-gate data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p13g-pick">
+      <div class="p13g-group" role="group" aria-label={text.input}>
+        <span class="p13g-k">{text.input}</span>
+        <div class="p13g-btns">
+          {inputs.map((x, i) => (
+            <button type="button" class="pxs" data-input={x.k} aria-pressed={i === 0 ? 'true' : 'false'}>{x.label}</button>
+          ))}
+        </div>
+      </div>
+      <div class="p13g-group" role="group" aria-label={text.gate}>
+        <span class="p13g-k">{text.gate}</span>
+        <div class="p13g-btns">
+          <button type="button" class="pxs" data-gate="on" aria-pressed="true">{text.on}</button>
+          <button type="button" class="pxs" data-gate="off" aria-pressed="false">{text.off}</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="p13g-mail">
+      <span class="p13g-k">{text.mail}</span>
+      <p data-mail></p>
+    </div>
+
+    <ol class="p13g-steps">
+      {steps.map((s) => (
+        <li class={`p13g-row p13g-${s.kind}`} data-step={s.k}>
+          <span class="p13g-head"><b>{s.t}</b><span class="p13g-chip" data-chip></span></span>
+          <span class="p13g-out" data-out></span>
+        </li>
+      ))}
+    </ol>
+
+    <div class="p13g-verdict" data-verdict>
+      <span class="p13g-k">{text.result}</span>
+      <p data-vtext></p>
+    </div>
+
+    <p class="p13g-cap" data-cap aria-live="polite"></p>
+    {note && <p class="p13g-note">{note}</p>}
+  </Figure>
+</pr13-gate>
+
+<script>
+  type Status = 'ok' | 'bad' | 'skip' | 'stop';
+  type Sc = { rows: Record<string, { status: Status; out: string }>; verdict: string; good: boolean; caption: string };
+  class Pr13Gate extends HTMLElement {
+    connectedCallback() {
+      const d = JSON.parse(this.dataset.demo!) as { inputs: { k: string; mail: string }[]; scenarios: Record<string, Sc>; status: Record<Status, string> };
+      let inp = d.inputs[0].k;
+      let gate = 'on';
+      const inBtns = [...this.querySelectorAll<HTMLButtonElement>('[data-input]')];
+      const gBtns = [...this.querySelectorAll<HTMLButtonElement>('[data-gate]')];
+      const rows = [...this.querySelectorAll<HTMLElement>('[data-step]')];
+      const mail = this.querySelector('[data-mail]')!;
+      const verdict = this.querySelector<HTMLElement>('[data-verdict]')!;
+      const vtext = this.querySelector('[data-vtext]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const render = () => {
+        const sc = d.scenarios[`${inp}-${gate}`];
+        mail.textContent = d.inputs.find((x) => x.k === inp)!.mail;
+        inBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.input === inp)));
+        gBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gate === gate)));
+        rows.forEach((r, j) => {
+          const row = sc.rows[r.dataset.step!] ?? { status: 'skip', out: '' };
+          r.dataset.status = row.status;
+          r.querySelector('[data-chip]')!.textContent = d.status[row.status];
+          r.querySelector('[data-out]')!.textContent = row.out;
+          r.style.animationDelay = `${j * 0.12}s`;
+          r.classList.remove('pop');
+          void r.offsetWidth;
+          r.classList.add('pop');
+        });
+        verdict.classList.toggle('good', sc.good);
+        verdict.classList.toggle('badv', !sc.good);
+        vtext.textContent = sc.verdict;
+        cap.textContent = sc.caption;
+      };
+      inBtns.forEach((b) => b.addEventListener('click', () => { inp = b.dataset.input!; render(); }));
+      gBtns.forEach((b) => b.addEventListener('click', () => { gate = b.dataset.gate!; render(); }));
+      render();
+    }
+  }
+  customElements.define('pr13-gate', Pr13Gate);
+</script>
+
+<style>
+  .p13g-pick { display: flex; flex-wrap: wrap; gap: 14px 24px; }
+  .p13g-group { display: flex; flex-direction: column; gap: 6px; }
+  .p13g-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .p13g-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p13g-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p13g-btns button[aria-pressed='true'] { background: var(--ink); color: var(--cream); }
+
+  .p13g-mail { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); }
+  .p13g-mail p { margin: 0; font-size: 14px; line-height: 1.5; font-style: italic; }
+
+  .p13g-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .p13g-row { margin: 0; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); }
+  .p13g-code { border-style: dashed; }
+  .p13g-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .p13g-head b { font-size: 14px; }
+  .p13g-chip { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 7px; background: var(--lavender); }
+  .p13g-out { font-family: var(--font-mono); font-size: 12px; line-height: 1.5; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+  .p13g-row[data-status='ok'] .p13g-chip { background: #CFE8D6; }
+  .p13g-row[data-status='bad'] { background: #F6D6D2; border-color: #A3261B; }
+  .p13g-row[data-status='bad'] .p13g-chip { background: #A3261B; color: #fff; }
+  .p13g-row[data-status='stop'] { background: #FCEBDD; }
+  .p13g-row[data-status='stop'] .p13g-chip { background: var(--ll); }
+  .p13g-row[data-status='skip'] { opacity: 0.45; }
+  .p13g-row.pop { animation: p13g-pop 0.45s ease-out both; }
+  @keyframes p13g-pop { from { transform: translateY(6px); opacity: 0.2; } }
+  .p13g-row[data-status='skip'].pop { animation-name: p13g-popskip; }
+  @keyframes p13g-popskip { from { transform: translateY(6px); opacity: 0.1; } to { opacity: 0.45; } }
+
+  .p13g-verdict { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 2px solid var(--ink); }
+  .p13g-verdict p { margin: 0; font-size: 15px; line-height: 1.5; font-weight: 600; }
+  .p13g-verdict.good { background: #CFE8D6; }
+  .p13g-verdict.badv { background: #F6D6D2; border-color: #A3261B; }
+  .p13g-cap { margin: 0; font-size: 15px; line-height: 1.6; }
+  .p13g-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { .p13g-row.pop { animation: none; } }
+</style>

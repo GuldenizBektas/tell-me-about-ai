@@ -4,4 +4,382 @@ code: "PR-02"
 line: "pr"
 order: 2
 shortName: "Net talimat"
+subtitle: Model senin kafanın içini göremiyor ve yazmadığın her ayrıntıyı tahmin ediyor. Peki bu tahmin payını nasıl küçültürsün?
+description: "Açık, spesifik ve ölçülebilir talimat yazmak: belirsizliğin modele ne yaptırdığı, “yeni işe başlamış zeki bir stajyer” testi, muğlak kelimeleri sayıya çevirmek, “yapma” yerine ne yapılacağını söylemek, talimatın nedenini açıklamak ve sıralı adımlar. Önce/sonra örnekleri ve etkileşimli şekillerle."
+why: "Prompt’taki her belirsizlik modele bir tahmin bırakıyor. Net talimat bu tahminleri senin kararlarınla değiştiriyor."
+quip: "Yazmadığın her ayrıntıyı model senin yerine seçiyor."
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · doküman
+    note: “Be clear and direct”, “Add context to improve performance” ve “Tell Claude what to do instead of what not to do” bölümleri bu istasyonun omurgası. Stajyer benzetmesi ve üç nokta örneği buradan.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: KURS
+    title: "Prompt Engineering Interactive Tutorial · Chapter 2: Being Clear and Direct"
+    source: Anthropic · GitHub kursu
+    note: Jupyter defterlerinde alıştırmalarla ilerleyen ücretsiz kurs. İkinci bölüm tam olarak bu istasyonun konusu. Kurs emekliye ayrılmış modeller için yazıldı ve bakımı bırakıldı (repo Aralık 2026’da arşivleniyor), bu yüzden alıştırmalar için kullan, güncel rehberle çeliştiği yerde güncel rehbere uy.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial
+  - kind: DOCS
+    title: Best practices for prompt engineering with the OpenAI API
+    source: OpenAI · yardım makalesi
+    note: “Reduce fluffy and imprecise descriptions” ve “say what to do instead” kuralları, kısa önce/sonra örnekleriyle. Şifre örneğini buradan uyarladım.
+    url: https://help.openai.com/en/articles/6654000-best-practices-for-prompt-engineering-with-the-openai-api
+  - kind: REHBER
+    title: General Tips for Designing Prompts
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Spesifik olmak, belirsizlikten kaçınmak ve ne yapılmayacağı yerine ne yapılacağını söylemek üzerine kısa bir özet.
+    url: https://www.promptingguide.ai/introduction/tips
+papers:
+  - title: "Can Large Language Models Truly Understand Prompts? A Case Study with Negated Prompts"
+    authors: Jang ve ark.
+    year: 2022
+    note: O dönemin modellerinin olumsuz cümleyle kurulmuş talimatlarda zorlandığını ve büyüdükçe bu görevde daha da kötüleştiğini gösteriyor. Bugünkü modeller çok daha iyi, ama olumlu dilin neden hâlâ önerildiğini anlamak için okunmaya değer.
+    url: https://arxiv.org/abs/2209.12711
+  - title: Training language models to follow instructions with human feedback
+    authors: Ouyang ve ark.
+    year: 2022
+    note: InstructGPT. Modellerin talimat dinlemeyi nasıl öğrendiğini anlatıyor; LL-08 ve LL-09’un arka planı.
+    url: https://arxiv.org/abs/2203.02155
+sideNote: Bu istasyon talimatın kendisine odaklanıyor. Çıktının biçimini (JSON, tablo) PR-10’da, uzunluk ve yasak gibi kısıtların inceliklerini PR-12’de, modele arka plan bilgisi vermeyi PR-11’de ayrıca açıyoruz.
+seeAlso: [PR-01, PR-11, PR-12, LL-08]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr02Guesses from '../../../../components/mdx/Pr02Guesses.astro';
+import Pr02InternTest from '../../../../components/mdx/Pr02InternTest.astro';
+import Pr02Compare from '../../../../components/mdx/Pr02Compare.astro';
+
+PR-01’de bir prompt’u altı parçaya ayırmıştık. Rol ve bağlam, girdi verisi, örnek, çıktı formatı ve kısıtlar duruma göre eklenip çıkarılabiliyordu, ama görev parçası, yani modelden ne istediğini söyleyen talimat, her prompt’ta vardı. Bu istasyonda o parçanın nasıl iyi yazıldığına bakacağız. Konu kulağa basit geliyor, çünkü hepimiz her gün birilerinden bir şey istiyoruz. Ama modelden gelen bir cevabı beğenmediğinde, sorunun kaynağı çoğu zaman talimatın modele bıraktığı boşluklar oluyor.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, “bunu özetle” gibi masum bir istek neden her seferinde farklı ve çoğu zaman senin istemediğin bir cevap getiriyor? İkincisi, yazdığın bir talimatın yeterince net olup olmadığını göndermeden önce nasıl test edersin? Üçüncüsü, belirsiz bir talimatı net bir talimata çevirirken hangi somut adımları atarsın? Bütün örnekleri sohbet ekranında, hiç kod yazmadan deneyebilirsin. En sonda bir de API ile aynı deneyi yapan küçük bir script var.
+
+## 1. Model senin kafanın içini göremiyor
+
+LL-06’da modelin metni nasıl ürettiğini görmüştük. Model her adımda, o ana kadar context’te gördüğü token’lara bakarak sıradaki token için bir olasılık dağılımı hesaplıyor ve oradan bir seçim yapıyor. LL-08’de de instruction tuning sayesinde bu sürecin “talimata uygun cevap ver” yönünde eğildiğini öğrenmiştik. Bu ikisini yan yana koyunca önemli bir sonuç çıkıyor. Model senin isteğini sadece prompt’ta yazanlardan çıkarabiliyor. Kafandaki okur, uzunluk, odak ya da üslup prompt’ta yazmıyorsa model onları bilemiyor ve her birini, eğitim verisinde benzer isteklere en sık verilen cevaplara göre kendisi dolduruyor.
+
+Bunu bir örnekle görelim. Bir toplantıdan çıktın ve notları modele verip “Bu toplantı notunu özetle” yazdın. Sen kafanda belli bir özet canlandırıyorsun, ama model bu dört kelimeyle işe başladığında cevaplaması gereken bir sürü soru var. Özeti kim okuyacak, ne kadar uzun olacak, kararlara mı odaklanacak yoksa tartışmanın akışına mı, hangi sırayla yazılacak? Aşağıdaki şekilde bu soruların beşini, her biri için üç makul cevapla birlikte gösterdim. İLERİ düğmesiyle prompt’a her seferinde bir cümle ekleyebilir ve olası yorumların nasıl azaldığını izleyebilirsin.
+
+<Pr02Guesses
+  n={1}
+  label="Her cümle bir tahmini siliyor"
+  base="Bu toplantı notunu özetle."
+  questions={[
+    { q: 'Özeti kim okuyacak?', opts: ['yönetici', 'ekip', 'müşteri'], pick: 0, clause: 'Özeti toplantıya katılamayan ürün müdürümüz okuyacak.' },
+    { q: 'Ne uzunlukta olacak?', opts: ['tek cümle', 'birkaç madde', 'bir sayfa'], pick: 1, clause: 'En fazla 8 madde yaz.' },
+    { q: 'Neye odaklanacak?', opts: ['sadece kararlar', 'kararlar ve aksiyonlar', 'tartışmanın akışı'], pick: 1, clause: 'Kararları ve kimin neyi ne zamana yapacağını yaz.' },
+    { q: 'Hangi sırayla?', opts: ['konuşma sırası', 'önem sırası', 'kişi kişi'], pick: 1, clause: 'En önemli karardan başla.' },
+    { q: 'Notta olmayan bilgi?', opts: ['tahmin et', 'boş bırak', '“notta yok” yaz'], pick: 2, clause: 'Notta olmayan bir bilgi için “notta yok” yaz.' },
+  ]}
+  captions={[
+    'Prompt sadece dört kelime. Model işe başlarken cevaplaması gereken en az beş açık soru var ve her birinin üç makul cevabı var. Bu da 3⁵ = 243 farklı özet demek. Her yeşil kare bu özetlerden biri ve modelin seçeceği özetin senin kafandakiyle örtüşmesi şansa kalmış.',
+    'Özeti kimin okuyacağını söyledik. Ekip ve müşteri için yazılabilecek özetler elendi ve 243 yorumdan 81’i kaldı. Tek bir cümle, olasılıkların üçte ikisini sildi.',
+    'Uzunluğu verdik. Tek cümlelik ve bir sayfalık özetler de elendi, geriye 27 yorum kaldı.',
+    'Odağı söyledik. Tartışmanın akışını anlatan ve sadece kararları sayan özetler de gitti, geriye 9 yorum kaldı.',
+    'Sırayı söyledik. Kalan 3 yorum yalnızca notta eksik bilgi olduğunda ne yapılacağı konusunda birbirinden ayrılıyor.',
+    'Son cümleyle tek bir yorum kaldı. Model artık tahmin etmiyor, senin istediğin özeti yazıyor. Prompt beş cümle uzadı ama her cümle bir tahmini ortadan kaldırdı.',
+  ]}
+  text={{ prompt: 'PROMPT', count: 'OLASI YORUM', questions: 'Modelin cevaplaması gereken sorular' }}
+  note="Temsili. Gerçekte açık soru sayısı da her sorunun seçenek sayısı da çok daha fazla. Hesap elle yapılabilsin diye 5 soru ve 3 seçenek seçtim."
+/>
+
+Şekildeki hesap çok basit ama bu istasyonun ana fikrini taşıyor. Beş sorunun her birinde üç seçenek varsa, model 3 × 3 × 3 × 3 × 3 = 243 farklı özetten birini yazabilir. Prompt’a eklediğin her cümle bir soruyu cevaplıyor ve olasılıkları üçte birine indiriyor:
+
+```text
+0 cümle: 3⁵ = 243 olası yorum
+1 cümle: 3⁴ =  81
+2 cümle: 3³ =  27
+3 cümle: 3² =   9
+4 cümle: 3¹ =   3
+5 cümle: 3⁰ =   1
+```
+
+Gerçek bir modelde bu 243 yorum eşit olasılıklı değil. Model genellikle en “ortalama” olanı seçiyor, yani internetteki özetlere en çok benzeyen, orta uzunlukta, biraz her şeyden bahseden bir metin yazıyor. Senin ihtiyacın ortalamaya denk geliyorsa sorun yok. Ama çoğu zaman bir özeti belli bir kişi için ve belli bir amaçla istiyorsun, ve o kişi ile o amaç ortalamadan farklı.
+
+Aynı prompt’u iki kez gönderdiğinde iki farklı cevap almanın sebeplerinden biri de bu. LL-11’de örneklemenin rastgele olduğunu görmüştük. Prompt belirsizken olasılık birçok farklı yoruma dağılıyor ve her denemede başka bir yorum seçilebiliyor. Prompt netleştikçe olasılık tek bir yorumun etrafında toplanıyor ve cevaplar birbirine benzemeye başlıyor. Yani net talimat sadece daha iyi bir cevap getirmiyor, cevapların tutarlılığını da artırıyor.
+
+## 2. Stajyer testi
+
+Peki yazdığın bir talimatın yeterince net olup olmadığını nasıl anlarsın? Anthropic’in prompt rehberinde bunun için çok kullanışlı bir benzetme var. Rehber, Claude’u çok zeki ama işe yeni başlamış, senin ekibindeki alışkanlıkları ve iş akışlarını bilmeyen bir çalışan gibi düşünmeni öneriyor. Bu kişi zeki olduğu için verdiğin işi yapabilir, ama şirketin iade kuralını, müdürünün kısa metin sevdiğini ya da bu maili kimin imzalayacağını bilemez. Sen söylemezsen ya sorar ya da tahmin eder. Model ise çoğu zaman sormadan tahmin ediyor.
+
+Rehber bunu bir teste de çeviriyor. Prompt’unu konudan haberi olmayan bir iş arkadaşına göster ve talimatı uygulamasını iste. O kafası karışmadan işi yapabiliyorsa model de büyük ihtimalle yapabilir. Arkadaşın “burada ne kastettin?” diye soruyorsa, model de aynı noktada tahmin yapacak demektir. Bu istasyonda buna kısaca stajyer testi diyeceğiz.
+
+Aşağıdaki şekilde testi bir müşteri maili üzerinde deneyebilirsin. Prompt şu an tek cümle ve yeni başlayan bir stajyerin bu cümleyi okuyunca aklına gelecek beş soru var. Düğmelerle prompt’a bilgi ekle ve stajyerin sorularının tek tek nasıl kapandığına bak.
+
+<Pr02InternTest
+  n={2}
+  label="Stajyer testi"
+  base="Bu müşteri mailine bir cevap yaz."
+  items={[
+    { ask: 'Müşteri tam olarak ne yazmış?', chip: 'Müşterinin maili', add: 'Müşteri şunu yazdı: “Siparişim 9 gündür gelmedi, paramı geri istiyorum.”' },
+    { ask: 'Para iadesi yapabiliyor muyuz?', chip: 'İade kuralı', add: 'Kargo 7 günden fazla geciktiyse tam iade yapabiliyoruz.' },
+    { ask: 'Nasıl bir dille yazayım?', chip: 'Üslup', add: 'Sıcak ve sade bir dille yaz, bir kez özür dile.' },
+    { ask: 'Ne kadar uzun olsun?', chip: 'Uzunluk', add: 'Cevap 4–5 cümle olsun.' },
+    { ask: 'Maili kimin adına imzalayayım?', chip: 'İmza', add: 'Maili “Ayşe, Müşteri Hizmetleri” diye imzala.' },
+  ]}
+  text={{
+    prompt: 'PROMPT',
+    intern: 'STAJYERİN SORULARI',
+    chips: 'PROMPT’A BİLGİ EKLE',
+    open: 'Stajyerin hâlâ cevapsız {n} sorusu var. Sormadan işe başlarsa cevapsız kalan her sorunun cevabını kendisi tahmin edecek.',
+    ready: 'Stajyerin sorusu kalmadı. İşe yeni başlayan biri bu prompt’u nasıl anlıyorsa, model de aşağı yukarı öyle anlayacak.',
+    all: 'HEPSİNİ EKLE',
+    reset: 'BAŞTAN',
+  }}
+  note="Sorular bir örnek; senin işinde stajyerin soracağı sorular farklı olabilir. Önemli olan, prompt’u göndermeden önce bu soruları kendine sorman."
+/>
+
+Şekildeki son prompt ilk prompt’tan kat kat uzun, ama içindeki her cümle bir soruyu cevaplıyor ve hiçbiri süs için orada durmuyor. Burada dikkat etmen gereken ince bir nokta var. İade kuralı ya da imza gibi bilgiler aslında talimat sayılmaz, modelin işi yapabilmesi için ihtiyaç duyduğu bağlamdır. Bu ikisi pratikte iç içe geçiyor ve stajyer testi ikisindeki eksikleri de yakalıyor. Bağlamın ne kadarını ve nasıl vereceğini PR-11’de ayrıca konuşacağız. Bu istasyonda “ne istediğini” söyleyen kısma odaklanıyoruz.
+
+<Callout type="ipucu">
+Stajyer testini modele de yaptırabilirsin. Prompt’unu yazdıktan sonra, asıl isteği göndermeden önce modele “Bu talimatı uygulamadan önce, belirsiz bulduğun ya da tahmin etmen gereken noktaları listele” diye sor. Model genellikle senin gözünden kaçan boşlukları bulup listeliyor. Bu listeyi okuyup prompt’u düzelttikten sonra asıl isteği gönder.
+</Callout>
+
+## 3. Spesifik ve ölçülebilir yaz
+
+Belirsizliğin en sinsi kaynağı, herkesin aynı şekilde anladığını sandığımız kelimeler. “Kısa yaz” dediğinde sen belki üç cümleyi kastediyorsun, model ise yarım sayfalık bir metni de kısa sayabilir. “Profesyonel olsun” bir hukuk bürosunda başka, bir oyun şirketinde başka bir şey ifade ediyor. OpenAI’ın prompt rehberi de bu yüzden belirsiz ve kabarık tarifleri azaltmayı ayrı bir kural olarak koyuyor ve “oldukça kısa bir ürün açıklaması” yerine “3–5 cümlelik bir paragraf” yazmayı öneriyor.
+
+Bu tür kelimeleri bulmanın kolay bir yolu var. Talimatı okurken kendine “bu kelimeye uyulup uyulmadığını çıktıya bakarak nasıl kontrol ederim?” diye sor. Cevap bir sayı, bir sayım ya da evet/hayır ile verilebiliyorsa talimat ölçülebilir demektir. Cevap “bakınca anlarım” ise kelime muğlak demektir. Aşağıdaki tabloda sık kullanılan birkaç muğlak ifadeyi ve onların ölçülebilir karşılıklarını görebilirsin.
+
+| Muğlak | Ölçülebilir | Nasıl kontrol edersin? |
+|---|---|---|
+| Kısa yaz. | En fazla 3 cümle yaz. | Cümleleri sayarsın. |
+| Detaylı anlat. | Her adım için bir örnek ver. | Her adımın yanında örnek var mı diye bakarsın. |
+| Profesyonel olsun. | Banka müşterisine yazar gibi “siz” diye hitap et ve emoji kullanmadan yaz. | Hitaba ve emojiye bakarsın. |
+| Önemli noktaları çıkar. | Sadece alınan kararları ve kimin ne yapacağını listele. | Listede karar ve aksiyondan başka bir şey var mı diye bakarsın. |
+| Yakında bitir. | Son tarihi 15 Ocak olarak yaz. | Tarihe bakarsın. |
+
+Ölçülebilir yazmanın bir faydası daha var ve bu fayda ilerledikçe büyüyor. PR-19’da prompt’larını bir test setiyle ölçmeyi göreceğiz. Talimat ölçülebilir olduğunda, modelin ona uyup uymadığını bir script ile otomatik kontrol edebiliyorsun. “Kısa yaz” talimatını kodla kontrol edemezsin ama “en fazla 3 cümle” talimatını edebilirsin. Uzunluk talimatlarında bir ince nokta da var. Modeller kelime saymakta zorlanıyor, çünkü LL-02’de gördüğümüz gibi metni kelime kelime değil token token görüyorlar. Bu yüzden kelime sayısı yerine cümle ya da madde sayısı vermek daha güvenilir sonuç veriyor. Bunun ayrıntılarını PR-12’de konuşacağız.
+
+### Fazlasını istiyorsan açıkça iste
+
+Spesifik olmanın bir de öbür yüzü var. Güncel modeller talimatı eskisinden çok daha harfiyen uyguluyor ve Anthropic’in rehberi bunu açıkça söylüyor. Modelin işi en dar anlamıyla değil de daha kapsamlı yapmasını istiyorsan, bunu modelin belirsiz bir istekten çıkarmasını beklemek yerine açıkça istemen gerekiyor. Rehberdeki örnekte “Bir analiz paneli oluştur” isteği yerine “Bir analiz paneli oluştur. İlgili olabilecek olabildiğince çok özellik ve etkileşim ekle. Temel işlevlerin ötesine geçip eksiksiz bir uygulama yap” yazılması öneriliyor. İlk istek de bir panel getiriyor, ama sadece senin yazdığın kadarını.
+
+Aynı şey soru kalıbında sorulan isteklerde de geçerli. “Bu fonksiyonu iyileştirmek için birkaç değişiklik önerebilir misin?” diye sorduğunda model büyük ihtimalle bir öneri listesi yazıyor ve kodu değiştirmiyor, çünkü sen tam olarak bunu istedin. Kodun değişmesini istiyorsan “Bu fonksiyonu daha hızlı çalışacak şekilde değiştir” demen gerekiyor. Rica cümlesi kurmak kibar bir alışkanlık, ama model için “önerebilir misin” ile “değiştir” iki farklı iş.
+
+## 4. “Yapma” yerine ne yapacağını söyle
+
+Talimat yazarken en sık düştüğümüz alışkanlıklardan biri, istemediğimiz şeyleri sıralamak. “Markdown kullanma”, “çok uzun yazma”, “teknik terim kullanma” gibi. Bu cümleler bize net geliyor, çünkü neyi istemediğimizi biliyoruz. Ama model için bir sorunları var. Bir şeyi yasaklamak, yerine ne konacağını söylemiyor. “Markdown kullanma” dediğinde model başlıkları mı kaldıracak, madde işaretlerini mi, yoksa sadece kalın yazıyı mı? Yerine paragraflar mı yazacak, numaralı satırlar mı? Yasak bir seçeneği eliyor ama geride hâlâ bir sürü seçenek bırakıyor.
+
+Anthropic’in rehberi bu yüzden modele ne yapmayacağını söylemek yerine ne yapacağını söylemeyi öneriyor. Rehberdeki örnekte “Cevabında markdown kullanma” yerine “Cevabın akıcı paragraflardan oluşsun” yazılıyor. OpenAI’ın rehberinde de aynı kural var. Aşağıdaki şekilde dört olumsuz talimatı ve onların olumlu karşılıklarını sırayla görebilirsin. Mor dalgalı çizgi talimatın belirsiz kalan kısmını, yeşil zemin ise modele hedefi tarif eden kısmı gösteriyor.
+
+<Pr02Compare
+  n={3}
+  label="Yasaktan hedefe"
+  a={{ title: 'YAPMA DİYEN TALİMAT', sub: 'neyi istemediğini söylüyor' }}
+  b={{ title: 'NE YAPACAĞINI SÖYLEYEN', sub: 'hedefi tarif ediyor' }}
+  frames={[
+    { a: '{{Cevabında markdown kullanma.}}', b: '[[Cevabın akıcı paragraflardan oluşsun, düz metin olarak yaz.]]',
+      caption: 'Yapma diyen talimat neyin yasak olduğunu söylüyor ama yerine ne konacağını söylemiyor. Olumlu talimat ise hedefi doğrudan tarif ediyor, bu yüzden modelin tahmin etmesi gereken bir şey kalmıyor. Bu örnek Anthropic’in prompt rehberinden.' },
+    { a: '{{Müşteriye şifresini sorma.}}', b: 'Müşteri giriş yapamıyorsa [[onu şifre sıfırlama sayfasına yönlendir ve sıfırlama adımlarını iki cümleyle anlat.]]',
+      caption: 'Bu örneği OpenAI’ın rehberinden uyarladım. Yasağın kendisi doğru, ama tek başına kaldığında model müşteriye ne diyeceğini bilmiyor ve konuyu geçiştirebiliyor. İyi talimat bu durumda izlenecek yolu tarif ediyor, böylece model şifre sormaya hiç ihtiyaç duymuyor.' },
+    { a: '{{Teknik terim kullanma.}}', b: '[[Bankacılıkla hiç ilgilenmemiş birine anlatır gibi günlük kelimelerle yaz.]] Bir terim şart olursa [[yanına parantez içinde tek cümlelik açıklamasını ekle.]]',
+      caption: 'Teknik terim nerede başlıyor? “Faiz” teknik mi, “kredi notu” teknik mi? Olumsuz talimat bu sınırı modele bırakıyor. Olumlu talimat ise bir okur tarif ediyor ve bir terim kaçınılmaz olduğunda ne yapılacağını da söylüyor.' },
+    { a: '{{Çok uzun yazma, sıkıcı olmasın.}}', b: '[[3 kısa paragraf yaz ve konunun özünü ilk cümlede ver.]]',
+      caption: 'Burada iki sorun üst üste biniyor. “Çok uzun” ve “sıkıcı” ölçülemeyen kelimeler, üstelik ikisi de olumsuz. Olumlu sürüm hem ölçülebilir hem de hedefi tarif ediyor, yani çıktıya bakınca talimata uyulup uyulmadığını sayarak kontrol edebiliyorsun.' },
+  ]}
+/>
+
+Olumsuz talimatın zayıf kalmasının ikinci bir sebebi daha var ve bu sebep modelin içiyle ilgili. LL-05’te attention mekanizmasının context’teki token’lara baktığını görmüştük. “Markdown kullanma” yazdığında context’e “markdown” token’ını da koymuş oluyorsun ve olumsuzluk eki bu token’ın etkisini her zaman tamamen silmiyor. İnsanlarda da benzer bir durum var. Birine “pembe bir fil düşünme” dediğinde aklına ilk gelen şey pembe bir fil oluyor. 2022’de yayımlanan bir çalışma, o dönemin dil modellerinin olumsuz cümleyle kurulmuş talimatlarda belirgin şekilde zorlandığını, hatta model büyüdükçe bu görevde daha kötü sonuç verdiğini göstermişti. Bugünkü talimat ayarlı modeller olumsuzluğu çok daha iyi anlıyor, bu yüzden bu bulguyu “model yapma cümlesini anlamaz” diye okumamak gerekiyor. Yine de olumlu talimat hem daha az şey tahmin ettirdiği hem de modelin dikkatini istemediğin şeyden istediğin şeye çevirdiği için hâlâ daha güvenilir sonuç veriyor.
+
+Bu, yasakların hiç kullanılmaması gerektiği anlamına gelmiyor. Bazı şeyler gerçekten kesin yasak olmalı, örneğin müşteriden şifresini istememek ya da bir ilacın dozunu tahmin etmemek. Bu durumlarda yasağı koru, ama yanına mutlaka ne yapılacağını da ekle. Yasak, model doğru yoldan çıkarsa onu durduran bir korkuluk gibi çalışıyor, ama yolun kendisini çizmiyor. Kısıtların nasıl yazıldığını, birbiriyle çatışan kısıtları ve “bilmiyorsan bilmiyorum de” iznini PR-12’de ayrıntılı göreceğiz.
+
+<PullQuote>Yasak bir seçeneği eler, hedef ise doğru seçeneği gösterir.</PullQuote>
+
+## 5. Talimatın nedenini söyle
+
+Şimdiye kadar talimatı daha spesifik hale getirmekten bahsettik. Bu bölümde biraz farklı bir öneri var. Bazen bir talimatı daha da uzatmak yerine ona bir “çünkü” eklemek, onlarca kuraldan daha çok işe yarıyor. Anthropic’in rehberi, bir talimatın arkasındaki bağlamı ya da motivasyonu açıklamanın modele amacın hakkında daha fazla bilgi verdiğini ve daha isabetli cevaplar getirdiğini söylüyor ve şu örneği veriyor. “ASLA üç nokta kullanma” talimatı yerine, “Cevabın bir ses motoruyla sesli okunacak, bu yüzden asla üç nokta kullanma, çünkü ses motoru onu nasıl okuyacağını bilmiyor” yazmak daha etkili.
+
+Neden daha etkili olduğunu aşağıdaki şekilde görebilirsin. İki prompt’ta da aynı kural var, ama ikincisinde kuralın nedeni de yazıyor. İkinci karede iki prompt’a verilebilecek temsili cevapları yan yana koydum.
+
+<Pr02Compare
+  n={4}
+  label="Kural mı, neden mi?"
+  a={{ title: 'SADECE KURAL', sub: 'neyin yasak olduğunu söylüyor' }}
+  b={{ title: 'KURAL + NEDEN', sub: 'neden yasak olduğunu da söylüyor' }}
+  frames={[
+    { a: 'Müşterinin sipariş durumu sorusuna cevap yaz.\n\n{{Asla üç nokta kullanma.}}',
+      b: 'Müşterinin sipariş durumu sorusuna cevap yaz.\n\n[[Cevabın müşteriye telefonda bir ses motoruyla sesli okunacak.]] Bu yüzden asla üç nokta kullanma, [[çünkü ses motoru onu nasıl okuyacağını bilmiyor.]]',
+      caption: 'İki prompt da aynı kuralı koyuyor. Fark, ikincisinin modele kuralın neden var olduğunu da söylemesi. Model artık sadece bir yasağı değil, cevabın nasıl kullanılacağını da biliyor.' },
+    { a: 'Merhaba Ali Bey, siparişiniz yola çıktı {{📦}} Takip numaranız TR-4821-X. Ayrıntılar için {{kargo.example.com/takip?no=4821}} adresine bakabilirsiniz.\n\n{{| Durum   | Tarih |\n| Kargoda | 12.12 |}}',
+      b: 'Merhaba Ali Bey, siparişiniz 12 Aralık’ta kargoya verildi ve yarın size ulaşması bekleniyor. [[Takip numaranızı ayrıca kısa mesajla da gönderdik.]]',
+      caption: 'Temsili cevaplar. Sadece kural verilen model üç noktayı gerçekten kullanmıyor, ama emoji, uzun bir link ve tablo da sesli okunamıyor ve kural bunlardan hiç bahsetmiyor. Nedeni bilen model ise asıl amacın kulağa düzgün gelmek olduğunu anlıyor ve listede olmayan durumlara da aynı mantığı uyguluyor.' },
+  ]}
+  note="Cevaplar temsili; gerçek bir modelin her denemede tam olarak bu hataları yapacağı garanti değil. Gösterilmek istenen, kuralın kapsamadığı durumlarda neden bilgisinin işe yaraması."
+/>
+
+Burada olan şeyi şöyle özetleyebilirim. Bir kural tek bir durumu kapsıyor. Bir neden ise o kuralın türetildiği amacı veriyor ve model o amaçtan, senin aklına gelmeyen başka kurallar da türetebiliyor. Anthropic’in rehberindeki ifadeyle model açıklamadan genelleme yapabiliyor. Sen sadece üç noktadan bahsettin, ama model emojinin, linkin ve tablonun da sesli okunamayacağı sonucuna kendisi vardı.
+
+Bunu günlük işlerde de kullanabilirsin. “Cümleleri kısa tut” yerine “Bu metni Türkçeyi yeni öğrenen öğrenciler okuyacak, o yüzden cümleleri kısa tut” yazdığında model sadece cümleleri kısaltmıyor, kelime seçimini de basitleştiriyor. “Kişisel bilgileri çıkar” yerine “Bu notu şirket dışından bir danışmanla paylaşacağım, o yüzden kişisel bilgileri çıkar” yazdığında model isimlerin yanında telefon numaralarını ve adresleri de temizliyor. Bir kuralın yanına “bunu neden istiyorum?” sorusunun cevabını eklemek genellikle tek bir cümle tutuyor ve bu cümle çoğu zaman prompt’taki en işe yarar cümle oluyor.
+
+## 6. Sıra önemliyse adım adım yaz
+
+Bir işin birden fazla adımı varsa ve bu adımların sırası ya da hepsinin yapılması önemliyse, talimatı tek bir paragrafa sıkıştırmak yerine numaralı adımlar halinde yazmak işe yarıyor. Anthropic’in rehberi de adımların sırası ya da eksiksiz yapılması önemli olduğunda talimatları numaralı liste ya da madde işaretleriyle, sıralı adımlar halinde vermeyi öneriyor. Bunun sebebi, paragrafın içine gömülmüş bir talimatın diğer talimatların arasında kolayca kaybolması. Ayrı bir satırda duran ve bir numarası olan bir talimatı atlamak ise çok daha zor.
+
+Aşağıdaki şekilde aynı beş talimatı önce tek bir paragraf, sonra numaralı adımlar halinde yazdım. İkinci karede iki prompt’a verilebilecek temsili cevaplar var.
+
+<Pr02Compare
+  n={5}
+  label="Paragraf mı, adımlar mı?"
+  a={{ title: 'TEK PARAGRAF', sub: 'talimatlar iç içe' }}
+  b={{ title: 'SIRALI ADIMLAR', sub: 'her talimat ayrı satırda' }}
+  frames={[
+    { a: 'Gelen maile bir cevap taslağı hazırla ve maili sınıflandır, şikâyetse önce özür dile ama soruysa doğrudan cevaba geç, {{sipariş durumunu kontrol etmiş gibi yazma}}, en alta türünü yaz ve {{müşterinin adıyla başla}}.',
+      b: '[[1.]] Maili oku ve türünü belirle: şikâyet, soru ya da öneri.\n[[2.]] Cevaba müşterinin adıyla başla.\n[[3.]] Şikâyetse bir cümleyle özür dile, sonra çözümü yaz. Soruysa doğrudan cevaba geç.\n[[4.]] Sipariş durumunu bilmiyorsan, kontrol edip bugün içinde döneceğini yaz.\n[[5.]] En alta ayrı bir satıra türünü yaz, örneğin “TÜR: şikâyet”.',
+      caption: 'Aynı beş talimat iki şekilde yazıldı. Paragrafta sıra karışık, örneğin “müşterinin adıyla başla” cümlenin en sonunda geçiyor. Ayrıca “kontrol etmiş gibi yazma” olumsuz bir talimat ve sipariş durumu bilinmiyorsa ne yapılacağını söylemiyor. Numaralı sürümün 4. adımı ise bunu açıkça tarif ediyor.' },
+    { a: '{{Merhaba,}}\nSiparişinizin gecikmesi için çok üzgünüz. {{Siparişiniz şu anda dağıtımda ve yarın elinizde olacak.}}\n\nTür: şikâyet',
+      b: '[[Merhaba Ali Bey,]]\nSiparişinizin gecikmesi için özür dileriz. [[Kargo firmasıyla görüşüp bugün içinde size durumu bildireceğiz.]]\n\n[[TÜR: şikâyet]]',
+      caption: 'Temsili cevaplar. Paragraf sürümünde model iki şeyi kaçırdı. Müşterinin adıyla başlamadı ve elinde olmayan bir kargo durumunu uydurdu. Numaralı sürümde her adım ayrı bir satırda durduğu için atlanması zor. Üstelik cevabı kontrol ederken “4. adıma uyulmuş mu?” diye tek tek bakabiliyorsun.' },
+  ]}
+  note="Cevaplar temsili. Güncel modeller paragraftaki talimatların çoğunu da uyguluyor; adım sayısı arttıkça ve talimatlar birbirine bağlandıkça fark büyüyor."
+/>
+
+Numaralı adımlar bir de senin işine yarıyor. Talimatları satır satır yazmaya çalıştığında, kafandaki işin sırasını kendin de netleştirmek zorunda kalıyorsun. Paragraf halinde yazılmış bir prompt’u adımlara bölmeye çalışınca, çoğu zaman hiç düşünmediğin bir adım olduğunu fark ediyorsun. Yukarıdaki örnekte “sipariş durumunu bilmiyorsan ne yapacak?” sorusu da tam olarak böyle ortaya çıktı.
+
+Adım sayısı çok artarsa, örneğin bir talimat on beş adıma çıkıyorsa, o işi tek bir prompt’la yaptırmak yerine birkaç prompt’a bölmek daha iyi sonuç verebiliyor. Bir adımın çıktısını diğerine vermeyi PR-13’te, yani prompt chaining istasyonunda göreceğiz.
+
+## 7. Hepsi bir arada: önce ve sonra
+
+Şimdi bu istasyonda gördüğümüz her şeyi 1. bölümdeki toplantı notu örneğine birlikte uygulayalım. Başlangıç noktamız, çoğumuzun sohbet ekranına ilk anda yazacağı türden bir prompt.
+
+```text title="önce"
+Bu toplantı notunu kısa ve profesyonel bir şekilde özetleyebilir misin? Gereksiz detay yazma.
+```
+
+Bu prompt’ta bu istasyonun saydığı sorunların neredeyse hepsi var. “Kısa” ve “profesyonel” muğlak kelimeler. “Özetleyebilir misin” bir soru kalıbı. “Gereksiz detay yazma” olumsuz bir talimat ve hangi detayın gereksiz olduğu da belirsiz. Okurun kim olduğu ve özetin ne işe yarayacağı ise hiç yazmıyor. Aşağıda aynı isteğin net halini görebilirsin.
+
+```text title="sonra"
+Aşağıdaki toplantı notunu, toplantıya katılamayan ürün müdürümüz için özetle.
+Müdürümüz özeti sabah telefonundan okuyup gün içinde neyi takip edeceğine karar verecek.
+
+1. Önce alınan kararları yaz, her kararı tek cümleyle.
+2. Sonra aksiyonları yaz: her biri için kimin yapacağını ve son tarihi belirt.
+   Notta tarih yoksa "tarih yok" yaz.
+3. En sonda karara bağlanmamış konuları tek cümlede topla.
+
+Özet en fazla 8 madde olsun. Her maddede tartışmanın vardığı sonucu yaz,
+çünkü müdürümüzü sonuç ilgilendiriyor.
+```
+
+İkinci prompt’taki her cümlenin bir görevi var. İlk iki cümle okuru ve amacı söylüyor, yani stajyerin “bu kimin için?” sorusunu cevaplıyor. Numaralı üç adım işin sırasını veriyor. “Tarih yok” talimatı, model notta olmayan bir tarihle karşılaştığında tahmin etmek yerine ne yazacağını söylüyor. “En fazla 8 madde” ölçülebilir bir uzunluk veriyor. Son cümledeki “çünkü” ise modele neye odaklanacağının nedenini veriyor. Böylece model bir tartışmanın uzun anlatımıyla karşılaştığında onu kısaltması gerektiğini, kimse ayrıca söylemeden anlıyor. Prompt birkaç kat uzadı, ama artık modelin tahmin etmesi gereken neredeyse hiçbir şey kalmadı.
+
+Net bir talimat yazarken kendine sorabileceğin soruları aşağıdaki listede topladım.
+
+<KeyList
+  items={[
+    { k: 'KİM', t: 'Okur ve amaç yazıyor mu?', d: 'Çıktıyı kim okuyacak ve onunla ne yapacak? Stajyer bunu sormadan bilebilir mi?' },
+    { k: 'NE', t: 'İstediğin şey emir kipinde mi?', d: '“Önerebilir misin” ile “değiştir” iki farklı iş. Fazlasını istiyorsan onu da açıkça yaz.' },
+    { k: 'ÖLÇ', t: 'Uyulup uyulmadığını kontrol edebilir misin?', d: '“Kısa” yerine “3 cümle”, “önemli noktalar” yerine “kararlar ve aksiyonlar”.' },
+    { k: 'YAP', t: 'Her yasağın yanında bir hedef var mı?', d: '“Markdown kullanma” yerine “akıcı paragraflar halinde yaz”. Yasak gerekiyorsa koru, ama yanına ne yapılacağını ekle.' },
+    { k: 'NEDEN', t: 'En az bir talimatın gerekçesi yazıyor mu?', d: 'Model nedenden, senin yazmadığın kuralları da türetebiliyor.' },
+    { k: 'SIRA', t: 'Sıra önemliyse adımlar numaralı mı?', d: 'Paragraf içindeki talimat kaybolabiliyor, numaralı satırdaki talimatı atlamak ise zor.' },
+  ]}
+/>
+
+<Callout type="hata">
+Sık yapılan hata, net olmayı büyük harf ve sert kelimelerle karıştırmak. “ÇOK ÖNEMLİ: ASLA ŞUNU YAPMA!” gibi cümleler talimatı netleştirmiyor, sadece sesini yükseltiyor. Eski modellerde bu tür vurgular bazen işe yarıyordu, ama Anthropic’in rehberi güncel modellerin talimatlara çok daha duyarlı olduğunu ve bu tür sert dilin artık aşırı tepkiye yol açabileceğini söylüyor. Rehberin önerisi, “KRİTİK: Bu aracı MUTLAKA kullan” yerine “Bu aracı şu durumda kullan” gibi normal bir dil kullanmak. Bir talimat önemliyse onu büyük harfle yazmak yerine nedenini ekleyerek güçlendir.
+</Callout>
+
+## 8. Kendin dene
+
+Bu bölümde üç küçük deney var. İlkini sohbet ekranında, ikincisini kendi bilgisayarında hiçbir paket kurmadan, üçüncüsünü ise bir Anthropic API hesabıyla yapabilirsin.
+
+**Sohbet ekranında.** Kendi işinden gerçek bir metin seç, örneğin bir toplantı notu ya da bir müşteri maili. Önce bu istasyonun başındaki gibi tek cümlelik belirsiz bir istek yaz ve cevabı kaydet. Ardından yeni bir sohbet açıp aynı isteği birkaç kez daha gönder ve cevapların birbirinden ne kadar farklı olduğuna bak. Sonra 7. bölümdeki listeyi kullanarak isteği net hale getir ve onu da yeni sohbetlerde birkaç kez gönder. Net prompt’un cevaplarının hem senin istediğine daha yakın hem de birbirine daha çok benzediğini görmen gerekiyor. Her denemeyi yeni bir sohbette yapmana dikkat et, çünkü aynı sohbette önceki cevaplar da context’te kalıyor ve sonraki cevabı etkiliyor.
+
+**Bilgisayarında, paketsiz.** Aşağıdaki küçük script bir prompt’taki muğlak kelimeleri, olumsuz talimatları, soru kalıplarını ve eksik gerekçeyi kaba bir şekilde işaretliyor. Bir prompt’un net olup olmadığını elbette bir kelime listesi söyleyemez, ama bu script alışkanlıklarını görmen için iyi bir ayna.
+
+```python title="netlik_kontrol.py"
+# Ek paket gerekmiyor, düz Python 3 yeter.
+import re
+
+MUGLAK = ["kısa", "uzun", "detaylı", "iyi", "güzel", "profesyonel", "biraz",
+          "uygun", "gerekirse", "mümkünse", "vs", "falan", "düzgün"]
+OLUMSUZ = re.compile(r"\b\w+(?:ma|me)(?:yın|yin)?[.!]", re.IGNORECASE)   # kullanma. yazma. sorma.
+RICA = re.compile(r"\b\w*(?:misin|mısın|musun|müsün|bilir misin)\b", re.IGNORECASE)
+
+def kontrol(prompt):
+    kelimeler = re.findall(r"\w+", prompt.lower())
+    print(f"--- {prompt[:45]!r}…  ({len(kelimeler)} kelime)")
+    for k in MUGLAK:
+        if k in kelimeler:
+            print(f"  muğlak kelime: '{k}'  → bir sayı ya da örnekle değiştir")
+    for m in OLUMSUZ.finditer(prompt):
+        print(f"  olumsuz talimat: '{m.group(0)}'  → yerine ne yapılacağını yaz")
+    for m in RICA.finditer(prompt):
+        print(f"  soru kalıbı: '{m.group(0)}'  → istediğin şeyi emir kipinde söyle")
+    if not re.search(r"\d", prompt):
+        print("  hiç sayı yok  → uzunluk, adet ya da tarih gibi ölçülebilir bir şey var mı?")
+    if "çünkü" not in kelimeler and "için" not in kelimeler:
+        print("  neden yok  → en az bir talimatın gerekçesini yaz")
+
+kontrol("Bu toplantı notunu kısa ve profesyonel bir şekilde özetleyebilir misin? Gereksiz detay yazma.")
+kontrol("""Aşağıdaki toplantı notunu, toplantıya katılamayan ürün müdürümüz için özetle.
+Müdürümüz özeti sabah telefonundan okuyup gün içinde neyi takip edeceğine karar verecek.
+1. Önce alınan kararları yaz, her kararı tek cümleyle.
+2. Sonra aksiyonları yaz: her biri için kimin yapacağını ve son tarihi belirt. Notta tarih yoksa "tarih yok" yaz.
+3. En sonda karara bağlanmamış konuları tek cümlede topla.
+Özet en fazla 8 madde olsun. Her maddede tartışmanın vardığı sonucu yaz, çünkü müdürümüzü sonuç ilgilendiriyor.""")
+```
+
+Ben çalıştırdığımda ilk prompt için altı uyarı çıktı. İki muğlak kelime (“kısa” ve “profesyonel”), bir olumsuz talimat (“yazma.”), bir soru kalıbı (“özetleyebilir misin”), hiç sayı olmaması ve hiç gerekçe olmaması. İkinci prompt için ise hiçbir uyarı çıkmadı. Script’in kurallarını kendi alışkanlıklarına göre genişletebilirsin. Örneğin sen sürekli “güzel bir şekilde” yazıyorsan onu da listeye ekle.
+
+**API ile.** Son deney aynı toplantı notunu iki prompt’la modele gönderiyor ve cevapları alt alta basıyor. API erişimi gerektirdiği için bu kodu burada çalıştırmadım, yani çıktıyı kendin göreceksin. Model adı Aralık 2026’da kontrol edildi ve tek satırdan değiştirilebilir. LL-11’de anlattığımız gibi güncel Claude modelleri temperature parametresini kabul etmediği için koda temperature eklemedim. OpenAI kullanıyorsan aynı denemeyi `openai` paketiyle, sadece istemciyi ve model adını değiştirerek yapabilirsin.
+
+```python title="once_sonra.py"
+# pip install anthropic
+# Giriş: `ant auth login` ya da ANTHROPIC_API_KEY ortam değişkeni
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # Aralık 2026'da kontrol edildi
+client = anthropic.Anthropic()
+
+NOT = """Pazartesi ürün toplantısı, 9 Aralık. Katılanlar: Selin, Burak, Mert, Elif.
+Burak mobil uygulamadaki ödeme hatasının iki haftadır sürdüğünü söyledi,
+destek ekibine günde 40 kadar şikâyet geliyor.
+Uzun bir tartışmadan sonra yeni özelliklerin lansmanını 2 hafta ertelemeye karar verdik,
+önce ödeme hatası çözülecek. Mert düzeltmeyi cuma gününe kadar bitirecek.
+Elif müşterilere gönderilecek bilgilendirme mailini hazırlayacak.
+Fiyat artışı konuşuldu ama karar verilmedi; Selin rakiplerin fiyatlarını toplayıp getirecek."""
+
+ONCE = "Bu toplantı notunu kısa ve profesyonel bir şekilde özetleyebilir misin? Gereksiz detay yazma."
+SONRA = """Aşağıdaki toplantı notunu, toplantıya katılamayan ürün müdürümüz için özetle.
+Müdürümüz özeti sabah telefonundan okuyup gün içinde neyi takip edeceğine karar verecek.
+
+1. Önce alınan kararları yaz, her kararı tek cümleyle.
+2. Sonra aksiyonları yaz: her biri için kimin yapacağını ve son tarihi belirt.
+   Notta tarih yoksa "tarih yok" yaz.
+3. En sonda karara bağlanmamış konuları tek cümlede topla.
+
+Özet en fazla 8 madde olsun. Her maddede tartışmanın vardığı sonucu yaz,
+çünkü müdürümüzü sonuç ilgilendiriyor."""
+
+for ad, talimat in [("ÖNCE", ONCE), ("SONRA", SONRA)]:
+    cevap = client.messages.create(
+        model=MODEL,
+        max_tokens=1000,
+        messages=[{"role": "user", "content": f"{talimat}\n\nToplantı notu:\n{NOT}"}],
+    )
+    # Cevapta düşünme blokları da olabilir; sadece metin bloklarını alıyoruz.
+    metin = "".join(b.text for b in cevap.content if b.type == "text")
+    print(f"===== {ad} =====\n{metin}\n")
+```
+
+Kodu çalıştırdığında birkaç şeye dikkat et. “Önce” cevabında Elif’in mailinin ya da Selin’in fiyat araştırmasının bir son tarihi var mı diye bak. Notta bu tarihler yok ve belirsiz prompt’ta modelin bunu nasıl ele alacağı tamamen ona kalmış. “Sonra” cevabında ise bu iki aksiyonun yanında “tarih yok” yazmasını bekleyebilirsin. Kodu iki üç kez çalıştırıp cevapların birbirine ne kadar benzediğine de bak, çünkü 1. bölümde konuştuğumuz tutarlılık farkını burada kendi gözünle görebilirsin. Bu örnekte talimatı ve toplantı notunu sadece bir başlık satırıyla ayırdım. Uzun ve karışık girdilerde talimatı veriden XML etiketleriyle ayırmak daha güvenli ve bunu PR-09’da göreceğiz.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: '“Bu notu özetle” gibi kısa bir istek neden her seferinde farklı ve çoğu zaman beklemediğin bir cevap getiriyor?', a: 'Çünkü prompt okur, uzunluk, odak ve sıra gibi birçok soruyu açık bırakıyor ve model bunların her birini kendisi tahmin ediyor. Olasılık birçok farklı yoruma dağıldığı için her örneklemede başka bir yorum seçilebiliyor ve seçilen yorum genellikle senin istediğin değil, en ortalama olanı oluyor.' },
+    { q: '5 açık soru ve her biri için 3 seçenek varsa kaç olası yorum var? İki soruyu cevaplarsan kaç yorum kalır?', a: '3⁵ = 243 olası yorum var. İki soruyu cevapladığında 3³ = 27 yorum kalıyor, çünkü cevaplanan her soru olasılıkları üçte birine indiriyor.' },
+    { q: 'Stajyer testi nedir ve neyi yakalar?', a: 'Prompt’unu konudan haberi olmayan, zeki ama işe yeni başlamış birine verdiğini düşünüp onun soracağı soruları aramaktır. O kişi “burada ne kastettin?” diye soruyorsa model de aynı noktada tahmin yapacak demektir. Test hem eksik talimatları hem de eksik bağlamı yakalar.' },
+    { q: 'Bir talimatın ölçülebilir olup olmadığını nasıl anlarsın?', a: 'Çıktıya bakarak talimata uyulup uyulmadığını bir sayı, sayım ya da evet/hayır ile kontrol edebiliyorsan talimat ölçülebilirdir. “Kısa yaz” ölçülemez, “en fazla 3 cümle yaz” ölçülebilir. Ölçülebilir talimatları ileride bir script ile otomatik olarak test edebilirsin.' },
+    { q: '“Markdown kullanma” talimatının zayıf yanı ne, yerine ne yazarsın?', a: 'Talimat neyin yasak olduğunu söylüyor ama yerine ne konacağını söylemiyor, bu yüzden model hâlâ birçok seçenek arasında tahmin yapıyor. Ayrıca yasaklanan kelime context’e girmiş oluyor. Yerine “Cevabın akıcı paragraflardan oluşsun, düz metin olarak yaz” gibi hedefi tarif eden bir talimat yazarsın.' },
+    { q: 'Bazı yasaklar gerçekten gerekliyse ne yapmalısın?', a: 'Yasağı korursun ama yanına ne yapılacağını da eklersin. Örneğin “Müşteriye şifresini sorma” yasağının yanına “Giriş yapamıyorsa onu şifre sıfırlama sayfasına yönlendir” talimatını koyarsın. Böylece model yasak durumla karşılaştığında izleyeceği yolu bilir.' },
+    { q: 'Bir talimatın nedenini yazmak neden işe yarıyor?', a: 'Kural tek bir durumu kapsıyor, neden ise kuralın arkasındaki amacı veriyor. Model o amaçtan senin yazmadığın kuralları da türetebiliyor. Cevabın sesli okunacağını bilen model üç noktanın yanında emojiyi, uzun linkleri ve tabloları da kendiliğinden kullanmıyor.' },
+    { q: 'Talimatları ne zaman numaralı adımlar halinde yazmalısın?', a: 'Adımların sırası ya da hepsinin eksiksiz yapılması önemliyse. Paragraf içine gömülmüş talimatlar birbirinin arasında kayboluyor, ayrı satırda ve numaralı duran talimatları atlamak ise zor. Üstelik çıktıyı kontrol ederken her adıma tek tek bakabiliyorsun.' },
+    { q: '“ÇOK ÖNEMLİ: ASLA ŞUNU YAPMA!” gibi büyük harfli uyarılar talimatı daha net yapar mı?', a: 'Hayır. Bu cümleler talimatı netleştirmiyor, sadece sertleştiriyor. Güncel modeller talimatlara zaten çok duyarlı olduğu için sert dil aşırı tepkiye yol açabiliyor. Önemli bir talimatı normal bir dille yazıp nedenini eklemek daha iyi sonuç veriyor.' },
+  ]}
+/>

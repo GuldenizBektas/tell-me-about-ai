@@ -4,4 +4,431 @@ code: "PR-06"
 line: "pr"
 order: 6
 shortName: "Few-shot"
+subtitle: Sometimes showing is easier than describing. A few examples often tell the model what you want better than a long instruction.
+description: "What few-shot prompting is, how in-context learning works without changing the weights, what the model takes from examples (format, label space, mapping), choosing examples, how many, diversity, order and label balance, how the model copies the format and style of examples, and the risk of examples forcing a pattern. With the GPT-3 paper, the research that followed, and interactive examples."
+why: "Format, tone and edge cases are hard to put into words. A few well-chosen examples show them to the model in one go."
+quip: "The model listens to what you say, but it copies what you show."
+readingMinutes: 30
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: "Prompting best practices · Use examples effectively"
+    source: Anthropic · docs
+    note: Anthropic’s advice on examples. It recommends relevant, diverse examples wrapped in tags, and starting with 3–5 of them. Read it alongside sections 4, 5 and 8 of this station.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: COURSE
+    title: "Prompt Engineering Interactive Tutorial · Chapter 7: Using Examples"
+    source: Anthropic · GitHub course
+    note: A notebook that drills few-shot prompting with exercises. It was written for the now-retired Claude 3 models and is no longer maintained, but the exercises still work as practice. Read it after section 9.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial
+  - kind: BLOG
+    title: Prompt Engineering
+    source: Lilian Weng · blog
+    note: Gathers the research on choosing and ordering few-shot examples in one place, with a rich reference list. Read it after sections 4 and 6.
+    url: https://lilianweng.github.io/posts/2023-03-15-prompt-engineering/
+  - kind: GUIDE
+    title: Few-Shot Prompting
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Short examples of when few-shot works and when it isn’t enough.
+    url: https://www.promptingguide.ai/techniques/fewshot
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown et al.
+    year: 2020
+    note: The GPT-3 paper. The work that established the terms zero-shot, one-shot and few-shot. Section 2 is enough.
+    url: https://arxiv.org/abs/2005.14165
+  - title: "Calibrate Before Use: Improving Few-Shot Performance of Language Models"
+    authors: Zhao et al.
+    year: 2021
+    note: Shows that the model drifts toward frequent labels and labels near the end of the prompt. The source for section 6.
+    url: https://arxiv.org/abs/2102.09690
+  - title: "Fantastically Ordered Prompts and Where to Find Them: Overcoming Few-Shot Prompt Order Sensitivity"
+    authors: Lu et al.
+    year: 2021
+    note: Shows that just reordering the same examples can change the result dramatically.
+    url: https://arxiv.org/abs/2104.08786
+  - title: What Makes Good In-Context Examples for GPT-3?
+    authors: Liu et al.
+    year: 2021
+    note: Shows that picking examples semantically similar to the query beats random selection. The source for section 4.
+    url: https://arxiv.org/abs/2101.06804
+  - title: "Rethinking the Role of Demonstrations: What Makes In-Context Learning Work?"
+    authors: Min et al.
+    year: 2022
+    note: Finds that randomly replacing the labels in the examples barely hurts classification performance. The source for section 3.
+    url: https://arxiv.org/abs/2202.12837
+  - title: Larger language models do in-context learning differently
+    authors: Wei et al.
+    year: 2023
+    note: Shows that very large models can override their prior knowledge and follow the labels in the examples when those labels are flipped. It marks the limit of the Min et al. result (section 3).
+    url: https://arxiv.org/abs/2303.03846
+  - title: In-context Learning and Induction Heads
+    authors: Olsson et al.
+    year: 2022
+    note: Anthropic’s work on attention heads that copy patterns. Further reading.
+    url: https://arxiv.org/abs/2209.11895
+sideNote: “Shot” here means a solved example you put in the prompt. Zero-shot means no examples, one-shot means one, few-shot means several. Anthropic’s docs also call the same thing “multishot prompting”.
+seeAlso: [LL-01, LL-07, PR-05, PR-08, PR-09]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../../components/mdx';
+import Pr06ShotLadder from '../../../../../components/mdx/Pr06ShotLadder.astro';
+import Pr06Pattern from '../../../../../components/mdx/Pr06Pattern.astro';
+import Pr06Picker from '../../../../../components/mdx/Pr06Picker.astro';
+import Pr06BiasLab from '../../../../../components/mdx/Pr06BiasLab.astro';
+import Pr06Copycat from '../../../../../components/mdx/Pr06Copycat.astro';
+
+In PR-05 we got the model to do a job without any examples, just by describing what we wanted, and we called that zero-shot. Today’s models handle this well for most tasks, because the instruction tuning we saw in LL-08 taught them to follow instructions. Some things, though, are genuinely hard to put into words. When you try to describe exactly what format the output should take, where the fine line between two labels runs, or what tone the answer should have, the instruction keeps getting longer. In cases like these the shortest route is to show the model a few solved examples. This is called *few-shot prompting*.
+
+We touched on this idea briefly at the end of LL-01. The most talked-about finding of the GPT-3 paper was that a large enough model could do a new task from just a few examples in the prompt, without any change to its weights. In LL-07 we also saw that a base model reads every prompt as a fragment of a document and simply continues it, which is why, in the GPT-3 era, the way to get work out of a base model was to build the prompt like a document full of examples. In this station we’ll turn that idea into practice. By the end you’ll be able to answer these questions. How does the model “learn” from examples when its weights don’t change? What exactly does it copy from them? How many examples should you include, which ones should you pick, and in what order? When do examples hurt instead of help?
+
+Throughout the station we’ll use one of the running examples of this line. We’re sorting the emails that arrive at an online shop’s customer service into one of four labels: shipping, return, billing and other.
+
+## 1. Showing is shorter than telling
+
+Let’s start with an experiment. In the figure below the prompt contains an instruction and, at the bottom, an email to classify. The email was chosen to be tricky on purpose, because it mentions both shipping and a return. Each time you press NEXT, one example is added to the prompt and you can see how the model’s output changes. Examples that haven’t been added yet are shown faded.
+
+<Pr06ShotLadder
+  n={1}
+  label="The output changes as examples are added"
+  instruction="Classify the incoming customer email with one of these labels: shipping, return, billing, other."
+  examples={[
+    { in: 'My order has been in transit for 5 days and still hasn’t arrived.', out: 'shipping' },
+    { in: 'The shoes are too small, I’d like to send them back.', out: 'return' },
+    { in: 'The package arrived damaged, please replace it.', out: 'return' },
+    { in: 'When does your sale end?', out: 'other' },
+  ]}
+  input="The box from the courier was crushed, I want to return the item and get my money back."
+  steps={[
+    { out: 'This email is most likely a return request, because the customer wants to send the item back and get a refund. However, since the item was damaged in transit, it is also related to shipping.\n\nSuggested label: Return / Shipping', say: 'With no examples the model understands the task and says something sensible, but you can’t use this output inside a program. The answer is long, contains an explanation and suggests two labels instead of one. Since the instruction didn’t say “write only the label”, the model chose the format itself.' },
+    { out: 'Label: shipping', say: 'A single example was enough to fix the format. The model no longer writes an explanation and gives one word, like the example. But it picked the wrong label, because the only example it saw was labelled shipping and the word “courier” in the email points strongly toward that label.' },
+    { out: 'Label: shipping', say: 'A return example was added, and the model now sees how both labels are used. Still, both topics appear in our email, so it doesn’t know which one should win, because the examples show two separate easy cases but not what to do when they collide.' },
+    { out: 'Label: return', say: 'The third example is exactly a borderline case. The package arrived damaged but the customer wants a replacement, and the label is return. From this example the model infers the rule “even if there was a shipping problem, if the customer wants to send the item back, the label is return” and gives the right answer.' },
+    { out: 'Label: return', say: 'The fourth example didn’t change the answer for this email, but it wasn’t wasted. The model now also sees that there is an “other” option for emails that fit no category. You’ll see its benefit on a different email, for example “Is your store open on Sundays?”.' },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', prompt: 'PROMPT', output: 'MODEL OUTPUT', count: '· {k} EXAMPLES', inLabel: 'Email:', outLabel: 'Label:' }}
+  note="Outputs are illustrative. Today’s strong models often label this email correctly with zero examples; the figure is simplified to show which way examples push the model. You can see the real result with the code in section 9."
+/>
+
+In the figure you saw the examples do three separate jobs. The first example set the *format* of the output, so the model started writing one word instead of a long explanation. The second and fourth examples completed the *label space*, showing the model which answers are possible. The third example drew the *boundary* between two labels. You could have described all three in words. But writing an instruction like “Write only the label in lowercase, add no explanation, and say return if the customer wants to send the item back even if there was a shipping problem”, and thinking of all its exceptions in advance, is harder than adding three short examples.
+
+That doesn’t make the instruction unnecessary. Anthropic’s docs also present examples as a tool that supports the instruction, and the best results usually come from using both together. The instruction says what to do, and the examples show what that looks like.
+
+## 2. Zero-shot, one-shot, few-shot
+
+These terms became widespread with OpenAI’s GPT-3 paper in 2020. The paper gives the model a task in three different ways. In the *zero-shot* setting the model gets only a description of the task. In the *one-shot* setting one solved example is added to the description. In the *few-shot* setting several examples are added. In the few-shot setting they put in as many examples as the context window could hold, and according to the paper GPT-3’s 2,048-token window usually fit between 10 and 100 of them.
+
+The paper’s main point was that these examples don’t change the model’s weights at all. In fine-tuning you show the model thousands of examples and update its weights with gradient descent. In few-shot the examples are just part of the prompt, and the model reads them and answers accordingly. When the request ends the model “remembers” nothing, so you have to send the examples again with the next request. The GPT-3 paper calls this behaviour *in-context learning*, learning inside the context. The paper also shows that this ability grows noticeably stronger as the model gets bigger.
+
+The list below summarises the three settings and where they fit in practice today.
+
+<KeyList
+  items={[
+    { k: '0', t: 'Zero-shot.', d: 'Instruction only. Thanks to instruction tuning, today’s chat models can do most tasks this way. It should always be your first attempt (PR-05).' },
+    { k: '1', t: 'One-shot.', d: 'Instruction plus one example. Often enough to fix the format, but the model tends to copy every feature of that single example (section 7).' },
+    { k: 'K', t: 'Few-shot.', d: 'Instruction plus several examples. For showing format, tone and edge cases together. Anthropic recommends starting with 3–5 examples.' },
+  ]}
+/>
+
+In the GPT-3 era few-shot was almost mandatory, because those models weren’t trained to follow instructions and, as we saw in LL-07, they simply continued the text. Today you can do a lot with instructions alone. So it makes more sense to think of few-shot as a tool you reach for where zero-shot falls short, rather than something to add to every prompt.
+
+## 3. How does it learn without changing the weights?
+
+The word “learning” is a little misleading here, because the model isn’t really learning anything new. During pre-training it saw patterns repeated across billions of documents. Dictionaries, Q&A lists, “Input: … Output: …” tables and labelled datasets are just a few of them. As we saw in LL-01, the model’s only job is to predict the next token. When it sees a text that repeats the same pattern three times, predicting that the fourth repetition will follow the same pattern is the easiest way to predict the next token well.
+
+To see this through the model’s eyes, let’s take the same few-shot prompt apart layer by layer. In the figure below each frame highlights a different part of the prompt. You can also jump straight to a frame by clicking the tags at the top.
+
+<Pr06Pattern
+  n={2}
+  label="What does the model take from the examples?"
+  segs={[
+    { t: 'Classify the incoming customer email with one of these labels: shipping, return, billing, other.', k: 'ins' },
+    { t: '\n\n', k: 'x' },
+    { t: 'Email: ', k: 'fmt' }, { t: 'My order has been in transit for 5 days and still hasn’t arrived.', k: 'inp' }, { t: '\n', k: 'x' },
+    { t: 'Label: ', k: 'fmt' }, { t: 'shipping', k: 'lab' }, { t: '\n\n', k: 'x' },
+    { t: 'Email: ', k: 'fmt' }, { t: 'The shoes are too small, I’d like to send them back.', k: 'inp' }, { t: '\n', k: 'x' },
+    { t: 'Label: ', k: 'fmt' }, { t: 'return', k: 'lab' }, { t: '\n\n', k: 'x' },
+    { t: 'Email: ', k: 'fmt' }, { t: 'My address is wrong on the invoice.', k: 'inp' }, { t: '\n', k: 'x' },
+    { t: 'Label: ', k: 'fmt' }, { t: 'billing', k: 'lab' }, { t: '\n\n', k: 'x' },
+    { t: 'Email: ', k: 'fmt' }, { t: 'The courier marked it “delivered” without ever coming to my door.', k: 'q' }, { t: '\n', k: 'x' },
+    { t: 'Label:', k: 'end' },
+  ]}
+  frames={[
+    { hl: [], tag: 'PROMPT', caption: 'This is the whole prompt sent to the model. To us the instruction, the examples and the question are separate things, but to the model they are all one sequence of tokens. The model is trying to add the most likely token to the end of this sequence.' },
+    { hl: ['fmt', 'end'], tag: '1 · FORMAT', caption: 'The “Email:” and “Label:” lines repeat in the same order in every example. From this the model infers that the answer will be a single word after “Label:”, followed by the end of the line. This is the job the first example did in Figure 1.' },
+    { hl: ['lab', 'ins'], tag: '2 · LABELS', caption: 'After “Label:” there is always one word from the same small set, and the instruction adds “other” to that set. So the model understands that the answer has to be one of these four words. Researchers call this set the label space.' },
+    { hl: ['inp', 'q'], tag: '3 · INPUTS', caption: 'The emails are short customer complaints written in everyday language. The model sees that the email in the question is the same kind of text. The more the inputs in the examples resemble the real inputs, the more comfortable the model is.' },
+    { hl: ['inp', 'lab'], tag: '4 · MAPPING', caption: 'The last layer is which email goes to which label, the mapping between input and label. Intuition says this is the most important part, but experiments by Min and colleagues showed that in classification this mapping matters less than we think. We’ll look at that result below the figure.' },
+    { hl: ['end'], tag: '5 · LAST TOKEN', caption: 'The model is now at the final “Label:” and is about to choose the next token. Through attention it looks back at earlier parts of the prompt, sees what kinds of words came after “Label:” before, and for this email about a courier and a delivery it gives a high probability to the “shipping” token.' },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →' }}
+  note="The layers are adapted from the distinction in Min et al. (2022). The model doesn’t process these layers separately; the split is there so we can talk about what helps."
+/>
+
+In 2022 Sewon Min and colleagues ran a surprising experiment. On classification and multiple-choice tasks, they replaced the correct labels of the examples in the prompt with random ones. In other words, they showed the model wrong examples like “My order hasn’t arrived → billing”. Across 12 different models, GPT-3 included, performance barely dropped. The paper concluded that the main job of the examples is less about teaching the model the right answers and more about showing the *shape* of the task. The label space, the kind of text the inputs are and the overall format made a bigger difference than the correct mapping.
+
+You shouldn’t read this result as “correct labels don’t matter”. The experiment was limited to classification tasks, later work (Wei et al. 2023) showed that very large models can pay more attention to the labels in the examples, and there’s no reason for your examples to be wrong anyway. The practical lesson I took from it is that the model copies the shape before anything else, so you need to care about the shape at least as much as the content. In section 7 we’ll see the flip side of this.
+
+### Attention heads that copy patterns
+
+There’s also a nice clue about where inside the model this copying happens. In 2022 Olsson and colleagues at Anthropic studied a kind of attention head they called an *induction head*. These heads run a very simple algorithm. If token B followed token A earlier in the sequence and A appears again, they push B forward as the next token. In our prompt A is the word “Label:” and B is the label that comes after it. The paper argues that a large part of in-context learning in big models comes from heads like these. It’s a hypothesis and it doesn’t explain all of the behaviour of large models, but it’s one of the most concrete answers, at the level of attention, to the question “how does the model use examples?”. We saw attention itself in LL-05.
+
+<PullQuote>The model listens to what you say, but it copies what you show.</PullQuote>
+
+## 4. Which examples should you pick?
+
+If examples are this powerful, which ones you pick matters just as much. Anthropic’s docs list three properties of good examples. Examples should *mirror* your real use case, be *diverse* so the model doesn’t pick up unintended patterns, and be *structured* with tags so they can be told apart from the instructions. I’ll add one more, that the labels should be *balanced*, because in section 6 we’ll see how unbalanced examples tilt the model.
+
+In the figure below there’s a pool of eight emails and you can put at most five of them in the prompt. Click the cards to choose. The figure shows the label distribution of your choice, checks coverage, balance and variety, and explains the result in a sentence at the bottom. First pick the first five that come to mind, then fix your choice by following the warnings.
+
+<Pr06Picker
+  n={3}
+  label="Pick five examples"
+  labels={['shipping', 'return', 'billing', 'other']}
+  max={5}
+  cards={[
+    { t: 'My order has been in transit for 5 days and still hasn’t arrived.', lab: 0, tags: ['short', 'plain'] },
+    { t: 'My tracking number doesn’t work.', lab: 0, tags: ['short', 'plain'] },
+    { t: 'The courier left my parcel with a neighbour and nobody told me!!', lab: 0, tags: ['angry'] },
+    { t: 'The shoes are too small, I’d like to send them back.', lab: 1, tags: ['short', 'plain'] },
+    { t: 'The package arrived damaged, please replace it.', lab: 1, tags: ['borderline'] },
+    { t: 'Dear Sir or Madam, the VAT number on my invoice dated 12 December is incorrect. I would be grateful if you could send me a corrected invoice.', lab: 2, tags: ['long', 'formal'] },
+    { t: 'I was charged twice on my card for the same order.', lab: 2, tags: ['borderline'] },
+    { t: 'Is your store open on Sundays?', lab: 3, tags: ['short', 'question'] },
+  ]}
+  text={{
+    pool: 'EXAMPLE POOL', chosen: 'SELECTED', cover: 'COVERAGE', balance: 'BALANCE', variety: 'VARIETY',
+    ok: 'OK', bad: 'PROBLEM', reset: 'RESET',
+    empty: 'Start picking examples from the pool. Each card shows its label and the kind of email it is.',
+    few: 'With {n} examples the model picks up the format, but it usually needs a few more to see which labels are possible and where the boundaries run.',
+    missing: 'Your selection has no {missing} example. Even if the model sees this label in the instruction, it hasn’t seen how it’s used, so it will give it less probability.',
+    skew: 'More than half of the examples are labelled {label}. The model will tend to drift toward this label on emails it’s unsure about.',
+    same: 'The emails you picked are very similar. They all have the same length and style, so the model may struggle when it meets a long, formal or angry email.',
+    good: 'A good set. All four labels are there, no label dominates, and the emails vary in length and style. Even better if it includes a borderline case, because that’s where the model learns the rule the most.',
+    full: 'You can pick at most {max} examples, so remove a card first to fix the set.',
+  }}
+  note="The checks are simple rules: at least one example per label, no label above half, and at least three different kinds of email. In a real set, also check that the examples resemble your real email traffic."
+/>
+
+Your first selection in the figure probably fell into one of two traps. Either you picked short, plain emails and got the variety warning, or you got carried away by the many shipping emails and broke the balance. These are also the most common mistakes in real life, because people write the first examples that come to mind, which are the most typical and easiest cases. The model, however, usually gets the easy cases right already. The real value of examples shows up where the model could go wrong. Borderline cases, like whether a damaged package is a return or shipping, or whether a double charge is billing or a return, are therefore the most valuable part of your set.
+
+Variety also has a hidden side. If all your examples share the same length, style and structure, the model may think those are part of the task too. We’ll look at this in detail in section 7.
+
+### Different examples for every question
+
+You can go one step further. If you have hundreds of labelled emails, then for each new email you can pick the five examples most similar to it instead of putting the same five in every prompt. Liu and colleagues tried exactly this on GPT-3 in 2021 and showed that choosing examples semantically similar to the query consistently beat random selection. To measure similarity they used sentence embeddings of the kind we saw in LL-03 and picked the examples closest to each query in embedding space. This approach is sometimes called *dynamic few-shot*, and it’s really a small RAG system. We’ll cover finding and retrieving similar pieces in detail in the RAG line.
+
+## 5. How many examples?
+
+Anthropic’s docs recommend starting with 3–5 examples, and I also find that a good starting point. There are a few reasons. With one or two examples the model tends to copy the accidental features of those few examples, because it doesn’t have enough data to tell what matters from what’s coincidence. Between three and five examples you can show the label space, the format and a few borderline cases. Beyond that, each new example usually brings less benefit, but its cost doesn’t shrink.
+
+Let’s think about the cost concretely. One of our emails is about 20–30 tokens, and an example with its label comes to around 40 tokens. Five examples come to 200 tokens, which is very little. But if the examples were long documents, say support conversations of 2,000 tokens each, five examples would come to 10,000 tokens. Those tokens are sent again with every request and eat into the context budget we saw in LL-10. If you classify ten thousand emails a day, that difference shows up on the bill. One way to cut the cost of fixed examples is prompt caching, which we’ll discuss in PR-20.
+
+You need to find out how many examples are enough by measuring, not guessing. Take a small test set of 20–30 emails, try it with 0, 1, 3 and 5 examples, and look at the accuracy. The code in section 9 does exactly that. If accuracy doesn’t rise from 3 to 5, stay at 3. We’ll see how to build the test set in PR-19 and how to improve the prompt based on the results in PR-18.
+
+<Callout type="ipucu">
+If writing examples feels hard, you can have the model write them too. Anthropic’s docs also suggest asking Claude to evaluate your examples for relevance and diversity, or to generate new ones based on the few you have. Just make sure you read the generated examples yourself. The model repeats its own habits in the examples it writes and usually doesn’t show the messiness of your real emails.
+</Callout>
+
+## 6. Label balance and order
+
+Now let’s move to a less well-known topic that directly affects your work. In a few-shot prompt, *how many examples of each label* there are and *in what order* they appear can tilt the model’s answer. In 2021 Zhao and colleagues measured these shifts on GPT-3 and GPT-2. They found that the model tends to pick the label it saw often in the prompt and to repeat the label that sits near the end of the prompt. In the same year Lu and colleagues showed that merely reordering the same examples could, on some tasks, make the difference between near-random guessing and a very good result.
+
+In the figure below we classify an ambiguous email, one that could be read as either shipping or a return, with different arrangements of examples. Change the arrangement with the buttons and watch how the probabilities the model gives to the four labels shift. The box with the dashed outline is the last example in the prompt.
+
+<Pr06BiasLab
+  n={4}
+  label="The arrangement tilts the answer"
+  labels={['shipping', 'return', 'billing', 'other']}
+  input="The item arrived late and the box had been opened, what should I do?"
+  presets={[
+    { btn: 'BALANCED', seq: [0, 1, 2, 3, 1, 0], probs: [0.46, 0.38, 0.04, 0.12], say: 'There’s an example of every label and the order is mixed. Looking at “arrived late” in the email, the model gives shipping a slightly higher probability, but return is close behind. That’s a reasonable picture for an ambiguous email, because the probabilities reflect what the email says.' },
+    { btn: 'MOSTLY RETURN', seq: [1, 1, 0, 1, 1, 2], probs: [0.27, 0.62, 0.03, 0.08], say: 'Four of the six examples are labelled return. The email is the same, but the model gives return a much higher probability, because in ambiguous cases it tends to pick the label it saw often in the prompt. This tendency is called majority label bias.' },
+    { btn: 'LAST TWO RETURN', seq: [0, 2, 3, 0, 1, 1], probs: [0.35, 0.52, 0.03, 0.10], say: 'The label counts are close to balanced, but the last two examples are return. Because the model tends to repeat the label it saw near the end of the prompt, return took the lead. This tendency is called recency bias. If the same examples were arranged differently, the result could change.' },
+    { btn: 'NO SHIPPING', seq: [1, 2, 3, 1, 2, 3], probs: [0.18, 0.66, 0.04, 0.12], say: 'There are no shipping examples at all. Even though shipping appears in the instruction, the model hasn’t seen how the label is used, so it gives it a low probability and the email drifts toward return. This is the reason for the coverage check in Figure 3.' },
+  ]}
+  text={{ examples: 'LABELS OF THE EXAMPLES IN THE PROMPT (IN ORDER)', test: 'EMAIL TO CLASSIFY', probs: 'PROBABILITY THE MODEL GIVES EACH LABEL', last: 'last example' }}
+  note="Probabilities are illustrative. The direction of the shifts is based on the findings of Zhao et al. (2021) and Lu et al. (2021); their size varies a lot by model and task. In today’s large models these effects are usually smaller, but they haven’t disappeared."
+/>
+
+I should be honest here. This research was done in 2021 with GPT-3 and smaller models, and today’s large, instruction-following models are much more robust to these shifts. When an email’s content is clear, the arrangement of the examples usually doesn’t change the result. The effect really appears on ambiguous inputs, and in real email traffic ambiguous emails are far from rare. So I suggest three habits. Include at least one example of every label, keep the labels balanced, and mix the examples instead of grouping them by label, so the last examples aren’t always the same label.
+
+The real-distribution question is a bit subtle. If 70% of incoming emails are about shipping, making 70% of your examples shipping pushes the model to repeat that ratio. Sometimes that might be what you want, but usually you want the model to label each email by its own content. So for classification, starting with balanced examples is the safer default.
+
+## 7. The model copies the format too
+
+In section 3 we saw that the model copies the shape of the examples before anything else. That’s the greatest strength of few-shot and also its sneakiest risk. The model may treat every regular feature it sees in the examples as part of the task. If all examples are two sentences, the answer is two sentences; if they all start with “Hi”, so does the answer; if they’re all about the same product category, the model gets stuck on that category. You may not have put those features there on purpose, but the model sees them as a pattern too.
+
+In the figure below we have the model draft a reply to the customer instead of a label. Each tab has two different sets of examples for the same email. On one side are uniform examples that look very alike, on the other are varied examples. Move between the tabs and see what the model copies from the uniform examples.
+
+<Pr06Copycat
+  n={5}
+  label="The pattern of the examples leaks into the output"
+  cases={[
+    { tab: 'LENGTH',
+      input: 'An item was missing from my order, I ordered three items but only two arrived. What should I do?',
+      a: { ex: 'Example 1: Sorry, we’re checking.\nExample 2: We got your request, we’ll get back to you.\nExample 3: Thanks, we’re on it.', out: 'Sorry, we’re checking.' },
+      b: { ex: 'Example 1: A short thank-you and a next step.\nExample 2: A three-step explanation of a fix.\nExample 3: A two-sentence reply asking for details.', out: 'We’re sorry about that. So we can send the missing item right away, could you reply to this email with your order number and a photo of the package? Once we have them, we’ll ship the missing item within 1–2 business days.' },
+      say: 'All the uniform examples are one empty sentence, so the model also wrote one sentence that doesn’t answer the customer’s question. With varied examples it sees that the length of a reply depends on what the question needs, and it tells the customer the next step.' },
+    { tab: 'STYLE',
+      input: 'My parcel hasn’t arrived in 10 days, I’m honestly starting to get angry.',
+      a: { ex: 'Example 1: Hi! Great question!! …\nExample 2: Hi! Thanks so much!! …\nExample 3: Hi! How lovely!! …', out: 'Hi! Great question!! We’re checking your parcel right now!' },
+      b: { ex: 'Example 1: A cheerful thank-you email.\nExample 2: A calm, serious apology.\nExample 3: A short, formal update.', out: 'Waiting this long really isn’t acceptable, and we’re sorry. We’re checking with the courier right now where your parcel is, and we’ll give you a definite update today.' },
+      say: 'All the uniform examples start with the same cheerful pattern. The model treats that as part of the task, so it answers an angry customer with “Great question!!” too. Examples in different tones show the model that the tone should change with the content of the email.' },
+    { tab: 'CONTENT',
+      input: 'The jacket I bought let water through in the rain, the description said it was waterproof.',
+      a: { ex: 'Example 1: A reply about shoe size.\nExample 2: A reply about shoe soles.\nExample 3: A reply about shoe colour.', out: 'We’re sorry about the problem with your shoes. Could you check the size of the shoes?' },
+      b: { ex: 'Example 1: A reply about shoe size.\nExample 2: A reply about a faulty electronic item.\nExample 3: A reply about a misprinted book.', out: 'We’re sorry the item didn’t match its description. You can return the jacket free of charge or ask for an exchange. Shall we create a return code for you now?' },
+      say: 'With every example about shoes, the model treated shoes as part of the pattern and gave a shoe answer to an email about a jacket. This is an extreme case, but leaks like this really do happen with small models and one-shot prompts. Examples from different products close off this risk.' },
+  ]}
+  text={{ input: 'INCOMING EMAIL', a: 'UNIFORM EXAMPLES', b: 'VARIED EXAMPLES', ex: 'summary of the examples in the prompt', out: 'model’s reply' }}
+  note="Outputs are illustrative and exaggerated to show the effect. Today’s large models are more robust to content leaks, but copying length and style is clear in them too."
+/>
+
+The three tabs are really saying the same thing. The model can’t tell which feature is part of the task and which is coincidence, and when it isn’t sure it chooses to resemble the examples. Copying length and style is clear in today’s large models too, and that’s exactly why Anthropic’s docs recommend “diverse” examples. Content leaks show up mostly in small models and one-shot prompts.
+
+This risk also has a structured-output side. If you accidentally leave a field out of the JSON in your examples, the model starts skipping that field as well. If an example has a typo, the model may copy that too. Since examples are the strongest instruction in the model’s eyes, you need to read them as carefully as you’d read an instruction. We’ll see sturdier ways to guarantee JSON output in PR-10.
+
+<Callout type="hata">
+A common mistake is to see the model do something wrong and then put that mistake in the prompt as a “don’t do this” example. The model sees the wrong example as a pattern too, and sometimes repeats exactly that. If you need to show a bad example, mark it clearly, for example inside a separate `<bad_example>` tag, and write next to it why it’s bad. Most of the time it’s better to show a correctly done example instead of a bad one. The rule we saw in PR-02, “say what to do rather than what not to do”, applies to examples as well.
+</Callout>
+
+## 8. How do you put examples in the prompt?
+
+So far we’ve written examples as plain lines like “Email: … Label: …”. That format was natural for the base models of the GPT-3 era, because they simply continued the text. With today’s chat models there are two common ways to include examples.
+
+The first is to put the examples inside the instruction, separated with tags. Anthropic’s docs recommend wrapping each example in an `<example>` tag and all of them in an `<examples>` tag. That way the model can tell the examples apart from the instruction and the actual question. This works just the same in a chat window. We’ll look at why we use XML tags and other delimiters in detail in PR-09.
+
+```text
+Classify the incoming customer email with one of these labels: shipping, return, billing, other.
+Write only the label.
+
+<examples>
+<example>
+Email: My order has been in transit for 5 days and still hasn’t arrived.
+Label: shipping
+</example>
+<example>
+Email: The package arrived damaged, please replace it.
+Label: return
+</example>
+</examples>
+
+Email: The courier marked it “delivered” without ever coming to my door.
+Label:
+```
+
+The second, if you’re using the API, is to send the examples as a fake conversation history. Each example is a `user` message followed by an `assistant` message. The model reads this history through the message roles we saw in PR-03, as “this is how I answered earlier questions”, and carries on the same way. This approach works especially well for locking in the format.
+
+```python
+messages = [
+    {"role": "user", "content": "Email: My order has been in transit for 5 days and still hasn’t arrived."},
+    {"role": "assistant", "content": "shipping"},
+    {"role": "user", "content": "Email: The package arrived damaged, please replace it."},
+    {"role": "assistant", "content": "return"},
+    {"role": "user", "content": "Email: The courier marked it “delivered” without ever coming to my door."},
+]
+```
+
+Whichever route you choose, keeping the examples separate from the code makes life easier. If you store the examples in a list and build the prompt from a template, adding or changing an example becomes a one-line job. We’ll talk about prompt templates in PR-08. The steps below summarise an order you can follow when building a few-shot prompt from scratch.
+
+<Steps
+  n={6}
+  caption="The order for building a few-shot prompt"
+  steps={[
+    { label: '1 · Try zero', code: 'zero-shot', note: 'First try with a clear instruction only. If that works, don’t add examples.' },
+    { label: '2 · Collect errors', code: 'what goes wrong?', note: 'Is it the format, a label boundary, the tone? Look at what kind of error it is.' },
+    { label: '3 · Pick examples', code: '3–5 examples', note: 'Examples that resemble real inputs, cover every label, include borderline cases and vary.' },
+    { label: '4 · Order and wrap', code: '<examples>', note: 'Mix the labels, and separate the examples from the instruction with tags.' },
+    { label: '5 · Measure', code: '0 / 1 / 3 / 5', note: 'Vary the number of examples on the same test set and compare accuracy.' },
+  ]}
+/>
+
+### Examples with reasoning models
+
+One last note. The reasoning models we saw in LL-19 and Claude’s thinking feature change the relationship with few-shot a little. The DeepSeek-R1 technical report says that few-shot prompting consistently degraded that model’s performance, and recommends a zero-shot prompt that describes the problem directly for the best results. Anthropic’s docs, on the other hand, say that examples also shape how Claude approaches similar problems in its thinking blocks, and suggest presenting examples as a problem, the method to apply and the expected answer. The practical conclusion I draw from these two is to try without examples first on a reasoning model, and if you add examples, to show the format and quality of the output you want rather than dictating the reasoning steps. We’ll talk about step-by-step reasoning and how it relates to reasoning models in PR-07.
+
+## 9. Try it yourself
+
+There are two experiments. The first needs no code, the second measures the effect of the number of examples through the API.
+
+**In a chat window.** Open Claude or any chat model you use. First send the prompt from section 8 without the `<examples>` part and without the “Write only the label.” sentence, just the instruction and the email “The box from the courier was crushed, I want to return the item and get my money back.”, and note the answer. Then open a new chat and send the same email with the examples. Did the format of the answer change? Next, pick all the examples from a single label, say all shipping, and try an ambiguous email. Did the model drift toward that label?
+
+**In code.** The script below classifies four test emails with 0, 1, 3 and 5 examples. For each setting it counts two things. One is accuracy, how many emails were labelled correctly. The other is format compliance, whether the model’s answer really is one of the four labels. These four test emails are only a start; once you add 20–30 of your own real emails, the results become meaningful.
+
+```python title="few_shot_experiment.py"
+# pip install anthropic
+# Credentials: `ant auth login` or the ANTHROPIC_API_KEY environment variable
+import anthropic
+
+MODEL = "claude-sonnet-5-6"  # checked December 2026; change this line for another model
+LABELS = {"shipping", "return", "billing", "other"}
+INSTRUCTION = ("Classify the incoming customer email with one of these labels: "
+               "shipping, return, billing, other. Write only the label.")
+
+EXAMPLES = [  # mixed order, includes a borderline case
+    ("My order has been in transit for 5 days and still hasn't arrived.", "shipping"),
+    ("The shoes are too small, I'd like to send them back.", "return"),
+    ("I was charged twice on my card for the same order.", "billing"),
+    ("The package arrived damaged, please replace it.", "return"),
+    ("Is your store open on Sundays?", "other"),
+]
+
+TEST = [
+    ("The box from the courier was crushed, I want to return the item and get my money back.", "return"),
+    ("The courier marked it 'delivered' without ever coming to my door.", "shipping"),
+    ("My company name is missing from the invoice, can you fix it?", "billing"),
+    ("Do you offer gift wrapping?", "other"),
+]
+
+client = anthropic.Anthropic()
+
+def build_prompt(k, email):
+    parts = [INSTRUCTION]
+    if k:
+        shots = "\n".join(f"<example>\nEmail: {m}\nLabel: {l}\n</example>" for m, l in EXAMPLES[:k])
+        parts.append(f"<examples>\n{shots}\n</examples>")
+    parts.append(f"Email: {email}\nLabel:")
+    return "\n\n".join(parts)
+
+def classify(k, email):
+    response = client.messages.create(
+        model=MODEL,
+        max_tokens=1024,
+        output_config={"effort": "low"},  # low effort is enough for simple classification
+        messages=[{"role": "user", "content": build_prompt(k, email)}],
+    )
+    text = next((b.text for b in response.content if b.type == "text"), "")
+    return text.strip()
+
+for k in [0, 1, 3, 5]:
+    correct = compliant = 0
+    for email, expected in TEST:
+        answer = classify(k, email)
+        clean = answer.lower().removeprefix("label:").strip(" .")
+        compliant += clean in LABELS
+        correct += clean == expected
+        print(f"  k={k} | {answer[:40]!r:44} expected: {expected}")
+    print(f"{k} examples → accuracy {correct}/{len(TEST)}, format compliance {compliant}/{len(TEST)}\n")
+```
+
+When you run the script, watch for a few things. With a current Claude model, accuracy will probably be high even with 0 examples, because the instruction is clear and says “Write only the label”. You’re more likely to see the difference in format compliance. With zero examples the model may sometimes answer with a capitalised “Return” or add an explanation, while with more examples its answers move toward the format of the examples. Then delete the “Write only the label.” sentence from the instruction and run the experiment again. This time you’ll see how much the format of the examples carries on its own.
+
+You’ve probably also noticed there’s no `temperature` parameter in the code. As we saw in LL-11, current Claude models don’t accept it, so you may see small differences when you run the same experiment several times. Running each setting a few times and looking at the results together gives you a more reliable picture. The idea is the same with the OpenAI API: you send the examples in an `<examples>` block or as user/assistant message pairs.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Do the model’s weights change in few-shot prompting?', a: 'No. The examples are just part of the prompt, and the model reads them and answers accordingly. Nothing is learned permanently when the request ends, so you have to send the examples again with the next request. The method that changes the weights is fine-tuning.' },
+    { q: 'In Figure 1, how did adding a single shipping example change the output?', a: 'It fixed the format. Instead of a long explanation, the model started writing a one-word label like the example. But the label was wrong, because the model had only seen a shipping example and the word “courier” in the email pointed toward that label.' },
+    { q: 'What did the 2022 experiment by Min and colleagues show, and how should you read it?', a: 'It showed that on classification tasks, randomly replacing the labels in the examples barely hurt performance. So the main job of the examples is to show the shape of the task: the format, the label space and the kind of input. That doesn’t mean labels can be wrong, because the experiment was limited to classification and you have every reason to keep your examples correct.' },
+    { q: 'Which four properties should you look for when picking examples?', a: 'Examples should resemble real inputs, vary in length and style, cover every label, and have balanced labels. On top of that, borderline cases are the most valuable part of the set, because that’s where the model learns the rule the most.' },
+    { q: 'If four of the six examples are labelled return, what happens on an ambiguous email?', a: 'The model tends to drift toward return. Zhao and colleagues showed that the model tends to pick the label it sees often in the prompt and the label near the end of the prompt. That’s why you keep labels balanced and mix their order.' },
+    { q: 'Why is starting with 3–5 examples a good default?', a: 'With one or two examples the model copies their accidental features. Three to five examples are enough to show the label space, the format and a few borderline cases. Beyond that the benefit usually shrinks while the token cost keeps being paid on every request. You should still find the right number by measuring on a test set.' },
+    { q: 'What happens if all your examples are one sentence long and start with “Hi!”?', a: 'The model treats these features as part of the task and copies them. Replies come out shorter than they should and start with the same cheerful pattern even for an angry customer. The fix is to pick examples of different lengths, tones and topics.' },
+    { q: 'How do you pick examples that are semantically similar to the query, and why does it work?', a: 'You turn your labelled examples into sentence embeddings and, for each new query, put the examples whose embeddings are closest to it, for instance by cosine similarity, in the prompt. Liu and colleagues showed this consistently beats random selection, because the model sees how the cases closest to the query were solved. It’s really a small RAG system.' },
+    { q: 'What should you watch for when using few-shot with reasoning models?', a: 'Try without examples first, because the DeepSeek-R1 report says few-shot degraded that model’s performance. If you add examples, show the format and quality of the output you want rather than dictating the reasoning steps. Anthropic also says examples shape Claude’s thinking.' },
+  ]}
+/>

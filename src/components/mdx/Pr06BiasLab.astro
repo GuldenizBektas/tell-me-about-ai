@@ -1,0 +1,105 @@
+---
+// PR-06 · Etiket dengesi ve sıra etkisi. Her düğme bir örnek dizilimi seçer (etiket sırası), şekil
+// belirsiz test mailine verilen temsili olasılıkları çubuk olarak gösterir ve sonucu anlatır.
+//   labels: string[]; presets: { btn, seq: number[], probs: number[], say }[]
+//   text: { examples, test, probs, last }
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  labels: string[];
+  input: string;
+  presets: { btn: string; seq: number[]; probs: number[]; say: string }[];
+  text: { examples: string; test: string; probs: string; last: string };
+  note?: string;
+}
+const { n, label, labels, input, presets, text, note } = Astro.props;
+const data = JSON.stringify({ labels, presets, last: text.last });
+---
+
+<pr06-bias-lab data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p6b-tabs" role="tablist">
+      {presets.map((p, i) => <button type="button" role="tab" data-p={i}>{p.btn}</button>)}
+    </div>
+    <div class="p6b-row">
+      <span class="p6b-k">{text.examples}</span>
+      <div class="p6b-seq" data-seq></div>
+    </div>
+    <div class="p6b-row">
+      <span class="p6b-k">{text.test}</span>
+      <p class="p6b-in">{input}</p>
+    </div>
+    <div class="p6b-row">
+      <span class="p6b-k">{text.probs}</span>
+      <div class="p6b-bars">
+        {labels.map((l, i) => (
+          <div class="p6b-bar"><span>{l}</span><i><em data-bar={i}></em></i><b data-v={i}></b></div>
+        ))}
+      </div>
+    </div>
+    <p class="p6b-say" data-say aria-live="polite"></p>
+    {note && <p class="p6b-note">{note}</p>}
+  </Figure>
+</pr06-bias-lab>
+
+<script>
+  type P = { btn: string; seq: number[]; probs: number[]; say: string };
+  class Pr06BiasLab extends HTMLElement {
+    connectedCallback() {
+      const { labels, presets, last } = JSON.parse(this.dataset.demo!) as { labels: string[]; presets: P[]; last: string };
+      const lang = document.documentElement.lang || 'tr';
+      const pct = new Intl.NumberFormat(lang, { style: 'percent', maximumFractionDigits: 0 });
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('[data-p]')];
+      const seqEl = this.querySelector('[data-seq]')!, say = this.querySelector('[data-say]')!;
+      const show = (i: number) => {
+        const p = presets[i];
+        tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
+        seqEl.innerHTML = '';
+        p.seq.forEach((li, j) => {
+          const c = document.createElement('span');
+          c.className = `p6b-chip g${li}` + (j === p.seq.length - 1 ? ' last' : '');
+          c.textContent = labels[li];
+          if (j === p.seq.length - 1) c.title = last;
+          seqEl.appendChild(c);
+        });
+        const top = Math.max(...p.probs);
+        p.probs.forEach((v, li) => {
+          const bar = this.querySelector<HTMLElement>(`[data-bar="${li}"]`)!;
+          bar.style.width = `${v * 100}%`;
+          bar.classList.toggle('top', v === top);
+          this.querySelector<HTMLElement>(`[data-v="${li}"]`)!.textContent = pct.format(v);
+        });
+        say.textContent = p.say;
+      };
+      tabs.forEach((t, j) => t.addEventListener('click', () => show(j)));
+      show(0);
+    }
+  }
+  customElements.define('pr06-bias-lab', Pr06BiasLab);
+</script>
+
+<style>
+  .p6b-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p6b-tabs button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p6b-tabs button:global(.on) { background: var(--pr); color: #fff; }
+  .p6b-row { display: flex; flex-direction: column; gap: 6px; }
+  .p6b-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+  .p6b-seq { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 34px; }
+  .p6b-seq :global(.p6b-chip) { font-family: var(--font-mono); font-size: 12px; font-weight: 700; padding: 5px 9px; border: 2px solid var(--ink); background: var(--paper); }
+  .p6b-seq :global(.p6b-chip.g0) { background: #E3F0E8; }
+  .p6b-seq :global(.p6b-chip.g1) { background: #F6E3D2; }
+  .p6b-seq :global(.p6b-chip.g2) { background: var(--lavender); }
+  .p6b-seq :global(.p6b-chip.g3) { background: #ECE8E1; }
+  .p6b-seq :global(.p6b-chip.last) { box-shadow: 3px 3px 0 var(--ink); outline: 2px dashed var(--pr); outline-offset: 2px; }
+  .p6b-in { margin: 0; font-family: var(--font-mono); font-size: 13px; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); overflow-wrap: anywhere; }
+  .p6b-bars { display: flex; flex-direction: column; gap: 6px; border: 2px solid var(--ink); background: var(--paper); padding: 10px; }
+  .p6b-bar { display: grid; grid-template-columns: 5.5em 1fr 3em; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 12px; }
+  .p6b-bar i { height: 14px; background: var(--lavender); display: block; }
+  .p6b-bar em { display: block; height: 100%; width: 0; background: #8C8496; transition: width 0.45s; }
+  .p6b-bar em:global(.top) { background: var(--pr); }
+  .p6b-bar b { text-align: right; }
+  .p6b-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-left: 4px solid var(--pr); padding-left: 12px; }
+  .p6b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

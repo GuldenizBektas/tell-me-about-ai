@@ -4,4 +4,431 @@ code: "PR-06"
 line: "pr"
 order: 6
 shortName: "Few-shot"
+subtitle: Bazen tarif etmek yerine göstermek daha kolay. Birkaç örnek, modelin ne istediğini anlaması için çoğu zaman uzun bir talimattan daha iyi çalışıyor.
+description: "Few-shot prompting nedir, in-context learning ağırlıklar değişmeden nasıl oluyor, model örneklerden neyi çıkarıyor (format, etiket uzayı, eşleme), örnek seçimi, sayısı, çeşitliliği, sırası ve etiket dengesi, modelin örneklerin formatını ve üslubunu kopyalaması ve örneklerin kalıp dayatma riski. GPT-3 makalesi ve sonrasındaki araştırmalarla, etkileşimli örneklerle."
+why: "Format, ton ve sınır vakalarını kelimelerle anlatmak zor. Birkaç iyi seçilmiş örnek bunları modele tek seferde gösteriyor."
+quip: "Model ne dediğine bakar, ama gösterdiğini daha çok kopyalar."
+readingMinutes: 30
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: "Prompting best practices · Use examples effectively"
+    source: Anthropic · doküman
+    note: Anthropic’in örnek kullanma önerileri. Örneklerin ilgili, çeşitli ve etiketlerle ayrılmış olmasını ve 3–5 örnekle başlamayı öneriyor. Bu istasyonun 4., 5. ve 8. bölümleriyle birlikte oku.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: KURS
+    title: "Prompt Engineering Interactive Tutorial · Chapter 7: Using Examples"
+    source: Anthropic · GitHub kursu
+    note: Few-shot prompting’i alıştırmalarla çalıştıran defter. Emekliye ayrılmış Claude 3 modelleri için yazıldı ve bakımı bırakıldı, yine de alıştırma olarak iyi. 9. bölümden sonra oku.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial
+  - kind: BLOG
+    title: Prompt Engineering
+    source: Lilian Weng · blog
+    note: Few-shot örneklerinin seçimi ve sırası üzerine araştırmaları tek yerde toplayan, kaynakçası zengin bir yazı. 4. ve 6. bölümlerden sonra oku.
+    url: https://lilianweng.github.io/posts/2023-03-15-prompt-engineering/
+  - kind: REHBER
+    title: Few-Shot Prompting
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Kısa örneklerle few-shot’ın ne zaman işe yarayıp ne zaman yetmediğini gösteriyor.
+    url: https://www.promptingguide.ai/techniques/fewshot
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown ve ark.
+    year: 2020
+    note: GPT-3 makalesi. Zero-shot, one-shot ve few-shot terimlerini yerleştiren çalışma. 2. bölüm yeter.
+    url: https://arxiv.org/abs/2005.14165
+  - title: "Calibrate Before Use: Improving Few-Shot Performance of Language Models"
+    authors: Zhao ve ark.
+    year: 2021
+    note: Modelin sık görülen etikete ve sona yakın duran etikete kaydığını gösteriyor. 6. bölümün kaynağı.
+    url: https://arxiv.org/abs/2102.09690
+  - title: "Fantastically Ordered Prompts and Where to Find Them: Overcoming Few-Shot Prompt Order Sensitivity"
+    authors: Lu ve ark.
+    year: 2021
+    note: Aynı örneklerin sadece sırasını değiştirmenin sonucu ciddi biçimde değiştirebildiğini gösteriyor.
+    url: https://arxiv.org/abs/2104.08786
+  - title: What Makes Good In-Context Examples for GPT-3?
+    authors: Liu ve ark.
+    year: 2021
+    note: Soruya anlamca benzeyen örnekleri seçmenin rastgele seçimden iyi çalıştığını gösteriyor. 4. bölümün kaynağı.
+    url: https://arxiv.org/abs/2101.06804
+  - title: "Rethinking the Role of Demonstrations: What Makes In-Context Learning Work?"
+    authors: Min ve ark.
+    year: 2022
+    note: Örneklerdeki etiketleri rastgele değiştirmenin sınıflandırmada performansı çok az düşürdüğünü buluyor. 3. bölümün kaynağı.
+    url: https://arxiv.org/abs/2202.12837
+  - title: Larger language models do in-context learning differently
+    authors: Wei ve ark.
+    year: 2023
+    note: Çok büyük modellerin, örneklerdeki etiketler ters çevrildiğinde kendi önbilgilerini bırakıp bu etiketleri takip edebildiğini gösteriyor. Min ve ark. sonucunun sınırını çiziyor (3. bölüm).
+    url: https://arxiv.org/abs/2303.03846
+  - title: In-context Learning and Induction Heads
+    authors: Olsson ve ark.
+    year: 2022
+    note: Kalıbı kopyalayan attention head’lerini anlatan Anthropic çalışması. İleri okuma.
+    url: https://arxiv.org/abs/2209.11895
+sideNote: “Shot” burada prompt’a koyduğun çözülmüş bir örnek demek. Zero-shot sıfır örnek, one-shot tek örnek, few-shot birkaç örnek anlamına geliyor. Anthropic dokümanında aynı şey “multishot prompting” diye de geçiyor.
+seeAlso: [LL-01, LL-07, PR-05, PR-08, PR-09]
 ---
+
+import { Steps, PullQuote, Callout, KeyList, SelfCheck } from '../../../../components/mdx';
+import Pr06ShotLadder from '../../../../components/mdx/Pr06ShotLadder.astro';
+import Pr06Pattern from '../../../../components/mdx/Pr06Pattern.astro';
+import Pr06Picker from '../../../../components/mdx/Pr06Picker.astro';
+import Pr06BiasLab from '../../../../components/mdx/Pr06BiasLab.astro';
+import Pr06Copycat from '../../../../components/mdx/Pr06Copycat.astro';
+
+PR-05’te modele hiç örnek vermeden, sadece ne istediğimizi anlatarak iş yaptırdık ve buna zero-shot dedik. Bugünkü modeller bunu çoğu iş için gayet iyi yapıyor, çünkü LL-08’de gördüğümüz instruction tuning onlara talimat dinlemeyi öğretti. Ama bazı şeyleri kelimelerle anlatmak gerçekten zor. Çıktının tam olarak hangi formatta olacağını, iki etiket arasındaki ince sınırın nereden geçtiğini ya da cevabın tonunu tarif etmeye çalıştığında talimat uzadıkça uzuyor. Böyle durumlarda en kısa yol, modele birkaç çözülmüş örnek göstermek. Bu yönteme *few-shot prompting* deniyor.
+
+LL-01’in sonunda bu fikre kısaca değinmiştik. GPT-3 makalesinin en çok konuşulan bulgusu, yeterince büyük bir modelin ağırlıkları hiç değişmeden, sadece prompt’ta gördüğü birkaç örnekten yeni bir görevi yapabilmesiydi. LL-07’de de base model’in her prompt’u bir doküman parçası gibi okuyup devam ettirdiğini görmüştük ve GPT-3 döneminde base model’e iş yaptırmanın yolu da bu yüzden prompt’u örneklerle dolu bir doküman gibi kurmaktı. Bu istasyonda o fikri pratiğe çevireceğiz. Sonunda şu sorulara cevap verebiliyor olacaksın. Model ağırlıkları değişmeden örneklerden nasıl “öğreniyor”? Örneklerden tam olarak neyi kopyalıyor? Kaç örnek koymalısın, hangilerini seçmelisin ve hangi sırayla dizmelisin? Örnekler ne zaman işe yaramak yerine zarar veriyor?
+
+İstasyon boyunca hattın ortak örneklerinden birini kullanacağız. Bir e-ticaret sitesinin müşteri hizmetlerine gelen mailleri dört etiketten birine ayırıyoruz: kargo, iade, fatura ve diğer.
+
+## 1. Göstermek, anlatmaktan kısa
+
+Önce bir deneyle başlayalım. Aşağıdaki şekilde prompt’ta bir talimat ve en altta sınıflandırılacak bir mail var. Mail bilerek zor seçildi, çünkü içinde hem kargo hem iade geçiyor. İLERİ düğmesine her bastığında prompt’a bir örnek ekleniyor ve modelin çıktısının nasıl değiştiğini görüyorsun. Henüz eklenmemiş örnekler soluk duruyor.
+
+<Pr06ShotLadder
+  n={1}
+  label="Örnek ekledikçe çıktı değişiyor"
+  instruction="Gelen müşteri mailini şu etiketlerden biriyle sınıflandır: kargo, iade, fatura, diğer."
+  examples={[
+    { in: 'Siparişim 5 gündür yolda, hâlâ gelmedi.', out: 'kargo' },
+    { in: 'Ayakkabı küçük geldi, geri göndermek istiyorum.', out: 'iade' },
+    { in: 'Paket hasarlı geldi, yenisiyle değiştirin.', out: 'iade' },
+    { in: 'Kampanyanız ne zaman bitiyor?', out: 'diğer' },
+  ]}
+  input="Kargodan çıkan kutu ezikti, ürünü iade edip parasını almak istiyorum."
+  steps={[
+    { out: 'Bu mail büyük olasılıkla bir iade talebi, çünkü müşteri ürünü geri gönderip parasını almak istiyor. Ancak ürün kargoda hasar gördüğü için konu kargoyla da ilgili.\n\nÖnerilen etiket: İade / Kargo', say: 'Hiç örnek yokken model işi anlıyor ve mantıklı bir şey söylüyor, ama bu çıktıyı bir programın içinde kullanamazsın. Cevap uzun, açıklama içeriyor ve tek etiket yerine iki etiket öneriyor. Talimatta “sadece etiketi yaz” demediğimiz için model formatı kendisi seçti.' },
+    { out: 'Etiket: kargo', say: 'Tek bir örnek bile formatı oturttu. Model artık açıklama yazmıyor ve örnekteki gibi tek kelime veriyor. Ama yanlış etiketi seçti, çünkü gördüğü tek örnek kargo etiketliydi ve maildeki “kargodan” kelimesi o örnekle güçlü biçimde örtüşüyor.' },
+    { out: 'Etiket: kargo', say: 'İade örneği eklendi ve model artık iki etiketin de nasıl kullanıldığını görüyor. Yine de bizim mailimizde iki konu birden geçtiği için hangisinin ağır basacağını bilmiyor, çünkü örnekler iki ayrı kolay vakayı gösteriyor ama ikisi çakıştığında ne yapılacağını göstermiyor.' },
+    { out: 'Etiket: iade', say: 'Üçüncü örnek tam da sınırdaki bir vaka. Paket hasarlı gelmiş ama müşteri değişim istiyor ve etiket iade. Model bu örnekten “kargo sorunu olsa bile müşteri ürünü geri göndermek istiyorsa etiket iade” kuralını çıkarıyor ve doğru cevabı veriyor.' },
+    { out: 'Etiket: iade', say: 'Dördüncü örnek bu mailin cevabını değiştirmedi, ama boşa gitmedi. Model artık hiçbir kategoriye uymayan mailler için bir “diğer” seçeneği olduğunu da görüyor. Bu örneğin faydasını başka bir mailde, örneğin “Mağazanız pazar günü açık mı?” sorusunda göreceksin.' },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →', prompt: 'PROMPT', output: 'MODELİN ÇIKTISI', count: '· {k} ÖRNEK', inLabel: 'Mail:', outLabel: 'Etiket:' }}
+  note="Çıktılar temsili. Bugünkü güçlü modeller bu maili sıfır örnekle de çoğu zaman doğru etiketler; şekil, örneklerin modeli hangi yönlere ittiğini göstermek için sadeleştirildi. Gerçek sonucu 9. bölümdeki kodla kendin görebilirsin."
+/>
+
+Şekilde örneklerin üç ayrı iş yaptığını gördün. İlk örnek çıktının *formatını* belirledi, yani model uzun bir açıklama yerine tek bir kelime yazmaya başladı. İkinci ve dördüncü örnek *etiket uzayını* tamamladı, yani modele hangi cevapların mümkün olduğunu gösterdi. Üçüncü örnek ise iki etiket arasındaki *sınırı* çizdi. Bu üçünü de kelimelerle anlatabilirdin. Ama “Sadece etiketi küçük harfle yaz, açıklama ekleme, kargo sorunu olsa bile müşteri geri göndermek istiyorsa iade de” gibi bir talimat yazmak ve onun bütün istisnalarını önceden düşünmek, üç kısa örnek koymaktan daha zor.
+
+Bu, talimatın gereksiz olduğu anlamına gelmiyor. Anthropic’in dokümanı da örnekleri talimatı destekleyen bir araç olarak anlatıyor ve en iyi sonuç genellikle ikisi birlikte kullanıldığında çıkıyor. Talimat ne yapılacağını söylüyor, örnekler de bunun nasıl göründüğünü gösteriyor.
+
+## 2. Zero-shot, one-shot, few-shot
+
+Bu terimler 2020’de OpenAI’ın GPT-3 makalesiyle yaygınlaştı. Makalede modele bir görevi üç farklı şekilde veriyorlar. *Zero-shot* ayarında modele sadece görevin tarifi veriliyor. *One-shot* ayarında tarifin yanına bir çözülmüş örnek ekleniyor. *Few-shot* ayarında ise birkaç örnek ekleniyor. Few-shot ayarında prompt’a context window’a sığdığı kadar örnek koydular. Makaleye göre GPT-3’ün 2.048 token’lık penceresi genellikle 10 ile 100 arası örneğe yetiyordu.
+
+Makalenin asıl vurgusu, bu örneklerin modelin ağırlıklarını hiç değiştirmemesiydi. Fine-tuning’de modele binlerce örnek gösterip ağırlıklarını gradient descent ile güncelliyorsun. Few-shot’ta ise örnekler sadece prompt’un bir parçası ve model onları okuyup cevabını buna göre veriyor. İstek bittiğinde model hiçbir şey “hatırlamıyor”, bir sonraki istekte örnekleri tekrar göndermen gerekiyor. GPT-3 makalesi bu davranışa *in-context learning* diyor, yani context içinde öğrenme. Makale ayrıca bu yeteneğin model büyüdükçe belirgin şekilde güçlendiğini gösteriyor.
+
+Aşağıdaki liste üç ayarı ve bugünkü pratikteki yerlerini özetliyor.
+
+<KeyList
+  items={[
+    { k: '0', t: 'Zero-shot.', d: 'Sadece talimat. Bugünkü chat modelleri instruction tuning sayesinde çoğu işi böyle yapabiliyor. İlk deneme hep bu olmalı (PR-05).' },
+    { k: '1', t: 'One-shot.', d: 'Talimat ve tek örnek. Formatı oturtmak için çoğu zaman yeterli, ama model o tek örneğin her özelliğini kopyalama eğiliminde (7. bölüm).' },
+    { k: 'K', t: 'Few-shot.', d: 'Talimat ve birkaç örnek. Format, ton ve sınır vakalarını birlikte göstermek için. Anthropic 3–5 örnekle başlamayı öneriyor.' },
+  ]}
+/>
+
+GPT-3 döneminde few-shot neredeyse zorunluydu, çünkü o modeller talimat dinlemek için eğitilmemişti ve LL-07’de gördüğümüz gibi metni sadece devam ettiriyordu. Bugün ise talimatla çok şey yapabiliyorsun. Bu yüzden few-shot’ı her prompt’a eklenecek bir şey olarak değil, zero-shot’ın yetmediği yerde eline aldığın bir araç olarak düşünmek daha doğru.
+
+## 3. Ağırlıklar değişmeden nasıl öğreniyor?
+
+“Öğrenme” kelimesi burada biraz yanıltıcı, çünkü model aslında yeni bir şey öğrenmiyor. Model pre-training sırasında milyarlarca dokümanda tekrar eden kalıplar gördü. Sözlükler, soru-cevap listeleri, “Girdi: … Çıktı: …” biçimindeki tablolar ve etiketlenmiş veri setleri bunlardan sadece birkaçı. LL-01’de gördüğümüz gibi modelin tek işi sıradaki token’ı tahmin etmek. Prompt’ta aynı kalıbı üç kez tekrar eden bir metin görünce, dördüncü tekrarın da aynı kalıba uyacağını tahmin etmek, sıradaki token’ı iyi tahmin etmenin en kolay yolu.
+
+Bunu modelin gözünden görmek için aynı few-shot prompt’u bir de katman katman inceleyelim. Aşağıdaki şekilde her karede prompt’un farklı bir parçası vurgulanıyor. Üstteki etiketlere tıklayarak doğrudan bir kareye de atlayabilirsin.
+
+<Pr06Pattern
+  n={2}
+  label="Model örneklerden neyi çıkarıyor?"
+  segs={[
+    { t: 'Gelen müşteri mailini şu etiketlerden biriyle sınıflandır: kargo, iade, fatura, diğer.', k: 'ins' },
+    { t: '\n\n', k: 'x' },
+    { t: 'Mail: ', k: 'fmt' }, { t: 'Siparişim 5 gündür yolda, hâlâ gelmedi.', k: 'inp' }, { t: '\n', k: 'x' },
+    { t: 'Etiket: ', k: 'fmt' }, { t: 'kargo', k: 'lab' }, { t: '\n\n', k: 'x' },
+    { t: 'Mail: ', k: 'fmt' }, { t: 'Ayakkabı küçük geldi, geri göndermek istiyorum.', k: 'inp' }, { t: '\n', k: 'x' },
+    { t: 'Etiket: ', k: 'fmt' }, { t: 'iade', k: 'lab' }, { t: '\n\n', k: 'x' },
+    { t: 'Mail: ', k: 'fmt' }, { t: 'Faturamda adresim yanlış yazılmış.', k: 'inp' }, { t: '\n', k: 'x' },
+    { t: 'Etiket: ', k: 'fmt' }, { t: 'fatura', k: 'lab' }, { t: '\n\n', k: 'x' },
+    { t: 'Mail: ', k: 'fmt' }, { t: 'Kurye kapıya gelmeden “teslim edildi” yazmış.', k: 'q' }, { t: '\n', k: 'x' },
+    { t: 'Etiket:', k: 'end' },
+  ]}
+  frames={[
+    { hl: [], tag: 'PROMPT', caption: 'Bu, modele giden prompt’un tamamı. Bizim için talimat, örnekler ve soru ayrı şeyler, ama model için hepsi tek bir token dizisi. Model bu dizinin sonuna en olası token’ı eklemeye çalışıyor.' },
+    { hl: ['fmt', 'end'], tag: '1 · FORMAT', caption: '“Mail:” ve “Etiket:” satırları her örnekte aynı sırayla tekrar ediyor. Model buradan cevabın “Etiket:” kelimesinden sonra tek bir kelime olacağını ve ardından satırın biteceğini çıkarıyor. Şekil 1’de ilk örneğin yaptığı iş buydu.' },
+    { hl: ['lab', 'ins'], tag: '2 · ETİKETLER', caption: '“Etiket:” kelimesinden sonra hep aynı küçük kelime kümesinden biri geliyor ve talimat da bu kümeye “diğer” seçeneğini ekliyor. Model böylece cevabın bu dört kelimeden biri olması gerektiğini anlıyor. Araştırmalar bu kümeye etiket uzayı (label space) diyor.' },
+    { hl: ['inp', 'q'], tag: '3 · GİRDİLER', caption: 'Mailler kısa, Türkçe ve günlük dille yazılmış müşteri şikâyetleri. Model sorudaki mailin de aynı türden bir metin olduğunu görüyor. Örneklerdeki girdiler gerçek girdilere ne kadar benzerse model o kadar rahat ediyor.' },
+    { hl: ['inp', 'lab'], tag: '4 · EŞLEME', caption: 'Son katman hangi mailin hangi etikete gittiği, yani girdi ile etiket arasındaki eşleme. Sezgimiz bunun en önemli parça olduğunu söylüyor, ama Min ve arkadaşlarının deneyleri sınıflandırmada bu eşlemenin sandığımızdan az önemli olduğunu gösterdi. Şeklin altında bu sonuca bakacağız.' },
+    { hl: ['end'], tag: '5 · SON TOKEN', caption: 'Model şimdi en sondaki “Etiket:” kelimesinde ve sıradaki token’ı seçecek. Attention ile prompt’un önceki kısımlarına bakıyor, daha önce “Etiket:” kelimesinden sonra ne tür kelimeler geldiğini görüyor ve kurye ile teslimat geçen bu mail için “kargo” token’ına yüksek olasılık veriyor.' },
+  ]}
+  text={{ prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  note="Katmanlar Min ve ark. (2022) makalesindeki ayrımdan uyarlandı. Model bu katmanları ayrı ayrı işlemiyor; ayrım, neyin işe yaradığını konuşabilmek için yapıldı."
+/>
+
+2022’de Sewon Min ve arkadaşları şaşırtıcı bir deney yaptı. Sınıflandırma ve çoktan seçmeli görevlerde, prompt’taki örneklerin doğru etiketlerini rastgele etiketlerle değiştirdiler. Yani modele “Siparişim gelmedi → fatura” gibi yanlış örnekler gösterdiler. GPT-3 dahil 12 farklı modelde performans çok az düştü. Makalenin vardığı sonuç, örneklerin asıl işinin modele doğru cevapları öğretmekten çok görevin *şeklini* göstermek olduğuydu. Etiket uzayı, girdilerin ne tür metinler olduğu ve genel format, doğru eşlemeden daha büyük fark yaratıyordu.
+
+Bu sonucu “etiketlerin doğru olması önemli değil” diye okumamak lazım. Deney sınıflandırma görevleriyle sınırlıydı, sonraki çalışmalar (Wei ve ark. 2023) çok büyük modellerin örneklerdeki etiketleri daha fazla dikkate alabildiğini gösterdi ve senin örneklerinin yanlış olması için zaten hiçbir sebep yok. Benim bundan çıkardığım pratik ders, modelin örneklerden önce şekli kopyaladığı ve bu yüzden şekle en az içerik kadar özen göstermen gerektiği oldu. 7. bölümde bunun ters tarafını da göreceğiz.
+
+### Kalıbı kopyalayan attention head’leri
+
+Bu kopyalama davranışının modelin içinde nerede gerçekleştiğine dair güzel bir ipucu da var. 2022’de Anthropic’ten Olsson ve arkadaşları *induction head* adını verdikleri bir attention head türünü inceledi. Bu head’ler çok basit bir algoritma uyguluyor. Dizide daha önce A token’ından sonra B token’ı geldiyse ve A tekrar görünürse, sıradaki token olarak B’yi öne çıkarıyor. Bizim prompt’umuzda A “Etiket:” kelimesi, B de ondan sonra gelen etiket. Makale, büyük modellerdeki in-context learning’in önemli bir kısmının bu tür head’lerden geldiğini öne sürüyor. Bu bir hipotez ve büyük modellerdeki davranışın tamamını açıklamıyor, ama “model örnekleri nasıl kullanıyor?” sorusuna attention düzeyinde verilmiş en somut cevaplardan biri. Attention’ın kendisini LL-05’te görmüştük.
+
+<PullQuote>Model ne dediğine bakar, ama gösterdiğini daha çok kopyalar.</PullQuote>
+
+## 4. Hangi örnekleri seçmeli?
+
+Örnekler bu kadar etkiliyse, hangilerini seçtiğin de o kadar önemli. Anthropic’in dokümanı iyi örneklerin üç özelliğini sayıyor. Örnekler gerçek kullanımına *benzemeli*, model istenmeyen bir kalıp yakalamasın diye *çeşitli* olmalı ve talimattan ayrılabilmeleri için etiketlerle *yapılandırılmış* olmalı. Bunlara bir de etiketlerin *dengeli* dağılmasını ekleyeceğim, çünkü 6. bölümde dengesiz örneklerin modeli nasıl kaydırdığını göreceğiz.
+
+Aşağıdaki şekilde sekiz maillik bir havuz var ve prompt’a en fazla beş tanesini koyabiliyorsun. Kartlara tıklayarak seç. Şekil seçtiğin örneklerin etiket dağılımını gösteriyor, kapsamı, dengeyi ve çeşitliliği kontrol ediyor ve altta sonucu bir cümleyle anlatıyor. Önce aklına gelen ilk beşi seç, sonra uyarılara bakarak seçimini düzelt.
+
+<Pr06Picker
+  n={3}
+  label="Beş örnek seç"
+  labels={['kargo', 'iade', 'fatura', 'diğer']}
+  max={5}
+  cards={[
+    { t: 'Siparişim 5 gündür yolda, hâlâ gelmedi.', lab: 0, tags: ['kısa', 'sade'] },
+    { t: 'Kargo takip numaram çalışmıyor.', lab: 0, tags: ['kısa', 'sade'] },
+    { t: 'Kurye paketi komşuya bırakmış, kimse haber vermedi!!', lab: 0, tags: ['öfkeli'] },
+    { t: 'Ayakkabı küçük geldi, geri göndermek istiyorum.', lab: 1, tags: ['kısa', 'sade'] },
+    { t: 'Paket hasarlı geldi, yenisiyle değiştirin.', lab: 1, tags: ['sınır vakası'] },
+    { t: 'Sayın yetkili, 12 Aralık tarihli faturamdaki vergi numarası hatalıdır. Düzeltilmiş faturanın tarafıma iletilmesini rica ederim.', lab: 2, tags: ['uzun', 'resmî'] },
+    { t: 'Aynı sipariş için kartımdan iki kez para çekilmiş.', lab: 2, tags: ['sınır vakası'] },
+    { t: 'Mağazanız pazar günü açık mı?', lab: 3, tags: ['kısa', 'soru'] },
+  ]}
+  text={{
+    pool: 'ÖRNEK HAVUZU', chosen: 'SEÇİLENLER', cover: 'KAPSAM', balance: 'DENGE', variety: 'ÇEŞİTLİLİK',
+    ok: 'TAMAM', bad: 'SORUNLU', reset: 'SIFIRLA',
+    empty: 'Havuzdan örnek seçmeye başla. Her kartın altında etiketi ve mailin türü yazıyor.',
+    few: '{n} örnekle model formatı yakalar, ama hangi etiketlerin mümkün olduğunu ve sınırların nereden geçtiğini görmesi için genellikle biraz daha fazlası gerekiyor.',
+    missing: 'Seçiminde hiç {missing} örneği yok. Model bu etiketi talimatta görse bile nasıl kullanıldığını görmediği için ona daha az olasılık verecek.',
+    skew: 'Örneklerin yarıdan fazlası {label} etiketli. Model belirsiz kaldığı maillerde bu etikete kaymaya meyilli olacak.',
+    same: 'Seçtiğin mailler birbirine çok benziyor. Hepsi aynı uzunlukta ve aynı üslupta olduğu için model uzun, resmî ya da öfkeli bir maille karşılaşınca zorlanabilir.',
+    good: 'İyi bir set. Dört etiketin hepsi var, hiçbir etiket baskın değil ve mailler farklı uzunluk ve üsluplarda. Sınır vakası da içeriyorsa daha iyi, çünkü model kuralı en çok onlardan öğreniyor.',
+    full: 'En fazla {max} örnek seçebilirsin, bu yüzden seti düzeltmek için önce bir kartı çıkar.',
+  }}
+  note="Kontroller basit kurallar: her etiketten en az bir örnek, hiçbir etiketin yarıdan fazla olmaması ve en az üç farklı mail türü. Gerçek bir sette bunlara ek olarak örneklerin gerçek mail akışına benzemesine bak."
+/>
+
+Şekilde muhtemelen ilk seçiminde iki sorundan birine düştün. Ya kısa ve sade mailleri seçtin ve çeşitlilik uyarısı aldın, ya da kargo maillerinin çokluğuna kapılıp dengeyi bozdun. Bu ikisi gerçek hayatta da en sık yapılan hatalar, çünkü insan aklına gelen ilk örnekleri, yani en tipik ve en kolay vakaları yazıyor. Oysa model kolay vakaları zaten çoğu zaman doğru yapıyor. Örneklerin asıl değeri, modelin yanılabileceği yerlerde ortaya çıkıyor. Hasarlı gelen paketin iade mi kargo mu olduğu ya da iki kez çekilen paranın fatura mı iade mi olduğu gibi sınır vakaları bu yüzden setinin en değerli parçaları.
+
+Çeşitlilik meselesinin bir de görünmeyen bir tarafı var. Bütün örneklerin aynı uzunlukta, aynı üslupta ve aynı yapıdaysa model bunları da görevin bir parçası sanabiliyor. Bunu 7. bölümde ayrıntılı göreceğiz.
+
+### Her soru için farklı örnekler
+
+Bir adım daha ileri gidebilirsin. Elinde yüzlerce etiketlenmiş mail varsa, her yeni mail için prompt’a sabit beş örnek koymak yerine o maile en çok benzeyen beş örneği seçebilirsin. Liu ve arkadaşları 2021’de GPT-3 üzerinde tam olarak bunu denedi ve soruya anlamca benzeyen örnekleri seçmenin rastgele seçimden tutarlı biçimde daha iyi çalıştığını gösterdi. Benzerliği ölçmek için LL-03’te gördüğümüz türden cümle embedding’leri kullandılar ve her soruya embedding uzayında en yakın örnekleri seçtiler. Bu yönteme bazen *dynamic few-shot* deniyor ve aslında küçük bir RAG sistemi. Benzer parçaları bulup getirme işini RAG hattında ayrıntılı göreceğiz.
+
+## 5. Kaç örnek?
+
+Anthropic’in dokümanı 3–5 örnekle başlamayı öneriyor ve bu benim de iyi bulduğum bir başlangıç noktası. Bunun birkaç sebebi var. Bir ya da iki örnekte model o birkaç örneğin tesadüfi özelliklerini kopyalama eğiliminde, çünkü elinde neyin önemli neyin tesadüf olduğunu ayırt edecek kadar veri yok. Üç ile beş örnek arasında etiket uzayını, formatı ve birkaç sınır vakasını gösterebiliyorsun. Bunun ötesinde her yeni örneğin getirdiği fayda genellikle azalıyor, ama maliyeti azalmıyor.
+
+Maliyeti somut düşünelim. Bizim maillerden biri ortalama 20–30 token tutuyor ve etiketiyle birlikte bir örnek 40 token civarında ediyor. Beş örnek 200 token ediyor, ki bu çok az. Ama örneklerin uzun dokümanlar, örneğin her biri 2.000 token’lık destek konuşmaları olsaydı, beş örnek 10.000 token ederdi. Bu token’lar her istekte tekrar gönderiliyor ve LL-10’da gördüğümüz context bütçesinden yiyor. Günde on bin mail sınıflandırıyorsan bu fark faturaya yansıyor. Sabit örneklerin maliyetini düşürmenin bir yolu prompt caching ve onu PR-20’de konuşacağız.
+
+Kaç örneğin yettiğini tahminle değil ölçerek bulman gerekiyor. Elinde 20–30 maillik küçük bir test seti olsun, aynı seti 0, 1, 3 ve 5 örnekle dene ve doğruluğa bak. 9. bölümdeki kod tam olarak bunu yapıyor. Doğruluk 3’ten 5’e çıkarken artmıyorsa 3 örnekte kal. Test setini nasıl kuracağını PR-19’da, sonuçlara bakarak prompt’u nasıl iyileştireceğini PR-18’de göreceğiz.
+
+<Callout type="ipucu">
+Örnek yazmak zor geliyorsa, örnekleri de modele yazdırabilirsin. Anthropic’in dokümanı da Claude’dan örneklerini ilgililik ve çeşitlilik açısından değerlendirmesini ya da elindeki birkaç örneğe benzer yenilerini üretmesini istemeyi öneriyor. Yalnız üretilen örnekleri mutlaka kendin oku. Model kendi yazdığı örneklerde kendi alışkanlıklarını tekrar ediyor ve senin gerçek maillerinde olan dağınıklığı genellikle göstermiyor.
+</Callout>
+
+## 6. Etiket dengesi ve sıra
+
+Şimdi daha az bilinen ama işini doğrudan etkileyen bir konuya geçelim. Few-shot prompt’ta örneklerin *hangi etiketlerden kaç tane* olduğu ve *hangi sırayla* dizildiği, modelin cevabını kaydırabiliyor. 2021’de Zhao ve arkadaşları bu kaymaları GPT-3 ve GPT-2 üzerinde ölçtü. Modelin prompt’ta sık gördüğü etiketi seçmeye ve prompt’un sonuna yakın duran etiketi tekrar etmeye meyilli olduğunu buldular. Aynı yıl Lu ve arkadaşları da aynı örneklerin sadece sırasını değiştirmenin, bazı görevlerde neredeyse rastgele tahmin ile çok iyi bir sonuç arasındaki farkı yaratabildiğini gösterdi.
+
+Aşağıdaki şekilde belirsiz bir maili, yani hem kargo hem iade okunabilen bir maili, farklı örnek dizilimleriyle sınıflandırıyoruz. Düğmelerle dizilimi değiştir ve modelin dört etikete verdiği olasılıkların nasıl kaydığına bak. Kesikli çerçeveli kutu, prompt’taki son örnek.
+
+<Pr06BiasLab
+  n={4}
+  label="Dizilim cevabı kaydırıyor"
+  labels={['kargo', 'iade', 'fatura', 'diğer']}
+  input="Ürün geç geldi ve kutusu açılmıştı, ne yapmam gerekiyor?"
+  presets={[
+    { btn: 'DENGELİ', seq: [0, 1, 2, 3, 1, 0], probs: [0.46, 0.38, 0.04, 0.12], say: 'Her etiketten örnek var ve sıra karışık. Model maildeki “geç geldi” ifadesine bakarak kargoya biraz daha yüksek olasılık veriyor, ama iade de yakında. Belirsiz bir mail için bu makul bir tablo, çünkü olasılıklar mailin içeriğini yansıtıyor.' },
+    { btn: 'ÇOĞUNLUK İADE', seq: [1, 1, 0, 1, 1, 2], probs: [0.27, 0.62, 0.03, 0.08], say: 'Altı örneğin dördü iade etiketli. Mail aynı mail, ama model iadeye çok daha yüksek olasılık veriyor, çünkü prompt’ta sık gördüğü etiketi belirsiz durumlarda seçmeye meyilli. Bu eğilime majority label bias deniyor.' },
+    { btn: 'SON İKİSİ İADE', seq: [0, 2, 3, 0, 1, 1], probs: [0.35, 0.52, 0.03, 0.10], say: 'Etiketlerin sayısı dengeye yakın, ama son iki örnek iade. Model prompt’un sonuna yakın gördüğü etiketi tekrar etmeye meyilli olduğu için iade öne geçti. Bu eğilime de recency bias deniyor. Aynı örnekler başka sırayla dizilseydi sonuç değişebilirdi.' },
+    { btn: 'KARGO HİÇ YOK', seq: [1, 2, 3, 1, 2, 3], probs: [0.18, 0.66, 0.04, 0.12], say: 'Örneklerde hiç kargo yok. Talimatta kargo yazsa bile model bu etiketin nasıl kullanıldığını görmediği için ona düşük olasılık veriyor ve mail iadeye kayıyor. Şekil 3’teki kapsam kontrolünün sebebi bu.' },
+  ]}
+  text={{ examples: 'PROMPT’TAKİ ÖRNEKLERİN ETİKETLERİ (SIRAYLA)', test: 'SINIFLANDIRILACAK MAİL', probs: 'MODELİN ETİKETLERE VERDİĞİ OLASILIK', last: 'son örnek' }}
+  note="Olasılıklar temsili. Kaymaların yönü Zhao ve ark. (2021) ile Lu ve ark. (2021) bulgularına dayanıyor; büyüklükleri modele ve göreve göre çok değişir. Güncel büyük modellerde bu etkiler genellikle daha küçük, ama tamamen kaybolmuş değil."
+/>
+
+Burada dürüst olmak gerekiyor. Bu araştırmalar 2021’de GPT-3 ve daha küçük modellerle yapıldı ve bugünkü büyük, talimat dinleyen modeller bu kaymalara karşı çok daha dayanıklı. Mailin içeriği netse, örneklerin dizilimi sonucu genellikle değiştirmiyor. Etki asıl belirsiz girdilerde ortaya çıkıyor ve gerçek bir mail akışında belirsiz mailler hiç de az değil. Bu yüzden üç alışkanlık edinmeni öneririm. Her etiketten en az bir örnek koy, etiketleri dengede tut ve örnekleri etiketlere göre gruplamak yerine karıştır, böylece son örnekler hep aynı etiketten olmaz.
+
+Gerçek dağılım meselesi biraz ince. Gelen maillerin %70’i kargoyla ilgiliyse, örneklerin %70’ini kargo yapmak modeli bu oranı tekrar etmeye iter. Bu bazen istediğin şey olabilir, ama genellikle modelin her maili kendi içeriğine göre etiketlemesini istersin. O yüzden sınıflandırmada dengeli örneklerle başlamak daha güvenli bir varsayılan.
+
+## 7. Model formatı da kopyalıyor
+
+3. bölümde modelin örneklerden önce şekli kopyaladığını gördük. Bu, few-shot’ın en güçlü yanı ve aynı zamanda en sinsi riski. Model örneklerde gördüğü her düzenli özelliği görevin bir parçası sanabiliyor. Örneklerin hepsi iki cümleyse cevap da iki cümle oluyor, hepsi “Merhaba” diye başlıyorsa cevap da öyle başlıyor, hepsi aynı ürün kategorisindense model o kategoriye takılıyor. Sen bu özellikleri bilerek koymamış olabilirsin, ama model onları da bir kalıp olarak görüyor.
+
+Aşağıdaki şekilde bu sefer etiket değil, müşteriye cevap taslağı yazdırıyoruz. Her sekmede aynı mail için iki farklı örnek seti var. Bir tarafta birbirine çok benzeyen tekdüze örnekler, diğer tarafta çeşitli örnekler duruyor. Sekmeler arasında gezin ve modelin tekdüze örneklerden neyi kopyaladığına bak.
+
+<Pr06Copycat
+  n={5}
+  label="Örneklerin kalıbı çıktıya geçiyor"
+  cases={[
+    { tab: 'UZUNLUK',
+      input: 'Siparişimde bir ürün eksik çıktı, üç ürün sipariş ettim ama iki tane geldi. Ne yapmam gerekiyor?',
+      a: { ex: 'Örnek 1: Özür dileriz, kontrol ediyoruz.\nÖrnek 2: Talebinizi aldık, dönüş yapacağız.\nÖrnek 3: Teşekkürler, ilgileniyoruz.', out: 'Özür dileriz, kontrol ediyoruz.' },
+      b: { ex: 'Örnek 1: Kısa bir teşekkür ve bir sonraki adım.\nÖrnek 2: Üç adımlı bir çözüm açıklaması.\nÖrnek 3: Bilgi isteyen iki cümlelik bir cevap.', out: 'Bunun için özür dileriz. Eksik ürünü hemen göndermek için sipariş numaranızı ve paketin fotoğrafını bu maile yanıt olarak iletebilir misiniz? Bilgiler gelince eksik ürünü 1–2 iş günü içinde kargoya veriyoruz.' },
+      say: 'Tekdüze örneklerin hepsi tek cümlelik ve içeriksiz olduğu için model de müşterinin sorusunu cevaplamayan tek bir cümle yazdı. Çeşitli örneklerde ise cevap uzunluğunun sorunun gerektirdiği kadar olduğunu görüyor ve müşteriye bir sonraki adımı söylüyor.' },
+    { tab: 'ÜSLUP',
+      input: 'Kargom 10 gündür gelmedi, artık gerçekten sinirlenmeye başladım.',
+      a: { ex: 'Örnek 1: Merhaba! Harika bir soru!! …\nÖrnek 2: Merhaba! Çok teşekkürler!! …\nÖrnek 3: Merhaba! Ne güzel!! …', out: 'Merhaba! Harika bir soru!! Kargonuzu hemen kontrol ediyoruz!' },
+      b: { ex: 'Örnek 1: Neşeli bir teşekkür maili.\nÖrnek 2: Sakin ve ciddi bir özür.\nÖrnek 3: Kısa ve resmî bir bilgilendirme.', out: 'Bu kadar beklemeniz gerçekten kabul edilemez, özür dileriz. Kargonuzun nerede kaldığını şu an firmayla birlikte kontrol ediyoruz ve bugün içinde size kesin bir bilgi vereceğiz.' },
+      say: 'Tekdüze örneklerin hepsi aynı coşkulu kalıpla başlıyor. Model bunu görevin bir parçası sandığı için öfkeli bir müşteriye de “Harika bir soru!!” diye cevap verdi. Farklı tonlardaki örnekler, modele tonun mailin içeriğine göre değişmesi gerektiğini gösteriyor.' },
+    { tab: 'İÇERİK',
+      input: 'Aldığım mont yağmurda su aldı, açıklamada su geçirmez yazıyordu.',
+      a: { ex: 'Örnek 1: Ayakkabı numarası hakkında bir cevap.\nÖrnek 2: Ayakkabı tabanı hakkında bir cevap.\nÖrnek 3: Ayakkabı rengi hakkında bir cevap.', out: 'Ayakkabınızla ilgili yaşadığınız sorun için özür dileriz. Ayakkabının numarasını kontrol edebilir misiniz?' },
+      b: { ex: 'Örnek 1: Ayakkabı numarası hakkında bir cevap.\nÖrnek 2: Elektronik bir ürünün arızası hakkında bir cevap.\nÖrnek 3: Bir kitabın baskı hatası hakkında bir cevap.', out: 'Ürün açıklamasıyla uyuşmayan bir sorun yaşadığınız için özür dileriz. Montu ücretsiz iade edebilir ya da değişim talep edebilirsiniz. İsterseniz iade kodunu hemen oluşturalım.' },
+      say: 'Bütün örnekler ayakkabıyla ilgili olunca model ayakkabıyı da kalıbın bir parçası sandı ve mont hakkındaki maile ayakkabı cevabı verdi. Bu uç bir örnek, ama küçük modellerde ve tek örnekli prompt’larda bu tür sızmalar gerçekten görülüyor. Farklı ürünlerden örnekler bu riski kapatıyor.' },
+  ]}
+  text={{ input: 'GELEN MAİL', a: 'TEKDÜZE ÖRNEKLER', b: 'ÇEŞİTLİ ÖRNEKLER', ex: 'prompt’taki örneklerin özeti', out: 'modelin cevabı' }}
+  note="Çıktılar temsili ve etkiyi göstermek için abartıldı. Güncel büyük modeller içerik sızmasına daha dayanıklı, ama uzunluk ve üslup kopyalama onlarda da belirgin."
+/>
+
+Şekildeki üç sekme aslında aynı şeyi söylüyor. Model hangi özelliğin görevin parçası, hangisinin tesadüf olduğunu bilemiyor ve emin olamadığında örneklere benzemeyi seçiyor. Uzunluk ve üslup kopyalama bugünkü büyük modellerde de belirgin ve Anthropic’in dokümanındaki “çeşitli örnekler” önerisi tam olarak bu yüzden var. İçerik sızması daha çok küçük modellerde ve tek örnekli prompt’larda görülüyor.
+
+Bu riskin bir de yapılandırılmış çıktı tarafı var. Örneklerindeki JSON’da bir alanı yanlışlıkla eksik bırakırsan, model de o alanı atlamaya başlıyor. Örnekte bir yazım hatası varsa onu da kopyalayabiliyor. Örnekler modelin gözünde en güçlü talimat olduğu için, onları bir talimatı okur gibi dikkatle okuman gerekiyor. JSON çıktıyı garanti altına almanın daha sağlam yollarını PR-10’da göreceğiz.
+
+<Callout type="hata">
+Sık yapılan hata, modelin bir şeyi yanlış yaptığını görünce o hatayı “şunu yapma” diye örnek olarak prompt’a koymak. Model yanlış örneği de bir kalıp olarak görüyor ve bazen tam olarak onu tekrar ediyor. Kötü örnek göstermen gerekiyorsa onu açıkça işaretle, örneğin ayrı bir `<bad_example>` etiketi içine koy ve yanına neden kötü olduğunu yaz. Çoğu zaman daha iyisi, kötü örnek yerine doğru yapılmış bir örnek göstermek. PR-02’de gördüğümüz “ne yapmaması gerektiğini değil, ne yapması gerektiğini söyle” kuralı örnekler için de geçerli.
+</Callout>
+
+## 8. Örnekleri prompt’a nasıl koyarsın?
+
+Buraya kadar örnekleri hep “Mail: … Etiket: …” gibi düz satırlarla yazdık. Bu biçim GPT-3 dönemindeki base modeller için doğaldı, çünkü onlar sadece metni devam ettiriyordu. Bugünkü chat modellerinde örnekleri koymanın iki yaygın yolu var.
+
+İlk yol, örnekleri talimatın içine etiketlerle ayırarak koymak. Anthropic’in dokümanı her örneği bir `<example>` etiketine, örneklerin hepsini de bir `<examples>` etiketine sarmayı öneriyor. Böylece model örnekleri talimattan ve asıl sorudan ayırabiliyor. Bu yöntem sohbet ekranında da aynen çalışıyor. XML etiketlerini ve diğer ayraçları neden kullandığımızı PR-09’da ayrıntılı göreceğiz.
+
+```text
+Gelen müşteri mailini şu etiketlerden biriyle sınıflandır: kargo, iade, fatura, diğer.
+Sadece etiketi yaz.
+
+<examples>
+<example>
+Mail: Siparişim 5 gündür yolda, hâlâ gelmedi.
+Etiket: kargo
+</example>
+<example>
+Mail: Paket hasarlı geldi, yenisiyle değiştirin.
+Etiket: iade
+</example>
+</examples>
+
+Mail: Kurye kapıya gelmeden “teslim edildi” yazmış.
+Etiket:
+```
+
+İkinci yol, API kullanıyorsan örnekleri sahte bir sohbet geçmişi olarak göndermek. Her örnek bir `user` mesajından ve onun ardından gelen bir `assistant` mesajından oluşuyor. Model bu geçmişi, PR-03’te gördüğümüz mesaj rolleri üzerinden “önceki sorulara böyle cevap vermişim” diye okuyor ve aynı şekilde devam ediyor. Bu yöntem formatı sabitlemekte özellikle iyi çalışıyor.
+
+```python
+messages = [
+    {"role": "user", "content": "Mail: Siparişim 5 gündür yolda, hâlâ gelmedi."},
+    {"role": "assistant", "content": "kargo"},
+    {"role": "user", "content": "Mail: Paket hasarlı geldi, yenisiyle değiştirin."},
+    {"role": "assistant", "content": "iade"},
+    {"role": "user", "content": "Mail: Kurye kapıya gelmeden “teslim edildi” yazmış."},
+]
+```
+
+Hangi yolu seçersen seç, örnekleri koddan ayrı bir yerde tutman işini kolaylaştırıyor. Örnekleri bir listede saklayıp prompt’u bir şablonla oluşturursan, örnek eklemek ya da değiştirmek tek satırlık bir iş oluyor. Prompt şablonlarını PR-08’de konuşacağız. Aşağıdaki adımlar bir few-shot prompt’u sıfırdan kurarken izleyebileceğin sırayı özetliyor.
+
+<Steps
+  n={6}
+  caption="Few-shot prompt kurmanın sırası"
+  steps={[
+    { label: '1 · Örneksiz dene', code: 'zero-shot', note: 'Önce sadece net bir talimatla dene. Yetiyorsa örnek ekleme.' },
+    { label: '2 · Hataları topla', code: 'neyi yanlış yapıyor?', note: 'Format mı, etiket sınırı mı, ton mu? Hangi tür hata olduğuna bak.' },
+    { label: '3 · Örnek seç', code: '3–5 örnek', note: 'Gerçek girdilere benzeyen, her etiketi kapsayan, sınır vakası içeren ve çeşitli örnekler.' },
+    { label: '4 · Diz ve ayır', code: '<examples>', note: 'Etiketleri karıştır, örnekleri etiketlerle talimattan ayır.' },
+    { label: '5 · Ölç', code: '0 / 1 / 3 / 5', note: 'Aynı test setinde örnek sayısını değiştirip doğruluğa bak.' },
+  ]}
+/>
+
+### Reasoning modellerde örnekler
+
+Son bir not. LL-19’da gördüğümüz reasoning modeller ve Claude’un thinking özelliği few-shot’la ilişkiyi biraz değiştiriyor. DeepSeek-R1’in teknik raporu, few-shot prompting’in bu modelin performansını tutarlı biçimde düşürdüğünü yazıyor ve en iyi sonuç için problemi doğrudan tarif eden bir zero-shot prompt öneriyor. Anthropic’in dokümanı ise örneklerin Claude’un thinking bloklarında benzer problemlere nasıl yaklaştığını da şekillendirdiğini söylüyor ve örnekleri problem, uygulanacak yöntem ve beklenen cevap olarak göstermeyi öneriyor. Bu iki bilgiden çıkardığım pratik sonuç, reasoning modelde önce örneksiz denemek ve örnek ekleyeceksen akıl yürütme adımlarını dikte etmek yerine istediğin çıktının formatını ve kalitesini göstermek. Adım adım düşündürmeyi ve reasoning modellerle ilişkisini PR-07’de konuşacağız.
+
+## 9. Kendin dene
+
+İki deney var. İlki kod gerektirmiyor, ikincisi API ile örnek sayısının etkisini ölçüyor.
+
+**Sohbet ekranında.** Claude’u ya da kullandığın herhangi bir sohbet modelini aç. Önce 8. bölümdeki prompt’u `<examples>` kısmı ve “Sadece etiketi yaz.” cümlesi olmadan, sadece talimat ve “Kargodan çıkan kutu ezikti, ürünü iade edip parasını almak istiyorum.” mailiyle gönder ve cevabı not et. Sonra yeni bir sohbet açıp aynı maili örneklerle birlikte gönder. Cevabın formatı değişti mi? Ardından örneklerin hepsini tek bir etiketten seç, örneğin hepsi kargo olsun, ve belirsiz bir mail dene. Model o etikete kaydı mı?
+
+**Kodla.** Aşağıdaki script dört test mailini 0, 1, 3 ve 5 örnekle sınıflandırıyor. Her ayar için iki şeyi sayıyor. Biri doğruluk, yani kaç mailin doğru etiketlendiği. Diğeri format uyumu, yani modelin cevabının gerçekten dört etiketten biri olup olmadığı. Bu dört test maili sadece bir başlangıç, kendi gerçek maillerinden 20–30 tane ekleyince sonuçlar anlamlı hale geliyor.
+
+```python title="few_shot_deneyi.py"
+# pip install anthropic
+# Kimlik: `ant auth login` ya da ANTHROPIC_API_KEY ortam değişkeni
+import anthropic
+
+MODEL = "claude-sonnet-5-6"  # Aralık 2026'da kontrol edildi; başka model için bu satırı değiştir
+ETIKETLER = {"kargo", "iade", "fatura", "diğer"}
+TALIMAT = ("Gelen müşteri mailini şu etiketlerden biriyle sınıflandır: "
+           "kargo, iade, fatura, diğer. Sadece etiketi yaz.")
+
+ORNEKLER = [  # karışık sırada, sınır vakası içeriyor
+    ("Siparişim 5 gündür yolda, hâlâ gelmedi.", "kargo"),
+    ("Ayakkabı küçük geldi, geri göndermek istiyorum.", "iade"),
+    ("Aynı sipariş için kartımdan iki kez para çekilmiş.", "fatura"),
+    ("Paket hasarlı geldi, yenisiyle değiştirin.", "iade"),
+    ("Mağazanız pazar günü açık mı?", "diğer"),
+]
+
+TEST = [
+    ("Kargodan çıkan kutu ezikti, ürünü iade edip parasını almak istiyorum.", "iade"),
+    ("Kurye kapıya gelmeden 'teslim edildi' yazmış.", "kargo"),
+    ("Faturamda şirket unvanı eksik, düzeltebilir misiniz?", "fatura"),
+    ("Hediye paketi yapıyor musunuz?", "diğer"),
+]
+
+client = anthropic.Anthropic()
+
+def prompt_kur(k, mail):
+    parcalar = [TALIMAT]
+    if k:
+        ornek = "\n".join(f"<example>\nMail: {m}\nEtiket: {e}\n</example>" for m, e in ORNEKLER[:k])
+        parcalar.append(f"<examples>\n{ornek}\n</examples>")
+    parcalar.append(f"Mail: {mail}\nEtiket:")
+    return "\n\n".join(parcalar)
+
+def siniflandir(k, mail):
+    yanit = client.messages.create(
+        model=MODEL,
+        max_tokens=1024,
+        output_config={"effort": "low"},  # basit sınıflandırma için düşük effort yeterli
+        messages=[{"role": "user", "content": prompt_kur(k, mail)}],
+    )
+    metin = next((b.text for b in yanit.content if b.type == "text"), "")
+    return metin.strip()
+
+for k in [0, 1, 3, 5]:
+    dogru = uyumlu = 0
+    for mail, beklenen in TEST:
+        cevap = siniflandir(k, mail)
+        temiz = cevap.lower().removeprefix("etiket:").strip(" .")
+        uyumlu += temiz in ETIKETLER
+        dogru += temiz == beklenen
+        print(f"  k={k} | {cevap[:40]!r:44} beklenen: {beklenen}")
+    print(f"{k} örnek → doğruluk {dogru}/{len(TEST)}, format uyumu {uyumlu}/{len(TEST)}\n")
+```
+
+Script’i çalıştırdığında birkaç şeye dikkat et. Güncel bir Claude modeliyle muhtemelen 0 örnekte bile doğruluk yüksek çıkacak, çünkü talimat net ve “Sadece etiketi yaz” diyor. Asıl farkı format uyumunda görebilirsin. Model sıfır örnekte bazen “İade” gibi büyük harfli ya da açıklamalı cevaplar verebilir, örnek ekledikçe ise cevaplar örneklerdeki biçime yaklaşıyor. Sonra talimattan “Sadece etiketi yaz.” cümlesini sil ve deneyi tekrarla. Bu sefer örneklerin formatı tek başına ne kadar taşıdığını göreceksin.
+
+Kodda `temperature` parametresi olmadığını da fark etmişsindir. LL-11’de gördüğümüz gibi güncel Claude modelleri bu parametreyi kabul etmiyor, bu yüzden aynı deneyi birkaç kez çalıştırdığında küçük farklar görebilirsin. Her ayarı birkaç kez çalıştırıp sonuçlara birlikte bakman daha güvenilir bir tablo verir. OpenAI API’sinde de fikir aynı, örnekleri `<examples>` bloğunda ya da user/assistant mesaj çiftleri olarak gönderiyorsun.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Few-shot prompting’de modelin ağırlıkları değişiyor mu?', a: 'Hayır. Örnekler sadece prompt’un bir parçası ve model onları okuyup cevabını buna göre veriyor. İstek bittiğinde hiçbir şey kalıcı olarak öğrenilmiyor, bir sonraki istekte örnekleri yeniden göndermen gerekiyor. Ağırlıkları değiştiren yöntem fine-tuning.' },
+    { q: 'Şekil 1’de tek bir kargo örneği eklemek çıktıyı nasıl değiştirdi?', a: 'Formatı oturttu. Model uzun bir açıklama yerine örnekteki gibi tek kelimelik bir etiket yazmaya başladı. Ama etiket yanlıştı, çünkü model sadece kargo örneği görmüştü ve maildeki “kargodan” kelimesi o örnekle örtüşüyordu.' },
+    { q: 'Min ve arkadaşlarının 2022 deneyi neyi gösterdi ve bunu nasıl okumalısın?', a: 'Sınıflandırma görevlerinde örneklerdeki etiketleri rastgele değiştirmenin performansı çok az düşürdüğünü gösterdi. Yani örneklerin asıl işi görevin şeklini, yani formatı, etiket uzayını ve girdi türünü göstermek. Bu, etiketlerin yanlış olabileceği anlamına gelmiyor, çünkü deney sınıflandırmayla sınırlıydı ve senin örneklerinin doğru olması için her sebep var.' },
+    { q: 'Örnek seçerken hangi dört özelliğe bakmalısın?', a: 'Örnekler gerçek girdilere benzemeli, uzunluk ve üslup bakımından çeşitli olmalı, her etiketi kapsamalı ve etiketler dengeli dağılmalı. Bunlara ek olarak sınır vakaları setin en değerli parçaları, çünkü model kuralı en çok onlardan öğreniyor.' },
+    { q: 'Örneklerin altısından dördü iade etiketliyse belirsiz bir mailde ne olur?', a: 'Model iadeye kaymaya meyilli olur. Zhao ve arkadaşları modelin prompt’ta sık gördüğü etiketi ve prompt’un sonuna yakın duran etiketi seçmeye meyilli olduğunu gösterdi. Bu yüzden etiketleri dengede tutmak ve karıştırarak dizmek gerekiyor.' },
+    { q: 'Neden 3–5 örnekle başlamak iyi bir varsayılan?', a: 'Bir ya da iki örnekte model o örneklerin tesadüfi özelliklerini kopyalıyor. Üç ile beş örnek etiket uzayını, formatı ve birkaç sınır vakasını göstermeye yetiyor. Bunun ötesinde fayda genellikle azalırken token maliyeti her istekte ödenmeye devam ediyor. Doğru sayıyı yine de bir test setiyle ölçerek bulmalısın.' },
+    { q: 'Bütün örneklerin tek cümlelik ve “Merhaba!” ile başlıyorsa ne olur?', a: 'Model bu özellikleri görevin bir parçası sanıp kopyalar. Cevaplar gereğinden kısa çıkar ve öfkeli bir müşteriye bile aynı coşkulu kalıpla başlar. Bunu önlemenin yolu farklı uzunluk, ton ve konulardan örnekler seçmek.' },
+    { q: 'Soruya anlamca benzeyen örnekleri seçmek nasıl yapılıyor ve neden işe yarıyor?', a: 'Etiketlenmiş örnekleri cümle embedding’ine çevirip her yeni soru için embedding’i ona en yakın, örneğin kosinüs benzerliği en yüksek örnekleri prompt’a koyuyorsun. Liu ve arkadaşları bunun rastgele seçimden tutarlı biçimde iyi çalıştığını gösterdi, çünkü model o soruya en yakın vakaların nasıl çözüldüğünü görüyor. Bu aslında küçük bir RAG sistemi.' },
+    { q: 'Reasoning modellerde few-shot kullanırken neye dikkat etmelisin?', a: 'Önce örneksiz denemelisin, çünkü DeepSeek-R1 raporu few-shot’ın bu modelin performansını düşürdüğünü yazıyor. Örnek ekleyeceksen akıl yürütme adımlarını dikte etmek yerine istediğin çıktının formatını ve kalitesini göster. Anthropic de örneklerin Claude’un thinking’ini şekillendirdiğini söylüyor.' },
+  ]}
+/>

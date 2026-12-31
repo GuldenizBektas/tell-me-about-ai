@@ -4,4 +4,368 @@ code: "PR-01"
 line: "pr"
 order: 1
 shortName: "Prompt anatomisi"
+subtitle: Bir prompt hangi parçalardan oluşuyor ve model o parçaları nasıl görüyor?
+description: "Bir prompt’un altı parçası (rol ve bağlam, görev, girdi verisi, örnek, çıktı formatı, kısıtlar), kötü bir prompt’un parça parça iyi bir prompt’a dönüşmesi, parçaların API’de system ve user mesajlarına nasıl dağıldığı, model için prompt’un aslında context’teki token’lar olması ve Prompt & Context hattının haritası. Etkileşimli örneklerle."
+quip: "Model senin kafandakini değil, masadakini okur."
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompt engineering overview
+    source: Anthropic · Claude dokümantasyonu
+    note: Anthropic’in prompt yazma rehberinin giriş sayfası. Hattın geri kalanında sık sık bu sayfanın alt bölümlerine döneceğiz; şimdilik içindekiler listesine göz atman yeterli.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview
+  - kind: KURS
+    title: "Prompt Engineering Interactive Tutorial · Chapter 9: Complex Prompts from Scratch"
+    source: Anthropic · GitHub kursu
+    note: Karmaşık bir prompt’u on parçalık bir iskeletle kuruyor. Bu istasyonun 2. bölümündeki altı parçanın daha ayrıntılı bir hali, o yüzden 2. bölümden sonra oku. Kurs artık emekliye ayrılmış modeller için yazıldı ve bakımı bırakıldı (repo Aralık 2026’da arşivleniyor). İskelet hâlâ iyi bir düşünme aracı, ama modele özgü ayrıntılarda güncel rehbere uy.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial/blob/master/Anthropic%201P/09_Complex_Prompts_from_Scratch.ipynb
+  - kind: DOCS
+    title: Prompt engineering
+    source: OpenAI · API dokümantasyonu
+    note: Bir developer mesajının genellikle Identity, Instructions, Examples ve Context bölümlerinden oluştuğunu söylüyor. Farklı bir sağlayıcının aynı fikre nasıl vardığını görmek için iyi.
+    url: https://developers.openai.com/api/docs/guides/prompt-engineering
+  - kind: REHBER
+    title: Elements of a Prompt
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Prompt’u dört parçaya (instruction, context, input data, output indicator) ayıran kısa ve sade bir sayfa.
+    url: https://www.promptingguide.ai/introduction/elements
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown ve ark.
+    year: 2020
+    note: GPT-3 makalesi. Bir görevi ağırlıkları değiştirmeden, sadece prompt’a yazılan talimat ve örneklerle tarif etme fikrini geniş kitlelere taşıdı. Ayrıntısı PR-06’da.
+    url: https://arxiv.org/abs/2005.14165
+sideNote: Bu istasyondaki parça adları bir standart sayılmaz. Anthropic’in kursu on, OpenAI’ın rehberi dört, DAIR.AI’ın rehberi de dört parça sayıyor. Hepsi aynı soruların cevabını arıyor, sadece soruları farklı gruplara ayırıyor.
+seeAlso: [LL-06, LL-08, LL-10, PR-02, PR-03, PR-20]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr01Anatomy from '../../../../components/mdx/Pr01Anatomy.astro';
+import Pr01Rebuild from '../../../../components/mdx/Pr01Rebuild.astro';
+import Pr01Tokens from '../../../../components/mdx/Pr01Tokens.astro';
+import Pr01Map from '../../../../components/mdx/Pr01Map.astro';
+
+LLM hattında bir dil modelinin içini parça parça açtık. LL-06’da modelin her adımda sadece sıradaki token’ı tahmin ettiğini, LL-08’de bir base modelin talimat takip etmeyi instruction tuning ile öğrendiğini, LL-10’da ise modelin bütün dünyasının context window denen bir çalışma masasından ibaret olduğunu gördük. Bu hat o üç fikrin üzerine kurulu. Modelin içini değiştirmeyeceğiz, sadece masaya ne koyduğumuzu değiştireceğiz ve bunun ne kadar büyük bir fark yarattığını göreceğiz.
+
+Bu ilk istasyon hattın giriş kapısı. Sonunda şu sorulara cevap verebiliyor olacaksın. Bir prompt hangi parçalardan oluşuyor ve her parça modele neyi söylüyor? Tek satırlık bir isteği bu parçalarla nasıl iyi bir prompt’a çevirirsin? Senin başlıklarla ayırdığın o düzenli prompt modele nasıl ulaşıyor? Son olarak, hattın geri kalan yirmi istasyonu bu parçaların hangisini derinleştiriyor? Bütün istasyon boyunca tek bir örnekle ilerleyeceğiz, o da bir mağazaya gelen müşteri mailini doğru ekibe yönlendirmek. Müşteri maillerini sınıflandırma örneğiyle hattın başka istasyonlarında da sık sık karşılaşacaksın.
+
+## 1. Bir dilekle başlayalım
+
+Diyelim ki küçük bir online mutfak eşyası mağazasında çalışıyorsun ve her gün gelen yüzlerce maili kargo, iade ya da ödeme ekibine dağıtmak istiyorsun. Sohbet ekranını açıp ilk aklına gelen şeyi yazıyorsun:
+
+```text
+Bu maili sınıflandır:
+
+Merhaba, 3 Aralık’ta verdiğim 48213 numaralı siparişim hâlâ gelmedi.
+Kargo takipte 5 gündür “transfer merkezinde” yazıyor. Cumartesi annemin
+doğum günü, hediye olarak almıştım. Yetişmeyecekse iptal edip paramı geri
+almak istiyorum.
+```
+
+Model buna büyük ihtimalle akıcı ve kendinden emin bir cevap verecek, ama bu cevap işine yaramayacak. Mail için “Teslimat Sorunu” ya da “Şikâyet” gibi bir kategori uyduracak, birkaç cümlelik yorum ekleyecek ve aynı isteği yarın tekrar gönderdiğinde muhtemelen başka bir biçimde cevap verecek. Bunun sebebi büyük ölçüde ona verdiğin bilginin eksik olması. Senin kafanda “bizim beş kategorimiz var, cevap bir programa gidecek, iki konu varsa asıl isteği seç” gibi bir sürü bilgi duruyor, ama bunların hiçbiri prompt’ta yok.
+
+LL-06’yı hatırla. Model her adımda, önündeki metne bakarak en olası devamı seçiyor. Önündeki metin belirsizse, boşlukları eğitim verisinde en sık gördüğü kalıplarla dolduruyor. LL-12’de halüsinasyonun da büyük ölçüde buradan doğduğunu görmüştük. Yani kötü bir prompt’a verilen kötü cevap, çoğu zaman modelin eksik bilgiyi en makul tahminle tamamlamasından doğuyor. Bu hattın ana fikri tam olarak bu yüzden önemli. Modelin bilmesi gereken her şeyi masaya senin koyman gerekiyor, çünkü model masada olmayan bir şeyi bilemez.
+
+<PullQuote>Model senin kafandakini değil, masadakini okur.</PullQuote>
+
+## 2. Altı parça
+
+Peki masaya neleri koyman gerekiyor? İyi yazılmış prompt’lara baktığında hep aynı soruların cevaplandığını görüyorsun. Model kim ve hangi durumda çalışıyor? Ondan tam olarak ne isteniyor? Üzerinde çalışacağı veri ne? İyi bir cevap neye benziyor? Cevap hangi biçimde olmalı? Hangi sınırların dışına çıkmamalı? Bu altı sorunun her birine prompt’un bir parçası karşılık geliyor.
+
+Aşağıdaki şekilde, 1. bölümdeki dileğin altı parçayla yeniden yazılmış halini görüyorsun. Üstteki düğmelerden bir parça seçtiğinde o parça prompt’ta vurgulanıyor ve altta ne işe yaradığı yazıyor.
+
+<Pr01Anatomy
+  n={1}
+  label="Bir prompt’un altı parçası"
+  parts={[
+    { k: 'rol', name: 'Rol ve bağlam', color: '#6A3FA3', ink: '#FBF8F2', say: 'Rol ve bağlam parçası modele kim olduğunu ve hangi durumda çalıştığını söylüyor. Burada model bir mutfak eşyası mağazasının destek ekibinde olduğunu ve verdiği etiketin maili doğru ekibe götüreceğini öğreniyor. Bu bilgi olmadan “sınıflandır” kelimesi neredeyse her anlama gelebilir.' },
+    { k: 'gorev', name: 'Görev', color: '#D9731F', say: 'Görev parçası modelden tam olarak ne istendiğini söylüyor. “Sınıflandır” gibi tek bir fiil yerine üç somut iş istiyoruz, yani tek bir kategori, bir aciliyet derecesi ve tek cümlelik bir özet. Açık bir görev, cevabın neyi içermesi gerektiğini baştan belirliyor.' },
+    { k: 'kisit', name: 'Kısıtlar', color: '#B23A48', ink: '#FBF8F2', say: 'Kısıtlar parçası cevabın sınırlarını çiziyor. Kategoriler beş seçenekle sınırlı, iki konu varsa hangisinin seçileceği belli ve model emin olmadığında kategori uydurmak yerine “diğer” diyebiliyor. Bu son izin küçük görünüyor, ama uydurma cevapları azaltmanın en ucuz yollarından biri.' },
+    { k: 'ornek', name: 'Örnek', color: '#2C7A51', ink: '#FBF8F2', say: 'Örnek parçası iyi bir cevabın neye benzediğini tarif etmek yerine gösteriyor. Model örnekleri çok ciddiye alıyor ve biçimlerini, uzunluklarını, hatta kelime seçimlerini kopyalıyor. Bu yüzden tek bir örnek bile çıktıyı birden değiştirebiliyor.' },
+    { k: 'format', name: 'Çıktı formatı', color: '#C9A227', say: 'Çıktı formatı parçası cevabın biçimini kesin olarak söylüyor. Cevabı bir program okuyacaksa biçimin her seferinde aynı olması şart, çünkü program hep aynı alan adlarını ve değerleri bekliyor. Bu örnekte sadece JSON istiyoruz ve başka hiçbir şey yazmamasını söylüyoruz.' },
+    { k: 'girdi', name: 'Girdi verisi', color: '#2A5BA8', ink: '#FBF8F2', say: 'Girdi verisi modelin üzerinde çalışacağı malzeme, yani müşterinin maili. Maili <mail> etiketlerinin arasına koyduk, böylece talimatın nerede bitip verinin nerede başladığı belli oluyor. Prompt’un geri kalanı her mailde aynı kalırken sadece bu parça değişiyor.' },
+  ]}
+  segments={[
+    { k: 'rol', text: 'Sen Kekik Mutfak adlı bir online mutfak eşyası mağazasının müşteri destek ekibindesin. Gelen mailleri okuyup doğru ekibe yönlendiriyoruz; senin verdiğin etiket, mailin hangi ekibin önüne düşeceğini belirliyor.' },
+    { k: 'gorev', text: 'Aşağıdaki müşteri mailini oku. Maili tek bir kategoriye ata, aciliyetini belirle ve müşterinin ne istediğini tek cümleyle özetle.' },
+    { k: 'kisit', text: 'Sadece şu kategorileri kullan: kargo, iade, ödeme, ürün_sorusu, diğer. Mail birden fazla konuya değiniyorsa müşterinin asıl istediği konuyu seç. Emin değilsen “diğer” de, yeni kategori uydurma.' },
+    { k: 'ornek', text: '<ornek>\nMail: Dün aldığım tava kutudan çizik çıktı, değiştirmek istiyorum.\nCevap: {"kategori": "iade", "aciliyet": "orta", "ozet": "Müşteri çizik gelen tavayı değiştirmek istiyor."}\n</ornek>' },
+    { k: 'format', text: 'Cevabı sadece şu JSON biçiminde ver, başka hiçbir şey yazma:\n{"kategori": "...", "aciliyet": "düşük | orta | yüksek", "ozet": "..."}' },
+    { k: 'girdi', text: '<mail>\nMerhaba, 3 Aralık’ta verdiğim 48213 numaralı siparişim hâlâ gelmedi. Kargo takipte 5 gündür “transfer merkezinde” yazıyor. Cumartesi annemin doğum günü, hediye olarak almıştım. Yetişmeyecekse iptal edip paramı geri almak istiyorum.\n</mail>' },
+  ]}
+  text={{ all: 'HEPSİ', doc: 'PROMPT', hint: 'Bir parça seç. Prompt’ta o parça vurgulanacak ve burada ne işe yaradığı yazacak.' }}
+  note="Kekik Mutfak uydurma bir mağaza. Parçaların rengi sadece okumayı kolaylaştırmak için; modele giden metinde renk ya da parça adı yok."
+/>
+
+Şekildeki altı parçayı bir de düz bir dille sırayla geçelim, çünkü hattın geri kalanı bu parçaların her birini ayrı ayrı derinleştiriyor.
+
+*Rol ve bağlam*, modelin kim olduğunu ve hangi durumda çalıştığını anlatıyor. “Sen bir destek ekibindesin” cümlesi tek başına mucize yaratmıyor, ama arkasından gelen “etiketin maili doğru ekibe götürecek” cümlesi modele işin amacını söylüyor ve amaç belli olunca belirsiz kararlar daha tutarlı veriliyor. Bu parçanın API’de genellikle system prompt’a yazıldığını 4. bölümde göreceğiz.
+
+*Görev*, modelden ne istediğini söylüyor. Bu parçadaki en sık hata, aklındaki işi tek bir fiile sıkıştırmak. “Sınıflandır”, “özetle” ya da “düzelt” senin için net olabilir, ama model için onlarca farklı anlama gelebilir. İyi bir görev, cevabın hangi bilgileri içermesi gerektiğini tek tek sayıyor.
+
+*Girdi verisi*, modelin üzerinde çalışacağı malzeme. Bir mail, bir ürün yorumu, bir toplantı notu ya da uzun bir sözleşme olabilir. Bu parçanın diğerlerinden önemli bir farkı var, çünkü prompt’un geri kalanı sabit kalırken her istekte değişen kısım genellikle bu oluyor. Bu yüzden veriyi talimattan ayırmak, örneğin `<mail>` gibi etiketlerle sarmak hem modelin işini kolaylaştırıyor hem de ileride bu prompt’u bir şablona çevirmeni sağlıyor.
+
+*Örnek*, iyi bir cevabın neye benzediğini gösteriyor. Örnekler genellikle en güçlü parça, çünkü model onları kopyalanacak bir kalıp gibi okuyor. Bunun iyi ve kötü yanını 3. bölümdeki animasyonda göreceksin.
+
+*Çıktı formatı*, cevabın biçimini söylüyor. Cevabı sen okuyacaksan biçim bir tercih meselesi, ama bir program okuyacaksa biçimin her seferinde birebir aynı olması gerekiyor.
+
+*Kısıtlar*, cevabın sınırlarını çiziyor. Uzunluk, ton, kapsam, kullanılabilecek seçenekler ve “emin değilsen söyle” izni bu parçaya giriyor. Kısıtlar görevi daraltıyor ve modelin tahmin etmek zorunda kaldığı alanı küçültüyor.
+
+Bu altı parçanın adları ve sayısı bir standart sayılmaz. Anthropic’in prompt kursu karmaşık bir prompt’u on parçayla kuruyor ve görevi “görev bağlamı”, “ayrıntılı görev tarifi ve kurallar” ve “asıl istek” gibi daha ince parçalara bölüyor. OpenAI’ın rehberi ise bir developer mesajının genellikle Identity, Instructions, Examples ve Context bölümlerinden oluştuğunu söylüyor. Gruplar farklı, ama cevaplanan sorular aynı. Bu istasyondaki altı parça, bu soruları akılda tutmanın kullanışlı bir yolu.
+
+## 3. Kötü prompt’tan iyi prompt’a
+
+Altı parçanın ne işe yaradığını tek tek anlatmak yerine, 1. bölümdeki dileği parça parça büyütüp çıktının nasıl değiştiğini izleyelim. Aşağıdaki animasyonda her adımda prompt’a yeni bir parça ekleniyor. ÇIKTI paneli o prompt’a verilebilecek tipik bir cevabı ve bu cevabın neden yeterli olup olmadığını gösteriyor. Henüz eklenmemiş parçaları kesikli çizgiyle işaretledim.
+
+<Pr01Rebuild
+  n={2}
+  label="Bir dilekten altı parçalı prompt’a"
+  parts={[
+    { k: 'rol', name: 'Rol ve bağlam', color: '#6A3FA3', ink: '#FBF8F2' },
+    { k: 'gorev', name: 'Görev', color: '#D9731F' },
+    { k: 'kisit', name: 'Kısıtlar', color: '#B23A48', ink: '#FBF8F2' },
+    { k: 'ornek', name: 'Örnek', color: '#2C7A51', ink: '#FBF8F2' },
+    { k: 'format', name: 'Çıktı formatı', color: '#C9A227' },
+    { k: 'girdi', name: 'Girdi verisi', color: '#2A5BA8', ink: '#FBF8F2' },
+  ]}
+  segments={[
+    { k: 'gorev', text: 'Bu maili sınıflandır:', from: 0, to: 1 },
+    { k: 'rol', text: 'Sen Kekik Mutfak adlı bir online mutfak eşyası mağazasının müşteri destek ekibindesin. Gelen mailleri okuyup doğru ekibe yönlendiriyoruz; senin verdiğin etiket, mailin hangi ekibin önüne düşeceğini belirliyor.', from: 1 },
+    { k: 'gorev', text: 'Aşağıdaki müşteri mailini oku. Maili tek bir kategoriye ata, aciliyetini belirle ve müşterinin ne istediğini tek cümleyle özetle.', from: 2 },
+    { k: 'kisit', text: 'Sadece şu kategorileri kullan: kargo, iade, ödeme, ürün_sorusu, diğer. Mail birden fazla konuya değiniyorsa müşterinin asıl istediği konuyu seç. Emin değilsen “diğer” de, yeni kategori uydurma.', from: 3 },
+    { k: 'ornek', text: '<ornek>\nMail: Dün aldığım tava kutudan çizik çıktı, değiştirmek istiyorum.\nCevap: {"kategori": "iade", "aciliyet": "orta", "ozet": "Müşteri çizik gelen tavayı değiştirmek istiyor."}\n</ornek>', from: 4 },
+    { k: 'format', text: 'Cevabı sadece şu JSON biçiminde ver, başka hiçbir şey yazma:\n{"kategori": "...", "aciliyet": "düşük | orta | yüksek", "ozet": "..."}', from: 5 },
+    { k: 'girdi', text: 'Merhaba, 3 Aralık’ta verdiğim 48213 numaralı siparişim hâlâ gelmedi. Kargo takipte 5 gündür “transfer merkezinde” yazıyor. Cumartesi annemin doğum günü, hediye olarak almıştım. Yetişmeyecekse iptal edip paramı geri almak istiyorum.', from: 0, to: 4 },
+    { k: 'girdi', text: '<mail>\nMerhaba, 3 Aralık’ta verdiğim 48213 numaralı siparişim hâlâ gelmedi. Kargo takipte 5 gündür “transfer merkezinde” yazıyor. Cumartesi annemin doğum günü, hediye olarak almıştım. Yetişmeyecekse iptal edip paramı geri almak istiyorum.\n</mail>', from: 5, quiet: true },
+  ]}
+  frames={[
+    { level: 0,
+      caption: 'Başlangıçta elimizde sadece bir dilek ve bir mail var. Model hangi kategorilerin olduğunu, cevabı kimin okuyacağını ve cevabın neye benzemesi gerektiğini bilmediği için boşlukları en olası tahminle dolduruyor ve kendi kategorisini uyduruyor.',
+      output: 'Bu mail “Teslimat Sorunu / Şikâyet” kategorisine giriyor. Müşteri siparişinin gecikmesinden memnun değil ve hediyenin zamanında yetişmesini istiyor. İptal ve iade seçeneğini de düşünüyor. Bu tür maillere hızlı ve empatik bir cevap vermek müşteri memnuniyeti açısından önemlidir.',
+      verdict: 'Kategori uydurdu, istenmeyen bir tavsiye ekledi ve yarın aynı maile başka bir biçimde cevap verebilir. Bu çıktıyı ne bir ekip ne de bir program doğrudan kullanabilir.' },
+    { level: 1,
+      caption: 'Rol ve bağlam parçasını ekledik. Model artık bir mağazanın destek ekibinde çalıştığını ve verdiği etiketin maili doğru ekibe götürmek için kullanıldığını biliyor, bu yüzden cevabı ekipler üzerinden düşünmeye başladı.',
+      output: 'Bu mail kargo ekibine yönlendirilmeli, çünkü siparişin teslimatı gecikmiş. Ancak müşteri iptal ve para iadesinden de bahsettiği için iade ekibinin de haberdar edilmesi iyi olur. Cumartesiden önce teslimat önemli görünüyor.',
+      verdict: 'Artık bir destek ekibinin gözüyle bakıyor. Ama ondan tam olarak ne istendiği hâlâ belirsiz, cevap da hâlâ serbest metin.' },
+    { level: 1,
+      caption: 'Belirsiz “sınıflandır” dileğini sildik ve yerine modelden tam olarak üç şey isteyen açık bir görev yazdık. Model artık tek bir kategori, bir aciliyet derecesi ve tek cümlelik bir özet vermesi gerektiğini biliyor.',
+      output: 'Kategori: Teslimat gecikmesi / İptal talebi\nAciliyet: Yüksek, çünkü hediye cumartesiye yetişmeli.\nÖzet: Müşteri gecikmiş siparişinin cumartesiye yetişmesini, yetişmeyecekse iptal ve iade istiyor.',
+      verdict: 'İstediğimiz üç bilgi geldi. Ancak kategori adlarını kendisi koydu ve iki kategoriyi birden seçti.' },
+    { level: 1,
+      caption: 'Kısıtlar parçası seçimi daraltıyor. Kategoriler beş seçenekle sınırlandı, iki konu varsa hangisinin seçileceği söylendi ve emin olmadığında kategori uydurmak yerine “diğer” demesine izin verildi.',
+      output: 'Kategori: kargo\nAciliyet: yüksek\nÖzet: Müşteri siparişinin cumartesiye yetişmesini istiyor, yetişmeyecekse iptal edip parasını geri almak istiyor.',
+      verdict: 'Listeden tek bir kategori seçti. Biçim ise hâlâ modelin tercihine kalmış ve bir sonraki mailde başlıkları başka türlü yazabilir.' },
+    { level: 1,
+      caption: 'Tek bir örnek ekledik. Örnek, ne istediğimizi tarif etmek yerine göstermenin en kısa yolu ve modelin cevabı hemen örneğin kalıbına girdi.',
+      output: 'Cevap: {"kategori": "kargo", "aciliyet": "yüksek", "ozet": "Müşteri gecikmiş siparişi cumartesiye yetişmezse iptal ve iade istiyor."}',
+      verdict: 'Örnekteki biçimi kopyaladı, baştaki “Cevap:” kelimesini bile aldı. Bu küçük fazlalık, çıktıyı JSON olarak okumaya çalışan bir programı bozar.' },
+    { level: 2,
+      caption: 'Son adımda çıktı formatını açıkça yazdık ve maili <mail> etiketleriyle sardık, böylece talimatın nerede bitip verinin nerede başladığı belli oldu. Prompt 89 token’dan 345 token’a çıktı ve eklenen her parça modelin tahmin etmek zorunda kaldığı bir boşluğu kapattı.',
+      output: '{"kategori": "kargo", "aciliyet": "yüksek", "ozet": "Müşteri gecikmiş siparişi cumartesiye yetişmezse iptal edip parasını geri istiyor."}',
+      verdict: 'Kodun doğrudan okuyabileceği tek bir JSON satırı. Kategori listeden, aciliyet maile uygun, özet tek cümle.' },
+  ]}
+  text={{ prompt: 'PROMPT', output: 'ÇIKTI (TEMSİLİ)', pending: 'henüz eklenmedi', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →' }}
+  note="Çıktılar temsili. Gerçek bir modelin cevapları kelimesi kelimesine böyle olmayabilir, ama her adımdaki değişimin yönü tipik. Token sayıları GPT-4o’nun tokenizer’ıyla (o200k_base) ölçüldü; 345, altı parçanın token sayılarının toplamı."
+/>
+
+Animasyonda iki şeye dikkat etmeni istiyorum. Birincisi, modeli hiçbir adımda değiştirmedik. Aynı model, aynı mail için tamamen farklı kalitede cevaplar verdi ve farkın tamamı masaya koyduğumuz metinden geldi. İkincisi, her parça farklı bir sorunu çözdü. Rol, modelin işe hangi gözle baktığını değiştirdi. Görev, cevabın neyi içereceğini belirledi. Kısıtlar seçenekleri daralttı. Örnek biçimi gösterdi ama bir yan etkiyle birlikte geldi. Format ise o yan etkiyi temizledi. Yani parçalar birbirinin yerine geçmiyor, her biri ayrı bir boşluğu kapatıyor.
+
+Örnek adımındaki “Cevap:” fazlalığı küçük ama öğretici bir ayrıntı. Model örneği çok ciddiye aldı ve onu bir kalıp gibi kopyaladı. Bu, örneklerin ne kadar güçlü olduğunu gösteriyor ve aynı zamanda neden dikkatle seçilmeleri gerektiğini anlatıyor. Örneklerin sayısını, çeşitliliğini ve sırasını PR-06’da, JSON çıktısını garantiye almanın daha sağlam yollarını ise PR-10’da konuşacağız. Orada göreceğin gibi, çıktının şemaya uymasını prompt’la rica etmenin ötesinde, API’nin structured outputs özelliğiyle zorlamak da mümkün.
+
+## 4. Model bu parçaları nasıl görüyor?
+
+Şimdiye kadar prompt’u renkli ve başlıklı parçalar olarak düşündük. Bu bizim için çok kullanışlı bir düşünme biçimi, ama modelin gördüğü şey bu değil. Prompt’un modele ulaşana kadar geçtiği yolu izlemek, bazı pratik kuralların nereden geldiğini anlamanı sağlayacak. Aşağıdaki animasyonda 3. bölümün son halindeki prompt’u adım adım modele götürüyoruz.
+
+<Pr01Tokens
+  n={3}
+  label="Parçalardan token’lara"
+  parts={[
+    { k: 'rol', name: 'Rol ve bağlam', color: '#6A3FA3', ink: '#FBF8F2' },
+    { k: 'gorev', name: 'Görev', color: '#D9731F' },
+    { k: 'kisit', name: 'Kısıtlar', color: '#B23A48', ink: '#FBF8F2' },
+    { k: 'ornek', name: 'Örnek', color: '#2C7A51', ink: '#FBF8F2' },
+    { k: 'format', name: 'Çıktı formatı', color: '#C9A227' },
+    { k: 'girdi', name: 'Girdi verisi', color: '#2A5BA8', ink: '#FBF8F2' },
+  ]}
+  cards={[
+    { k: 'rol', text: 'Sen Kekik Mutfak adlı bir online mutfak eşyası mağazasının…' },
+    { k: 'gorev', text: 'Aşağıdaki müşteri mailini oku…' },
+    { k: 'kisit', text: 'Sadece şu kategorileri kullan…' },
+    { k: 'ornek', text: '<ornek> Mail: Dün aldığım tava…' },
+    { k: 'format', text: 'Cevabı sadece şu JSON biçiminde ver…' },
+    { k: 'girdi', text: '<mail> Merhaba, 3 Aralık’ta verdiğim…' },
+  ]}
+  api={{ system: ['rol'], user: ['gorev', 'kisit', 'ornek', 'format', 'girdi'] }}
+  tokens={[
+    { k: 'rol', toks: ['Sen', ' Kek', 'ik', ' M', 'utf', 'ak'], n: 62 },
+    { k: 'gorev', toks: ['A', 'şa', 'ğı', 'daki', ' müş', 'teri'], n: 39 },
+    { k: 'kisit', toks: ['S', 'adece', ' şu', ' kategor', 'ileri', ' kullan'], n: 57 },
+    { k: 'ornek', toks: ['<', 'or', 'nek', '>\n', 'Mail', ':'], n: 63 },
+    { k: 'format', toks: ['C', 'ev', 'abı', ' sadece', ' şu', ' JSON'], n: 42 },
+    { k: 'girdi', toks: ['<', 'mail', '>\n', 'Mer', 'haba', ','], n: 82 },
+  ]}
+  next={'{"'}
+  stages={[
+    'Senin gözünden prompt altı ayrı parçadan oluşuyor. Her parçanın bir adı ve bir görevi var, renkler de onları birbirinden ayırt etmen için.',
+    'API’ye gönderirken parçaları iki yere koyuyoruz. Rol ve bağlam, her istekte aynı kalan system alanına gidiyor. Görev, kısıtlar, örnek, format ve mail ise kullanıcı mesajının içinde gidiyor. Bu ayrımın ayrıntısını PR-03’te göreceğiz.',
+    'Model bu iki alanı ayrı kutular olarak görmüyor. LL-08’de gördüğümüz chat template, her şeyi “burada system konuşuyor” ve “burada kullanıcı konuşuyor” diyen özel işaretlerle tek bir metne diziyor ve sonuna “şimdi sıra asistanda” işaretini koyuyor.',
+    'Bu tek metin, LL-02’de gördüğümüz gibi token’lara bölünüyor. Bu prompt GPT-4o’nun tokenizer’ıyla 345 token tutuyor. Renkler sadece bizim için, çünkü modelin elinde parça adı yok, sadece arka arkaya dizilmiş token’lar var.',
+    'Model bu token’ların hepsine birlikte bakarak tek bir şey yapıyor ve sıradaki token’ı tahmin ediyor. İyi bir prompt, cevabın ilk token’ının {" olmasını, yani cevabın doğrudan JSON ile başlamasını en olası seçenek haline getiriyor.',
+  ]}
+  text={{
+    l0: 'SENİN YAZDIĞIN', l1: 'API İSTEĞİ', l2: 'MODELİN GÖRDÜĞÜ METİN', l3: 'TOKEN’LAR (HER PARÇANIN İLK 6 TOKEN’I)', l4: 'SIRADAKİ TOKEN',
+    sys: 'system', user: 'messages · user', mSys: '<|system|>', mUser: '<|user|>', mAsst: '<|assistant|>',
+    more: '… +{n}', total: 'TOPLAM {n} TOKEN', prev: '← GERİ', play: 'OYNAT ▶', next: 'İLERİ →',
+  }}
+  note="Token’lar ve sayılar gerçek, GPT-4o’nun tokenizer’ından (o200k_base). Claude’un tokenizer’ı aynı metni farklı sayıda token’a bölüyor. <|system|> gibi işaretler temsili; her modelin chat template’i kendi özel token’larını kullanıyor ve bu token’lar sayıma dahil değil."
+/>
+
+Animasyonun son iki adımı bu istasyonun belki de en önemli fikrini taşıyor. Senin için prompt’un bir rolü, bir görevi ve bir örneği var. Model için ise prompt sadece context’e dizilmiş token’lardan oluşuyor ve model bu token’ların hepsine birlikte bakarak bir sonraki token’ı tahmin ediyor. Parçalar modelin içinde ayrı ayrı işlenmiyor ve “bu kısım kısıttır, buna daha çok uy” diye bir etiket taşımıyor. Bir parçanın etkisi tamamen, onu okuyan modelin bu tür metinleri eğitimde nasıl gördüğüne bağlı.
+
+Bu basit gerçekten birkaç pratik sonuç çıkıyor. Birincisi, prompt’taki her token aynı masada yer kaplıyor. LL-10’da gördüğümüz gibi masa sınırlı ve uzun bir prompt hem daha pahalı hem daha yavaş. Bu yüzden her parçayı eklemeden önce “bu parça hangi boşluğu kapatıyor?” diye sormak gerekiyor. İkincisi, parçaların sırası ve sınırları önemli. Model parçaların nerede başlayıp nerede bittiğini sadece metnin kendisinden anlayabildiği için başlıklar, boş satırlar ve `<mail>` gibi etiketler gerçekten işe yarıyor. Bunu PR-09’da ayrıntılı göreceğiz. Üçüncüsü, LL-10’daki “lost in the middle” sonucu prompt’lar için de geçerli. Uzun bir dokümanın ortasına gömülmüş bir talimat gözden kaçabiliyor, bu yüzden uzun veriyi başa ve asıl soruyu sona koymak genellikle daha iyi çalışıyor.
+
+Son bir not da system alanı hakkında. Sohbet ekranında system prompt’u görmüyorsun, ama sohbet uygulamaları her mesajın önüne kendi system prompt’larını koyuyor. Claude’un Projects özelliğine ya da ChatGPT’nin custom instructions alanına yazdığın kalıcı talimatlar da her sohbette modele senin mesajlarınla birlikte iletiliyor, ama context’in tam olarak neresine eklendikleri uygulamadan uygulamaya değişiyor. API ile çalıştığında ise system alanını sen dolduruyorsun. Neyin system’e, neyin kullanıcı mesajına gideceği ve aralarındaki öncelik sırası PR-03’ün konusu.
+
+## 5. Her prompt’a altı parça gerekmez
+
+Bu istasyondan “her prompt altı parçalı olmalı” sonucunu çıkarmanı istemem, çünkü bu doğru olmaz. Anthropic’in kursu da aynı uyarıyı yapıyor ve her prompt’un bu iskeletin bütün parçalarına ihtiyaç duymadığını söylüyor. Kursun önerisi, önce çok parça kullanarak prompt’u çalışır hale getirmek, sonra gereksiz olanları çıkararak sadeleştirmek.
+
+Hangi parçanın gerektiğini belirleyen şey, modelin tahmin etmek zorunda kaldığı boşluklar. “Fransa’nın başkenti neresi?” sorusunda böyle bir boşluk yok, çünkü görev de girdi de soru cümlesinin içinde ve cevabın biçimi önemli değil. Ama bir cevap bir programa gidecekse format parçası zorunlu hale geliyor. Model senin şirketini, okurunu ya da kurallarını bilmiyorsa rol ve bağlam parçası gerekiyor. Model aynı işi her seferinde biraz farklı yapıyorsa örnek eklemek genellikle en hızlı çözüm oluyor. Aşağıdaki liste bu kararı vermene yardım edecek soruları topluyor.
+
+<KeyList
+  items={[
+    { k: 'ROL', t: 'Model kim olduğunu ve neden çalıştığını biliyor mu?', d: 'Senin şirketin, okurun ya da durumun hakkında bilmesi gereken bir şey varsa rol ve bağlam parçası ekle.' },
+    { k: 'GÖREV', t: 'Ne istediğin tek bir anlama mı geliyor?', d: 'Aynı cümleyi bir iş arkadaşına verdiğinde başka bir şey yapabilecekse görevi somut adımlara ve beklenen bilgilere böl.' },
+    { k: 'GİRDİ', t: 'Veri talimattan ayrılmış mı?', d: 'Model mailin nerede başlayıp bittiğini görebilmeli. Veri uzunsa ya da her istekte değişiyorsa etiketlerle sar.' },
+    { k: 'ÖRNEK', t: 'Çıktı her seferinde biraz farklı mı?', d: 'Tarifle anlatamadığın bir biçim ya da ton varsa bir iki örnek göster. Örneklerin kopyalanacağını unutma.' },
+    { k: 'FORMAT', t: 'Cevabı bir program mı okuyacak?', d: 'Okuyacaksa biçimi kesin olarak yaz. Mümkünse prompt’la rica etmek yerine şemayla zorla (PR-10).' },
+    { k: 'KISIT', t: 'Modelin uydurabileceği bir alan var mı?', d: 'Seçenekleri sınırla ve emin olmadığında bunu söyleyebileceği bir çıkış yolu bırak.' },
+  ]}
+/>
+
+<Callout type="hata">
+Sık yapılan hata, iyi bir prompt yazmayı “sihirli kelimeler” bulmak olarak görmek. İnternette “şu cümleyi ekle, cevaplar iki kat iyileşsin” gibi kalıplar çok dolaşıyor, ama bir prompt’u iyileştiren şey çoğu zaman eksik bilginin tamamlanması. 3. bölümdeki animasyonda hiçbir adımda sihirli bir kelime kullanmadık. Sadece kafamızdaki bilgiyi, yani kategorileri, amacı, biçimi ve sınırları masaya koyduk. Bir prompt’u değiştirdiğinde gerçekten iyileşip iyileşmediğini de bir test setiyle ölçmek gerekiyor. Bunu PR-18 ve PR-19’da yapacağız.
+</Callout>
+
+## 6. Hattın haritası
+
+Bu istasyonda altı parçayı sadece tanıttık ve her birinin derinliği hattın sonraki istasyonlarında. Aşağıdaki haritada bir parça seçtiğinde onu derinleştiren istasyonlar vurgulanıyor. Altı parçanın yanında hattın ikinci yarısını oluşturan üç grup daha var. Bunlar birden fazla çağrıyı birleştiren teknikler, prompt’u ölçme ve güvenlik konuları ve hattın son dersi olan context engineering. İstasyon kutularına tıklayarak o istasyona gidebilirsin.
+
+<Pr01Map
+  n={4}
+  label="Prompt & Context hattının haritası"
+  filters={[
+    { k: 'rol', name: 'Rol ve bağlam', color: '#6A3FA3', ink: '#FBF8F2', codes: ['PR-03', 'PR-04', 'PR-11'], say: 'Rol ve bağlam parçası üç istasyonda derinleşiyor. System prompt’un nereye yazıldığını ve nasıl çalıştığını PR-03’te, “sen deneyimli bir X’sin” demenin gerçekte ne işe yaradığını PR-04’te, modele ihtiyaç duyduğu arka plan bilgisini vermeyi PR-11’de görüyoruz.' },
+    { k: 'gorev', name: 'Görev', color: '#D9731F', codes: ['PR-02', 'PR-05', 'PR-07'], say: 'Görev parçası için önce açık ve ölçülebilir talimat yazmayı PR-02’de öğreniyoruz. Sonra örnek vermeden istemenin ne zaman yettiğini PR-05’te, modeli adım adım düşündürmeyi PR-07’de görüyoruz.' },
+    { k: 'kisit', name: 'Kısıtlar', color: '#B23A48', ink: '#FBF8F2', codes: ['PR-12', 'PR-02'], say: 'Uzunluk, ton, kapsam ve “bilmiyorsan bilmiyorum de” izni gibi sınırları PR-12’de açıyoruz. Olumsuz cümleler yerine ne yapılacağını söylemenin neden daha iyi çalıştığına ise PR-02’de bakıyoruz.' },
+    { k: 'ornek', name: 'Örnek', color: '#2C7A51', ink: '#FBF8F2', codes: ['PR-06', 'PR-08'], say: 'Örneklerin sayısını, çeşitliliğini, sırasını ve modelin onları nasıl kopyaladığını PR-06’da görüyoruz. Örnekleri de içeren tekrar kullanılabilir prompt şablonları PR-08’in konusu.' },
+    { k: 'format', name: 'Çıktı formatı', color: '#C9A227', codes: ['PR-10'], say: 'Şemaya uyan JSON almayı, structured outputs ile şemayı zorlamayı ve bozuk çıktıyı yakalayıp yeniden denemeyi PR-10’da adım adım kuruyoruz.' },
+    { k: 'girdi', name: 'Girdi verisi', color: '#2A5BA8', ink: '#FBF8F2', codes: ['PR-09', 'PR-11', 'PR-17'], say: 'Veriyi etiketlerle talimattan ayırmayı PR-09’da, modele doğru belgeyi vermeyi PR-11’de görüyoruz. Verinin içine gizlenmiş talimatların yarattığı tehlike, yani prompt injection, PR-17’nin konusu.' },
+    { k: 'akis', name: 'Birden fazla çağrı', color: '#4A4458', ink: '#FBF8F2', codes: ['PR-13', 'PR-14', 'PR-15', 'PR-16'], say: 'Tek bir prompt’un yetmediği yerde birden fazla çağrıyı birleştiren teknikler. İşi adımlara bölmeyi PR-13’te, aynı soruyu birkaç kez sorup oylamayı PR-14’te, araç kullanan düşünme döngüsünü PR-15’te ve çıktıdaki rastgeleliği işe göre ayarlamayı PR-16’da görüyoruz.' },
+    { k: 'olc', name: 'Test ve güvenlik', color: '#8C6D46', ink: '#FBF8F2', codes: ['PR-17', 'PR-18', 'PR-19', 'PR-21'], say: 'Prompt’un gerçekten işe yarayıp yaramadığını ölçmek ve kötü niyetli girdiye karşı denemek. İyileştirme döngüsünü PR-18’de, değerlendirmeyi PR-19’da, injection’ı PR-17’de, hepsini birleştiren mini projeyi PR-21’de yapıyoruz.' },
+    { k: 'ctx', name: 'Context', color: '#1B1530', ink: '#FBF8F2', codes: ['PR-20'], say: 'Hattın son dersi. Prompt’u tek bir metin olarak düşünmeyi bırakıp context window’a giren her şeyi, yani sohbet geçmişini, araç çıktılarını, dokümanları ve belleği birlikte tasarlıyoruz. PR-20, LL-10’daki masa fikrinin üzerine kuruluyor.' },
+  ]}
+  stations={[
+    { code: 'PR-02', name: 'Net talimat', href: '/llm-hatti/pr/pr-02/' },
+    { code: 'PR-03', name: 'System prompt', href: '/llm-hatti/pr/pr-03/' },
+    { code: 'PR-04', name: 'Rol verme', href: '/llm-hatti/pr/pr-04/' },
+    { code: 'PR-05', name: 'Zero-shot', href: '/llm-hatti/pr/pr-05/' },
+    { code: 'PR-06', name: 'Few-shot', href: '/llm-hatti/pr/pr-06/' },
+    { code: 'PR-07', name: 'Chain-of-thought', href: '/llm-hatti/pr/pr-07/' },
+    { code: 'PR-08', name: 'Şablonlar', href: '/llm-hatti/pr/pr-08/' },
+    { code: 'PR-09', name: 'Ayraçlar', href: '/llm-hatti/pr/pr-09/' },
+    { code: 'PR-10', name: 'JSON çıktı', href: '/llm-hatti/pr/pr-10/' },
+    { code: 'PR-11', name: 'Bağlam vermek', href: '/llm-hatti/pr/pr-11/' },
+    { code: 'PR-12', name: 'Kısıtlar', href: '/llm-hatti/pr/pr-12/' },
+    { code: 'PR-13', name: 'Prompt chaining', href: '/llm-hatti/pr/pr-13/' },
+    { code: 'PR-14', name: 'Self-consistency', href: '/llm-hatti/pr/pr-14/' },
+    { code: 'PR-15', name: 'ReAct', href: '/llm-hatti/pr/pr-15/' },
+    { code: 'PR-16', name: 'Temperature', href: '/llm-hatti/pr/pr-16/' },
+    { code: 'PR-17', name: 'Prompt injection', href: '/llm-hatti/pr/pr-17/' },
+    { code: 'PR-18', name: 'Dene, iyileştir', href: '/llm-hatti/pr/pr-18/' },
+    { code: 'PR-19', name: 'Değerlendirme', href: '/llm-hatti/pr/pr-19/' },
+    { code: 'PR-20', name: 'Context engineering', href: '/llm-hatti/pr/pr-20/' },
+    { code: 'PR-21', name: 'Mini proje', href: '/llm-hatti/pr/pr-21/' },
+  ]}
+  text={{ all: 'HEPSİ', hint: 'Bir parça ya da grup seç, onu derinleştiren istasyonlar vurgulanacak.' }}
+/>
+
+Haritayı okurken bir şeyi aklında tut. Hattın ilk yarısı, yani PR-02’den PR-12’ye kadar olan istasyonlar, tek bir prompt’u daha iyi yazmakla ilgili ve hepsini her gün kullandığın sohbet ekranında uygulayabilirsin. İkinci yarısı ise modeli bir uygulamanın içinde kullanmaya başladığında önem kazanıyor. Orada artık tek bir prompt’u değil, birbirine bağlanan çağrıları, test setlerini ve sonunda modelin masasına giren her şeyi tasarlıyorsun. Hattın neden context engineering ile bittiği de buradan anlaşılıyor, çünkü tek bir prompt yazmak masanın küçük bir köşesini düzenlemek demek ve son istasyonda masanın tamamına bakacağız.
+
+## 7. Kendin dene
+
+Bu bölümde iki deney var. İlki için kod bilmen gerekmiyor, bir sohbet ekranı yeterli. İkincisi ise prompt’u parçalardan kuran, her parçanın kaç token tuttuğunu ölçen ve istersen Claude’a gönderen küçük bir Python script’i.
+
+**Sohbet ekranında.** Claude, ChatGPT ya da Gemini’de yeni bir sohbet aç ve 1. bölümdeki kötü prompt’u olduğu gibi gönder. Sonra yeni bir sohbet açıp Şekil 1’deki altı parçalı prompt’u gönder. İki cevabı yan yana koy ve kendine şu soruları sor. Kategori listeden mi geldi? Cevap kopyalanıp bir tabloya yapıştırılabilir mi? Aynı prompt’u bir kez daha gönderdiğinde biçim aynı kalıyor mu? Ardından altı parçalı prompt’tan sadece örnek parçasını çıkarıp tekrar dene ve neyin değiştiğine bak. Bir parçayı çıkarıp sonucu izlemek, o parçanın gerçekte ne işe yaradığını görmenin en hızlı yolu.
+
+**Python ile.** Aşağıdaki script’in ilk yarısı API anahtarı gerektirmiyor ve doğrudan çalışıyor. Prompt’u altı parçadan kuruyor ve her parçanın kaç token tuttuğunu ölçüyor. İkinci yarısı ise `GONDER = True` yaptığında aynı prompt’u Anthropic SDK ile Claude’a gönderiyor. Rol ve bağlam system alanına, geri kalan parçalar kullanıcı mesajına gidiyor, yani Şekil 3’ün ikinci adımı kodda da aynen yer alıyor.
+
+```python title="prompt_anatomisi.py"
+# pip install tiktoken anthropic
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")   # GPT-4o’nun tokenizer’ı (LL-02)
+
+parcalar = {
+    "rol": "Sen Kekik Mutfak adlı bir online mutfak eşyası mağazasının müşteri destek ekibindesin. "
+           "Gelen mailleri okuyup doğru ekibe yönlendiriyoruz; senin verdiğin etiket, mailin hangi ekibin önüne düşeceğini belirliyor.",
+    "gorev": "Aşağıdaki müşteri mailini oku. Maili tek bir kategoriye ata, aciliyetini belirle "
+             "ve müşterinin ne istediğini tek cümleyle özetle.",
+    "kisitlar": "Sadece şu kategorileri kullan: kargo, iade, ödeme, ürün_sorusu, diğer. "
+                "Mail birden fazla konuya değiniyorsa müşterinin asıl istediği konuyu seç. "
+                "Emin değilsen “diğer” de, yeni kategori uydurma.",
+    "ornek": "<ornek>\nMail: Dün aldığım tava kutudan çizik çıktı, değiştirmek istiyorum.\n"
+             "Cevap: {\"kategori\": \"iade\", \"aciliyet\": \"orta\", \"ozet\": \"Müşteri çizik gelen tavayı değiştirmek istiyor.\"}\n</ornek>",
+    "format": "Cevabı sadece şu JSON biçiminde ver, başka hiçbir şey yazma:\n"
+              "{\"kategori\": \"...\", \"aciliyet\": \"düşük | orta | yüksek\", \"ozet\": \"...\"}",
+    "girdi": "<mail>\nMerhaba, 3 Aralık’ta verdiğim 48213 numaralı siparişim hâlâ gelmedi. "
+             "Kargo takipte 5 gündür “transfer merkezinde” yazıyor. Cumartesi annemin doğum günü, "
+             "hediye olarak almıştım. Yetişmeyecekse iptal edip paramı geri almak istiyorum.\n</mail>",
+}
+
+# 1) Her parça kaç token? (API anahtarı gerekmiyor)
+toplam = 0
+for ad, metin in parcalar.items():
+    ids = enc.encode(metin)
+    toplam += len(ids)
+    print(f"{ad:<9} {len(ids):>4} token   ilk 6: {[enc.decode([i]) for i in ids[:6]]}")
+print("toplam:", toplam, "token")
+print("kötü prompt:", len(enc.encode("Bu maili sınıflandır: " + parcalar["girdi"])), "token")
+
+# 2) Aynı prompt’u Claude’a gönder (API anahtarı ya da `ant auth login` gerekiyor)
+GONDER = False
+MODEL = "claude-sonnet-5-6"   # Aralık 2026’da kontrol edildi; güncel adı dokümandan doğrula
+
+if GONDER:
+    import anthropic
+    client = anthropic.Anthropic()
+    kullanici = "\n\n".join(parcalar[k] for k in ["gorev", "kisitlar", "ornek", "format", "girdi"])
+    cevap = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        system=parcalar["rol"],                               # rol ve bağlam → system
+        messages=[{"role": "user", "content": kullanici}],    # geri kalan her şey → user
+    )
+    print("".join(b.text for b in cevap.content if b.type == "text"))
+```
+
+Script’in ilk yarısını çalıştırdığında şu sayıları göreceksin. Rol ve bağlam 62, görev 39, kısıtlar 57, örnek 63, format 42 ve mail 82 token tutuyor, yani toplam 345 token. Kötü prompt ise 89 token. Token listelerine bakarsan Türkçe kelimelerin sık sık bölündüğünü göreceksin, örneğin “Aşağıdaki” kelimesi “A”, “şa”, “ğı” ve “daki” diye dört parçaya ayrılıyor. LL-02’de gördüğümüz gibi Türkçe metinler aynı içerikteki İngilizce metinlerden daha fazla token tutuyor. Bu sayılar GPT-4o’nun tokenizer’ına ait ve Claude’un tokenizer’ı aynı metni farklı sayıda token’a bölüyor. Claude için kesin sayıyı Anthropic’in token sayma API’siyle (`client.messages.count_tokens`) öğrenebilirsin.
+
+İkinci yarıyı çalıştırırsan cevabın Şekil 2’nin son karesindeki gibi tek bir JSON satırı olmasını bekleyebilirsin. Sonra `parcalar` sözlüğünden bir parçayı silip script’i tekrar çalıştır ve cevabın nasıl değiştiğini gözle. Kodda cevabın sadece `text` türündeki bloklarını birleştirdiğimize dikkat et. Güncel Claude modelleri cevabın içinde düşünme (thinking) blokları da döndürebiliyor ve bu konuyu PR-07’de açacağız. OpenAI SDK’sında da yapı benzer, sadece rol ve bağlam parçası genellikle `developer` rolündeki bir mesaja ya da `instructions` alanına yazılıyor.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: '“Bu maili sınıflandır” prompt’una gelen cevap neden uydurma bir kategori içeriyor?', a: 'Model hangi kategorilerin olduğunu bilmiyor. LL-06’da gördüğümüz gibi önündeki metne bakarak en olası devamı seçiyor ve eksik bilgiyi eğitimde sık gördüğü kalıplarla dolduruyor. Kategori listesi prompt’ta olmadığı için kendi kategorisini uyduruyor.' },
+    { q: 'Bu istasyondaki altı parça hangileri ve her biri hangi soruya cevap veriyor?', a: 'Rol ve bağlam modelin kim olduğunu ve hangi durumda çalıştığını, görev ondan ne istendiğini, girdi verisi üzerinde çalışacağı malzemeyi, örnek iyi bir cevabın neye benzediğini, çıktı formatı cevabın biçimini, kısıtlar ise cevabın sınırlarını söylüyor.' },
+    { q: 'Şekil 2’de örnek eklenince çıktının başına “Cevap:” kelimesi geldi. Bu neyi gösteriyor?', a: 'Modelin örnekleri bir kalıp gibi kopyaladığını gösteriyor. Örnekler çok güçlü bir ipucu ve biçimlerinin, hatta fazlalıklarının bile kopyalanabileceği hesaba katılarak seçilmeleri gerekiyor. Bu fazlalığı açık bir çıktı formatı talimatı temizledi.' },
+    { q: 'Model, prompt’taki kısıtlar parçasını diğer parçalardan ayrı bir şey olarak mı işliyor?', a: 'Hayır. Model için bütün prompt, chat template ile tek bir metne dizilmiş token’lardan oluşuyor. Parçaların etiketi ya da öncelik işareti yok. Bir parçanın etkisi, metindeki ifadesine ve modelin bu tür metinleri eğitimde nasıl gördüğüne bağlı.' },
+    { q: 'API’de rol ve bağlam parçası genellikle nereye yazılıyor, geri kalan parçalar nereye?', a: 'Rol ve bağlam her istekte aynı kalan system alanına yazılıyor. Görev, kısıtlar, örnek, format ve değişen girdi verisi ise kullanıcı mesajının içinde gidiyor. Ayrıntısı PR-03’te.' },
+    { q: 'Maili <mail> etiketleriyle sarmak neden işe yarıyor?', a: 'Model parçaların nerede başlayıp bittiğini sadece metnin kendisinden anlayabiliyor. Etiketler talimatın nerede bitip verinin nerede başladığını açıkça gösteriyor ve her istekte değişen kısmı sabit kısımdan ayırıyor. Ayrıntısı PR-09’da.' },
+    { q: '“Fransa’nın başkenti neresi?” sorusu için altı parçalı bir prompt yazmak gerekir mi?', a: 'Gerekmez. Görev ve girdi zaten soru cümlesinin içinde ve cevabın biçimi önemli değil, yani modelin tahmin etmesi gereken bir boşluk yok. Bir parçayı eklemenin ölçütü, modelin tahmin etmek zorunda kaldığı bir boşluğu kapatıp kapatmadığı.' },
+    { q: 'Prompt 89 token’dan 345 token’a çıktı. Bu fazladan token’ların bir bedeli var mı?', a: 'Var. LL-10’da gördüğümüz gibi her token aynı masada yer kaplıyor ve uzun prompt’lar daha pahalı ve daha yavaş. Bu yüzden her parça, kapattığı boşluk bu bedele değdiği için orada olmalı.' },
+  ]}
+/>

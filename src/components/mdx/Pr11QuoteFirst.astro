@@ -1,0 +1,142 @@
+---
+// PR-11 · Önce alıntı, sonra cevap. Aşamalar: 0 doküman + soru, 1 alıntılar, 2 kaynaklı cevap, 3 kontrol (her iddia bir alıntıya bağlı mı), 4+ özet.
+// answer: { t, src?: number } parçaları; src, doc dizisindeki cümlenin sırası (0’dan). src’si olmayan parça kontrolde işaretlenir.
+// Bütün metinler props’tan gelir.
+import Figure from './Figure.astro';
+
+interface Seg { t: string; src?: number }
+interface Props {
+  n?: number;
+  label?: string;
+  doc: string[];
+  question: string;
+  quotes: number[];
+  answer: Seg[];
+  stages: string[];
+  text: { doc: string; q: string; quotes: string; answer: string; ok: string; bad: string; prev: string; play: string; next: string; pause?: string };
+  note?: string;
+}
+const { n, label, doc, question, quotes, answer, stages, text, note } = Astro.props;
+const data = JSON.stringify({ stages, pause: text.pause ?? '❚❚' });
+---
+
+<air-p11-quote data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p11q-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p11q-grid" data-stage="0">
+      <div class="p11q-panel">
+        <span class="p11q-k">{text.doc}</span>
+        <ol class="p11q-doc">
+          {doc.map((s, i) => <li class={quotes.includes(i) ? 'q' : ''}><span class="no">[{i + 1}]</span> {s}</li>)}
+        </ol>
+        <p class="p11q-q"><span class="p11q-k">{text.q}</span>{question}</p>
+      </div>
+      <div class="p11q-side">
+        <div class="p11q-panel p11q-sec" data-s="1">
+          <span class="p11q-k">{text.quotes}</span>
+          <ul class="p11q-quotes">
+            {quotes.map((i) => <li><span class="no">[{i + 1}]</span> “{doc[i]}”</li>)}
+          </ul>
+        </div>
+        <div class="p11q-panel p11q-sec" data-s="2">
+          <span class="p11q-k">{text.answer}</span>
+          <p class="p11q-ans">
+            {answer.map((a) => (
+              <span class={`seg ${a.src === undefined ? 'nosrc' : 'src'}`}>
+                {a.t}{a.src !== undefined && <span class="ref">[{a.src + 1}]</span>}
+                <span class="chk" aria-hidden="true">{a.src === undefined ? '✗' : '✓'}</span>
+              </span>
+            ))}
+          </p>
+          <p class="p11q-legend"><span class="ok">✓ {text.ok}</span> <span class="bad">✗ {text.bad}</span></p>
+        </div>
+      </div>
+    </div>
+    <div class="p11q-foot">
+      <span class="p11q-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="p11q-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p11q-note">{note}</p>}
+  </Figure>
+</air-p11-quote>
+
+<script>
+  class AirP11Quote extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { stages, pause } = JSON.parse(this.dataset.demo!) as { stages: string[]; pause: string };
+      const grid = this.querySelector<HTMLElement>('.p11q-grid')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        grid.dataset.stage = String(Math.min(i, 3));
+        this.querySelectorAll<HTMLElement>('[data-s]').forEach((el) => el.classList.toggle('on', Number(el.dataset.s) <= i));
+        cap.textContent = stages[i];
+        dots.forEach((x, j) => x.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = pause;
+        this.timer = window.setInterval(() => {
+          if (this.i >= stages.length - 1) return stop();
+          show(this.i + 1);
+        }, 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-p11-quote', AirP11Quote);
+</script>
+
+<style>
+  .p11q-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p11q-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p11q-ctl .go { background: var(--ink); color: var(--cream); }
+  .p11q-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 8px; }
+  .p11q-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .p11q-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .p11q-panel { border: 2px solid var(--ink); background: var(--paper); padding: 12px 14px; min-width: 0; }
+  .p11q-sec { opacity: 0.16; transition: opacity 0.5s; }
+  .p11q-sec.on { opacity: 1; }
+  .p11q-doc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .p11q-doc li { margin: 0; font-size: 14px; line-height: 1.45; padding: 3px 6px; transition: background 0.5s; }
+  .no { font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .p11q-grid:not([data-stage='0']) .p11q-doc li.q { background: rgba(44, 122, 81, 0.18); }
+  .p11q-q { margin: 12px 0 0; border-top: 2px dashed var(--ink); padding-top: 10px; font-size: 15px; font-weight: 600; line-height: 1.45; }
+  .p11q-quotes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .p11q-quotes li { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
+  .p11q-ans { margin: 0; font-size: 15px; line-height: 1.65; }
+  .p11q-ans .seg { transition: background 0.5s; padding: 1px 0; }
+  .p11q-ans .ref { font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: #2C7A51; margin: 0 2px; }
+  .p11q-ans .chk { display: none; font-family: var(--font-mono); font-size: 12px; font-weight: 700; margin-right: 4px; }
+  .p11q-grid[data-stage='3'] .p11q-ans .chk { display: inline; }
+  .p11q-grid[data-stage='3'] .p11q-ans .src { background: rgba(44, 122, 81, 0.14); }
+  .p11q-grid[data-stage='3'] .p11q-ans .src .chk { color: #2C7A51; }
+  .p11q-grid[data-stage='3'] .p11q-ans .nosrc { background: rgba(106, 63, 163, 0.22); }
+  .p11q-grid[data-stage='3'] .p11q-ans .nosrc .chk { color: #6A3FA3; }
+  .p11q-legend { display: none; margin: 10px 0 0; font-family: var(--font-mono); font-size: 11px; gap: 14px; flex-wrap: wrap; }
+  .p11q-grid[data-stage='3'] .p11q-legend { display: flex; }
+  .p11q-legend .ok { color: #2C7A51; }
+  .p11q-legend .bad { color: #6A3FA3; }
+  .p11q-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p11q-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p11q-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p11q-dots :global(i.on) { background: #2C7A51; }
+  .p11q-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p11q-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 720px) { .p11q-grid { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .p11q-sec, .p11q-doc li, .p11q-ans .seg { transition: none; } }
+</style>

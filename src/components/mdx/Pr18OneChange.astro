@@ -1,0 +1,126 @@
+---
+// PR-18: "Tek seferde bir değişiklik" deneyi. Üç aday değişiklik açılıp kapatılabilir; her kombinasyon için
+// aynı test setindeki (temsili) skor ve o kombinasyonu anlatan bir cümle gösterilir.
+// İLERİ düğmesi `tour` dizisindeki kombinasyonları sırayla gezer.
+//   changes: { k: 'A', t, d }   scores / says: kombinasyon anahtarı ('' | 'A' | 'AB' | 'ABC' …, alfabetik)
+//   text: { prev, next, score, base, delta }   score: "{s}/{n}"
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  base: number;
+  total: number;
+  changes: { k: string; t: string; d: string }[];
+  scores: Record<string, number>;
+  says: Record<string, string>;
+  tour: string[];
+  text: { prev: string; next: string; score: string; base: string; delta: string };
+  note?: string;
+}
+const { n, label, base, total, changes, scores, says, tour, text, note } = Astro.props;
+const data = JSON.stringify({ base, total, scores, says, tour, text });
+---
+
+<pr18-one-change data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p18c-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+    <div class="p18c-tg">
+      {changes.map((c) => (
+        <button type="button" class="p18c-t" data-k={c.k} aria-pressed="false">
+          <span class="p18c-box" aria-hidden="true"></span>
+          <span class="p18c-k">{c.k}</span>
+          <span class="p18c-txt"><b>{c.t}</b> {c.d}</span>
+        </button>
+      ))}
+    </div>
+    <div class="p18c-score">
+      <div class="p18c-num"><span data-score></span><span class="p18c-delta" data-delta></span></div>
+      <div class="p18c-track">
+        <span class="p18c-fill" data-fill></span>
+        <span class="p18c-base" style={`left:${(base / total) * 100}%`}><i>{text.base}</i></span>
+      </div>
+      <div class="p18c-cells" data-cells>{Array.from({ length: total }, () => <i></i>)}</div>
+    </div>
+    <p class="p18c-say" data-say aria-live="polite"></p>
+    {note && <p class="p18c-note">{note}</p>}
+  </Figure>
+</pr18-one-change>
+
+<script>
+  class Pr18OneChange extends HTMLElement {
+    t = 0;
+    connectedCallback() {
+      const { base, total, scores, says, tour, text } = JSON.parse(this.dataset.demo!) as {
+        base: number; total: number; scores: Record<string, number>; says: Record<string, string>; tour: string[]; text: Record<string, string>;
+      };
+      const lang = document.documentElement.lang || 'tr';
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('.p18c-t')];
+      const cells = [...this.querySelectorAll<HTMLElement>('[data-cells] i')];
+      const $ = (s: string) => this.querySelector<HTMLElement>(s)!;
+      const on = new Set<string>();
+      const render = () => {
+        const key = [...on].sort().join('');
+        const s = scores[key] ?? base;
+        btns.forEach((b) => b.setAttribute('aria-pressed', String(on.has(b.dataset.k!))));
+        $('[data-score]').textContent = text.score.replace('{s}', s.toLocaleString(lang)).replace('{n}', total.toLocaleString(lang));
+        const d = s - base;
+        const ds = d === 0 ? '±0' : (d > 0 ? '+' : '−') + Math.abs(d).toLocaleString(lang);
+        const del = $('[data-delta]');
+        del.textContent = key ? `${text.delta} ${ds}` : '';
+        del.className = 'p18c-delta' + (d > 0 ? ' up' : d < 0 ? ' down' : '');
+        $('[data-fill]').style.width = `${(s / total) * 100}%`;
+        cells.forEach((c, j) => { c.className = j < s ? 'ok' : 'bad'; });
+        $('[data-say]').textContent = says[key] ?? '';
+      };
+      const go = (i: number) => {
+        this.t = (i + tour.length) % tour.length;
+        on.clear();
+        tour[this.t].split('').forEach((k) => on.add(k));
+        render();
+      };
+      btns.forEach((b) => b.addEventListener('click', () => {
+        const k = b.dataset.k!;
+        on.has(k) ? on.delete(k) : on.add(k);
+        render();
+      }));
+      this.querySelector('[data-prev]')!.addEventListener('click', () => go(this.t - 1));
+      this.querySelector('[data-next]')!.addEventListener('click', () => go(this.t + 1));
+      go(0);
+    }
+  }
+  customElements.define('pr18-one-change', Pr18OneChange);
+</script>
+
+<style>
+  .p18c-ctl { display: flex; gap: 6px; }
+  .p18c-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p18c-ctl .go { background: var(--ink); color: var(--cream); }
+  .p18c-tg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .p18c-t { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; align-items: start; text-align: left; border: 2px solid var(--ink); background: var(--paper); padding: 10px; cursor: pointer; color: var(--ink); font-size: 13px; line-height: 1.4; transition: background 0.3s; }
+  .p18c-t[aria-pressed="true"] { background: var(--lavender); }
+  .p18c-box { width: 16px; height: 16px; border: 2px solid var(--ink); margin-top: 1px; background: var(--paper); }
+  .p18c-t[aria-pressed="true"] .p18c-box { background: var(--pr); box-shadow: inset 0 0 0 2px var(--paper); }
+  .p18c-k { font-family: var(--font-mono); font-weight: 700; font-size: 13px; }
+  .p18c-txt b { margin-right: 4px; }
+  .p18c-score { display: flex; flex-direction: column; gap: 8px; }
+  .p18c-num { display: flex; align-items: baseline; gap: 12px; font-family: var(--font-mono); font-weight: 700; font-size: 26px; }
+  .p18c-delta { font-size: 14px; padding: 2px 8px; background: var(--lavender); }
+  .p18c-delta:empty { display: none; }
+  .p18c-delta.up { background: #2C7A51; color: #FBF8F2; }
+  .p18c-delta.down { background: #B8323F; color: #FBF8F2; }
+  .p18c-track { position: relative; height: 20px; border: 2px solid var(--ink); background: var(--cream); margin-bottom: 16px; }
+  .p18c-fill { display: block; height: 100%; background: var(--pr); width: 0; transition: width 0.6s; }
+  .p18c-base { position: absolute; top: -6px; bottom: -6px; width: 0; border-left: 3px dashed var(--ink); }
+  .p18c-base i { position: absolute; top: 100%; left: 0; transform: translateX(-50%); margin-top: 2px; font-style: normal; font-family: var(--font-mono); font-size: 10px; font-weight: 700; white-space: nowrap; }
+  .p18c-cells { display: flex; flex-wrap: wrap; gap: 4px; }
+  .p18c-cells i { width: 16px; height: 16px; border: 2px solid var(--ink); display: inline-block; background: var(--paper); transition: background 0.4s; }
+  .p18c-cells :global(i.ok) { background: #2C7A51; }
+  .p18c-cells :global(i.bad) { background: #B8323F; }
+  .p18c-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; padding-left: 12px; border-left: 3px solid var(--ll); }
+  .p18c-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) { .p18c-num { font-size: 22px; } }
+</style>

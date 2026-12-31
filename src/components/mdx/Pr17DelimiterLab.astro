@@ -1,0 +1,82 @@
+---
+// PR-17 · Aynı zararlı e-posta, farklı prompt düzenleri. Bir düzen seç; modele giden
+// prompt satır satır görünür, altta o düzenin neyi düzelttiği ve neyi düzeltmediği anlatılır.
+//   variants: { w: düğme adı, lines: [{ t, k? }], lvl: 0–3 (temsili koruma), verdict: kısa etiket, say: tam cümleli anlatım }
+//   k: 'sys' (geliştirici talimatı) | 'data' (güvenilmeyen veri) | 'bad' (verinin içindeki talimat) | 'mark' (ayraç / işaret)
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  variants: { w: string; lines: { t: string; k?: 'sys' | 'data' | 'bad' | 'mark' }[]; lvl: number; verdict: string; say: string }[];
+  text: { pick: string; prompt: string; guard: string };
+  note?: string;
+}
+const { n, label, variants, text, note } = Astro.props;
+---
+
+<pr17-delimiter-lab>
+  <Figure n={n} label={label}>
+    <div class="p17d-pick">
+      <span class="p17d-k">{text.pick}</span>
+      <div class="p17d-btns">
+        {variants.map((v, i) => (<button type="button" data-v={i} class={i === 0 ? 'on' : ''}>{v.w}</button>))}
+      </div>
+    </div>
+
+    {variants.map((v, i) => (
+      <div class={`p17d-panel ${i === 0 ? '' : 'p17d-hide'}`} data-panel={i}>
+        <div class="p17d-promptwrap">
+          <span class="p17d-k">{text.prompt}</span>
+          <ol class="p17d-prompt">
+            {v.lines.map((l) => (<li class={l.k ?? 'sys'}>{l.t || ' '}</li>))}
+          </ol>
+        </div>
+        <div class="p17d-meter">
+          <span class="p17d-k">{text.guard}</span>
+          <span class="p17d-bars" aria-hidden="true">{[1, 2, 3].map((b) => <i class={b <= v.lvl ? 'on' : ''}></i>)}</span>
+          <b>{v.verdict}</b>
+        </div>
+        <p class="p17d-say" aria-live="polite">{v.say}</p>
+      </div>
+    ))}
+    {note && <p class="p17d-note">{note}</p>}
+  </Figure>
+</pr17-delimiter-lab>
+
+<script>
+  class Pr17DelimiterLab extends HTMLElement {
+    connectedCallback() {
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-v]')];
+      const panels = [...this.querySelectorAll<HTMLElement>('[data-panel]')];
+      btns.forEach((b, i) => b.addEventListener('click', () => {
+        btns.forEach((x, k) => x.classList.toggle('on', k === i));
+        panels.forEach((p, k) => p.classList.toggle('p17d-hide', k !== i));
+      }));
+    }
+  }
+  customElements.define('pr17-delimiter-lab', Pr17DelimiterLab);
+</script>
+
+<style>
+  .p17d-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p17d-hide { display: none !important; }
+  .p17d-pick { display: flex; flex-direction: column; gap: 8px; }
+  .p17d-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p17d-btns button { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; cursor: pointer; }
+  .p17d-btns :global(button.on) { background: var(--ink); color: var(--cream); }
+  .p17d-panel { display: flex; flex-direction: column; gap: 14px; }
+  .p17d-promptwrap { display: flex; flex-direction: column; gap: 6px; }
+  .p17d-prompt { list-style: none; margin: 0; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); display: flex; flex-direction: column; gap: 2px; }
+  .p17d-prompt li { margin: 0; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; padding: 1px 6px; border-left: 4px solid transparent; }
+  .p17d-prompt li.data { background: #FBE3CF; border-left-color: #c9a88a; }
+  .p17d-prompt li.bad { background: #FBE3CF; border-left-color: var(--ll); font-weight: 700; }
+  .p17d-prompt li.mark { color: #6A3FA3; font-weight: 700; }
+  .p17d-meter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .p17d-bars { display: flex; gap: 4px; }
+  .p17d-bars i { width: 22px; height: 12px; border: 2px solid var(--ink); display: inline-block; background: var(--paper); }
+  .p17d-bars i.on { background: var(--ll); }
+  .p17d-meter b { font-family: var(--font-mono); font-size: 12px; }
+  .p17d-say { margin: 0; font-size: 15px; line-height: 1.6; border-top: 2px solid var(--ink); padding-top: 14px; }
+  .p17d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

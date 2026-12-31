@@ -1,0 +1,108 @@
+---
+// PR-05 · "Zero-shot yeter mi?" karar akışı. Evet/Hayır cevaplarıyla bir sonraki soruya ya da bir öneriye gidilir.
+// Cevaplanan sorular üstte iz olarak kalır, böylece okur yolunu görür.
+//   start: ilk düğümün id’si
+//   nodes: { id: { q, yes, no } | { r, tag } }  q: soru, r: öneri metni, tag: kısa etiket (ör. "PR-06")
+//   text: { yes, no, restart, result }
+import Figure from './Figure.astro';
+
+type Node = { q: string; yes: string; no: string } | { r: string; tag: string };
+interface Props {
+  n?: number;
+  label?: string;
+  start: string;
+  nodes: Record<string, Node>;
+  text: { yes: string; no: string; restart: string; result: string };
+  note?: string;
+}
+const { n, label, start, nodes, text, note } = Astro.props;
+const data = JSON.stringify({ start, nodes, text });
+---
+
+<pr05-decide data-demo={data}>
+  <Figure n={n} label={label}>
+    <ol class="p5d-trail" data-trail></ol>
+    <div class="p5d-card" data-card>
+      <p class="p5d-q" data-q aria-live="polite"></p>
+      <div class="p5d-btns" data-btns>
+        <button type="button" data-yes>{text.yes}</button>
+        <button type="button" data-no>{text.no}</button>
+      </div>
+      <button type="button" class="p5d-restart" data-restart>{text.restart}</button>
+    </div>
+    {note && <p class="p5d-note">{note}</p>}
+  </Figure>
+</pr05-decide>
+
+<script>
+  type Node = { q?: string; yes?: string; no?: string; r?: string; tag?: string };
+  class Pr05Decide extends HTMLElement {
+    connectedCallback() {
+      const d: { start: string; nodes: Record<string, Node>; text: { yes: string; no: string; result: string } } = JSON.parse(this.dataset.demo!);
+      const trail = this.querySelector<HTMLElement>('[data-trail]')!;
+      const card = this.querySelector<HTMLElement>('[data-card]')!;
+      const q = this.querySelector<HTMLElement>('[data-q]')!;
+      const btns = this.querySelector<HTMLElement>('[data-btns]')!;
+      const restart = this.querySelector<HTMLButtonElement>('[data-restart]')!;
+      let cur = d.start;
+      const path: { q: string; a: string }[] = [];
+      const render = () => {
+        trail.innerHTML = '';
+        path.forEach((p) => {
+          const li = document.createElement('li');
+          const s = document.createElement('span');
+          s.textContent = p.q;
+          const b = document.createElement('b');
+          b.textContent = p.a;
+          li.append(s, b);
+          trail.append(li);
+        });
+        trail.hidden = path.length === 0;
+        const node = d.nodes[cur];
+        const isResult = node.r !== undefined;
+        card.classList.toggle('res', isResult);
+        btns.hidden = isResult;
+        restart.hidden = !isResult;
+        if (isResult) {
+          q.innerHTML = '';
+          const tag = document.createElement('span');
+          tag.className = 'p5d-tag';
+          tag.textContent = `${d.text.result} · ${node.tag}`;
+          const p = document.createElement('span');
+          p.textContent = node.r!;
+          q.append(tag, p);
+        } else {
+          q.textContent = node.q!;
+        }
+      };
+      const go = (yes: boolean) => {
+        const node = d.nodes[cur];
+        path.push({ q: node.q!, a: yes ? d.text.yes : d.text.no });
+        cur = (yes ? node.yes : node.no)!;
+        render();
+      };
+      this.querySelector('[data-yes]')!.addEventListener('click', () => go(true));
+      this.querySelector('[data-no]')!.addEventListener('click', () => go(false));
+      restart.addEventListener('click', () => { path.length = 0; cur = d.start; render(); });
+      render();
+    }
+  }
+  customElements.define('pr05-decide', Pr05Decide);
+</script>
+
+<style>
+  .p5d-trail { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .p5d-trail :global(li) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 10px; border-left: 4px solid var(--ink); background: var(--cream); font-size: 13.5px; line-height: 1.45; opacity: 0.75; }
+  .p5d-trail :global(b) { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; padding: 2px 6px; background: var(--lavender); }
+  .p5d-card { border: 2px solid var(--ink); background: var(--paper); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  :global(pr05-decide .p5d-card.res) { border-color: var(--pr); box-shadow: inset 0 0 0 2px var(--pr); }
+  .p5d-q { margin: 0; font-size: 16px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px; }
+  .p5d-q :global(.p5d-tag) { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: var(--pr); }
+  .p5d-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .p5d-btns button, .p5d-restart { border: 2px solid var(--ink); min-height: 40px; padding: 0 18px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .p5d-btns button[data-yes] { background: var(--pr); color: var(--pr-ink); }
+  .p5d-restart { align-self: flex-start; background: var(--lavender); }
+  .p5d-trail[hidden], .p5d-btns[hidden], .p5d-restart[hidden] { display: none; }
+  .p5d-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .p5d-trail :global(li) { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+</style>

@@ -4,4 +4,319 @@ code: "PR-05"
 line: "pr"
 order: 5
 shortName: "Zero-shot"
+subtitle: Hiç örnek vermeden bir iş istemek. Model bunu neden yapabiliyor ve ne zaman yetmiyor?
+description: "Zero-shot prompting nedir, one-shot ve few-shot’tan farkı ne, model örneksiz bir görevi instruction tuning sayesinde nasıl yapabiliyor (FLAN, InstructGPT), iyi bir örneksiz prompt hangi parçalardan oluşuyor ve zero-shot ne zaman yetiyor, ne zaman yetmiyor. Müşteri maili sınıflandırma örneği ve etkileşimli şekillerle."
+why: "Her gün yazdığın prompt’ların çoğu zaten zero-shot. Ne zaman yeterli olduğunu bilirsen gereksiz örnek yazmazsın, yetmediğini erken fark edersen de doğru araca geçersin."
+quip: "Örnek vermeden önce, örneğe gerçekten ihtiyaç olup olmadığını dene."
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: Prompting best practices
+    source: Anthropic · Claude dokümanı
+    note: Güncel Claude modelleri için resmî prompt rehberi. “Be clear and direct” ve “Add context” bölümleri iyi bir örneksiz prompt’un tarifi, “Use examples effectively” bölümü ise zero-shot yetmediğinde ne yapacağını anlatıyor.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+  - kind: REHBER
+    title: Zero-Shot Prompting
+    source: DAIR.AI · Prompt Engineering Guide
+    note: Kısa bir sayfa. Duygu sınıflandırması örneğiyle zero-shot’u ve instruction tuning ile ilişkisini özetliyor.
+    url: https://www.promptingguide.ai/techniques/zeroshot
+  - kind: KURS
+    title: Prompt Engineering Interactive Tutorial
+    source: Anthropic · GitHub kursu
+    note: Net talimat ve çıktı formatı üzerine alıştırmalar. Artık emekliye ayrılmış Claude 3 modelleri için yazıldı ve bakımı bırakıldı (Aralık 2026’da arşivleniyor), bu yüzden alıştırmalar için kullan, güncel rehberle çeliştiği yerde güncel rehbere uy.
+    url: https://github.com/anthropics/prompt-eng-interactive-tutorial
+papers:
+  - title: Language Models are Few-Shot Learners
+    authors: Brown ve ark.
+    year: 2020
+    note: GPT-3 makalesi. Zero-shot, one-shot ve few-shot terimlerini prompt’taki örnek sayısı olarak tanımlıyor ve üçünü karşılaştırıyor.
+    url: https://arxiv.org/abs/2005.14165
+  - title: Finetuned Language Models Are Zero-Shot Learners
+    authors: Wei ve ark.
+    year: 2021
+    note: FLAN. 137 milyar parametrelik bir modeli 60’tan fazla görevde talimatlarla eğitince, görmediği görevlerde zero-shot başarısının belirgin şekilde arttığını gösterdi.
+    url: https://arxiv.org/abs/2109.01652
+  - title: Training language models to follow instructions with human feedback
+    authors: Ouyang ve ark.
+    year: 2022
+    note: InstructGPT. Bugünkü asistan modellerin talimatı tek cümleyle anlayabilmesinin arkasındaki SFT ve RLHF hattı.
+    url: https://arxiv.org/abs/2203.02155
+  - title: Large Language Models are Zero-Shot Reasoners
+    authors: Kojima ve ark.
+    year: 2022
+    note: “Let’s think step by step” cümlesiyle zero-shot chain-of-thought. Ayrıntısı PR-07’de.
+    url: https://arxiv.org/abs/2205.11916
+sideNote: Bu istasyonda “zero-shot” kelimesini prompt’ta hiç çözülmüş örnek olmaması anlamında kullanıyorum. Prompt’ta talimat, bağlam ve kurallar olabilir, sadece “şu girdiye şu cevap” biçiminde gösterilmiş bir örnek yok. Örnekli prompt’lar PR-06’nın, adım adım düşündürme ise PR-07’nin konusu.
+seeAlso: [PR-04, PR-06, PR-07, LL-08]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../components/mdx';
+import Pr05ShotCount from '../../../../components/mdx/Pr05ShotCount.astro';
+import Ll08BeforeAfter from '../../../../components/mdx/Ll08BeforeAfter.astro';
+import Pr05Builder from '../../../../components/mdx/Pr05Builder.astro';
+import Pr05Tester from '../../../../components/mdx/Pr05Tester.astro';
+import Pr05Decide from '../../../../components/mdx/Pr05Decide.astro';
+
+PR-01’de bir prompt’u parçalarına ayırmıştık ve parçalardan birinin “örnekler” olduğunu söylemiştik. PR-02’de talimatı netleştirmeyi, PR-03’te system prompt’u, PR-04’te de modele rol vermeyi gördük. Bu istasyonda bir adım geri çekilip çok basit bir soru soracağız: o örnek parçasını hiç koymazsak ne olur? Her gün sohbet ekranına yazdığın “şu metni özetle”, “bu maili İngilizceye çevir” gibi isteklerin neredeyse hepsi zaten örneksiz, yani farkında olmadan her gün zero-shot prompt yazıyorsun.
+
+Bu istasyonun sonunda üç soruya cevap verebiliyor olacaksın. Birincisi, zero-shot tam olarak ne demek ve one-shot ile few-shot’tan farkı ne? İkincisi, bir model hiç örnek görmeden bir görevi nasıl yapabiliyor, yani bu yetenek nereden geliyor? Üçüncüsü, örneksiz bir prompt ne zaman yeterli ve ne zaman örnek eklemen, bağlam vermen ya da modele düşünme alanı açman gerekiyor? Bütün istasyon boyunca hat genelinde kullandığımız örnek üzerinden gideceğiz ve bir şirkete gelen müşteri maillerini dört kategoriye ayırmaya çalışacağız.
+
+## 1. Zero-shot ne demek?
+
+“Shot” kelimesi burada atış ya da deneme anlamında kullanılıyor ve prompt’ta modele gösterilen çözülmüş örnek sayısını ifade ediyor. Bu terimleri bugünkü anlamıyla yaygınlaştıran, 2020 tarihli GPT-3 makalesi oldu. Makalenin yazarları modeli üç şekilde test etti. *Few-shot* ayarında modele görevin tarifiyle birlikte birkaç çözülmüş örnek verdiler, *one-shot* ayarında tek bir örnek verdiler, *zero-shot* ayarında ise sadece görevin tarifini verip hiç örnek göstermediler. Üç durumda da modelin ağırlıklarına dokunulmadı, değişen tek şey prompt’un içeriğiydi.
+
+Aşağıdaki şekilde aynı görevi üç ayarda görebilirsin. Üstteki düğmelerle örnek sayısını değiştir ve prompt’un nasıl büyüdüğüne, alttaki kutularda neyin değişip neyin değişmediğine bak.
+
+<Pr05ShotCount
+  n={1}
+  label="Aynı görev, farklı sayıda örnek"
+  task="Müşteri mailini şu kategorilerden birine ayır: fatura, teknik_destek, iade_degisim, diger. Sadece etiketi yaz."
+  examples={[
+    { i: 'Mail: Faturamdaki adres yanlış yazılmış.', o: 'fatura' },
+    { i: 'Mail: Uygulama açılırken donuyor.', o: 'teknik_destek' },
+    { i: 'Mail: Kazağın rengini beğenmedim, iade etmek istiyorum.', o: 'iade_degisim' },
+  ]}
+  input="Mail: Ayakkabı küçük geldi, bir numara büyüğüyle değiştirebilir miyim?"
+  answer="iade_degisim"
+  modes={[
+    { k: 0, title: 'ZERO-SHOT · 0 ÖRNEK', caption: 'Zero-shot ayarında prompt’ta sadece talimat ve sınıflandırılacak yeni mail var. Model “iade_degisim” cevabını, daha önce hiç çözülmüş bir örnek görmeden, sadece talimatı okuyarak veriyor.' },
+    { k: 1, title: 'ONE-SHOT · 1 ÖRNEK', caption: 'One-shot ayarında talimatın altına çözülmüş tek bir örnek ekledik. Model bu örnekten cevabın biçimini, yani sadece etiketin yazılacağını bir kez daha görüyor. Prompt biraz uzadı ama modelin kendisinde hiçbir şey değişmedi.' },
+    { k: 3, title: 'FEW-SHOT · 3 ÖRNEK', caption: 'Few-shot ayarında üç örnek var. Örnekler modele kategorilerin sınırlarını da göstermeye başlıyor, ama prompt yine uzadı ve bu token’ların her istekte tekrar gönderilmesi gerekiyor. Üç ayarda da ağırlıklar aynı kaldı, değişen tek şey modelin okuduğu metin.' },
+  ]}
+  text={{ task: 'TALİMAT', example: 'ÖRNEK', input: 'YENİ GİRDİ', answer: 'BEKLENEN CEVAP', weights: 'MODELİN AĞIRLIKLARI', same: 'değişmedi', tokens: 'PROMPT UZUNLUĞU (TOKEN)' }}
+  note="Token sayısı kabaca karakter sayısının dörtte biri olarak tahmin edildi, yani yaklaşık. Gerçek sayı modelin tokenizer’ına bağlı (LL-02)."
+/>
+
+Şekildeki en önemli kutu ortadaki, yani ağırlıkların değişmediğini söyleyen kutu. Fine-tuning’de modelin parametreleri güncelleniyor ve model kalıcı olarak değişiyor, bunu LL-08’de ve LL-13’te gördük. Zero-shot, one-shot ve few-shot’ta ise model hiçbir şey öğrenmiyor, sadece önüne konan metne bakıp en uygun devamı üretiyor. LL-10’dan hatırlarsan model için prompt aslında context window’daki token’lardan ibaret. Örnek eklemek bu token’lara birkaç satır daha eklemek demek ve istek bittiğinde model o örnekleri tamamen unutuyor.
+
+Zero-shot kelimesinin makine öğrenmesinde daha eski bir anlamı da var. Bir modelin eğitimde hiç görmediği bir sınıfı tanıyabilmesine de zero-shot deniyor ve LL-G4’te gördüğümüz CLIP’in, ImageNet’in etiketli eğitim örneklerinden hiçbirini kullanmadan fotoğraf sınıflandırması bunun ünlü bir örneği. İki anlamın ortak noktası, görev için özel olarak hazırlanmış örneklere ihtiyaç duymamak. Bu istasyonda kelimeyi prompt anlamında, yani prompt’ta çözülmüş örnek olmaması anlamında kullanacağım.
+
+## 2. Model bunu nereden biliyor?
+
+İlk bakışta zero-shot çok doğal görünüyor, çünkü bir insana da “bu maili kategorisine ayır” dediğinde örnek göstermene gerek kalmıyor. Ama LL-07’de gördüğümüz base model için durum hiç de öyle değil. Base model internetteki metinlerin devamını tahmin etmek için eğitildi ve ona verdiğin her metni bir belgenin başlangıcı gibi okuyor. Aşağıdaki şekilde aynı örneksiz prompt’u bir base modele ve instruction tuning’den geçmiş bir modele veriyoruz. İLERİ ile adım adım ilerleyebilir ya da OYNAT’a basıp baştan sona izleyebilirsin.
+
+<Ll08BeforeAfter
+  n={2}
+  label="AYNI ZERO-SHOT PROMPT, İKİ MODEL"
+  prompt={'Aşağıdaki müşteri mailini şu kategorilerden birine ayır: fatura, teknik_destek, iade_degisim, diger.\n\nMail: Ayakkabı küçük geldi, bir numara büyüğüyle değiştirebilir miyim?'}
+  base={{ title: 'BASE MODEL', sub: 'sadece pre-training', out: '\n\nMail: Siparişim hâlâ gelmedi, ne zaman kargoya verilecek?\n\nMail: Faturamda aynı ücret iki kez görünüyor.\n\nMail: Şifremi unuttum, nasıl sıfırlarım?\n\nAşağıdaki müşteri mailini şu kategorilerden' }}
+  sft={{ title: 'INSTRUCT MODEL', sub: 'pre-training + instruction tuning', pre: '<|start_header_id|>user<|end_header_id|>\n\n', post: '<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n', out: 'iade_degisim', stop: '<|eot_id|>' }}
+  frames={[
+    { caption: 'İki modele de aynı örneksiz prompt’u veriyoruz. Prompt’ta bir talimat ve sınıflandırılacak bir mail var, çözülmüş hiçbir örnek yok. İki modelin bildikleri neredeyse aynı, çünkü ikisi de aynı pre-training’den geçti.', base: 0, sft: 0 },
+    { caption: 'Base model talimatı bir görev olarak görmüyor. Bu metni bir alıştırma kâğıdının ya da bir veri setinin başı gibi okuyor ve o belgenin en olası devamının başka mailler olduğunu düşünüyor. Bu yüzden listeye yeni mailler eklemeye başlıyor.', base: 0.45, sft: 0, focus: 'base' },
+    { caption: 'Base model durmuyor, çünkü bir alıştırma kâğıdında bir sorudan sonra bir sonraki soru gelir. Kategorilerin ne anlama geldiğini büyük ihtimalle biliyor, ama bir talimatı yerine getirilmesi gereken bir istek olarak görmeyi hiç öğrenmedi.', base: 1, sft: 0, focus: 'base' },
+    { caption: 'Instruct modele giden metin chat template ile sarılıyor. Mor token’lar “şimdi kullanıcı konuşuyor” ve “şimdi sıra asistanda” anlamına geliyor. Model instruction tuning sırasında bu kalıbın arkasından talimatı yerine getiren bir cevabın geldiği binlerce örnek gördü.', base: 1, sft: 0, tpl: true, focus: 'sft' },
+    { caption: 'Instruct model tek bir etiket yazıp duruyor. Ona bu görevin bir örneğini hiç göstermedik, ama “talimatı oku ve yerine getir” davranışının kendisini eğitimde öğrendiği için yeni bir görevi de örneksiz yapabiliyor. Zero-shot’u mümkün kılan şey tam olarak bu.', base: 1, sft: 1, tpl: true },
+  ]}
+  note="Çıktılar temsili. Chat template token’ları Llama 3 ailesinden; LL-08’in 4. bölümünde ayrıntılı anlatılıyor."
+/>
+
+Şekilde gördüğün fark, zero-shot’un aslında bir eğitim sonucu olduğunu gösteriyor. Base model de görevi yapmak için gereken bilgiye sahip, yani “değiştirebilir miyim” cümlesinin bir değişim isteği olduğunu büyük ihtimalle biliyor. Ona eksik olan şey, talimatı bir istek olarak tanımak. LL-08’de anlattığımız instruction tuning, modele binlerce farklı “talimat ve iyi cevap” örneği göstererek tam olarak bu davranışı kazandırıyor. Model eğitimde tek tek görevleri ezberlemiyor, “bir talimat gelince onu yerine getir” kalıbını genelleştiriyor ve bu kalıbı daha önce hiç görmediği görevlere de uygulayabiliyor.
+
+Bu fikri ilk kez sistematik olarak test eden çalışma, Google’dan Wei ve arkadaşlarının 2021’de yayımladığı FLAN makalesi oldu. Makalenin başlığı da doğrudan bu istasyonun konusu: *Finetuned Language Models Are Zero-Shot Learners*. Ekip 137 milyar parametrelik bir base modeli, talimat cümlelerine çevrilmiş 60’tan fazla NLP görevi üzerinde eğitti ve sonra modeli eğitimde hiç görmediği görev türlerinde test etti. Talimatlarla eğitilen model, değerlendirilen 25 görevin 20’sinde 175 milyar parametrelik GPT-3’ün zero-shot sonucunu geçti. Yani daha küçük bir model, sadece talimat dinlemeyi öğrendiği için örneksiz görevlerde daha başarılı oldu. Bir yıl sonra yayımlanan InstructGPT makalesi aynı yolu insan geri bildirimiyle (LL-09) daha da ileri götürdü ve bugün kullandığın sohbet modellerinin hepsi bu hattan geçiyor.
+
+<Callout type="not">
+Instruction tuning’den önce de base modellere zero-shot iş yaptırmanın bir yolu vardı ve bu yol, isteği bir belgenin doğal devamı gibi kılık değiştirerek yazmaktı. Örneğin GPT-2 makalesinde modelden özet almak için makalenin sonuna “TL;DR:” yazıldı, çünkü internette bu ifadeden sonra genellikle kısa bir özet geliyor. Bu yöntem işe yarıyordu, ama kırılgandı ve her görev için doğru kılığı bulmak gerekiyordu. Instruct modellerle birlikte isteği düz bir talimat cümlesiyle yazmak mümkün hale geldi.
+</Callout>
+
+## 3. İyi bir zero-shot prompt nasıl kurulur?
+
+Zero-shot prompt’un örnek içermemesi, kısa ya da özensiz olması gerektiği anlamına gelmiyor. Örnek olmadığı için model görevin ne olduğunu, hangi cevapların kabul edildiğini ve sınır durumlarda ne yapacağını sadece senin yazdığın talimattan çıkarmak zorunda. Bu yüzden iyi bir zero-shot prompt, örneklerin göstereceği her şeyi kelimelerle anlatan bir prompt oluyor.
+
+Bunu bir örnekle kuralım. Aşağıdaki şekilde kulaklığı arızalanan ve faturasında da bir hata olan bir müşterinin mailini sınıflandırmaya çalışıyoruz. Bu şirkette müşteri ürünün değiştirilmesini istiyorsa mail, ürün arızalı olsa bile iade ve değişim ekibine gidiyor. Prompt’a her adımda bir parça ekliyoruz ve modelin cevabının nasıl değiştiğine bakıyoruz. Soluk satırlar henüz eklenmemiş parçaları gösteriyor.
+
+<Pr05Builder
+  n={3}
+  label="ÖRNEKSİZ PROMPT’U ADIM ADIM KURMAK"
+  lines={[
+    { t: 'Bu maili sınıflandır.', step: 0 },
+    { t: 'Kategoriler: fatura, teknik_destek, iade_degisim, diger.', step: 1 },
+    { t: 'Cevap olarak sadece tek bir etiket yaz, başka hiçbir şey yazma.', step: 2 },
+    { t: 'Müşteri ürünü geri göndermek, değiştirmek ya da parasını geri almak istiyorsa iade_degisim seç, ürün arızalı olsa bile.', step: 3 },
+    { t: 'Mailde birden fazla konu varsa müşterinin asıl istediği işleme göre seç. Hiçbiri uymuyorsa diger yaz.', step: 3 },
+  ]}
+  input="Kulaklığın sağ tarafı çalışmıyor, yenisiyle değiştirir misiniz? Bir de faturada adresim yanlış yazılmış."
+  frames={[
+    { verdict: 'bad', out: 'Bu mail, satın aldığı üründen memnun olmayan bir müşterinin olumsuz tonlu bir şikâyeti. Müşteri iki konudan bahsediyor: arızalı bir kulaklık ve faturadaki yanlış adres. Aciliyet: orta.', caption: 'Sadece “sınıflandır” dediğimizde model neye göre sınıflandıracağını tahmin etmek zorunda kaldı ve duygu tonuna, konuya ve aciliyete göre bir şeyler yazdı. Model aslında işini yaptı, ama bizim kafamızdaki kategorileri bilmesinin hiçbir yolu yoktu.' },
+    { verdict: 'mid', out: 'Bu mail iki kategoriye birden giriyor. Kulaklığın çalışmaması teknik_destek, adresteki hata ise fatura kapsamında. Müşteri ürünü değiştirmek istediği için iade_degisim de düşünülebilir. En uygun kategori muhtemelen teknik_destek.', caption: 'Kategorileri yazınca model doğru etiket listesi içinde düşünmeye başladı, ama cevabı uzun bir açıklama halinde verdi. Bu cevabı bir insan okuyabilir, ama maili otomatik olarak doğru ekibe yönlendirecek bir program okuyamaz.' },
+    { verdict: 'mid', out: 'teknik_destek', caption: 'Çıktı formatını tarif ettik ve artık tek bir etiket geliyor. Ancak bu etiket şirketimizin kuralına göre yanlış, çünkü müşteri ürünün değiştirilmesini istiyor ve bu iş iade ekibine gidiyor. Model bu iç kuralı bilemezdi.' },
+    { verdict: 'ok', out: 'iade_degisim', caption: 'Sınır durumları için iki kural ekledik. Birincisi arızalı ürün değişimini iade ekibine bağlıyor, ikincisi birden fazla konu olduğunda neye bakılacağını ve hiçbir kategori uymazsa ne yapılacağını söylüyor. Model artık bizim istediğimiz etiketi veriyor.' },
+    { verdict: 'ok', out: 'iade_degisim', caption: 'Bitmiş prompt’a bir bütün olarak bak. İçinde hiç çözülmüş örnek yok, yani hâlâ bir zero-shot prompt. Ama görevi, etiket listesini, çıktı formatını ve sınır kurallarını açıkça söylüyor. Örneklerin göstereceği şeylerin hepsini kelimelerle anlatmış olduk.' },
+  ]}
+  text={{ prev: '← GERİ', next: 'İLERİ →', play: 'OYNAT ▶', prompt: 'PROMPT', input: 'MAİL', output: 'MODELİN CEVABI (TEMSİLİ)', verdicts: { bad: 'İŞE YARAMAZ', mid: 'EKSİK', ok: 'DOĞRU' } }}
+  note="Model cevapları temsili, ama her adımdaki hata türü gerçek modellerde sık görülen bir davranış. 7. bölümdeki kodla kendin deneyebilirsin."
+/>
+
+Şekildeki dört adım, iyi bir zero-shot prompt’un dört parçasına karşılık geliyor. İlki görevin kendisi. “Sınıflandır” tek başına belirsiz bir kelime, çünkü bir mail konuya, duyguya, aciliyete ya da dile göre sınıflandırılabilir. İkincisi kabul edilen cevapların listesi, yani etiket uzayı. Model bu listeyi görmeden bizim hangi kategorileri kullandığımızı bilemez. Üçüncüsü çıktı formatı. Cevabı bir program okuyacaksa onun tam olarak hangi biçimde geleceğini söylemen gerekiyor ve bunun daha sağlam yollarını PR-10’da göreceğiz. Dördüncüsü ise sınır kuralları, yani iki kategorinin çakıştığı ya da hiçbirinin uymadığı durumlarda ne yapılacağı.
+
+Bu dört parçanın ortak noktası, hepsinin senin kafandaki bilgiyi modele aktarması. Anthropic’in prompt rehberi Claude’u bu yüzden zeki ama işe yeni başlamış bir çalışana benzetiyor. Böyle bir çalışan genel olarak işini bilir, ama şirketin iç kurallarını ve senin neyi kastettiğini bilemez. PR-02’de bunu stajyer testi olarak görmüştük ve zero-shot prompt’ta bu test daha da önemli, çünkü modelin örneklerden çıkarım yapma şansı da yok. Rehberde bir öneri daha var. Bir kuralın arkasındaki nedeni de yazarsan model kuralı daha iyi genelleyebiliyor. Örneğin “arızalı ürün değişimini iade ekibine gönder, çünkü yeni ürünü onlar kargoluyor” dediğinde model, kuralda geçmeyen benzer bir durumda da doğru tarafa karar verebiliyor.
+
+<PullQuote>Örnek vermeden önce, örneğe gerçekten ihtiyaç olup olmadığını dene.</PullQuote>
+
+## 4. Zero-shot ne zaman yeter?
+
+Bugünkü asistan modellerde zero-shot çoğu iş için iyi bir başlangıç noktası ve bence her prompt’a önce örneksiz başlamak doğru bir alışkanlık. Bunun pratik bir sebebi var. Örnekler her istekte tekrar gönderilen token’lar oldukları için maliyeti ve gecikmeyi artırıyor, ayrıca modeli örneklerin üslubuna ve uzunluğuna doğru çekebiliyor. Bu kopyalama etkisini PR-06’da ayrıntılı göreceğiz. Bu yüzden önce örneksiz denemek ve örneği ancak gerçekten bir sorunu çözdüğünde eklemek daha ucuz ve daha temiz bir yol.
+
+Zero-shot’un genellikle yettiği işlerin ortak bir özelliği var. Bunlar modelin pre-training’de ve instruction tuning’de çok sık gördüğü, bir insanın tek cümlelik bir talimatla anlayabileceği işler. Metin özetlemek, bir dilden diğerine çevirmek, bir paragrafı daha resmî ya da daha sade hale getirmek, bir metindeki isim, tarih ve tutar gibi standart bilgileri çıkarmak, “olumlu, olumsuz, nötr” gibi herkesin aynı şekilde anladığı etiketlerle sınıflandırma yapmak ve genel bilgi soruları bu gruba giriyor. Bu işlerde modelin neyi kastettiğini tahmin etmesine gerek kalmıyor, çünkü görevin tanımı zaten ortak bir anlayışa dayanıyor.
+
+İkinci bir koşul daha var. Görevin bütün kuralları kısa bir talimatla yazılabiliyor olmalı. 3. bölümdeki örnekte dört kategori ve iki sınır kuralı yetti, çünkü kurallar azdı ve açıktı. Kategori sayısı arttıkça ve aralarındaki sınırlar bulanıklaştıkça talimat uzuyor ve bir noktadan sonra kurallar birbiriyle çelişmeye başlıyor.
+
+## 5. Zero-shot ne zaman yetmez?
+
+Zero-shot’un yetmediği durumları dört grupta toplayabiliriz. Aşağıdaki şekilde altı gerçekçi müşteri mailini iki farklı zero-shot prompt ile sınıflandırıyoruz. İlk sürümde sadece etiket isimleri var, ikinci sürümde ise her etiketin ne anlama geldiğini de yazdık. Üstteki düğmelerle sürüm değiştir, sonra bir maile tıklayarak modelin neden doğru ya da yanlış bulduğunu oku.
+
+<Pr05Tester
+  n={4}
+  label="İKİ ZERO-SHOT SÜRÜMÜ, ALTI MAİL"
+  versions={[
+    { title: 'SÜRÜM 1 · SADECE ETİKETLER', prompt: 'Müşteri mailini şu kategorilerden birine ayır: fatura, teknik_destek, iade_degisim, diger. Sadece etiketi yaz.' },
+    { title: 'SÜRÜM 2 · ETİKET TANIMLARI', prompt: 'Müşteri mailini şu kategorilerden birine ayır. Sadece etiketi yaz.\nfatura: ödeme, ücret, çifte çekim ve fatura bilgisi sorunları.\nteknik_destek: uygulama, hesap ve giriş sorunları.\niade_degisim: ürünü geri gönderme, değiştirme ya da para iadesi isteği, ürün arızalı olsa bile.\ndiger: satış, teklif ve yukarıdakilere uymayan her şey.' },
+  ]}
+  items={[
+    { t: 'Kartımdan aynı sipariş için iki kez ücret çekilmiş, birini iade eder misiniz?', gold: 'fatura', preds: ['iade_degisim', 'fatura'], why: ['Model “iade” kelimesini görünce iade_degisim seçti. Oysa bu şirkette çifte çekim muhasebe ekibinin işi ve etiket isimleri tek başına bu sınırı anlatmaya yetmedi.', 'Tanımda “çifte çekim” açıkça fatura kategorisine yazıldığı için model doğru etiketi verdi. Bu, modelin bilmediği bir iç kuralı ona söylemenin bir örneği.'] },
+    { t: 'Uygulamaya giriş yapamıyorum, şifre sıfırlama maili gelmiyor.', gold: 'teknik_destek', preds: ['teknik_destek', 'teknik_destek'], why: ['Bu mail için tanıma gerek yok, çünkü “giriş yapamıyorum” herkesin teknik destek olarak anlayacağı bir durum. Zero-shot’un en rahat çalıştığı yer tam olarak bu tür açık durumlar.', 'İki sürüm de doğru buldu. Açık durumlarda tanım eklemek sonucu değiştirmiyor, sadece prompt’u biraz uzatıyor.'] },
+    { t: 'Aldığım ayakkabı küçük geldi, bir numara büyüğüyle değiştirmek istiyorum.', gold: 'iade_degisim', preds: ['iade_degisim', 'iade_degisim'], why: ['“Değiştirmek istiyorum” ifadesi doğrudan iade_degisim etiketini çağırıyor ve model örneksiz de doğru karar verdi.', 'İki sürüm de doğru buldu, çünkü bu durum etiket adından da tanımdan da aynı şekilde çıkıyor.'] },
+    { t: 'Kulaklığın sağ tarafı çalışmıyor, yenisini gönderebilir misiniz?', gold: 'iade_degisim', preds: ['teknik_destek', 'iade_degisim'], why: ['Model “çalışmıyor” kelimesine bakıp teknik_destek dedi. Bu mantıklı bir tahmin, ama şirketin kuralına göre yeni ürün isteyen müşteri iade ekibine gidiyor.', 'Tanımdaki “ürün arızalı olsa bile” ifadesi bu sınırı çizdi ve model doğru etiketi verdi.'] },
+    { t: 'Kurumsal hesabımıza 40 kullanıcı daha eklemek istiyoruz, teklif alabilir miyiz?', gold: 'diger', preds: ['fatura', 'diger'], why: ['Model para ve hesap konusunu görünce fatura seçti. Satış taleplerinin nereye gideceği etiket isimlerinden anlaşılmıyor.', 'Tanımda satış ve teklif talepleri diger kategorisine yazıldığı için model doğru etiketi verdi.'] },
+    { t: 'Üçüncü kez arızalı ürün geldi. Artık yeter, hesabımı kapatın.', gold: 'diger', preds: ['iade_degisim', 'iade_degisim'], why: ['Model “arızalı ürün” ifadesine takıldı ve iade_degisim dedi. Oysa müşterinin asıl isteği hesabını kapatmak ve bu iş müşteri ilişkileri ekibine, yani diger kategorisine gidiyor.', 'Tanımlar bile bu durumu çözmedi, çünkü “arızalı ürün” tanımda iade_degisim’e bağlı. Bunun için yeni bir kural yazabilirsin, ama her yeni sınır durumu prompt’a yeni bir kural ekletiyor. Bir noktadan sonra iki üç sınır örneği göstermek daha kolay oluyor ve bu PR-06’nın konusu.'] },
+  ]}
+  text={{ gold: 'DOĞRU ETİKET', pred: 'MODEL', score: '{c}/{n} doğru', hint: 'Bir maile tıkla, modelin neden bu etiketi seçtiği burada yazacak.', prompt: 'PROMPT' }}
+  note="Model cevapları ve skorlar temsili. Altı mail bir test seti için çok az; gerçek bir karşılaştırma için en az yirmi örnek kullan (PR-19, PR-21)."
+/>
+
+Şekildeki hatalar ilk grubu gösteriyor, yani şirkete özel kuralları ve bulanık sınırları. “İade” kelimesi geçen her mail iade ekibine gitmiyor ve satış taleplerinin hangi kategoriye düşeceği etiket isimlerinden anlaşılmıyor. Model burada genel dünya bilgisini kullanıyor ve genel bilgiye göre mantıklı ama senin şirketine göre yanlış kararlar veriyor. İkinci sürümdeki tanımlar bu hataların çoğunu düzeltti ve bu sürüm hâlâ zero-shot, çünkü prompt’a hiç örnek eklemedik, sadece kural ekledik. Ama son mail, her sınır durumunu kelimelerle yazmaya çalışmanın bir noktadan sonra verimsiz hale geldiğini gösteriyor. Sınır durumlarını göstermenin en kısa yolu çoğu zaman birkaç iyi seçilmiş örnek.
+
+İkinci grup biçim ve üslup taklidi. Çıktının belli bir şablona, şirketin kendine özgü diline ya da belli bir yazarın tonuna uymasını istiyorsan, bunu kelimelerle tarif etmek zor. “Samimi ama profesyonel yaz” cümlesi her okurda başka bir şey çağrıştırıyor. Anthropic’in rehberi de örnekleri çıktının biçimini, tonunu ve yapısını yönlendirmenin en güvenilir yollarından biri olarak anlatıyor ve en iyi sonuç için 3–5 örnek öneriyor. Bu durumda zero-shot’ta ısrar etmek yerine PR-06’ya geçmek daha doğru.
+
+Üçüncü grup çok adımlı akıl yürütme. Bir hesap yapmayı, birkaç koşulu sırayla kontrol etmeyi ya da bir mantık zincirini takip etmeyi gerektiren görevlerde, modelden cevabı doğrudan istemek sık sık hataya yol açıyor. Bunun çaresi her zaman örnek eklemek olmuyor. 2022’de Kojima ve arkadaşları, örneksiz bir prompt’a sadece “Let’s think step by step” cümlesini eklemenin aritmetik testlerinde doğruluğu büyük ölçüde artırdığını gösterdi ve bu yönteme *zero-shot chain-of-thought* adı verildi. Sayılarını LL-19’da görmüştük. Bugünkü modellerin çoğunda thinking özelliği bu işi zaten modelin içinde yapıyor ve bütün bunları PR-07’de konuşacağız.
+
+Dördüncü grup modelin bilmediği bilgi. Görev şirketin güncel fiyat listesine, bir müşterinin sipariş geçmişine ya da modelin bilgi kesim tarihinden sonraki bir olaya bağlıysa, ne örneksiz ne de örnekli prompt bunu çözüyor. Model eksik bilgiyi kendinden emin bir dille uydurabiliyor ve bunun nedenlerini LL-12’de görmüştük. Burada yapılacak iş bilgiyi prompt’a koymak. Bunu PR-11’de, bilgiyi otomatik olarak bulup getirmeyi ise RAG hattında göreceğiz.
+
+<KeyList
+  items={[
+    { k: 'YETER', t: 'Yaygın ve açık işler.', d: 'Özet, çeviri, yeniden yazma, standart bilgi çıkarma ve herkesin aynı anladığı etiketlerle sınıflandırma. Net talimat ve çıktı formatı genellikle yetiyor.' },
+    { k: 'KURAL', t: 'Şirkete özel sınırlar.', d: 'Önce etiket tanımlarını ve sınır kurallarını yaz, bu hâlâ zero-shot. Kurallar çoğalıp çelişmeye başlarsa birkaç sınır örneği göster (PR-06).' },
+    { k: 'ÖRNEK', t: 'Biçim ve üslup.', d: 'Tarif etmesi zor bir şablon ya da ton istiyorsan örnek göstermek daha güvenilir (PR-06).' },
+    { k: 'DÜŞÜN', t: 'Çok adımlı akıl yürütme.', d: 'Modele düşünme alanı aç, yani chain-of-thought ya da thinking özelliği kullan (PR-07).' },
+    { k: 'BİLGİ', t: 'Modelin bilmediği bilgi.', d: 'Örnek de işe yaramıyor. Gereken bilgiyi bağlam olarak ver (PR-11, RAG hattı).' },
+  ]}
+/>
+
+<Callout type="hata">
+Sık yapılan hata, zero-shot prompt’u tek bir girdiyle deneyip işe yaradığına karar vermek. 4. şekildeki ilk sürüm ayakkabı ve şifre maillerinde kusursuz çalışıyor ve sadece bu ikisiyle denesen prompt’un hazır olduğunu düşünürdün. Zero-shot’un zayıf noktaları hep sınır durumlarında ortaya çıkıyor. Bu yüzden prompt’u kolay girdilerin yanında birkaç zor ve kafa karıştırıcı girdiyle de test et. Bu işi sistematik hale getirmeyi PR-18 ve PR-19’da göreceğiz.
+</Callout>
+
+## 6. Hangi yöntemle başlamalı?
+
+Buraya kadar anlattıklarımızı küçük bir karar akışında toplayalım. Aşağıdaki sorulara kendi görevini düşünerek cevap ver. Akış sana zero-shot ile başlamanın yeterli olup olmadığını ve yetmiyorsa hangi istasyona bakman gerektiğini söyleyecek.
+
+<Pr05Decide
+  n={5}
+  label="ZERO-SHOT YETER Mİ?"
+  start="q1"
+  nodes={{
+    q1: { q: 'Görev, bir insanın tek cümlelik bir talimatla anlayacağı yaygın bir iş mi? Özet, çeviri, yeniden yazma ya da herkesin aynı anladığı etiketlerle sınıflandırma gibi.', yes: 'q2', no: 'q3' },
+    q2: { q: 'İstediğin çıktının biçimi ve tonu birkaç cümleyle tam olarak tarif edilebiliyor mu?', yes: 'zero', no: 'few' },
+    q3: { q: 'Görevi yapmak için gereken bilgi, yani şirket kuralları, güncel veriler ya da dokümanlar prompt’ta var mı?', yes: 'q4', no: 'ctx' },
+    q4: { q: 'Görev birkaç adımlı bir hesap ya da akıl yürütme gerektiriyor mu?', yes: 'cot', no: 'q5' },
+    q5: { q: 'Kuralları ve sınır durumlarını kısa ve çelişkisiz bir talimatla yazabiliyor musun?', yes: 'zero', no: 'few2' },
+    zero: { tag: 'ZERO-SHOT', r: 'Zero-shot ile başla. Görevi, etiketleri, çıktı formatını ve sınır kurallarını açıkça yaz (3. bölüm), sonra birkaç zor girdiyle test et.' },
+    few: { tag: 'PR-06', r: 'Biçimi ya da üslubu kelimelerle anlatmak zorsa birkaç örnek göster. Few-shot prompting PR-06’da.' },
+    ctx: { tag: 'PR-11', r: 'Önce bağlam ver. Model bilmediği bilgiyi örneksiz de örnekli de uydurabiliyor (LL-12). Bağlam vermek PR-11’de, bilgiyi otomatik getirmek RAG hattında.' },
+    cot: { tag: 'PR-07', r: 'Modele düşünme alanı aç. Zero-shot chain-of-thought ve thinking özelliği PR-07’de.' },
+    few2: { tag: 'PR-06', r: 'Sınırlar bulanıksa birkaç sınır örneği göster (PR-06). Yüzlerce örnekte bile tutarlılık sağlanamıyorsa fine-tuning düşünülebilir (LL-13).' },
+  }}
+  text={{ yes: 'EVET', no: 'HAYIR', restart: 'BAŞTAN', result: 'ÖNERİ' }}
+  note="Bu akış bir başlangıç rehberi. Hangi yöntemin daha iyi olduğuna sonunda test setindeki sayılar karar veriyor (PR-19)."
+/>
+
+Akışın arkasındaki mantık, her zaman en basit yöntemle başlayıp sadece gerektiğinde bir sonraki adıma geçmek. Zero-shot en kısa ve en ucuz prompt, few-shot biraz daha uzun ve özenli bir hazırlık istiyor, fine-tuning ise veri toplamak, eğitmek ve bakımını yapmak demek. Bu yüzden her adımı ancak bir öncekinin yetmediğini gördüğünde atmak mantıklı.
+
+## 7. Kendin dene
+
+Önce sohbet ekranında dene, çünkü bunun için hiçbir kurulum gerekmiyor. Claude’da ya da kullandığın başka bir asistanda yeni bir sohbet aç ve aşağıdaki prompt’u yapıştır. Sonra son satırdaki maili 4. şekildeki diğer maillerle değiştirip tekrar dene ve hangi maillerde modelin senin beklediğinden farklı bir etiket seçtiğine bak.
+
+```text title="sohbet_ekrani.txt"
+Müşteri mailini şu kategorilerden birine ayır. Sadece etiketi yaz.
+fatura: ödeme, ücret, çifte çekim ve fatura bilgisi sorunları.
+teknik_destek: uygulama, hesap ve giriş sorunları.
+iade_degisim: ürünü geri gönderme, değiştirme ya da para iadesi isteği, ürün arızalı olsa bile.
+diger: satış, teklif ve yukarıdakilere uymayan her şey.
+
+Mail: Üçüncü kez arızalı ürün geldi. Artık yeter, hesabımı kapatın.
+```
+
+Aynı deneyi kodla yapmak istersen aşağıdaki script, iki prompt sürümünü altı mail üzerinde çalıştırıp her sürümün kaç maili doğru bildiğini sayıyor. Script Anthropic’in Python SDK’sını kullanıyor ve çalışması için bir API anahtarına ya da `ant auth login` ile giriş yapmış olmana ihtiyaç var. Model adı Aralık 2026’da kontrol edildi ve değiştirmek istersen tek satırdan değiştirebilirsin. LL-11’de gördüğümüz gibi güncel Claude modelleri temperature parametresini kabul etmediği için koda temperature yazmadım.
+
+```python title="zero_shot_mail.py"
+# pip install anthropic
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # Aralık 2026'da kontrol edildi
+client = anthropic.Anthropic()  # ANTHROPIC_API_KEY ya da `ant auth login` gerekiyor
+
+SURUM_1 = """Müşteri mailini şu kategorilerden birine ayır: fatura, teknik_destek, iade_degisim, diger. Sadece etiketi yaz.
+
+Mail: {mail}"""
+
+SURUM_2 = """Müşteri mailini şu kategorilerden birine ayır. Sadece etiketi yaz.
+fatura: ödeme, ücret, çifte çekim ve fatura bilgisi sorunları.
+teknik_destek: uygulama, hesap ve giriş sorunları.
+iade_degisim: ürünü geri gönderme, değiştirme ya da para iadesi isteği, ürün arızalı olsa bile.
+diger: satış, teklif ve yukarıdakilere uymayan her şey.
+
+Mail: {mail}"""
+
+TEST = [
+    ("Kartımdan aynı sipariş için iki kez ücret çekilmiş, birini iade eder misiniz?", "fatura"),
+    ("Uygulamaya giriş yapamıyorum, şifre sıfırlama maili gelmiyor.", "teknik_destek"),
+    ("Aldığım ayakkabı küçük geldi, bir numara büyüğüyle değiştirmek istiyorum.", "iade_degisim"),
+    ("Kulaklığın sağ tarafı çalışmıyor, yenisini gönderebilir misiniz?", "iade_degisim"),
+    ("Kurumsal hesabımıza 40 kullanıcı daha eklemek istiyoruz, teklif alabilir miyiz?", "diger"),
+    ("Üçüncü kez arızalı ürün geldi. Artık yeter, hesabımı kapatın.", "diger"),
+]
+
+def siniflandir(sablon: str, mail: str) -> str:
+    cevap = client.messages.create(
+        model=MODEL,
+        max_tokens=1024,
+        output_config={"effort": "low"},   # basit bir sınıflandırma, derin düşünmeye gerek yok
+        messages=[{"role": "user", "content": sablon.format(mail=mail)}],
+    )
+    # Cevapta thinking blokları da olabilir, sadece metin bloğunu alıyoruz.
+    metin = next(b.text for b in cevap.content if b.type == "text")
+    return metin.strip().lower()
+
+for ad, sablon in [("Sürüm 1", SURUM_1), ("Sürüm 2", SURUM_2)]:
+    dogru = 0
+    print(f"\n{ad}")
+    for mail, beklenen in TEST:
+        tahmin = siniflandir(sablon, mail)
+        isaret = "✓" if tahmin == beklenen else "✗"
+        dogru += tahmin == beklenen
+        print(f"  {isaret} beklenen={beklenen:<14} model={tahmin:<14} {mail[:45]}…")
+    print(f"  {dogru}/{len(TEST)} doğru")
+```
+
+Kodu çalıştırdığında dikkat etmen gereken birkaç şey var.
+
+Birincisi, senin sonuçların 4. şekildekiyle birebir aynı çıkmayabilir. Şekildeki cevaplar temsili ve güncel modeller birinci sürümde bile bazı sınır durumlarını doğru tahmin edebiliyor. Önemli olan iki sürüm arasındaki farkın yönü, yani etiket tanımlarının özellikle şirkete özel sınırlarda işe yarayıp yaramadığı. İkincisi, model bazen etiketin yanına bir nokta ya da kısa bir açıklama ekleyebilir ve bu durumda `tahmin == beklenen` kontrolü başarısız olur. Bu da aslında zero-shot’un bir dersi, çünkü çıktı formatını ne kadar net tarif ettiğin doğrudan skorunu etkiliyor. Çıktıyı bir şemaya bağlamanın daha sağlam yollarını PR-10’da göreceğiz. Üçüncüsü, altı mail bir prompt’u değerlendirmek için çok az. Bu script’i PR-21’deki mini projeye başlangıç olarak kullanabilir, test setini yirmi maile çıkarıp üçüncü bir sürüm ekleyebilirsin.
+
+OpenAI’ın API’sini kullanıyorsan aynı fikir birebir geçerli. Sadece istemci ve çağrı satırları değişiyor, prompt’un kendisi aynı kalıyor.
+
+## Kendini yokla
+
+<SelfCheck
+  items={[
+    { q: 'Zero-shot, one-shot ve few-shot arasındaki fark ne?', a: 'Fark prompt’taki çözülmüş örnek sayısında. Zero-shot’ta hiç örnek yok, one-shot’ta bir, few-shot’ta birkaç örnek var. Üçünde de modelin ağırlıkları değişmiyor, sadece modelin okuduğu metin değişiyor.' },
+    { q: 'Prompt’a örnek eklemek modeli kalıcı olarak değiştirir mi?', a: 'Değiştirmez. Örnekler sadece o isteğin context’indeki token’lar. İstek bittiğinde model onları unutur ve bir sonraki istekte tekrar göndermen gerekir. Kalıcı değişiklik fine-tuning ile olur.' },
+    { q: 'Aynı örneksiz talimatı bir base modele verdiğinde neden genellikle istediğin cevabı alamazsın?', a: 'Base model metinlerin devamını tahmin etmek için eğitildi ve talimatı bir belgenin başlangıcı olarak okur. Bu yüzden belgeyi devam ettirir, örneğin listeye yeni sorular ya da mailler ekler. Talimatı yerine getirme davranışı instruction tuning ile kazanılıyor.' },
+    { q: 'FLAN makalesi zero-shot hakkında neyi gösterdi?', a: 'Bir base modeli talimat cümlelerine çevrilmiş çok sayıda görevle eğitince, modelin eğitimde görmediği görevlerde de örneksiz başarısının arttığını gösterdi. 137 milyar parametrelik FLAN, değerlendirilen 25 görevin 20’sinde 175 milyar parametrelik GPT-3’ün zero-shot sonucunu geçti.' },
+    { q: 'İyi bir zero-shot prompt’ta bulunması gereken dört parça hangileri?', a: 'Görevin açık tanımı, kabul edilen cevapların listesi, çıktı formatı ve sınır kuralları. Örnek olmadığı için örneklerin göstereceği her şeyi kelimelerle anlatmak gerekiyor.' },
+    { q: 'Prompt’a etiket tanımları ve kurallar eklediğinde prompt hâlâ zero-shot sayılır mı?', a: 'Sayılır. Zero-shot, prompt’ta çözülmüş “girdi ve cevap” örneği olmaması demek. Tanımlar ve kurallar talimatın bir parçası sayılıyor.' },
+    { q: 'Zero-shot’un yetmediği dört durum hangileri ve her biri için hangi istasyona bakmalısın?', a: 'Şirkete özel ve bulanık sınırlarda önce kural yazılır, yetmezse sınır örnekleri gösterilir (PR-06). Tarif edilmesi zor biçim ve üslup için de örnekler kullanılır (PR-06). Çok adımlı akıl yürütme için chain-of-thought ya da thinking gerekir (PR-07). Modelin bilmediği bilgi için bağlam verilir (PR-11) ya da RAG kullanılır.' },
+    { q: 'Bir zero-shot prompt’u iki kolay girdiyle denedin ve ikisi de doğru çıktı. Prompt hazır mı?', a: 'Hazır olduğunu söyleyemezsin. Zero-shot’un zayıf noktaları sınır durumlarında ortaya çıkıyor. Prompt’u birkaç zor ve kafa karıştırıcı girdiyle, mümkünse yirmi örneklik bir test setiyle denemek gerekiyor.' },
+  ]}
+/>

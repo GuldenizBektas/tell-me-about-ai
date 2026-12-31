@@ -1,0 +1,143 @@
+---
+// PR-11 · Aynı isteğe bağlam parça parça ekleniyor; modelin tahmin etmek zorunda kaldığı boşluklar kapanıyor, çıktı değişiyor.
+// stages[i]: { chip?, add?, solves?: number[], out, cap }. 0. aşama genellikle bağlamsız hal (add yok).
+// Bütün metinler props’tan gelir.
+import Figure from './Figure.astro';
+
+interface Stage { chip?: string; add?: string; solves?: number[]; out: string; cap: string }
+interface Props {
+  n?: number;
+  label?: string;
+  base: string;
+  gaps: string[];
+  stages: Stage[];
+  text: { prompt: string; gaps: string; out: string; prev: string; play: string; next: string; pause?: string };
+  note?: string;
+}
+const { n, label, base, gaps, stages, text, note } = Astro.props;
+const data = JSON.stringify({ stages, pause: text.pause ?? '❚❚' });
+---
+
+<air-p11-build data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p11b-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p11b-grid">
+      <div class="p11b-panel p11b-prompt">
+        <span class="p11b-k">{text.prompt}</span>
+        <div class="p11b-adds">
+          {stages.map((s, i) => s.add && (
+            <p class="p11b-add" data-at={i}>
+              {s.chip && <span class="p11b-chip">{s.chip}</span>}
+              <span>{s.add}</span>
+            </p>
+          ))}
+        </div>
+        <p class="p11b-base">{base}</p>
+      </div>
+      <div class="p11b-side">
+        <div class="p11b-panel">
+          <span class="p11b-k">{text.gaps}</span>
+          <ul class="p11b-gaps">
+            {gaps.map((g, i) => <li data-gap={i}><span class="mk" aria-hidden="true"></span><span>{g}</span></li>)}
+          </ul>
+        </div>
+        <div class="p11b-panel p11b-outp">
+          <span class="p11b-k">{text.out}</span>
+          <p class="p11b-out" data-out aria-live="polite"></p>
+        </div>
+      </div>
+    </div>
+    <div class="p11b-foot">
+      <span class="p11b-dots" data-dots>{stages.map(() => <i></i>)}</span>
+      <p class="p11b-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p11b-note">{note}</p>}
+  </Figure>
+</air-p11-build>
+
+<script>
+  interface Stage { chip?: string; add?: string; solves?: number[]; out: string; cap: string }
+  class AirP11Build extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { stages, pause } = JSON.parse(this.dataset.demo!) as { stages: Stage[]; pause: string };
+      const out = this.querySelector('[data-out]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const adds = [...this.querySelectorAll<HTMLElement>('[data-at]')];
+      const gapEls = [...this.querySelectorAll<HTMLElement>('[data-gap]')];
+      const playBtn = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = playBtn.textContent;
+      const show = (i: number) => {
+        this.i = i;
+        const solved = new Set<number>();
+        stages.slice(0, i + 1).forEach((s) => (s.solves ?? []).forEach((g) => solved.add(g)));
+        const fresh = new Set(stages[i].solves ?? []);
+        adds.forEach((el) => {
+          const at = Number(el.dataset.at);
+          el.classList.toggle('on', at <= i);
+          el.classList.toggle('new', at === i);
+        });
+        gapEls.forEach((el) => {
+          const g = Number(el.dataset.gap);
+          el.classList.toggle('solved', solved.has(g));
+          el.classList.toggle('new', fresh.has(g));
+        });
+        out.textContent = stages[i].out;
+        cap.textContent = stages[i].cap;
+        dots.forEach((x, j) => x.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; playBtn.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(stages.length - 1, this.i + 1)); });
+      playBtn.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        playBtn.textContent = pause;
+        this.timer = window.setInterval(() => {
+          if (this.i >= stages.length - 1) return stop();
+          show(this.i + 1);
+        }, 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('air-p11-build', AirP11Build);
+</script>
+
+<style>
+  .p11b-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p11b-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p11b-ctl .go { background: var(--ink); color: var(--cream); }
+  .p11b-k { display: block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); margin-bottom: 8px; }
+  .p11b-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px; }
+  .p11b-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .p11b-panel { border: 2px solid var(--ink); background: var(--paper); padding: 12px 14px; min-width: 0; }
+  .p11b-adds { display: flex; flex-direction: column; gap: 6px; }
+  .p11b-add { margin: 0; font-size: 14px; line-height: 1.5; opacity: 0.16; transition: opacity 0.5s, background 0.5s; padding: 4px 6px; border-left: 4px solid transparent; }
+  .p11b-add.on { opacity: 1; border-left-color: #2C7A51; }
+  .p11b-add.new { background: rgba(44, 122, 81, 0.14); }
+  .p11b-chip { display: inline-block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; background: #2C7A51; color: #FBF8F2; padding: 1px 6px; margin-right: 6px; }
+  .p11b-base { margin: 10px 0 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; border-top: 2px dashed var(--ink); padding-top: 10px; }
+  .p11b-gaps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p11b-gaps li { margin: 0; display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.4; transition: color 0.4s; }
+  .p11b-gaps .mk { flex: none; width: 14px; height: 14px; margin-top: 2px; border: 2px solid var(--ink); background: #6A3FA3; }
+  .p11b-gaps li.solved { color: var(--ink-2); text-decoration: line-through; }
+  .p11b-gaps li.solved .mk { background: #2C7A51; }
+  .p11b-gaps li.new { font-weight: 700; }
+  .p11b-out { margin: 0; font-size: 15px; line-height: 1.55; min-height: 7.5em; white-space: pre-wrap; }
+  .p11b-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p11b-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p11b-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p11b-dots :global(i.on) { background: #2C7A51; }
+  .p11b-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p11b-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 720px) { .p11b-grid { grid-template-columns: 1fr; } .p11b-out { min-height: 0; } .p11b-foot { flex-direction: column; gap: 8px; } }
+  @media (prefers-reduced-motion: reduce) { .p11b-add, .p11b-gaps li { transition: none; } }
+</style>

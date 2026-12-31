@@ -1,0 +1,103 @@
+---
+// PR-16: "hangi işte hangi ayar" seçicisi. Okur bir iş türü seçiyor; kart önerilen temperature aralığını
+// 0–2 ölçeğinde bir şerit olarak, ek ayarı, gerekçeyi ve temperature’ı kabul etmeyen bir modelde ne
+// yapılacağını gösteriyor. Bütün metinler props ile geliyor.
+//   items: [{ k, t, lo, hi, range, extra, why, noTemp }]  lo/hi: 0–2 ölçeğinde aralık
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  items: { k: string; t: string; lo: number; hi: number; range: string; extra: string; why: string; noTemp: string }[];
+  text: { pick: string; scale: string; extra: string; why: string; noTemp: string };
+  note?: string;
+}
+const { n, label, items, text, note } = Astro.props;
+const data = JSON.stringify({ items });
+---
+
+<pr16-picker data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p16p-top">
+      <span class="p16p-k">{text.pick}</span>
+      <div class="p16p-btns">
+        {items.map((it, i) => <button type="button" data-i={i}><b>{it.k}</b> {it.t}</button>)}
+      </div>
+    </div>
+    <div class="p16p-scale">
+      <span class="p16p-k">{text.scale}</span>
+      <div class="p16p-track">
+        <span class="p16p-band" data-band></span>
+        {[0, 0.5, 1, 1.5, 2].map((v) => <i style={`left:${(v / 2) * 100}%`} data-tick={v}></i>)}
+      </div>
+      <div class="p16p-ticks">
+        {[0, 0.5, 1, 1.5, 2].map((v) => <span style={`left:${(v / 2) * 100}%`} data-tl={v}></span>)}
+      </div>
+      <p class="p16p-range" data-range></p>
+    </div>
+    <dl class="p16p-card">
+      <div><dt>{text.extra}</dt><dd data-extra></dd></div>
+      <div><dt>{text.why}</dt><dd data-why></dd></div>
+      <div class="alt"><dt>{text.noTemp}</dt><dd data-notemp></dd></div>
+    </dl>
+    {note && <p class="p16p-note">{note}</p>}
+  </Figure>
+</pr16-picker>
+
+<script>
+  type Item = { k: string; t: string; lo: number; hi: number; range: string; extra: string; why: string; noTemp: string };
+  class Pr16Picker extends HTMLElement {
+    connectedCallback() {
+      const { items } = JSON.parse(this.dataset.demo!) as { items: Item[] };
+      const lang = document.documentElement.lang || 'tr';
+      const nf = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
+      this.querySelectorAll<HTMLElement>('[data-tl]').forEach((el) => (el.textContent = nf.format(Number(el.dataset.tl))));
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('.p16p-btns button')];
+      const band = this.querySelector<HTMLElement>('[data-band]')!;
+      const range = this.querySelector('[data-range]')!;
+      const extra = this.querySelector('[data-extra]')!;
+      const why = this.querySelector('[data-why]')!;
+      const noTemp = this.querySelector('[data-notemp]')!;
+      const show = (i: number) => {
+        const it = items[i];
+        btns.forEach((b, j) => b.classList.toggle('on', j === i));
+        band.style.left = `${(it.lo / 2) * 100}%`;
+        band.style.width = `${Math.max(1.5, ((it.hi - it.lo) / 2) * 100)}%`;
+        range.textContent = it.range;
+        extra.textContent = it.extra;
+        why.textContent = it.why;
+        noTemp.textContent = it.noTemp;
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => show(i)));
+      show(0);
+    }
+  }
+  customElements.define('pr16-picker', Pr16Picker);
+</script>
+
+<style>
+  .p16p-top { display: flex; flex-direction: column; gap: 8px; }
+  .p16p-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); }
+  .p16p-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .p16p-btns button { text-align: left; border: 2px solid var(--ink); min-height: 40px; padding: 6px 10px; font-size: 14px; line-height: 1.35; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .p16p-btns button b { font-family: var(--font-mono); font-size: 11px; margin-right: 4px; }
+  .p16p-btns button.on { background: var(--ink); color: var(--cream); }
+  .p16p-scale { display: flex; flex-direction: column; gap: 6px; }
+  .p16p-track { position: relative; height: 22px; border: 2px solid var(--ink); background: var(--paper); margin: 0 8px; }
+  .p16p-track i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink-2); opacity: 0.5; }
+  .p16p-band { position: absolute; top: 0; bottom: 0; background: var(--ll); transition: left 0.4s, width 0.4s; }
+  .p16p-ticks { position: relative; height: 16px; margin: 0 8px; }
+  .p16p-ticks span { position: absolute; transform: translateX(-50%); font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+  .p16p-range { margin: 0; font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+  .p16p-card { margin: 0; display: flex; flex-direction: column; border-top: 2px solid var(--ink); }
+  .p16p-card > div { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+  .p16p-card > div.alt { background: var(--lavender); padding: 10px; border-bottom: 0; margin-top: 6px; }
+  .p16p-card dt { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); padding-top: 3px; }
+  .p16p-card dd { margin: 0; font-size: 15px; line-height: 1.55; }
+  .p16p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 640px) {
+    .p16p-btns { grid-template-columns: 1fr; }
+    .p16p-card > div { grid-template-columns: 1fr; gap: 4px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p16p-band { transition: none; } }
+</style>

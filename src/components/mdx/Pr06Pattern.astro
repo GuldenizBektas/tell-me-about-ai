@@ -1,0 +1,81 @@
+---
+// PR-06 · Model örneklerden neyi çıkarıyor? Aynı few-shot prompt'u kare kare gösterir; her karede
+// bir katmanı (format, etiket uzayı, girdi türü, eşleme, son token) vurgular ve tam cümleyle anlatır.
+//   segs: { t, k }[]  k: vurgu sınıfı ('ins' | 'fmt' | 'inp' | 'lab' | 'end'); '\n' satır sonu
+//   frames: { hl: string[], tag: string, caption: string }[]
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  segs: { t: string; k: string }[];
+  frames: { hl: string[]; tag: string; caption: string }[];
+  text: { prev: string; play: string; next: string };
+  note?: string;
+}
+const { n, label, segs, frames, text, note } = Astro.props;
+const data = JSON.stringify({ frames });
+---
+
+<pr06-pattern data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p6p-ctl">
+      <button type="button" data-prev>{text.prev}</button>
+      <button type="button" data-play>{text.play}</button>
+      <button type="button" class="go" data-next>{text.next}</button>
+    </div>
+    <div class="p6p-tags">{frames.map((f, i) => <span data-tag={i}>{f.tag}</span>)}</div>
+    <pre class="p6p-text">{segs.map((s) => <span data-k={s.k}>{s.t}</span>)}</pre>
+    <p class="p6p-cap" data-cap aria-live="polite"></p>
+    {note && <p class="p6p-note">{note}</p>}
+  </Figure>
+</pr06-pattern>
+
+<script>
+  class Pr06Pattern extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames } = JSON.parse(this.dataset.demo!) as { frames: { hl: string[]; caption: string }[] };
+      const spans = [...this.querySelectorAll<HTMLElement>('[data-k]')];
+      const tags = [...this.querySelectorAll<HTMLElement>('[data-tag]')];
+      const cap = this.querySelector('[data-cap]')!;
+      const pre = this.querySelector('.p6p-text')!;
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        pre.classList.toggle('dim', f.hl.length > 0);
+        spans.forEach((s) => s.classList.toggle('hl', f.hl.includes(s.dataset.k!)));
+        tags.forEach((t, j) => { t.classList.toggle('on', j === i); t.classList.toggle('seen', j < i); });
+        cap.textContent = f.caption;
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      this.querySelector('[data-play]')!.addEventListener('click', () => {
+        stop(); show(0);
+        this.timer = window.setInterval(() => { if (this.i >= frames.length - 1) stop(); else show(this.i + 1); }, 4500);
+      });
+      tags.forEach((t, j) => t.addEventListener('click', () => { stop(); show(j); }));
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr06-pattern', Pr06Pattern);
+</script>
+
+<style>
+  .p6p-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p6p-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p6p-ctl .go { background: var(--ink); color: var(--cream); }
+  .p6p-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p6p-tags span { font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 6px 10px; border: 2px solid var(--ink); background: var(--paper); cursor: pointer; }
+  .p6p-tags span:global(.seen) { background: #E3F0E8; }
+  .p6p-tags span:global(.on) { background: var(--pr); color: #fff; border-color: var(--pr); }
+  .p6p-text { margin: 0; padding: 14px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .p6p-text span { transition: opacity 0.35s, background 0.35s; padding: 1px 0; }
+  .p6p-text:global(.dim) span { opacity: 0.3; }
+  .p6p-text:global(.dim) span:global(.hl) { opacity: 1; background: #CFE6D8; box-shadow: 0 0 0 1px var(--pr); }
+  .p6p-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; border-left: 4px solid var(--pr); padding-left: 12px; }
+  .p6p-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+</style>

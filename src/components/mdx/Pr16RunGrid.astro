@@ -1,0 +1,127 @@
+---
+// PR-16: aynı prompt’u beş kez çalıştırmanın sonucu. Okur bir iş (task) ve bir temperature seçiyor;
+// beş denemenin çıktısı, en sık cevaptan farklı olanlar turuncu işaretli şekilde beliriyor.
+// Altta o seçimin ne anlama geldiğini anlatan tam cümlelik açıklama var.
+//   tasks: [{ name, prompt, kind: 'label' | 'free', temps: [{ T, outs: string[], say }] }]
+//   kind 'label': en sık cevaptan farklı olanlar "sapma" sayılır. kind 'free': her farklı cevap "çeşitlilik".
+import Figure from './Figure.astro';
+
+interface Props {
+  n?: number;
+  label?: string;
+  tasks: { name: string; prompt: string; kind: 'label' | 'free'; temps: { T: string; outs: string[]; say: string }[] }[];
+  text: { task: string; temp: string; prompt: string; run: string; distinct: string; legendLabel: string; legendFree: string };
+  note?: string;
+}
+const { n, label, tasks, text, note } = Astro.props;
+const data = JSON.stringify({ tasks, text });
+---
+
+<pr16-run-grid data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p16r-pick">
+      <div class="p16r-row">
+        <span class="p16r-k">{text.task}</span>
+        <div class="p16r-btns" data-tasks>
+          {tasks.map((t, i) => <button type="button" data-i={i}>{t.name}</button>)}
+        </div>
+      </div>
+      <div class="p16r-row">
+        <span class="p16r-k">{text.temp}</span>
+        <div class="p16r-btns" data-temps>
+          {tasks[0].temps.map((t, i) => <button type="button" data-i={i}>{t.T}</button>)}
+        </div>
+      </div>
+    </div>
+    <div class="p16r-prompt">
+      <span class="p16r-k">{text.prompt}</span>
+      <p data-prompt></p>
+    </div>
+    <ol class="p16r-outs" data-outs>
+      {tasks[0].temps[0].outs.map((_, i) => (
+        <li><span class="p16r-n">{text.run} {i + 1}</span><span class="p16r-o"></span></li>
+      ))}
+    </ol>
+    <div class="p16r-meter">
+      <span class="p16r-k">{text.distinct}</span>
+      <b data-count></b>
+      <span class="p16r-legend" data-legend></span>
+    </div>
+    <p class="p16r-cap" data-cap aria-live="polite"></p>
+    {note && <p class="p16r-note">{note}</p>}
+  </Figure>
+</pr16-run-grid>
+
+<script>
+  type Task = { name: string; prompt: string; kind: 'label' | 'free'; temps: { T: string; outs: string[]; say: string }[] };
+  class Pr16RunGrid extends HTMLElement {
+    ti = 0;
+    ki = 0;
+    connectedCallback() {
+      const { tasks, text } = JSON.parse(this.dataset.demo!) as { tasks: Task[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const nf = new Intl.NumberFormat(lang);
+      const tb = [...this.querySelectorAll<HTMLButtonElement>('[data-tasks] button')];
+      const kb = [...this.querySelectorAll<HTMLButtonElement>('[data-temps] button')];
+      const rows = [...this.querySelectorAll<HTMLElement>('[data-outs] li')];
+      const prompt = this.querySelector('[data-prompt]')!;
+      const count = this.querySelector('[data-count]')!;
+      const legend = this.querySelector('[data-legend]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const render = () => {
+        const t = tasks[this.ti];
+        const s = t.temps[this.ki];
+        tb.forEach((b, i) => b.classList.toggle('on', i === this.ti));
+        kb.forEach((b, i) => { b.classList.toggle('on', i === this.ki); b.textContent = t.temps[i]?.T ?? ''; });
+        prompt.textContent = t.prompt;
+        const freq = new Map<string, number>();
+        s.outs.forEach((o) => freq.set(o, (freq.get(o) ?? 0) + 1));
+        const top = [...freq.entries()].sort((a, b) => b[1] - a[1])[0][0];
+        rows.forEach((r, i) => {
+          const o = s.outs[i] ?? '';
+          r.querySelector('.p16r-o')!.textContent = o;
+          r.classList.toggle('odd', t.kind === 'label' && o !== top);
+          r.classList.remove('in');
+          void r.offsetWidth;
+          r.style.setProperty('--d', `${i * 0.12}s`);
+          r.classList.add('in');
+        });
+        count.textContent = `${nf.format(freq.size)} / ${nf.format(s.outs.length)}`;
+        legend.textContent = t.kind === 'label' ? text.legendLabel : text.legendFree;
+        cap.textContent = s.say;
+      };
+      tb.forEach((b, i) => b.addEventListener('click', () => { this.ti = i; render(); }));
+      kb.forEach((b, i) => b.addEventListener('click', () => { this.ki = i; render(); }));
+      render();
+    }
+  }
+  customElements.define('pr16-run-grid', Pr16RunGrid);
+</script>
+
+<style>
+  .p16r-pick { display: flex; flex-direction: column; gap: 10px; }
+  .p16r-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .p16r-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink-2); min-width: 110px; }
+  .p16r-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .p16r-btns button { border: 2px solid var(--ink); min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .p16r-btns button.on { background: var(--ink); color: var(--cream); }
+  .p16r-prompt { background: var(--lavender); padding: 12px 14px; }
+  .p16r-prompt p { margin: 6px 0 0; font-size: 16px; line-height: 1.5; }
+  .p16r-outs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .p16r-outs li { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: baseline; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); }
+  .p16r-outs li.in { animation: p16r-in 0.4s both; animation-delay: var(--d, 0s); }
+  .p16r-outs li.odd { border-color: var(--ll); box-shadow: 0 0 0 2px var(--ll); }
+  .p16r-n { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .p16r-o { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+  .p16r-meter { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; border-top: 2px solid var(--ink); padding-top: 12px; }
+  .p16r-meter b { font-family: var(--font-mono); font-size: 20px; color: var(--ll); }
+  .p16r-legend { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); flex-basis: 100%; }
+  .p16r-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 4.8em; }
+  .p16r-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @keyframes p16r-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 640px) {
+    .p16r-outs li { grid-template-columns: 1fr; gap: 2px; }
+    .p16r-k { min-width: 0; flex-basis: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) { .p16r-outs li.in { animation: none; } }
+</style>

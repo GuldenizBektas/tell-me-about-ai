@@ -4,4 +4,379 @@ code: "PR-14"
 line: "pr"
 order: 14
 shortName: "Self-consistency"
+subtitle: Ask the same question a few times, count the answers, trust the one that comes up most. When does it work, and what does it cost?
+description: "The practical side of self-consistency: sampling several answers from one prompt, extracting and normalizing the answer, majority vote and ties, where the diversity comes from (temperature, and models that no longer accept it), using the agreement rate as a confidence signal, cost and early stopping, and Universal Self-Consistency and judge models for free-form text. With an interactive simulation."
+why: "Looking at how much the model agrees with itself, instead of trusting a single answer, both raises accuracy and shows you where the model is unsure."
+quip: "Ask once and you get an answer. Ask five times and you get an opinion."
+readingMinutes: 30
+practiceMinutes: 25
+updated: 2026-12-30
+resources:
+  - kind: BLOG
+    title: Building effective agents
+    source: Anthropic · engineering blog
+    note: Describes the “voting” flavour of the parallelization workflow pattern. Self-consistency is the plainest form of that pattern.
+    url: https://www.anthropic.com/engineering/building-effective-agents
+  - kind: GUIDE
+    title: Self-Consistency
+    source: DAIR.AI · Prompt Engineering Guide
+    note: A short summary with example prompts. A five-minute read before or after this station.
+    url: https://www.promptingguide.ai/techniques/consistency
+  - kind: DOCS
+    title: Batch processing
+    source: Anthropic · docs
+    note: For sending N attempts in bulk, more cheaply, when nobody is waiting on the result. Read alongside section 7.
+    url: https://platform.claude.com/docs/en/build-with-claude/batch-processing
+papers:
+  - title: Self-Consistency Improves Chain of Thought Reasoning in Language Models
+    authors: Wang et al.
+    year: 2022
+    note: Sample several reasoning paths and pick the answer by majority vote. Took PaLM 540B on GSM8K from 56.5% to 74.4%.
+    url: https://arxiv.org/abs/2203.11171
+  - title: Universal Self-Consistency for Large Language Model Generation
+    authors: Chen et al.
+    year: 2023
+    note: When answers are too free-form to count, ask the model itself to pick the most consistent one.
+    url: https://arxiv.org/abs/2311.17311
+  - title: "Let’s Sample Step by Step: Adaptive-Consistency for Efficient Reasoning and Coding with LLMs"
+    authors: Aggarwal et al.
+    year: 2023
+    note: Stop sampling early once enough agreement has formed. Cuts the number of samples by up to 7.9× with an average accuracy drop below 0.1%.
+    url: https://arxiv.org/abs/2305.11860
+  - title: "SelfCheckGPT: Zero-Resource Black-Box Hallucination Detection for Generative Large Language Models"
+    authors: Manakul et al.
+    year: 2023
+    note: Applies the same idea to catching hallucinations. If sampled answers don’t agree, the claim is probably made up.
+    url: https://arxiv.org/abs/2303.08896
+sideNote: We covered the core idea of self-consistency, and worked out the 5-sample majority vote by hand, in LL-19. This station doesn’t repeat that math. It focuses on how to build the method into your own application.
+seeAlso: [LL-19, LL-11, PR-07, PR-13, PR-16, PR-19]
 ---
+
+import { Steps, Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Ll19Samples from '../../../../../components/mdx/Ll19Samples.astro';
+import Pr14VoteLab from '../../../../../components/mdx/Pr14VoteLab.astro';
+import Pr14Agreement from '../../../../../components/mdx/Pr14Agreement.astro';
+
+We met self-consistency in LL-19. Instead of asking the model a question once, we asked it several times, let it take a slightly different route each time, and picked the answer that came up most often. The goal there was to see why the idea works. In this station we’ll answer the questions you run into when you actually want to use it in your own work. In PR-07 we saw how to get a model to think step by step, and in PR-13 how to split a big job into steps and run some of them in parallel. Self-consistency sits right where those two ideas meet, because it runs the same thinking job several times in parallel and then combines the results.
+
+By the end of this station you’ll be able to answer these questions. How do you count five answers that the model wrote in free text? How many attempts are enough, and what will they cost you? When does voting make a wrong answer stronger? If your model no longer accepts a temperature setting, where does the diversity come from? And what do you do when the answers are too free-form to count, like a summary or an email draft? Throughout the station we’ll use one of the line’s running examples, sorting customer emails into categories.
+
+## 1. One email, five answers
+
+Imagine you’ve written a prompt that sorts incoming emails into three categories for an online shop’s support team: refund, shipping and billing. Most emails are easy, but some fit two categories at once. In the figure below we send one of those emails to the model five times. Each row is a separate attempt. The middle of the row shows the model’s raw answer, and the box on the right shows that answer converted into a standard label. Use NEXT to step through, or press PLAY to watch it all.
+
+<Ll19Samples
+  n={1}
+  label="One email, five attempts"
+  mode="vote"
+  question="“My order has shown as ‘in transit’ for 3 days and I don’t want it anymore. Can I get my money back?”"
+  attempts={[
+    { trace: 'The customer wants their money back. CATEGORY: Refund', ans: 'refund' },
+    { trace: 'The real complaint is the late delivery. CATEGORY: Shipping delay', ans: 'ship' },
+    { trace: 'They say they no longer want the item. CATEGORY: refund request', ans: 'refund' },
+    { trace: 'They are writing because of the delay. CATEGORY: Shipping', ans: 'ship' },
+    { trace: 'They are asking about getting paid back. CATEGORY: Money back.', ans: 'refund' },
+  ]}
+  stages={[
+    { caption: 'The email goes to the model for the first time. The model writes a short justification and, as the prompt asked, puts the category on the last line. This time it chose “Refund”.', show: 1, step: 0 },
+    { caption: 'The same email goes out four more times with the same prompt. The model picks slightly different tokens each time, so the justifications change, and two attempts decide the real issue is the late delivery. The wording changes too: “Refund”, “refund request” and “Money back.” are three ways of writing one idea.', show: 5, step: 0 },
+    { caption: 'Before counting, we map every answer onto the same set of labels. “Refund request” and “Money back.” become refund, and “Shipping delay” becomes ship. Without this step, one idea would have been counted as three different answers.', show: 5, step: 1 },
+    { caption: 'Now we count the labels. Refund gets 3 votes, ship gets 2, and refund wins. But the fact that only three of the five attempts agree is information too, because it tells us the model was torn on this email. We’ll use that signal in section 6.', show: 5, step: 2 },
+  ]}
+  text={{ question: 'EMAIL', attempt: 'ATTEMPT', answer: 'LABEL', tally: 'VOTES', winner: '← CHOSEN' }}
+  note="Illustrative: I wrote these attempts. With a real model the justifications are longer and the vote split may differ."
+/>
+
+Two things in this figure form the backbone of the whole station. First, answers to the same question differ in wording as well as in content, so you have to normalize them before you count. Second, the result of the vote is more than a single label. How many attempts back the winning label is information as well, and a single attempt can never give it to you.
+
+## 2. The recipe: self-consistency in five steps
+
+The method Wang and colleagues proposed in 2022 is exactly what we just did in the figure. In the paper they sampled 40 reasoning paths per question, set the temperature to 0.5 or 0.7 depending on the model, and counted only the final answers. On GSM8K, a set of grade-school maths word problems, a single chain-of-thought answer from PaLM 540B was right 56.5% of the time, while the majority vote over 40 samples reached 74.4%. The paper has two more findings that matter in practice. First, weighting answers by the model’s own probabilities did no better than a plain majority vote, so simply counting votes is enough. Second, most of the gain arrives within the first 5–10 samples, and after that the curve slowly flattens.
+
+When you bring the method into your own application, the work splits into five steps. The figure below shows them in order, and the rest of the station opens up each one.
+
+<Steps
+  n={2}
+  caption="The five steps of self-consistency"
+  steps={[
+    { label: '1 · Ask', code: 'same prompt\n× N', note: 'Send the same question N times. The attempts are independent, so they can all go at once.' },
+    { label: '2 · Extract', code: 'last line\n→ answer', note: 'From each output take only the final answer and drop the reasoning.' },
+    { label: '3 · Normalize', code: '“Refund request”\n→ refund', note: 'Map answers that are worded differently but mean the same thing onto one label.' },
+    { label: '4 · Count', code: 'refund 3\nship 2', note: 'Count the labels. Outputs you can’t extract get no vote.' },
+    { label: '5 · Decide', code: 'winner\n+ agreement 60%', note: 'Pick the label with the most votes and also record how many attempts backed it.' },
+  ]}
+/>
+
+## 3. When does voting help, and when does it hurt?
+
+In LL-19 we did a calculation by hand and found that if a model is right 60% of the time on a single attempt, the majority of five attempts is right at least 68% of the time. That calculation rested on an important assumption. We assumed every wrong answer was the same wrong answer, because that’s the worst case for voting. In real life, how the wrong answers are spread out changes the result a lot, and a simulation is the best way to see it.
+
+The figure below has a “model” that gives the right answer (9) with a certain probability on each attempt. Use the slider to change that probability and the buttons to change the number of attempts and how the wrong answers are spread. With SPREAD, the model picks one of four different wrong answers whenever it’s wrong. With SAME, it always gives the same wrong answer. ASK ONE QUESTION draws N attempts for a single question and counts the votes, and 1,000 QUESTIONS repeats that a thousand times. The chart at the bottom shows, for your current settings, how often the majority is right as the number of attempts grows.
+
+<Pr14VoteLab
+  n={3}
+  label="Self-consistency simulator"
+  start={{ p: 0.6, n: 5, spread: 'wide', early: false }}
+  text={{
+    p: 'SINGLE-ATTEMPT ACCURACY', n: 'NUMBER OF ATTEMPTS (N)', spread: 'WRONG ANSWERS', wide: 'SPREAD', same: 'SAME',
+    early: 'Stop early: skip the remaining attempts once the leader can’t be caught',
+    ask: 'ASK ONE QUESTION', many: '1,000 QUESTIONS', samples: 'ANSWERS FROM EACH ATTEMPT (CORRECT ANSWER 9)', tally: 'VOTES',
+    right: '9', wrongs: ['27', '3', '29', '15'],
+    skipped: 'stopped early, {k} attempts not sent',
+    sayOk: '{top} of {used} attempts said {w}, so the majority picked the right answer. The winner’s agreement is {agree}.',
+    sayBad: '{top} of {used} attempts said {w}, so this time the majority picked a wrong answer because the right one didn’t collect enough votes. The winner’s agreement is {agree}.',
+    sayTie: 'The top answers tied with {top} votes each, so the winner, {w}, was picked by coin toss. In a real system it would be better to ask for one more attempt or send the question to a person.',
+    manyRes: 'Across 1,000 questions the majority found the right answer {hit} times, an accuracy of {acc}. A single attempt is right {p} of the time. On average {avg} attempts were spent per question (budget {n}).',
+    curve: 'MAJORITY ACCURACY · SIMULATION OVER 4,000 QUESTIONS · BELOW: AVERAGE ATTEMPTS PER QUESTION',
+    curveSay: 'For a model that is right {p} of the time on one attempt, the majority of N = {n} attempts is right about {acc} of the time, and at N = 15 that becomes {a15}. On average {avg} attempts are spent per question.',
+    cost: '{c}×',
+  }}
+  note="Simulation. Every attempt is independent of the others, and ties are broken by coin toss. Each bar in the chart comes from a seeded run over 4,000 questions, while the draws from the buttons change every time."
+/>
+
+Let’s start with the default settings. For a model that’s right 60% of the time with spread-out wrong answers, the majority of five attempts is right about 84% of the time, and the majority of fifteen about 99%. That’s much better than the 68% from LL-19, because the wrong answers are split across four different numbers and steal votes from each other. The paths to the right answer, different as they may be, always meet at the same number. Now switch WRONG ANSWERS to SAME. This time the majority of five stays at about 68%, and we land on the same result as the hand calculation in LL-19.
+
+To see the truly dangerous case, drag the slider down to 40% and leave the wrong answers on SAME. A single attempt is right 40% of the time, yet the majority of five drops to 32% and the majority of fifteen to 21%. In other words, the more attempts you add, the worse the result gets. If the model mostly lands on the same wrong answer for a question, voting picks that wrong answer with more confidence every time. Switch the wrong answers to SPREAD at the same 40% and you’ll see voting help again, because the right answer is still the biggest single group.
+
+This experiment shows the two preconditions for self-consistency. First, the answers have to be countable. Wang and colleagues say plainly in their paper that the method only applies to problems where the final answer comes from a fixed answer set. A number, a category, yes/no, a multiple-choice option or a date fits that description. A paragraph-long summary doesn’t, and we’ll see what to do about that in section 8. Second, the model’s errors have to be random. If the error comes from what the model knows or from the prompt itself, in other words if it’s systematic, five attempts make the same mistake five times. In that case adding more votes won’t help, and you need to fix the prompt, the context you give the model, or the model itself.
+
+<Callout type="not">
+Every attempt in the simulation is independent of the others. With a real model, the attempts come from the same weights and the same prompt, so their errors are correlated and voting pays off less than it does in the simulation. Read the numbers in the chart as an upper bound, and measure the gain for your own task on your own test set.
+</Callout>
+
+## 4. Counting answers: extraction and normalization
+
+Counting the answers is the step that looks easiest on paper and causes the most trouble in practice. If you can’t reliably pull the final answer out of the model’s free text, the votes for the right answer get split, or the result drifts because some outputs are never counted.
+
+The first way to make this easier is to say in the prompt where and in what form the answer should be written. The prompt behind Figure 1 asked the model for a short justification first and then `CATEGORY: <category>` on the last line. Adding an answer line at the end, instead of deleting the reasoning, keeps the thinking space we saw in PR-07 while making the part you count unambiguous. A sturdier option is to get the answer as JSON, as in PR-10, and restrict the category field with an enum. When structured outputs enforce the schema, the model can’t write a label outside it, and most of the normalization step disappears on its own.
+
+If you have to read the answer from free text, there are a few traps to watch for. The same idea can be written in different ways, so it helps to keep a table that maps synonyms like “refund request”, “money back” and “reimbursement” onto one label. For numbers, “9”, “9.0” and “nine” should count as the same answer, so it’s safer to parse the number and compare values than to compare strings. Text in other languages has its own traps too. In Python, `"İade".lower()` (Turkish for “refund”) doesn’t give you “iade”, because lowercasing the dotted capital “İ” produces an “i” followed by an invisible combining dot, and the result is five characters long. You can fix it by replacing `"İ"` with `"i"` first, and the Turkish version of the code in section 9 does exactly that.
+
+You also need a rule for outputs you can’t extract. My suggestion is not to count them as votes but to keep them in the denominator of the agreement rate. That way, if two of five attempts break the format, the agreement comes out at 60% even when the remaining three votes all match, and the system doesn’t wave the question through automatically. If broken formats are frequent, that too is a sign of a problem with the prompt.
+
+Finally, there are ties. Choosing an odd number of attempts is common advice, but when more than two answers are possible an odd number doesn’t prevent ties. Five attempts can split 2-2-1, for example. Instead of breaking a tie with a coin toss, it usually makes more sense to ask for one more attempt or send the question to a person, as we’ll see in the next sections.
+
+## 5. Where does the diversity come from?
+
+For self-consistency to work, the attempts have to differ a little. If five attempts give word-for-word the same answer, the vote means nothing and you’ve paid five times for a single answer. As we saw in LL-11, the classic source of this diversity is sampling, in other words a temperature above zero. Wang and colleagues used values between 0.5 and 0.7. The higher you push the temperature, the more the paths diverge, but push it too far and the quality of each individual attempt starts to drop. We’ll talk about how to strike that balance for different jobs in PR-16.
+
+As we noted in LL-11, though, some models no longer accept this setting. As of December 2026, Anthropic’s current Claude models don’t accept any non-default value for temperature, top_p or top_k, and on the 2026-10-21 API version sending any of the three returns an error on every model. We’ll look at the details in PR-16. That doesn’t make self-consistency impossible. With these models, sending the same request again usually still produces different answers, because the provider samples by default and these models go through their own thinking phase before they answer. The difference is that the amount of diversity is no longer in your hands. If you find the attempts are too similar, you can add diversity on the prompt side yourself. For example, you can give each attempt a different hint about the approach (“start with what the customer wants”, “start with what caused the complaint”), shuffle the order of the few-shot examples from PR-06 on each attempt, or phrase the question in a few different ways. Each attempt then becomes a slightly different prompt, and the vote turns into a joint decision of several prompts.
+
+On the OpenAI side, the `n` parameter of the Chat Completions API can return several answers in a single request. The Anthropic API has no such parameter, so you send N attempts as N separate requests. Because those requests are independent, they can all go out at once, as in the code in section 9.
+
+## 6. Agreement rate: measuring how sure the model is
+
+In the last step of Figure 1 we read from the vote split that the model was torn on an email. Wang and colleagues observe the same thing in section 3.5 of their paper. The share of attempts that back the winning answer, the *agreement rate*, turns out to be strongly correlated with accuracy. When all the attempts give the same answer, that answer is usually right, and when the votes scatter, the chance of being wrong goes up. That’s why the authors suggest the agreement rate can be used to estimate the model’s uncertainty. The same idea shows up in hallucination detection as well. A method called SelfCheckGPT samples the model’s answer on a topic several times and assumes that if the samples don’t agree, the claim is likely made up. It’s one of the cheapest ways to catch the hallucinations we saw in LL-12.
+
+In practice, this means you can turn the agreement rate into a routing rule. In the figure below we classify five different emails, five times each. For each email, look at the vote split, the agreement rate, and the decision that follows from the zone the rate falls into.
+
+<Pr14Agreement
+  n={4}
+  label="From agreement rate to decision"
+  zones={[{ from: 0, label: 'human', d: 'ask a human' }, { from: 0.6, label: 'review', d: 'route it and flag for review' }, { from: 0.8, label: 'auto', d: 'route automatically' }]}
+  frames={[
+    { q: '“The same item appears twice on my invoice. Can you fix it?”', votes: [{ a: 'billing', c: 5 }],
+      caption: 'All five attempts said billing, so agreement is 100%. The email is about one thing and the model doesn’t hesitate at all. Emails like this can go straight into the billing team’s queue.' },
+    { q: '“My parcel went to the wrong address and the tracking number doesn’t work.”', votes: [{ a: 'ship', c: 4 }, { a: 'refund', c: 1 }],
+      caption: 'Four attempts said ship and one said refund, so agreement is 80%. One attempt saw it differently, but the majority is clear enough that the email is still routed automatically. Where you put the threshold depends on how much error you can tolerate.' },
+    { q: '“My order has shown as ‘in transit’ for 3 days and I don’t want it anymore. Can I get my money back?”', votes: [{ a: 'refund', c: 3 }, { a: 'ship', c: 2 }],
+      caption: 'This is the email from Figure 1. Refund won, but agreement is only 60%, so the email is routed with a review flag attached. Perhaps emails like this need a second label that covers refund and shipping together.' },
+    { q: '“The item arrived damaged and I can’t find the invoice either. What should I do?”', votes: [{ a: 'refund', c: 2 }, { a: 'billing', c: 2 }, { a: 'ship', c: 1 }],
+      caption: 'The votes split 2-2-1, agreement is 40%, and refund and billing are tied. Voting can’t make a decision here, but it shows very clearly that the email really is about more than one thing. This one should go to a person.' },
+    { q: '“I want to cancel my subscription.”', votes: [{ a: 'billing', c: 5 }],
+      caption: 'All five said billing and agreement is again 100%, yet the answer is wrong, because cancelling a subscription belongs to none of the three categories. The prompt gives the model no way to say “none”, so it picks the closest category every time. High agreement can’t catch a systematic error like this.' },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', q: 'EMAIL', votes: 'VOTES FROM FIVE ATTEMPTS', agree: 'AGREEMENT', decision: 'DECISION' }}
+  note="Illustrative: I chose the votes and thresholds. Set your own thresholds on your test set by looking at how many errors happen at each agreement rate."
+/>
+
+The last frame is the most important warning in this section. The agreement rate only measures how consistent the model is with itself, and it says nothing direct about whether the answer is actually right. At the end of LL-11 we said that being consistent doesn’t mean being correct, and the same holds here. A missing category in the prompt, a fact the model simply doesn’t know, or wrong context can send all five attempts to the same wrong answer. So use the agreement rate to filter out low-confidence answers, but keep checking the high-agreement answers against a test set as well. We’ll build the test set and measurement methods you need for setting thresholds in PR-19.
+
+<PullQuote>Ask once and you get an answer. Ask five times and you get an opinion.</PullQuote>
+
+## 7. Cost, latency and stopping early
+
+The bill for self-consistency is simple. N attempts mean roughly N times the output tokens, and because every attempt resends the same prompt, the input tokens are counted N times too. If the prompt has a long, fixed part, the prompt caching we’ll see in PR-20 can make that repeated part cheaper. Latency is a happier story, because when you send the attempts at the same time the total wait is roughly the time of the slowest attempt. For jobs where nobody is waiting on the answer, such as a classification run that goes overnight, sending the requests through the Message Batches API halves the price.
+
+There’s one more way to cut the cost, and you can try it in Figure 3. When you tick “Stop early”, the simulation stops sampling as soon as the leading answer can no longer be caught, even if every remaining attempt went to its rival. For example, if the first three of five attempts agree, the last two can’t change the outcome, so they aren’t sent. This rule never changes the result, it only skips attempts that wouldn’t matter. To use it you have to send the attempts one at a time or in small groups, so you trade a little latency for money. In the simulation in section 9, with a budget of five attempts, easy questions where a single attempt is right 90% of the time use 3.3 attempts on average, and hard ones at 60% use 4.3. The model agrees with itself quickly on easy questions, so that’s where most of the saving happens. The Adaptive-Consistency method from Aggarwal and colleagues takes the same idea further with a statistical stopping rule, and across 17 datasets it cuts the number of samples by up to 7.9× with an average accuracy drop below 0.1%.
+
+All of this comes down to one decision. Use self-consistency for jobs where the answer can be counted, a wrong answer is expensive, and paying a few times more is still cheaper than that mistake. Pulling an amount out of an invoice, deciding whether an email should go to the legal team, or working out the result of a calculation are good examples. For chat replies, creative writing, or simple jobs where the model almost never makes a mistake anyway, it usually isn’t worth it. The reasoning models we saw in LL-19 change this calculation too, because they already think at length inside a single answer. Still, in the o1 example in LL-19 the majority vote over 64 samples beat a single attempt, so the method can pay off even with strong models. Whether the gain is worth the cost is something you can only find out by measuring it on your own task.
+
+What we’ve been doing, by the way, is a special case of one of the workflow patterns from PR-13. Anthropic’s “Building effective agents” post describes a flavour of the parallelization pattern it calls “voting” as running the same task several times to get diverse outputs. One of its examples is reviewing a piece of code for vulnerabilities with several different prompts and flagging the code if any of them finds a problem. That example uses a different threshold from majority vote, and the point matters. If different kinds of error carry different costs, you can choose the threshold accordingly. If missing a vulnerability is expensive, a single alarm out of five attempts may be enough to send the code for review.
+
+## 8. When answers can’t be counted: let the model choose
+
+Imagine generating a summary of meeting notes, or a reply to a customer, five times over. All five texts will be different, and since none of them repeats word for word, there’s nothing left to count. *Universal Self-Consistency* (USC), proposed by Chen and colleagues in 2023, was designed for this situation. Instead of counting answers in code, it hands all the candidates back to the model in one prompt and asks it to pick the answer most consistent with the others. In other words, it leaves the job of defining “the majority” to the model itself.
+
+A USC prompt looks roughly like this:
+
+```text
+Below are 5 summaries written for the same meeting notes.
+<summary id="1"> ... </summary>
+...
+<summary id="5"> ... </summary>
+Which summary best reflects the information that most of them share?
+Reply with its number only.
+```
+
+The tags separating the candidates are the delimiters from PR-09. A variant of USC sends the candidates to a separate judge model or a more detailed scoring prompt instead of the same model. In that case the judge answers “which one is best?” rather than “which one is most like the others?”, and this is called LLM-as-judge. How to evaluate the judge itself, in other words how far you can trust its decisions, is the subject of PR-19. The list below puts the three ways of combining answers side by side.
+
+<KeyList
+  items={[
+    { k: 'VOTE', t: 'Majority vote.', d: 'First choice whenever answers can be counted: category, number, yes/no, multiple choice. Cheap and transparent, and it gives you the agreement rate for free.' },
+    { k: 'USC', t: 'Let the model pick the most consistent one.', d: 'For free-form text such as summaries or short answers. It adds one more model call, and all the candidates have to fit in the context.' },
+    { k: 'JUDGE', t: 'A judge model or an external check.', d: 'When your quality criteria are clear or you can verify the answer from outside: run the tests, redo the calculation, check the source. The strongest option, and the one that takes the most setup.' },
+  ]}
+/>
+
+The external check in the last row is always the one to prefer when it’s possible. If you can check the answer with a test, a calculator or a database, use that check directly instead of trusting the model’s attempts to agree with each other. The pass@k idea from LL-20 rests on exactly this, since there we generate code several times and look for a solution that passes the tests. Self-consistency, on the other hand, uses the model’s agreement with itself as a stand-in when no such check exists.
+
+## 9. Try it yourself
+
+There are three experiments in this section. The first needs no code at all. The second is plain Python and needs nothing installed. The third sends real requests to the Claude API and costs a little money.
+
+**In a chat window.** Open a new conversation in the chat assistant you use and paste this prompt: “Classify this customer email as refund, shipping or billing. First write a short justification, then on the last line write only CATEGORY: followed by the category.” Add the email from Figure 1 underneath and send it. Repeat the same thing in five separate new conversations, or press the regenerate button five times. Write down the categories you get and count them. Then pick an email or question from your own work whose answer you’re unsure about, and try the same thing with it. If all five match, the model is consistent on that topic. If they scatter, you’ve found a place where you need to make the prompt clearer or give the model more context.
+
+**Voting and simulation.** The file below implements the extraction and normalization steps from section 4, the simulation from section 3 and the early-stopping rule from section 7.
+
+```python title="voting.py"
+# Nothing to install, Python 3.8+ is enough
+import random, re
+from collections import Counter
+
+# 1) Normalize: map the model's free-text answer onto a fixed label
+SYNONYMS = {
+    "refund": "refund", "refund request": "refund", "money back": "refund", "reimbursement": "refund",
+    "shipping": "ship", "shipping delay": "ship", "delivery": "ship",
+    "billing": "billing", "payment": "billing",
+}
+
+def extract(output):
+    # Find the last "CATEGORY:" line and ignore the rest
+    matches = re.findall(r"CATEGORY\s*:\s*(.+)", output, flags=re.IGNORECASE)
+    if not matches:
+        return None
+    raw = matches[-1].strip().strip(".").lower()
+    return SYNONYMS.get(raw)              # unknown label -> None (no vote)
+
+def vote(outputs):
+    labels = [x for x in map(extract, outputs) if x is not None]
+    if not labels:
+        return None, 0.0
+    counts = Counter(labels).most_common()
+    winner, top = counts[0]
+    tie = len(counts) > 1 and counts[1][1] == top
+    agreement = top / len(outputs)        # unparseable outputs stay in the denominator
+    return (None if tie else winner), agreement
+
+if __name__ == "__main__":
+    example = [
+        "The customer wants their money back.\nCATEGORY: Refund",
+        "The real complaint is the late delivery.\nCATEGORY: Shipping delay",
+        "They no longer want the item.\nCATEGORY: refund request",
+        "They are writing because of the delay.\nCATEGORY: Shipping",
+        "They are asking about getting paid back.\nCATEGORY: Money back.",
+    ]
+    print("vote:", vote(example))
+
+    # 2) Simulation: a "model" that is right with probability p on each attempt
+    def attempt(p, wrongs):
+        return "right" if random.random() < p else random.choice(wrongs)
+
+    def majority(n, p, wrongs, stop_early=False):
+        counts, used = Counter(), 0
+        for i in range(n):
+            counts[attempt(p, wrongs)] += 1
+            used += 1
+            if stop_early:
+                ranked = counts.most_common(2) + [(None, 0)]
+                left = n - used
+                if ranked[0][1] > ranked[1][1] + left:   # nobody can catch up any more
+                    break
+        best = max(counts.values())
+        leaders = [c for c, v in counts.items() if v == best]
+        return random.choice(leaders), used               # coin toss on ties
+
+    random.seed(7)
+    TRIALS = 20_000
+    for name, wrongs in [("spread", ["w1", "w2", "w3", "w4"]), ("same", ["w1"])]:
+        for p in [0.6, 0.4]:
+            row = []
+            for n in [1, 3, 5, 9, 15]:
+                hits = sum(majority(n, p, wrongs)[0] == "right" for _ in range(TRIALS))
+                row.append(f"N={n}: {100 * hits / TRIALS:.0f}%")
+            print(f"{name:7} p={p}:  " + "  ".join(row))
+
+    # 3) Early stopping: with a budget of 5, how many attempts are spent on average?
+    for p in [0.9, 0.6]:
+        results = [majority(5, p, ["w1", "w2", "w3", "w4"], stop_early=True) for _ in range(TRIALS)]
+        acc = sum(k == "right" for k, _ in results) / TRIALS
+        avg = sum(u for _, u in results) / TRIALS
+        print(f"stop early p={p}: accuracy {100 * acc:.1f}%, {avg:.1f} attempts on average (budget 5)")
+```
+
+**A real vote with Claude.** This file sends the same email to Claude five times in parallel and counts the result with the `vote` function from the previous file. Put both files in the same folder.
+
+```python title="claude_vote.py"
+# pip install anthropic
+# Authenticate in a terminal: ant auth login   (or set ANTHROPIC_API_KEY)
+from concurrent.futures import ThreadPoolExecutor
+import anthropic
+from voting import vote
+
+MODEL = "claude-sonnet-5-6"   # checked December 2026, change it here
+N = 5
+client = anthropic.Anthropic()
+
+SYSTEM = """You classify incoming emails for an online shop's support team.
+Categories: refund, shipping, billing.
+First write a sentence or two of justification. On the last line write only: CATEGORY: <category>"""
+
+email = ("My order has shown as 'in transit' for 3 days and I don't want it anymore. "
+         "Can I get my money back?")
+
+def one_attempt(_):
+    # no temperature: current Claude models don't accept that parameter (LL-11)
+    r = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        output_config={"effort": "low"},
+        system=SYSTEM,
+        messages=[{"role": "user", "content": email}],
+    )
+    return "".join(b.text for b in r.content if b.type == "text")
+
+with ThreadPoolExecutor(max_workers=N) as pool:   # send all N requests at once
+    outputs = list(pool.map(one_attempt, range(N)))
+
+for o in outputs:
+    print("·", o.strip().splitlines()[-1])
+winner, agreement = vote(outputs)
+print(f"decision: {winner}   agreement: {100 * agreement:.0f}%")
+```
+
+There are a few things to look out for when you run the code.
+
+The first line of the first file should print `('refund', 0.6)`, the result from Figure 1. Delete the `"money back": "refund"` entry from `SYNONYMS` and run it again, and the “Money back.” answer no longer maps to any label, so the vote ends in a 2-2 tie. In the simulation lines you’ll see a 60% model with spread-out wrong answers climb to 84% with 5 attempts and 99% with 15, while with the same wrong answer every time it stays at LL-19’s 68% with 5 attempts. Also look at the 40% line with the same wrong answer, where accuracy falls from 40% to 21% as attempts are added. In the early-stopping lines you’ll see accuracy stay the same as with the full vote (around 84%) while the number of attempts spent drops noticeably on easy questions.
+
+In the second file you’ll most likely see the five answers split between refund and shipping, but expect the split to change from run to run. Then swap in the billing email from Figure 4 and check whether agreement goes up to 100%. Finally, add the line “If none fits, write CATEGORY: other” to the system prompt, add an `"other": "other"` entry to `SYNONYMS`, and try the subscription-cancellation email. You’ll have seen for yourself that the systematic error in the last frame of Figure 4 is fixed by correcting the prompt.
+
+<Callout type="hata">
+A common mistake is to use self-consistency to rescue a weak prompt. Voting suppresses random errors, the ones the model gets right sometimes and wrong other times. If the prompt is ambiguous, a category is missing or the model lacks the knowledge it needs, all five attempts make the same mistake, and you pay five times over to hear the same error in a more confident voice. Get the prompt as good as you can on a single attempt first, and add voting last.
+</Callout>
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'How would you describe self-consistency in one sentence?', a: 'You generate several answers from the same prompt, extract the final answer from each, normalize those answers into a standard form, and pick the one that comes up most often.' },
+    { q: 'Why do you need to normalize answers before counting them?', a: 'The model can write the same idea in different ways, such as “Refund”, “refund request” or “Money back.”. Without normalization the votes for one answer get split and a wrong answer can win.' },
+    { q: 'Why can adding attempts make things worse for a model that is right 40% of the time on one attempt?', a: 'If the model always lands on the same wrong answer when it’s wrong, that wrong answer is the biggest group at 60%. The more attempts you add, the more likely the majority is to pick it. In the simulation, with the same wrong answer every time, accuracy falls to 32% with 5 attempts and 21% with 15.' },
+    { q: 'For what kinds of jobs can self-consistency be applied directly, and for which can it not?', a: 'It applies directly to jobs where the final answer comes from a fixed set and can be counted, such as a category, a number, yes/no or a multiple-choice option. Free-form text like a summary or an email draft can’t be counted directly because answers don’t repeat word for word, so you need USC or a judge model.' },
+    { q: 'Your model doesn’t accept the temperature parameter. Can you still use self-consistency?', a: 'Yes. The provider samples by default, so repeats of the same request usually give different answers. If the diversity is too low, you can raise it on the prompt side, for example by giving each attempt a different hint about the approach, shuffling the order of the few-shot examples or phrasing the question differently.' },
+    { q: 'All five attempts gave the same answer. Can you be sure it’s right?', a: 'No. High agreement only shows that the model is consistent with itself. A missing category, wrong context or a fact the model doesn’t know can lead all five attempts to the same wrong answer. That’s why high-agreement answers also need to be checked regularly against a test set.' },
+    { q: 'How can you use the agreement rate in practice?', a: 'As a routing rule. If agreement is high the answer is accepted automatically, if it’s in the middle the answer is flagged for review, and if it’s low or there’s a tie the question goes to a person. The thresholds should be set by measuring on your own test set.' },
+    { q: 'How does the “stop early” rule work, and does it change the result?', a: 'It stops sampling once the leading answer can’t be caught, even if every remaining attempt went to its rival. It doesn’t change the result, it only skips attempts that wouldn’t matter. The model agrees with itself quickly on easy questions, so that’s where most of the saving happens.' },
+    { q: 'What’s the difference between sending five attempts at once and sending them through the Message Batches API?', a: 'Sending them at once cuts the total wait to roughly the time of a single attempt but doesn’t change the price. The Message Batches API halves the price for jobs nobody is waiting on, at the cost of not getting the results right away.' },
+  ]}
+/>

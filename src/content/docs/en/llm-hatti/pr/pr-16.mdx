@@ -4,5 +4,358 @@ code: "PR-16"
 line: "pr"
 order: 16
 shortName: "Temperature"
+subtitle: Why does the same prompt give different answers, when is that good and when is it bad, and what do you do once the temperature knob is taken away?
+description: "The practical side of temperature: jobs with one right answer versus many, starting settings per job, determinism and seeds, how to really get the same answer twice, the removal of sampling parameters on current Claude models, and steering consistency or variety through the prompt. With interactive examples."
+why: "You learn to set temperature, and to get the same result through the prompt when you can’t. This is where we separate why a classifier should give the same label every time and why a brainstorm should bring a new idea every time."
+quip: "If you can’t weight the die, set up the table you roll it on."
 transfer: ["LL-11"]
+readingMinutes: 25
+practiceMinutes: 20
+updated: 2026-12-30
+resources:
+  - kind: DOCS
+    title: "Migrating to API version 2026-10-21"
+    source: Anthropic · docs
+    note: The official guide on how the sampling parameters (temperature, top_p, top_k) were removed in the new API version and what a call loses when it drops them. Read it alongside section 4.
+    url: https://platform.claude.com/docs/en/api/migration-2026-10-21
+  - kind: DOCS
+    title: Models overview
+    source: Anthropic · docs
+    note: Current Claude model IDs, default effort levels, and how model IDs point to fixed snapshots. The source behind the “pin the model” advice in section 3.
+    url: https://platform.claude.com/docs/en/about-claude/models/overview
+  - kind: BLOG
+    title: Defeating Nondeterminism in LLM Inference
+    source: Horace He · Thinking Machines Lab
+    note: Explains at the server level why answers change even at temperature 0. We summarised it in section 8 of LL-11; here, read it alongside section 3.
+    url: https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/
+  - kind: DOCS
+    title: Generation strategies
+    source: Hugging Face Transformers · docs
+    note: How to set temperature, top-p and sampling for open models you run on your own machine.
+    url: https://huggingface.co/docs/transformers/generation_strategies
+papers:
+  - title: The Effect of Sampling Temperature on Problem Solving in Large Language Models
+    authors: Renze and Guven
+    year: 2024
+    note: Finds that changing temperature between 0 and 1 had no statistically significant effect on success at problem-solving questions. A good read for testing the belief that “lower temperature gives more correct answers”.
+    url: https://arxiv.org/abs/2402.05201
+  - title: The Curious Case of Neural Text Degeneration
+    authors: Holtzman et al.
+    year: 2019
+    note: Shows why stringing together the most likely words produces dull, repetitive text. The background to why we want temperature for creative work.
+    url: https://arxiv.org/abs/1904.09751
+sideNote: The sample outputs in this station are illustrative, meaning they weren’t copied from a real model. They were all written to match behaviour we often see in real models, and you can repeat the same experiment on your own model with the script in section 6. API behaviour was checked in December 2026.
+seeAlso: [LL-11, LL-12, PR-14, PR-19]
 ---
+
+import { Callout, KeyList, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr16RunGrid from '../../../../../components/mdx/Pr16RunGrid.astro';
+import Pr16Picker from '../../../../../components/mdx/Pr16Picker.astro';
+import Pr16Determinism from '../../../../../components/mdx/Pr16Determinism.astro';
+import Pr16ApiStory from '../../../../../components/mdx/Pr16ApiStory.astro';
+
+In LL-11 we opened up the maths of temperature. At every step the model produces a list of logits, temperature divides those logits by the same number before the softmax, and low values sharpen the list while high values flatten it. Top-k, top-p and min-p cut off the tail of the list. If you haven’t read that station, I’d suggest starting there, because I won’t repeat the formulas here. This station looks at the practical side, in other words what to do with temperature as someone who writes prompts or calls a model from inside an application.
+
+By the end of this station you’ll be able to answer four questions. When is getting a different answer to the same prompt a bug, and when is it exactly what you want? What should you set temperature to for a given job, and how do you test that choice? If you really want the same answer every time, what do you need to pin down, and where does the seed fit in? And if you work with a model that doesn’t accept temperature, like current Claude models, how do you manage consistency and variety?
+
+## 1. One prompt, five answers
+
+Let’s go back to the example we use across this line. We sort the emails reaching an online shop’s support team into four labels: refund, shipping, billing and technical. We also suggest a subject line for the reply to the same email. Both jobs look at the same email, but they want two very different things. In classification there is one right answer, and a system that calls an email “refund” today and “technical” tomorrow can’t be trusted. For the subject line there is no single right answer. Good answers form a range, and seeing five options and picking one is usually more useful than getting a single option.
+
+In the figure below, imagine we send the same email to the model five times for each job, at three different temperatures. Pick a job first, then a temperature, and watch how the five runs change. In classification, the runs that differ from the most common answer get an orange border, because there every difference is a deviation.
+
+<Pr16RunGrid
+  n={1}
+  label="Same email, five runs"
+  text={{ task: 'JOB', temp: 'TEMPERATURE', prompt: 'PROMPT', run: 'RUN', distinct: 'DISTINCT ANSWERS', legendLabel: 'Orange border: a run that differs from the most common answer, which in classification is a deviation.', legendFree: 'There is no single right answer here, so every different answer is one more option.' }}
+  tasks={[
+    { name: 'Classification', kind: 'label',
+      prompt: 'Label the email with one of these labels: refund, shipping, billing, technical. Write only the label. Email: “The right side of the headphones I bought last week doesn’t work. Can I get my money back?”',
+      temps: [
+        { T: 'T = 0', outs: ['refund', 'refund', 'refund', 'refund', 'refund'], say: 'All five runs came back “refund”, because at temperature 0 the model takes the most likely token at every step. That consistency is nice, but it doesn’t mean the answer is right. The email contains both a fault and a request for money back, and the model labels an email that also deserves “technical” the same way every time. Drawing the line between the labels is the prompt’s job (PR-02).' },
+        { T: 'T = 0.7', outs: ['refund', 'refund', 'technical', 'refund', 'refund'], say: 'At temperature 0.7, one run out of five came back “technical”. The model is genuinely torn between two labels, so now and then the die picks the second candidate. In a classifier, that means the same email lands in one queue one day and a different queue the next.' },
+        { T: 'T = 1', outs: ['refund', 'technical', 'refund', 'technical', 'refund (product faulty)'], say: 'At temperature 1, five runs gave three different answers. The labels split two ways, and on top of that one run ignored “write only the label” and added an explanation in brackets. High temperature can break the format as well as the label, and that in turn breaks the code that reads the output.' },
+      ] },
+    { name: 'Subject line', kind: 'free',
+      prompt: 'Suggest a single subject line for our reply to this email. Write only the subject line. Email: “The right side of the headphones I bought last week doesn’t work. Can I get my money back?”',
+      temps: [
+        { T: 'T = 0', outs: ['About your headphone refund request', 'About your headphone refund request', 'About your headphone refund request', 'About your headphone refund request', 'About your headphone refund request'], say: 'At temperature 0, all five runs gave the same subject line. It isn’t a bad line, but if you called the model five times to see five options, you still only have one. In jobs where the right answer is a range, low temperature shrinks that range to a single point.' },
+        { T: 'T = 0.7', outs: ['About your headphone refund request', 'A fix for your faulty headphones', 'About your headphone refund request', 'We’ve received your refund request', 'Right earbud issue and your refund steps'], say: 'At temperature 0.7, five runs gave four different subject lines, and all of them are usable. Here a difference doesn’t count as an error. It’s exactly what we want, because a colleague can pick the best fit from among them.' },
+        { T: 'T = 1', outs: ['A quick fix for your faulty headphones', 'Refund request received, here’s what’s next', 'Don’t let the music stop!', 'Regarding your headphones', 'About the fault in your right earbud'], say: 'At temperature 1, all five runs are different. Most are good, but an option like “Don’t let the music stop!”, far too cheerful for a customer who is complaining, slipped in too. As variety grows, so do the extreme options, which is why even creative output needs filtering by a person or a check.' },
+      ] },
+  ]}
+  note="Outputs are illustrative. In a real model the spread depends on the email, the prompt and the model; count it on your own model with the script in section 6."
+/>
+
+The first lesson from the figure is that temperature isn’t a quality setting. The same value produces errors in one job and value in another. So the question “what’s the best temperature?” has no answer on its own. The question to ask is what different answers gain you and cost you in this particular job.
+
+Splitting jobs into two groups from this angle helps a lot in practice. The first group holds jobs where the right answer is narrow. Classification, extracting information from text, producing JSON, writing code, doing a calculation and answering factual questions all belong here. In these jobs every different answer carries a chance of drifting away from the right one. The second group holds jobs where good answers are broad. Brainstorming, finding names and slogans, writing stories and rewriting a text in different tones belong here. In these jobs a difference means one more option in your hand.
+
+I want to point back to one detail in the first frame of the figure. Don’t let the five “refund” answers at temperature 0 reassure you, because as we saw in LL-11 and LL-12, lower temperature doesn’t make the model more correct. It only makes the model repeat the answer it finds most likely every time. Renze and Guven’s 2024 study likewise found that varying temperature between 0 and 1 didn’t change success on problem-solving questions in a statistically significant way. In other words, lowering temperature increases consistency, but it doesn’t turn a consistent mistake into a right answer.
+
+<PullQuote>Temperature doesn’t set how good the answer is, it sets how varied it is.</PullQuote>
+
+## 2. Which setting for which job?
+
+In the last section of LL-11 we gave the starting values commonly used in the community. In the picker below you can see the same ranges from this station’s angle, together with what to watch out for while doing the job. Pick a type of job. The orange band shows the suggested temperature range on a scale from 0 to 2, and the lavender box at the bottom explains how to get close to the same result with a model that doesn’t accept temperature.
+
+<Pr16Picker
+  n={2}
+  label="Which setting for which job"
+  text={{ pick: 'PICK A TYPE OF JOB', scale: 'SUGGESTED TEMPERATURE (0–2 SCALE)', extra: 'EXTRA SETTING', why: 'WHY', noTemp: 'NO TEMPERATURE?' }}
+  items={[
+    { k: 'DATA', t: 'Classification, extraction, JSON, code', lo: 0, hi: 0.2, range: 'Temperature between 0 and 0.2',
+      extra: 'Leave top-p alone. Instead of fiddling with temperature, guarantee the format with a schema (PR-10).',
+      why: 'The right answer is narrow, so variety adds nothing. It only opens the door to a wrong label or a broken format.',
+      noTemp: 'Give the labels as a closed list, add one or two examples for the hard cases (PR-06), tie the output to a schema with structured outputs, and leave an exit such as “if you’re not sure, write unclear” (PR-12).' },
+    { k: 'SUMM', t: 'Summaries, translation, factual questions', lo: 0.2, hi: 0.5, range: 'Temperature between 0.2 and 0.5',
+      extra: 'Limit length and scope in the prompt.',
+      why: 'A little flexibility keeps the sentences natural, but the content shouldn’t wander outside the source.',
+      noTemp: 'Say clearly what to summarise, for whom and at what length. Ask for quotes from the source to tie the model to the text (PR-11).' },
+    { k: 'CHAT', t: 'General chat and assistant replies', lo: 0.7, hi: 1, range: 'Temperature between 0.7 and 1',
+      extra: 'Top-p between 0.9 and 0.95, but change only one of the two.',
+      why: 'Giving the exact same reply word for word every time feels robotic in a conversation. A little variety makes replies more natural.',
+      noTemp: 'Most models already default to this range (Claude’s default temperature is 1). Set the tone and style with the system prompt (PR-03).' },
+    { k: 'CREATE', t: 'Brainstorming, names, slogans, stories', lo: 1, hi: 1.2, range: 'Temperature between 1 and 1.2',
+      extra: 'Top-p 0.95 or min-p 0.05–0.1 to cut the tail. Generate several answers and pick one.',
+      why: 'Good answers form a broad range. Here a difference means more options, but a person needs to filter out the extreme ones.',
+      noTemp: 'Ask for N different options in one request and say what should differ, for example tone, length or angle. Showing the earlier options and saying “different from these” also works.' },
+    { k: 'VOTE', t: 'Several runs and a majority vote', lo: 0.7, hi: 1, range: 'Temperature between 0.7 and 1',
+      extra: 'Ask the same question 5 to 10 times and count the final answers.',
+      why: 'Here variety is wanted on purpose, because reaching the same answer by different routes raises confidence in that answer. We opened up this technique in PR-14.',
+      noTemp: 'The default temperature of 1 already gives enough variety. You can add more by asking the question from a slightly different angle on each run.' },
+  ]}
+  note="The ranges are commonly used starting points, not hard rules. Scales differ by provider: OpenAI’s temperature runs from 0 to 2, while Anthropic’s older models took values from 0 to 1."
+/>
+
+I want to point once more to the note under the picker, because this is where most mistakes happen in practice. The temperature scale isn’t the same at every provider. At OpenAI it runs from 0 to 2 with a default of 1, so the default sits in the middle of the range. On Anthropic’s older models that accept temperature, the range was 0 to 1 and the default was also 1, so there the default sat at the very top. That’s why a “1.2” setting that works well at one provider can’t be carried over as is to another, and sometimes that value doesn’t exist there at all. Open models you run on your own machine are different again. As we saw in LL-11, Hugging Face’s `generate()` is greedy by default, and you need `do_sample=True` to sample.
+
+Picking a range isn’t enough to find the right setting for a job, you need to test it with a small experiment. Here’s how I do it in practice. I take 10 or 20 examples from the real job and send each example to the model 5 times with the setting I picked. In a job with one right answer, such as classification, if the 5 runs for an example give different labels, that shows the model is torn on that example, and the fix is usually to sharpen the label definitions in the prompt rather than to lower the temperature further. In a creative job I look at how similar the 5 runs are to each other. If they’re all the same, there’s too little variety, and if some are too odd to use, there’s too much. We’ll see how to make this measurement systematic in PR-19.
+
+<Callout type="ipucu">
+When you test your application, use the same setting you use with the model in production. Running tests at temperature 0 and production at temperature 0.7 means meeting answers in production that you never saw in testing. If you want to measure variability, run each test example several times and talk in rates such as “right in 4 of 5 runs”.
+</Callout>
+
+## 3. Getting the same answer again: determinism and seeds
+
+A system that gives the same output for an input every time is called *deterministic*. We want that very much in jobs like classification, testing and debugging, because if you can’t reproduce a bug, fixing it gets harder too. When you try to get deterministic behaviour from a language model, though, you notice that the same prompt giving different answers doesn’t have just one cause. The die is only one of them.
+
+The board below shows four sources of variability and four measures you can take to shut them off. Tick the measures one by one and watch which sources close. Then tick the dashed box and see what changes with a model that doesn’t accept temperature.
+
+<Pr16Determinism
+  n={3}
+  label="Why the same prompt gives different answers"
+  text={{
+    controls: 'MEASURES', sources: 'SOURCES OF VARIABILITY', lock: 'The model doesn’t accept temperature (like current Claude models)', open: 'OPEN', closed: 'CLOSED',
+    say: {
+      all: 'No measure is on, and all four sources can change the answer. Getting a different answer when you send the same prompt twice is entirely normal here.',
+      some: 'There are still {n} open sources, so {list} can still change the answer. Answers will change less than before, but there’s no guarantee they’ll stay the same every time.',
+      none: 'Every source is closed. Notice that the measure that did it was storing the answer, because no client-side setting can fully shut off the noise on the server. The only way to guarantee the same answer is not to call the model again.',
+      locked: 'This model has no temperature knob, so the only way to shut off the sampling die is to store the answer.',
+    },
+  }}
+  sources={[
+    { k: 'zar', t: 'The sampling die', d: 'When temperature is above zero, every token is chosen by a roll of the die, and a single different token changes the rest of the sentence (LL-11).' },
+    { k: 'baglam', t: 'Prompt and context differences', d: 'A one-word change, a growing chat history, memory, changing parts such as a date in the system prompt, or tool results that come back different each time.' },
+    { k: 'model', t: 'Model version', d: 'An alias or a chat app can move you to a newer model without telling you.' },
+    { k: 'sunucu', t: 'Server-side noise', d: 'The number of requests processed together and the order of floating-point additions shift the logits ever so slightly (LL-11, section 8).' },
+  ]}
+  controls={[
+    { k: 'temp', t: 'Set temperature to 0', kills: ['zar'], temp: true },
+    { k: 'sablon', t: 'Tie the prompt to a template and pin the changing parts', kills: ['baglam'] },
+    { k: 'pin', t: 'Use a fixed model ID', kills: ['model'] },
+    { k: 'cache', t: 'Store the answer and don’t call the model again for the same input', kills: ['zar', 'baglam', 'model', 'sunucu'] },
+  ]}
+  note="An illustrative model. Saying temperature 0 “shuts off” the die is a small simplification too, because server noise can still swap the order of two tokens that are very close."
+/>
+
+Let’s go through the four sources one at a time, because each calls for a different measure.
+
+The sampling die is the best-known source, and setting temperature to 0 mostly silences it. There’s another way to pin down where the die starts, and that’s the *seed*. As we saw in LL-11, the seed is the starting value of the random number generator, and a generator that starts from the same seed gives the same sequence of numbers every time. With an open model running on your own machine, the seed really works. With `set_seed(42)` in Hugging Face or the `seed` option in Ollama, you can get the same answer back even when temperature is above zero. That’s very handy when you want an experiment that is varied but repeatable. For example, if you use a different but fixed seed for each repetition (42, 43, 44), the three repetitions give different answers, but when you rerun the whole experiment tomorrow you get the same three answers. The mini project in LL-22 does exactly this. APIs are a different story. OpenAI’s `seed` parameter works on a best-effort basis, doesn’t guarantee the same result and, as we saw in LL-22, is now marked as deprecated in the current API reference. Anthropic’s API has no seed parameter at all.
+
+Prompt and context differences are the source people miss most often. When you compare two answers, you need to be sure the model saw the same text both times. In a chat interface, when you ask the same question a second time inside the same conversation, the model also sees its first answer, so you’re actually sending a different prompt. If your application adds the current date and time to the system prompt on every request, any two requests differ. That’s why tying the prompt to a template and managing the changing parts deliberately matters. We looked at templates in PR-08, and we’ll look at what goes into the context in PR-20.
+
+The model version is the source that makes the biggest difference in a long-lived application. Chat apps update the model behind them from time to time, and sometimes that alone is why yesterday’s answer comes back different today. In the API you can reduce this risk by using a fixed model ID. According to Anthropic’s documentation, every Claude model ID points to a fixed snapshot, and that includes the dateless IDs used from the 4.6 generation on. So when you write `claude-sonnet-5-6` in your code, you won’t be moved to a different model tomorrow. When you want to change models, you do it yourself, on purpose, and by rerunning your tests.
+
+Server-side noise is the one source outside your control. As we saw in section 8 of LL-11, the order of the computation changes as the number of requests processed together changes, and tiny differences appear in the logits. That’s why even at temperature 0 a long answer can diverge after a certain point. If you really need the same output for the same input every time, for example so that a customer doesn’t land in two different queues with two different labels for the same email, the most robust approach is to generate the answer once and store it. When the same email comes in again, you use the stored answer instead of calling the model again.
+
+<Callout type="uyari">
+Don’t confuse prompt caching with storing the answer. Prompt caching in the Anthropic and OpenAI APIs stores the repeated beginning of the prompt on the server to cut cost and latency (PR-20), but it doesn’t store the answer. The model generates the answer again on every request. If you want to reuse the same answer, you have to do that in your own application, in your own database.
+</Callout>
+
+## 4. Models that take temperature away
+
+So far I’ve talked about models where you can set temperature. But at the end of 2026, some of the most widely used models no longer have this knob. We touched on this briefly in the last section of LL-11; here, let’s look at what it means in practice.
+
+Reasoning models have restricted these settings for a long time. Reasoning models such as OpenAI’s o series reject the temperature parameter or allow only its default value. On Anthropic’s side, these values were already restricted whenever Claude’s thinking feature was on. As things stand today, Anthropic has taken two more steps. First, current Claude models (Claude 4.7 and later) accept only the default value of 1 for temperature and only 0.99 for top_p, and they don’t accept top_k at all. A request that sends any other value gets an error. Second, in the API version dated 2026-10-21, sending any of these three parameters returns an error on every model, even at the default value, and the parameters are gone from the latest major versions of the SDKs. In the animation below you can follow, step by step, what the same request gets back under different conditions.
+
+<Pr16ApiStory
+  n={4}
+  label="Five versions of one request"
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', req: 'REQUEST', res: 'RESPONSE' }}
+  frames={[
+    { tag: 'OLDER MODEL · API 2023-06-01', status: 'ok', code: '200 OK',
+      req: 'client.messages.create(\n  model="claude-sonnet-4-6",\n  temperature=0.2,\n  max_tokens=50,\n  messages=[{"role": "user",\n    "content": label_prompt}],\n)',
+      res: 'stop_reason: "end_turn"\ncontent: "refund"',
+      caption: 'We send temperature 0.2 to an older model such as Claude Sonnet 4.6, using the older API version. These models still accept temperature, so the request succeeds and the model samples at a low temperature to give more consistent answers.' },
+    { tag: 'CURRENT MODEL · API 2023-06-01', status: 'err', code: '400',
+      req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  temperature=0.2,\n  max_tokens=1000,\n  messages=[...],\n)',
+      res: 'invalid_request_error\n(temperature is not\n supported for this model)',
+      caption: 'We send the same request to a current model. Claude 4.7 and later models don’t accept a non-default temperature, so the request comes back with a 400 error. If your code was copied from an older model, this is most likely the error you’ll hit on your first day with the new one.' },
+    { tag: 'ANY MODEL · API 2026-10-21', status: 'err', code: '400',
+      req: '# new API version\nclient.messages.create(\n  model="claude-sonnet-4-6",\n  temperature=1.0,  # the default\n  max_tokens=50,\n  messages=[...],\n)',
+      res: 'invalid_request_error\n(temperature is no\n longer accepted)',
+      caption: 'In the new API version, the request fails even when we send the parameter at its default value of 1, and this holds for every model. Current SDKs that use this version don’t have a temperature argument at all, so you notice the problem while writing the code.' },
+    { tag: 'NO PARAMETER', status: 'ok', code: '200 OK',
+      req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  max_tokens=1000,\n  messages=[...],\n)',
+      res: 'stop_reason: "end_turn"\ncontent: "refund"\n\n# default sampling\n# (temperature 1)',
+      caption: 'We delete the parameter and the request succeeds. The model now samples with the default settings, meaning temperature 1. Current models already work only with the defaults, so nothing changes for them. But if you had lowered temperature for consistency on an older model such as Sonnet 4.6, you lose that effect, and according to Anthropic’s guide no other setting replaces it.' },
+    { tag: 'MOVE CONSISTENCY INTO THE PROMPT', status: 'info', code: '200 OK',
+      req: 'client.messages.create(\n  model="claude-sonnet-5-6",\n  max_tokens=1000,\n  system=clear_label_definitions,\n  output_config={"format": {\n    "type": "json_schema",\n    "schema": {... "enum": ["refund",\n      "shipping", "billing",\n      "technical", "unclear"] ...}}},\n  messages=[...],\n)',
+      res: 'content: {"label": "refund"}\n\n# a label outside the\n# schema can’t appear',
+      caption: 'The job temperature used to do is now done by the prompt and other API features. We define clearly in the system prompt what each label means, and we give a JSON schema that ties the output to one of five allowed values. The model still samples, but the space of answers it can choose from is so much smaller that most of the consistency comes back.' },
+  ]}
+  note="Error texts are illustrative; the wording of the real message may differ. Model IDs and API behaviour were checked against Anthropic’s documentation in December 2026."
+/>
+
+This change has two practical consequences. First, if your code comes from an older model, you need to clean out the temperature lines. When you do, don’t just delete the line quietly and move on, because someone wrote it for a reason. For a call that relied on a low temperature for consistency, rerun that call’s tests after removing the parameter and check whether the consistency is still good enough.
+
+Second, the name of the knob you can turn on current Claude models has changed. On these models the `effort` setting decides how much thinking happens, and it affects the depth of thinking and the tokens spent. Lowering effort doesn’t make the model as consistent as temperature 0 did, it only makes it think less. In other words, effort isn’t a variety setting. To manage variety and consistency you now have to look to the prompt and to other API features such as structured outputs.
+
+Anthropic doesn’t explain the reasoning behind this decision in detail. My reading is that thinking models also sample while they think, and the provider tunes these models to give their best results with specific sampling settings. A user changing those settings means stepping outside the conditions the model was tested under. This is an interpretation, so please don’t take it as established fact.
+
+## 5. Consistency and variety without temperature
+
+Without the temperature knob you’re still chasing the same two goals. Sometimes you want the same answer every time, and sometimes a different answer every time. For both there are things you can do in the prompt and in the structure of your application, and most of them also work on models where you can set temperature.
+
+The first step towards consistency is finding where the model is torn. The headphone email in section 1 sat between “refund” and “technical”, because the prompt didn’t draw a line between those two labels. When you add a rule like “if the customer wants their money back, it’s a refund even if the cause is a fault”, the model’s probability distribution shifts towards a single label, and the answer becomes more consistent whatever the temperature. The list below brings this and the other techniques together.
+
+<KeyList
+  items={[
+    { k: 'DEFINE', t: 'Draw the line.', d: 'Write out what each label means and what to do with cases that fall between two labels. The real source of indecision is usually a vague instruction (PR-02).' },
+    { k: 'SHOW', t: 'Give examples.', d: 'Add a few worked examples for the hard cases. Because the model follows the pattern in the examples, the spread of answers narrows (PR-06).' },
+    { k: 'SCHEMA', t: 'Narrow the space.', d: 'Tie the output to the allowed values with structured outputs. The model still samples, but it can’t step outside the schema (PR-10).' },
+    { k: 'EXIT', t: 'Leave an escape hatch.', d: 'An option like “if you’re not sure, write unclear” lets the model flag the examples it’s torn on instead of throwing them into a random label (PR-12).' },
+    { k: 'N AT ONCE', t: 'Ask for variety in one request.', d: 'Instead of five separate calls, say “write five subject lines that differ from each other” in a single call. Because the model writes the options while seeing each other, it’s less likely to repeat itself.' },
+    { k: 'AXIS', t: 'Say what should differ.', d: 'If you define the axis of difference, such as “one formal, one friendly, one very short”, the variety goes in directions that are useful to you. You can also put these axes into a template as a variable (PR-08).' },
+  ]}
+/>
+
+Let’s compare the last two techniques with a small example. Imagine sending this prompt five times for the subject line:
+
+```text
+Suggest a subject line for our reply to this email.
+```
+
+At high temperature you might get five different lines, at low temperature five identical ones. Which one you get is largely down to the die. Now let’s do the same job in a single request:
+
+```text
+Suggest 5 subject lines for our reply to this email.
+Make each one different:
+1. formal and short
+2. friendly
+3. leading with the fix
+4. apologetic
+5. no longer than 6 words
+Put each line on its own line, with no explanation.
+```
+
+Even on a model with no temperature setting, this prompt gives five different options that each serve a purpose, because you described the variety in the prompt instead of leaving it to the die. And since it’s a single call, it’s cheaper than five calls. It has one small drawback. Because the model writes the options inside the same answer, they sometimes share words. You can soften that with a sentence like “don’t reuse words from the earlier lines”.
+
+There’s also the case where you use variety on purpose. Asking the same question several times and picking the most frequent answer, in other words a majority vote, makes jobs with checkable answers more reliable. This technique is called *self-consistency*, and we discussed why it works and when it’s worth the cost in PR-14. Here I’ll add just one note. Current Claude models have a default temperature of 1, so the variety this method needs comes on its own.
+
+<Callout type="hata">
+A common mistake is to delete the failing `temperature=0` line when moving from an older model to a newer one and assume the job is done. With the line gone the code starts working, but that call now runs with default sampling, so in jobs like classification the same input can start getting different answers. When you change models, run your test set (PR-19) several times per example, measure the indecision, and if needed move the consistency into the prompt with the techniques from section 5.
+</Callout>
+
+## 6. Try it yourself
+
+There are two experiments in this section. The first works in any chat interface without writing any code. The second automates the same experiment with the Anthropic API.
+
+**In a chat window.** In Claude, or whichever assistant you use, open three separate new chats and type the same message into each: “The right side of the headphones I bought last week doesn’t work, can I get my money back? Label this email as refund, shipping, billing or technical, and write only the label.” Don’t ask again in the same chat, because as we saw in section 3, the model would then also see its first answer. Are the three answers the same? Then, again in three new chats, type “Suggest a subject line for a reply to this email” and compare the answers. Finally, try the “5 subject lines, each different” prompt from section 5 in a single chat and compare the options you get with the ones from the three separate chats.
+
+**With the API.** The script below runs the same two jobs five times each and counts how many different answers come back. Then it asks for variety in a single request, and at the end it shows what happens when you send temperature to a current model.
+
+```python title="measure_consistency.py"
+# pip install anthropic
+# Sign in: ant auth login  (or set the ANTHROPIC_API_KEY environment variable)
+from collections import Counter
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # current Sonnet as of December 2026; change it in one line
+client = anthropic.Anthropic()
+
+EMAIL = ("The right side of the headphones I bought last week doesn't work. "
+         "Can I get my money back?")
+
+LABEL = f"""Label the customer email below with one of these labels:
+refund, shipping, billing, technical. Write only the label.
+
+<email>{EMAIL}</email>"""
+
+SUBJECT = f"""Suggest a single subject line for our reply to this customer email.
+Write only the subject line.
+
+<email>{EMAIL}</email>"""
+
+FIVE_SUBJECTS = f"""Suggest 5 subject lines for our reply to this customer email.
+Make each one different: 1. formal and short, 2. friendly, 3. leading with the fix,
+4. apologetic, 5. no longer than 6 words. One per line, no explanation.
+
+<email>{EMAIL}</email>"""
+
+def ask(prompt, **extra):
+    r = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,                      # thinking tokens count towards this limit too
+        output_config={"effort": "low"},      # a simple job, so think less
+        messages=[{"role": "user", "content": prompt}],
+        **extra,
+    )
+    return "".join(b.text for b in r.content if b.type == "text").strip()
+
+def summary(answers):
+    counts = Counter(a.strip() for a in answers)
+    top, n = counts.most_common(1)[0]
+    return f"{len(counts)} distinct answers · most common: {top!r} ({n}/{len(answers)})"
+
+for name, prompt in [("Classification", LABEL), ("Subject line", SUBJECT)]:
+    answers = [ask(prompt) for _ in range(5)]
+    print(f"\n{name}:")
+    for a in answers:
+        print("  ", a)
+    print("  →", summary(answers))
+
+print("\nFive different options in one request:")
+print(ask(FIVE_SUBJECTS))
+
+print("\nSending temperature to a current model:")
+try:
+    ask(LABEL, extra_body={"temperature": 0.2})
+    print("  No error: this may be an older SDK, the older API version and an older model that accepts temperature.")
+except anthropic.BadRequestError as e:
+    print("  400 error:", e.message)
+```
+
+There are a few things to watch for when you run the script.
+
+In classification, all or most of the five answers will probably give the same label. If you see a different label in there, that’s a sign the email sits between two labels, just like in section 1. Add a rule to the prompt such as “if the customer wants their money back, it’s a refund” and run it again to see how the spread changes. For the subject line you can expect the five answers to differ from each other, because the model samples at the default temperature. The five options from the single request, on the other hand, should differ from each other and also split along the five axes you asked for.
+
+The reason I send temperature through `extra_body` in the last test is that the `temperature` argument no longer exists in the latest major versions of the SDK. If you write `temperature=0.2` directly, the error comes from Python, not from the API. A current SDK sends requests with the new API version (2026-10-21), so this request will come back with a 400 error whichever model you pick. If you get no error, you’re most likely on an older SDK, which means the request goes out with the older API version, and the `MODEL` line names an older model that accepts temperature.
+
+The `summary` function doesn’t change letter case when it compares answers, and there’s a reason for that. In the Turkish version of this script the labels are Turkish words, and in Python `"İade".lower()` doesn’t give `"iade"`. It produces a different string by adding a combining dot above the “i”. When comparing labels in languages like Turkish it’s safer to avoid case conversions and ask the model for lowercase labels in the first place, which is why the labels in the prompt are written in lowercase.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'Does getting different answers to the same prompt mean the same thing for a classifier and for a slogan generator?', a: 'No. In classification there’s one right answer, so every different answer is a deviation that lowers reliability. In jobs like slogans, where the right answer is a range, different answers give you more options.' },
+    { q: 'At temperature 0, all five runs gave the same label. Does that show the label is right?', a: 'It doesn’t. Temperature 0 makes the model repeat the answer it finds most likely. If the model gives the highest probability to a wrong label, it makes the same mistake in all five runs. Consistency and correctness are different things.' },
+    { q: 'Can you carry a temperature of 1.2 that works well at OpenAI over to an older Anthropic model?', a: 'Not as is. At OpenAI temperature runs from 0 to 2, while Anthropic’s older models that accept temperature took values from 0 to 1. The same number means something different at different providers, and sometimes the value doesn’t exist at all.' },
+    { q: 'I sent the same prompt to an API with temperature 0 and a fixed seed, and the answers still changed. Which sources might still be open?', a: 'Prompt or context differences (for example a changing date or chat history), a change in the model version, and server-side noise. No client-side setting can fully shut off server noise.' },
+    { q: 'You need to give exactly the same label for the same email every time. What’s the most robust approach?', a: 'Generate the label once, store it, and when the same email comes in again, use the stored answer without calling the model again. Prompt caching doesn’t do this, because it only stores the beginning of the prompt and the answer is generated again every time.' },
+    { q: 'What happens to old code that sends temperature=0.2 to a current Claude model? Is deleting the line enough?', a: 'The request gets a 400 error, because Claude 4.7 and later models don’t accept a non-default value. Deleting the line makes the code run, but the call now uses default sampling, so you need to measure again with tests whether the consistency is still good enough.' },
+    { q: 'Does the effort setting on current Claude models replace temperature?', a: 'It doesn’t. Effort decides how much the model thinks and how many tokens it spends. It doesn’t set how varied or consistent the answers are.' },
+    { q: 'How do you get five different, useful subject lines from a model that has no temperature setting?', a: 'I ask for five options in a single request and say what should differ, for example one formal, one friendly, one very short. That way the variety isn’t left to the die and goes in directions that are useful to me. It’s also cheaper than five separate calls.' },
+  ]}
+/>

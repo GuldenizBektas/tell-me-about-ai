@@ -5,4 +5,425 @@ line: "pr"
 order: 20
 shortName: "Context engineering"
 transfer: ["LL-10"]
+subtitle: When writing one good prompt isn’t enough, how do you decide what goes on the model’s desk at every step?
+description: "The move from prompt engineering to context engineering: managing the context window as a budget, deciding what deserves a place in context, context rot and the ways context goes bad, just-in-time retrieval, clearing tool results, note-taking, compaction and sub-agents on long tasks, and a context layout that works with prompt caching. With interactive examples."
+why: "The last stop on the Prompt line. We go from writing one good instruction to designing the whole desk the model sees at every step."
+quip: "What you leave off the desk matters as much as what you put on it."
+readingMinutes: 35
+practiceMinutes: 30
+updated: 2026-12-30
+resources:
+  - kind: BLOG
+    title: Effective context engineering for AI agents
+    source: Anthropic · engineering blog
+    note: The backbone of this station. The “attention budget”, the right altitude for a system prompt, just-in-time retrieval, compaction, note-taking and sub-agents all come from here. Read it end to end after section 3.
+    url: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
+  - kind: BLOG
+    title: Context Engineering for Agents
+    source: LangChain · blog
+    note: Sorts context management techniques into four groups, write, select, compress and isolate. The four moves in section 6 come from this split.
+    url: https://www.langchain.com/blog/context-engineering-for-agents
+  - kind: BLOG
+    title: How Long Contexts Fail
+    source: Drew Breunig · blog
+    note: Walks through four ways context goes bad (poisoning, distraction, confusion, clash) with examples. Read it alongside section 3.
+    url: https://www.dbreunig.com/2025/06/22/how-contexts-fail-and-how-to-fix-them.html
+  - kind: DOCS
+    title: Context editing
+    source: Anthropic · Claude documentation
+    note: Clearing old tool results on the API side (clear_tool_uses), the default thresholds, and how clearing affects the prompt cache. Read it alongside sections 6 and 7.
+    url: https://platform.claude.com/docs/en/build-with-claude/context-editing
+  - kind: DOCS
+    title: Compaction
+    source: Anthropic · Claude documentation
+    note: The compaction feature, which summarizes the older part of a long conversation on the server side. Read it alongside section 6.
+    url: https://platform.claude.com/docs/en/build-with-claude/compaction
+  - kind: DOCS
+    title: Memory tool
+    source: Anthropic · Claude documentation
+    note: A tool that lets an agent write notes to files outside its context and read them back when needed. Long-term memory in depth is AG-07.
+    url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool
+  - kind: DOCS
+    title: Prompt caching
+    source: Anthropic · Claude documentation
+    note: cache_control, cache lifetime and billing. The mechanism itself is in LL-15; read this after section 7.
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+papers:
+  - title: "Lost in the Middle: How Language Models Use Long Contexts"
+    authors: Liu et al.
+    year: 2023
+    note: The source of the U-curve in LL-10, and the experimental reason this station fills context selectively.
+    url: https://arxiv.org/abs/2307.03172
+  - title: "MemGPT: Towards LLMs as Operating Systems"
+    authors: Packer et al.
+    year: 2023
+    note: One of the first systems to treat the context window like an operating system’s main memory, paging information out to external storage and back. The academic ancestor of the note-taking idea in section 6.
+    url: https://arxiv.org/abs/2310.08560
+sideNote: The API features in this station (context editing, compaction, the memory tool) were checked against Anthropic’s documentation in December 2026. Some are in beta and their names or defaults may change, so look at the pages in the resources before you write code.
+seeAlso: [LL-10, LL-15, PR-09, PR-11, PR-13, RG-09, AG-06, AG-07, AG-09]
 ---
+
+import { KeyList, Callout, PullQuote, SelfCheck } from '../../../../../components/mdx';
+import Pr20Composer from '../../../../../components/mdx/Pr20Composer.astro';
+import Ll10ContextDesk from '../../../../../components/mdx/Ll10ContextDesk.astro';
+import Ll15PrefixCache from '../../../../../components/mdx/Ll15PrefixCache.astro';
+
+In PR-01 we said that, to the model, a prompt is just tokens placed in its context. The rest of the line was about writing those tokens better, with clear instructions, the system prompt, examples, delimiters, JSON output and giving context. In LL-10 we compared the context window to a work desk, saw that the desk is limited, and saw that not everything on it gets read with equal attention. In this final station we bring the two ideas together, because once a model runs inside an application, the real question stops being how to word one instruction and becomes how to set up the whole desk.
+
+By the end of this station you’ll be able to answer three questions. First, what is the difference between prompt engineering and context engineering, and why do people talk about the second one so much more today? Second, how does an agent that runs for hours, piling up new tool output at every step, finish its job before its desk overflows? Third, how do you arrange context so that you don’t break prompt caching, and even benefit from it? I’ll show each idea with a figure first, then explain it in plain words, and we’ll finish with working code.
+
+## 1. From prompt to context
+
+When you talk to a model in a chat window, you usually control one thing, the message you type. That’s why the early stations of this line kept trying to improve that message, the prompt. Once you put the model inside an application, the picture changes. What goes to the model on each request is a much bigger package than your message, and it holds the system prompt, tool definitions, examples, the chat history, results coming back from tools, retrieved documents and sometimes notes the model keeps for itself. As we saw in LL-10, the model knows nothing outside that package. When it produces the next token, all it has is what sits on the desk at that moment.
+
+In mid-2025 Andrej Karpathy described the situation by saying that the real work in any serious LLM application is the art of filling the context window with just the right information for the next step, and the term “context engineering” spread fast around that time. Anthropic’s September 2025 post defines context engineering as the set of strategies for curating and maintaining the optimal set of tokens in context while the model runs. What the two definitions share is a shift of focus, away from writing one text well and toward building a system that decides, at every step, what goes on the desk.
+
+| | Prompt engineering | Context engineering |
+|---|---|---|
+| What are you designing? | One instruction text | The whole package sent with every request |
+| When does it happen? | Once, while writing | At every step, while running |
+| Who writes it? | You | Your code, the tools and sometimes the model itself |
+| Typical question | “How should I phrase this so it understands better?” | “At this step, what should be on the desk, and what shouldn’t?” |
+
+The second one contains the first. You still need a well-written system prompt (PR-03), well-chosen examples (PR-06) and clean delimiters (PR-09) in context engineering. The difference is that they are now parts of a desk that gets rebuilt at every step. The reason the topic comes up so often today is agents. An agent runs in a loop and adds a new tool result to the desk on every turn. If nobody manages the desk, after a few dozen turns it either overflows or, as we saw in LL-10, gets so crowded that important information slips by.
+
+## 2. What deserves a place on the desk?
+
+In LL-10 we listed what goes on the desk and did a budget calculation. The question there was “does the total fit in the window?” Context engineering goes one step further and asks whether a piece deserves its place even when it fits. That’s because every token on the desk costs you twice. One cost shows up on the bill and in latency. The other is sneakier, because every extra token shrinks the share of attention left for the information that matters.
+
+Let’s try it with one of the line’s shared examples. A support assistant for an online store is about to reply to a customer who wants a refund. The figure below lists the candidate pieces you could put on the desk. It starts with the desk someone would build if they said “let’s include everything, just in case.” Click the pieces to add or remove them, and watch the gauges for the total token count, how much of it is actually useful for this job, and whether the job’s needs are covered. Try building your own desk first, then compare it with the A GOOD DESK button.
+
+<Pr20Composer
+  n={1}
+  label="Building the desk by hand"
+  task="The customer writes: “The coffee machine is still really loud. I’d like to return it. How do I do that?” The assistant has to write a reply that follows company policy and fits this specific order."
+  needs={[
+    { id: 'rules', name: 'Role and rules', critical: true },
+    { id: 'policy', name: 'Returns policy', critical: true },
+    { id: 'order', name: 'This order’s details', critical: true },
+    { id: 'memory', name: 'Earlier emails', critical: false },
+    { id: 'tone', name: 'Example of the reply tone', critical: false },
+  ]}
+  items={[
+    { id: 'sys', t: 'System prompt: role, tone and rules', tok: 600, useful: 600, covers: 'rules', on: true },
+    { id: 'handbook', t: 'The company’s full policy handbook (40 pages)', tok: 24000, useful: 900, covers: 'policy', on: true },
+    { id: 'policy', t: 'Only the returns section of the handbook', tok: 900, useful: 900, covers: 'policy' },
+    { id: 'orders', t: 'The customer’s full two-year order history', tok: 8000, useful: 300, covers: 'order', on: true },
+    { id: 'order', t: 'Only this order’s record', tok: 300, useful: 300, covers: 'order' },
+    { id: 'transcript', t: 'Full transcript of every earlier email with the customer', tok: 12000, useful: 400, covers: 'memory', on: true },
+    { id: 'summary', t: 'Short summary of the earlier emails', tok: 400, useful: 400, covers: 'memory' },
+    { id: 'catalog', t: 'The entire product catalog', tok: 15000, useful: 0, on: true },
+    { id: 'examples', t: '3 example emails with good replies', tok: 1500, useful: 1500, covers: 'tone' },
+  ]}
+  ideal={['sys', 'policy', 'order', 'summary', 'examples']}
+  text={{
+    task: 'TASK', pick: 'CANDIDATE PIECES · CLICK TO ADD OR REMOVE', total: 'TOTAL ON THE DESK', signal: 'SHARE OF USEFUL TOKENS', tok: 'tokens',
+    useful: 'useful', noise: 'noise', needs: 'WHAT THE JOB NEEDS', reset: 'STARTING DESK', ideal: 'A GOOD DESK',
+    sayMissing: 'This is missing from the desk: {names}. The model will have to reply without seeing it and fill the gap with a guess. That is the easiest road to the hallucinations we saw in LL-12.',
+    sayNoisy: 'Everything the job needs is on the desk, but only {pct}% of the {total} tokens is useful for it. The key information is stuck between large, unrelated blocks. The bill goes up, and so do the odds that the model misses the line that matters.',
+    sayLean: 'The critical information is on the desk and there’s little noise, so the model can write a correct reply. But this is missing: {names}. So even a correct reply may not be personal or in the company’s tone.',
+    sayGood: 'There are {total} tokens on the desk and {pct}% of them directly serve this job. Everything the job needs is there, each piece in its smallest form. This is exactly the kind of desk context engineering aims for.',
+  }}
+  note="Token counts and “useful” shares are illustrative. When two pieces cover the same need, the useful part is counted once; the returns section inside the handbook is the same information as the separately added returns section."
+/>
+
+The starting desk in the figure holds about 60,000 tokens, and only about 4% of that is actually needed for this email. On top of that, nothing on this desk is missing. Every piece of information the job needs is in there somewhere, but it gets lost in the crowd. The good desk holds 3,700 tokens in total, and almost all of them are useful. There are two moves I want you to notice. The first is putting in the relevant part of a big source instead of the whole thing, so the returns section instead of the handbook and this order instead of two years of history. The second is replacing a long transcript with its summary. The rest of this station is really about how these two moves, selecting and compressing, are done at different scales.
+
+Watch out for the opposite direction too. If you remove the returns section or the order record, the total drops and the useful share can look great, but now the model is replying without seeing the policy. So the goal is to get everything the job needs onto the desk with as little noise as possible, and a smaller desk is only a side effect of that. Anthropic’s post sums this goal up as finding the smallest possible set of high-signal tokens that maximize the likelihood of the outcome you want.
+
+## 3. Why more isn’t better
+
+With million-token windows around, why be this careful? We saw two reasons in LL-10. The first is cost, because attention’s computation grows with the square of the token count and the whole history gets sent again on every turn. The second is attention, because in the “Lost in the Middle” experiment models used information in the middle clearly worse than information at the start or end, and Anthropic’s documentation calls the drop in accuracy as token count grows *context rot*. I won’t repeat those numbers here, since what we need is the conclusion they lead to.
+
+Anthropic’s post explains that conclusion with an analogy. Just as people can only hold so much in mind at once, LLMs have an “attention budget” they draw on when reading a long context. Every new token on the desk takes a share of that budget. So context needs to be managed as a limited resource with diminishing returns, however large the window is.
+
+Running out of budget isn’t the only problem. Things also go wrong when the wrong kind of information gets onto the desk. In a 2025 post, Drew Breunig listed four ways long contexts fail, and the split caught on quickly among people building agents.
+
+<KeyList
+  items={[
+    { k: 'POISON', t: 'Context poisoning.', d: 'A hallucination or a faulty tool result gets onto the desk, and the model leans on it as fact in every later step. As long as the error stays on the desk, it keeps repeating itself. The version done with malicious content is the prompt injection of PR-17.' },
+    { k: 'DISTR', t: 'Context distraction.', d: 'The history grows so long that the model starts relying on it more than on what it learned in training, and repeats its earlier steps instead of making a new plan.' },
+    { k: 'CONF', t: 'Context confusion.', d: 'Unneeded information sways the answer. For example, with dozens of irrelevant tool definitions on the desk, the model may call the wrong tool.' },
+    { k: 'CLASH', t: 'Context clash.', d: 'Pieces on the desk contradict each other. An old draft sits next to a new instruction, or two versions of the same policy sit side by side, and the model can’t tell which to follow.' },
+  ]}
+/>
+
+None of these four needs a full window, and all of them can happen while the window has plenty of room. That’s why the first rule of context engineering is to ask “does it fit?” together with “is everything on the desk still correct, necessary and consistent?”
+
+<PullQuote>What you leave off the desk matters as much as what you put on it.</PullQuote>
+
+## 4. The fixed part of the desk: instructions, tools, examples
+
+Part of the desk stays the same on every request. The system prompt, tool definitions and examples make up this fixed part, and they get read again on every request. So anything extra here gets paid for again at every step of the job.
+
+For the system prompt, Anthropic’s post suggests a yardstick it calls the “right altitude.” At one extreme are long, brittle prompts that try to hard-code the model’s behavior with a separate rule for every possibility. At the other are vague sentences that give the model no concrete direction and assume a shared understanding that isn’t there. A good system prompt sits between the two, specific enough to steer behavior but flexible enough to leave room for the model’s own judgment. The rules from PR-02 and PR-03 on clear instructions and system prompts still apply. On top of that, splitting the prompt into sections with XML tags or markdown headings (PR-09) makes it easier for both the model and you to see where each piece of information lives.
+
+Tool definitions are an often-overlooked item, because every tool brings its name, description and parameter schema onto the desk. If you hand an agent thirty tools just in case, those definitions take thousands of tokens on every request, and similar-looking tools lead to the “confusion” case above. The post recommends a small set of tools that is self-contained, doesn’t overlap in function and makes its purpose obvious. If a human engineer can’t say for sure which tool to use in a given situation, you shouldn’t expect the model to.
+
+A similar rule holds for examples. In PR-06 we saw that few-shot examples show the model a pattern. From a context engineering point of view, what matters is choosing a few diverse examples that best represent the expected behavior, instead of adding one example for every edge case and building a long list.
+
+## 5. Selecting: fetching when needed instead of loading everything up front
+
+For the changing part of the desk, the information specific to the job, there are two approaches. The first is to find everything that might be relevant before the work starts and put it on the desk. A classic RAG system mostly works this way, fetching the most similar chunks before the question is answered (RG-09). The second is to put only lightweight pointers to where information lives on the desk, and let the model fetch it with a tool when it needs it. Anthropic’s post calls this *just-in-time* retrieval. In this approach the agent holds lightweight identifiers such as file paths, stored queries or web links, and loads the data with tools at run time.
+
+In the animation below you can watch the desk of an agent doing the same job both ways. The agent has been asked to find the customers who want a refund among the 40 emails that came in this month and summarize them, and our toy desk holds 20,000 tokens.
+
+<Ll10ContextDesk
+  n={2}
+  label="Loading up front versus fetching when needed"
+  capacity={20000}
+  kinds={{
+    sys: { name: 'System prompt and tool definitions', color: '#6A3FA3', ink: '#FBF8F2' },
+    user: { name: 'Task and working instructions', color: '#DCD3EE' },
+    docs: { name: 'Emails (full text)', color: '#2A5BA8', ink: '#FBF8F2' },
+    ids: { name: 'Lightweight pointers (ID and subject line)', color: '#9FC5B0' },
+    tool: { name: 'Tool result', color: '#F2C79E' },
+    fixed: { name: 'Fixed information loaded up front', color: '#2C7A51', ink: '#FBF8F2' },
+  }}
+  frames={[
+    { caption: 'The first approach loads everything up front. The full text of all 40 emails goes on the desk next to the system prompt, tool definitions and task. Each email averages 450 tokens, so the emails alone come to 18,000 tokens, and the desk overflows by 1,500 tokens before the model has written a single word.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: find refund requests' }, { id: 'm1', k: 'docs', tok: 4500, t: 'Emails 1–10' }, { id: 'm2', k: 'docs', tok: 4500, t: 'Emails 11–20' }, { id: 'm3', k: 'docs', tok: 4500, t: 'Emails 21–30' }, { id: 'm4', k: 'docs', tok: 4500, t: 'Emails 31–40' }] },
+    { caption: 'The second approach is just-in-time retrieval. Instead of the emails, the desk gets a short list with the ID and subject line of each of the 40 emails. The list takes 1,200 tokens and tells the agent where each piece of information lives, but the content itself isn’t on the desk yet.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: find refund requests' }, { id: 'ids', k: 'ids', tok: 1200, t: 'List: 40 IDs + subject lines' }] },
+    { caption: 'The agent uses a search tool to look for emails that mention a “refund.” The tool returns only the IDs of the 9 matching emails, which is 300 tokens. Now the agent knows which emails it needs to look at.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: find refund requests' }, { id: 'ids', k: 'ids', tok: 1200, t: 'List: 40 IDs + subject lines' }, { id: 'search', k: 'tool', tok: 300, t: 'Search result: 9 IDs' }] },
+    { caption: 'The agent opens only those 9 emails, and their full text comes onto the desk. At 9,050 tokens in total, this takes less than half the space of the first approach, and every email on the desk is relevant. The 31 unrelated emails never reach the desk, so they can’t push the key information into the middle.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: find refund requests' }, { id: 'ids', k: 'ids', tok: 1200, t: 'List: 40 IDs + subject lines' }, { id: 'search', k: 'tool', tok: 300, t: 'Search result: 9 IDs' }, { id: 'nine', k: 'docs', tok: 4050, t: '9 refund emails (full text)' }] },
+    { caption: 'This approach has a cost too. Every fetch is a separate tool round trip, so the work moves more slowly. And an email that says “I want to send it back” instead of “refund” may not show up in the search. That’s why most systems mix the two. Small, fixed information that every job needs (here a 900-token summary of the returns policy) goes on the desk up front, and the rest is fetched when needed.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'fixed', k: 'fixed', tok: 900, t: 'Returns policy summary (up front)' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: find refund requests' }, { id: 'ids', k: 'ids', tok: 1200, t: 'List: 40 IDs + subject lines' }, { id: 'search', k: 'tool', tok: 300, t: 'Search result: 9 IDs' }, { id: 'nine', k: 'docs', tok: 4050, t: '9 refund emails (full text)' }] },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', used: 'USED ON THE DESK', limit: 'LIMIT', over: '{n} tokens over', free: '{n} tokens free', out: 'REMOVED FROM THE DESK', tok: 'tokens' }}
+  note="Token counts are illustrative and rounded for readability. The desk is a 20,000-token toy window; real windows are much larger, but the proportions stay the same."
+/>
+
+One of the best-known examples of the mixed approach in the last frame is Claude Code. According to Anthropic’s post, Claude Code puts the project’s CLAUDE.md files into context up front and finds the rest of the codebase when needed, with tools like glob and grep. So small information needed at every step, like project rules, stays fixed, while a codebase of thousands of files arrives just in time.
+
+When you decide which information goes up front and which gets fetched on demand, ask yourself this. Is this information needed at nearly every step of the job, or only at some steps? If it’s needed at every step and it’s small, put it in up front. If it’s large or only needed sometimes, put a pointer to where it lives on the desk and let the model fetch it. Fetching itself, meaning chunking, search and ranking, is the subject of the RAG line, and we’ll see the version where the agent runs its own searches in RG-23.
+
+## 6. Long tasks: four moves
+
+So far we’ve built the desk for a single step. Agents, though, run for dozens and sometimes hundreds of steps, and each step adds something to the desk. In LL-10 we saw that you can truncate or summarize when the window fills up. In long-running agents these ideas turn into subtler moves. A 2025 post by the LangChain team sorts these moves into four groups, and the split is very handy to keep in mind.
+
+<KeyList
+  items={[
+    { k: 'WRITE', t: 'Write.', d: 'Saving information outside the context, to a file or a memory store. The agent keeps notes as it goes, so information that leaves the desk isn’t lost.' },
+    { k: 'SELECT', t: 'Select.', d: 'Pulling the needed information into context. Just-in-time retrieval from section 5, reading notes back and picking the right tool all belong here.' },
+    { k: 'COMPR', t: 'Compress.', d: 'Keeping only the tokens the job needs. Clearing old tool results and summarizing a long history (compaction) belong here.' },
+    { k: 'ISOL', t: 'Isolate.', d: 'Splitting the context up. Handing a subtask to a separate agent that works on its own clean desk and taking back only its result.' },
+  ]}
+/>
+
+In the animation below we’ll watch an agent classify the same 40 emails, this time one by one. The agent reads each email with a tool, so each email lands on the desk as a tool result. Step through to see how the four moves change the desk.
+
+<Ll10ContextDesk
+  n={3}
+  label="Managing the desk on a long task"
+  capacity={20000}
+  kinds={{
+    sys: { name: 'System prompt and tool definitions', color: '#6A3FA3', ink: '#FBF8F2' },
+    user: { name: 'Task and working instructions', color: '#DCD3EE' },
+    tool: { name: 'Tool results (emails read)', color: '#2A5BA8', ink: '#FBF8F2' },
+    asst: { name: 'The agent’s intermediate replies', color: '#F2C79E' },
+    note: { name: 'Notes file', color: '#2C7A51', ink: '#FBF8F2' },
+    sum: { name: 'Summary (compaction)', color: '#C9A227' },
+    sub: { name: 'Sub-agent’s report', color: '#9FC5B0' },
+  }}
+  frames={[
+    { caption: 'The agent starts the task. The desk holds only the system prompt, the tool definitions and the task “sort the 40 emails into categories” with its working instructions, 3,500 tokens in total.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: classify 40 emails' }] },
+    { caption: 'The first 10 emails have been read. Each read adds a 450-token tool result to the desk, and as the agent writes down each email’s category, it leaves its own replies on the desk too. The desk is up to 8,800 tokens.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: classify 40 emails' }, { id: 't1', k: 'tool', tok: 4500, t: 'Emails read 1–10' }, { id: 'a1', k: 'asst', tok: 800, t: 'Decisions 1–10' }] },
+    { caption: 'After 30 emails the desk has reached 19,400 tokens. The last 10 emails need another 5,300 tokens, and that won’t fit. What’s more, more than half the desk is the full text of emails the agent has already finished with.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: classify 40 emails' }, { id: 't1', k: 'tool', tok: 4500, t: 'Emails read 1–10' }, { id: 'a1', k: 'asst', tok: 800, t: 'Decisions 1–10' }, { id: 't2', k: 'tool', tok: 4500, t: 'Emails read 11–20' }, { id: 'a2', k: 'asst', tok: 800, t: 'Decisions 11–20' }, { id: 't3', k: 'tool', tok: 4500, t: 'Emails read 21–30' }, { id: 'a3', k: 'asst', tok: 800, t: 'Decisions 21–30' }] },
+    { caption: 'Write. Before the desk gets cleared, the agent writes its results so far to a notes file. The file records which email is in which category and which customer has an urgent problem. The notes file is stored outside the context, and what you see here is its 500-token copy on the desk.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: classify 40 emails' }, { id: 't1', k: 'tool', tok: 4500, t: 'Emails read 1–10' }, { id: 'a1', k: 'asst', tok: 800, t: 'Decisions 1–10' }, { id: 't2', k: 'tool', tok: 4500, t: 'Emails read 11–20' }, { id: 'a2', k: 'asst', tok: 800, t: 'Decisions 11–20' }, { id: 't3', k: 'tool', tok: 4500, t: 'Emails read 21–30' }, { id: 'a3', k: 'asst', tok: 800, t: 'Decisions 21–30' }, { id: 'note', k: 'note', tok: 500, t: 'Notes file: table for 1–30' }] },
+    { caption: 'Compress, first way. The old tool results are cleared from the desk, and each leaves behind a short marker saying the result was removed. The 10 most recently read emails stay. The desk is down to 10,900 tokens, and since the decisions are in the notes file, nothing was lost.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: classify 40 emails' }, { id: 't1', k: 'tool', tok: 4500, t: 'Emails read 1–10', st: 'drop' }, { id: 'a1', k: 'asst', tok: 800, t: 'Decisions 1–10' }, { id: 't2', k: 'tool', tok: 4500, t: 'Emails read 11–20', st: 'drop' }, { id: 'a2', k: 'asst', tok: 800, t: 'Decisions 11–20' }, { id: 't3', k: 'tool', tok: 4500, t: 'Emails read 21–30' }, { id: 'a3', k: 'asst', tok: 800, t: 'Decisions 21–30' }, { id: 'note', k: 'note', tok: 500, t: 'Notes file: table for 1–30' }] },
+    { caption: 'Compress, second way. This time the whole history is turned into an 800-token summary (compaction). The summary keeps the decisions made and the unfinished work, and drops the repetitive tool results. The desk is down to 4,800 tokens, with plenty of room for the last 10 emails.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: classify 40 emails' }, { id: 'note', k: 'note', tok: 500, t: 'Notes file: table for 1–30' }, { id: 'sum', k: 'sum', tok: 800, t: 'Summary: 1–30, unfinished work', st: 'sum' }] },
+    { caption: 'Isolate. We could also have set up the job differently from the start. The main agent hands the job of reading the 40 emails to a sub-agent that works on its own clean desk. The sub-agent may spend tens of thousands of tokens, but only a 1,500-token report comes back to the main desk, and the main agent moves on to the next job with that report.',
+      blocks: [{ id: 'sys', k: 'sys', tok: 2500, t: 'System prompt + tools' }, { id: 'task', k: 'user', tok: 1000, t: 'Task and instructions: classify 40 emails' }, { id: 'subr', k: 'sub', tok: 1500, t: 'Sub-agent report: table of 40 emails' }] },
+  ]}
+  text={{ prev: '← BACK', play: 'PLAY ▶', next: 'NEXT →', used: 'USED ON THE DESK', limit: 'LIMIT', over: '{n} tokens over', free: '{n} tokens free', out: 'REMOVED FROM THE DESK', tok: 'tokens' }}
+  note="Token counts are illustrative. A real agent uses these moves together; here they’re shown one after another so you can see each on its own."
+/>
+
+Let’s open up these moves one by one, because each one pays off at a different time and costs something different.
+
+**Clearing tool results** is the lightest touch. Once an agent has read a file and decided what to take from it, it rarely needs to see that file’s full text again on every turn. Anthropic’s post describes this as the safest, lightest form of compaction, and the Claude API has a *context editing* feature for it. According to the documentation, by default it kicks in when the input passes 100,000 tokens, removes the oldest tool results, puts a short placeholder in their place saying they were removed, and keeps the last 3 tool uses untouched. You can tune these thresholds yourself.
+
+**Note-taking** makes it lossless for information to leave the desk. As the agent works, it writes important decisions, a to-do list and unfinished work to a file outside the context, and reads it back when needed. The to-do list Claude Code keeps, or a NOTES.md file an agent maintains, are examples. Anthropic describes how, in its experiment with Claude playing Pokémon, notes like these let the model keep track of its goals and progress across thousands of game steps. The Claude API has a *memory tool* for this, and the documentation recommends combining it with context editing, because the agent can first save an important detail from a tool result that is about to be cleared and later read it from memory. How that memory persists across conversations is something we’ll cover in AG-07.
+
+**Compaction**, or summarizing the history, is the agent version of the summarization strategy we saw in LL-10. The real craft here is deciding what stays in the summary. According to Anthropic, when Claude Code summarizes its history, it keeps architectural decisions, unresolved bugs and implementation details, drops repetitive tool outputs, and carries on with the summary plus the five most recently accessed files. The Claude API also has a compaction feature that automatically summarizes the older part of long conversations on the server side.
+
+**Sub-agents** solve the problem at its source. A reading-heavy subtask, such as scanning hundreds of documents, doesn’t happen on the main agent’s desk. A separate agent does the work on its own clean desk and returns only a distilled result to the main agent. According to Anthropic’s post, that result is often between 1,000 and 2,000 tokens. The cost is higher total token spend and the need for coordination between agents. Multi-agent architectures in depth are the subject of AG-09.
+
+<Callout type="uyari">
+Every kind of compression means losing information, and the most dangerous case is a wrong summary. If a summary gets a detail wrong, that error now sits on the desk as “fact” and turns into the context poisoning from section 3. That’s why you need to test your summarization prompt like any other prompt. A good start is to record a long agent run and check whether the summarization step keeps everything the later steps will need. First focus on a summary that misses nothing important, then shorten it by cutting what isn’t needed.
+</Callout>
+
+## 7. Layout and prompt caching
+
+The order things sit in matters as much as what goes on the desk. In PR-09 we saw that putting long documents first and the actual question last usually works better. The second reason is cost. In LL-15 we saw that prompt caching only works on the part that is identical from the very start, and that adding even one token at the beginning invalidates the whole cache behind it. Since agents run in a loop, this rule directly shapes the layout of the desk. In the animation below you can follow an agent’s consecutive turns.
+
+<Ll15PrefixCache
+  n={4}
+  label="A cache-friendly layout in an agent loop"
+  text={{ computed: 'COMPUTED', reused: 'READ FROM CACHE', tok: 'tokens' }}
+  frames={[
+    { caption: 'Turn one. The 2,500-token fixed part, made of tool definitions and the system prompt, and the 200-token task are computed for the first time. The fixed part sits at the very start of the desk.',
+      rows: [{ label: 'TURN 1', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'new' }, { t: 'Task', len: 200, st: 'new' }] }] },
+    { caption: 'Turn two. The agent called a tool, and the result was added to the end of the desk. Since the start of the desk is identical to the previous turn, 2,700 tokens are read from the cache and only the new tool result is computed.',
+      rows: [
+        { label: 'TURN 1', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'new' }, { t: 'Task', len: 200, st: 'new' }] },
+        { label: 'TURN 2', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'hit' }, { t: 'Task', len: 200, st: 'hit' }, { t: 'Result 1', len: 600, st: 'new' }] },
+      ] },
+    { caption: 'Turn three. The new result was again added to the end, and everything before it came from the cache. As long as the desk only grows at the end, each turn pays only for computing its own new piece.',
+      rows: [
+        { label: 'TURN 1', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'new' }, { t: 'Task', len: 200, st: 'new' }] },
+        { label: 'TURN 2', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'hit' }, { t: 'Task', len: 200, st: 'hit' }, { t: 'Result 1', len: 600, st: 'new' }] },
+        { label: 'TURN 3', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'hit' }, { t: 'Task', len: 200, st: 'hit' }, { t: 'Result 1', len: 600, st: 'hit' }, { t: 'Result 2', len: 600, st: 'new' }] },
+      ] },
+    { caption: 'On turn four the developer added the current time and a newly retrieved document to the very start of the system prompt. Since the very first token of the desk changed, all 4,510 tokens were computed again. The changing information should have been added at the end as a new message instead of at the start.',
+      rows: [
+        { label: 'TURN 2', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'hit' }, { t: 'Task', len: 200, st: 'hit' }, { t: 'Result 1', len: 600, st: 'new' }] },
+        { label: 'TURN 3', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'hit' }, { t: 'Task', len: 200, st: 'hit' }, { t: 'Result 1', len: 600, st: 'hit' }, { t: 'Result 2', len: 600, st: 'new' }] },
+        { label: 'TURN 4 · WRONG', segs: [{ t: 'Time + document + system prompt', len: 2510, st: 'new' }, { t: 'Task', len: 200, st: 'new' }, { t: 'Results 1–2', len: 1200, st: 'new' }, { t: 'Result 3', len: 600, st: 'new' }] },
+      ] },
+    { caption: 'Clearing tool results also changes the middle of the desk. Here the oldest result was removed, so everything after the removed spot is computed again. Remember that clearing costs you the cache, and each time clear a chunk big enough to be worth it.',
+      rows: [
+        { label: 'TURN 2', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'hit' }, { t: 'Task', len: 200, st: 'hit' }, { t: 'Result 1', len: 600, st: 'new' }] },
+        { label: 'TURN 3', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'hit' }, { t: 'Task', len: 200, st: 'hit' }, { t: 'Result 1', len: 600, st: 'hit' }, { t: 'Result 2', len: 600, st: 'new' }] },
+        { label: 'TURN 4 · CLEARING', segs: [{ t: 'Tools + system prompt', len: 2500, st: 'hit' }, { t: 'Task', len: 200, st: 'hit' }, { t: 'Result 1 removed', len: 20, st: 'new' }, { t: 'Result 2', len: 600, st: 'new' }, { t: 'Result 3', len: 600, st: 'new' }] },
+      ] },
+  ]}
+  note="Token counts are illustrative. On real APIs a prefix needs a model-dependent minimum length to be cached, and the cache expires after a while; details in LL-15."
+/>
+
+Two rules come out of the animation. First, put what’s fixed at the start of the desk and what changes at the end. Tool definitions, the system prompt and documents that stay the same on every request go first, and information specific to the user or to that moment goes last. This doesn’t contradict the “long document first, question last” rule from PR-09, because the fixed documents are already at the start and the changing question is at the end. Second, grow the desk only at the end whenever you can. Editing an earlier message, changing tool definitions or shuffling their order breaks the cache from that point on.
+
+These two rules are in tension with the clearing and summarizing moves from section 6. Every clearing changes the middle of the desk and so breaks the cache, but if you don’t clear, the desk keeps growing and attention keeps getting spread thinner. That’s why context editing in the Claude API offers a setting called `clear_at_least`. With it, clearing happens only if it would free up more than the amount you set. As the documentation puts it, the goal is to clear large chunks at infrequent intervals, big enough to be worth breaking the cache for.
+
+## 8. Try it yourself
+
+There are two small experiments here. The first needs no API key and puts the idea from section 2 into code. It fits the candidate pieces into a budget by priority, then puts the fixed ones first and the changing ones last.
+
+```python title="build_context.py"
+# pip install tiktoken
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")   # rough counts (LL-02, LL-10)
+def count(text): return len(enc.encode(text))
+
+BUDGET = 1_000   # a toy budget; in practice a small slice of the window
+
+# (name, priority: lower goes first, static?, text)
+pieces = [
+    ("system prompt", 0, True,
+     "You are a customer support assistant for an online store. Write short, polite, clear replies. "
+     "Never promise anything the policy doesn't cover; if unsure, hand the customer to a human agent."),
+    ("returns policy (relevant section)", 1, True,
+     "Returns: Items can be returned within 14 days of delivery if unused and in the original packaging. "
+     "We cover return shipping. Refunds are issued within 3 business days after the item reaches our warehouse. " * 2),
+    ("this order's record", 1, False,
+     "Order 48213 · Coffee machine · Delivered: Dec 18 · Status: delivered · Payment: credit card"),
+    ("summary of earlier emails", 2, False,
+     "On Dec 20 the customer wrote that the machine is noisy; the agent offered a replacement, the customer asked for a refund."),
+    ("example reply (one)", 3, True,
+     "Example: 'Hi Ms. Taylor, we've received your return request. Your shipping code is ... Once the item "
+     "reaches us, your refund will be issued within 3 business days.'" * 2),
+    ("product catalog", 9, True,
+     "Coffee machine, milk frother, grinder, filter, capsules, cleaning tablets, thermos, mug ... " * 40),
+    ("customer's message", 0, False,
+     "Hi, the machine is still really loud. I'd like to return it. How do I do that?"),
+]
+
+# 1) Select: take what fits, in priority order.
+chosen, used = [], 0
+for name, priority, static, text in sorted(pieces, key=lambda p: p[1]):
+    n = count(text)
+    if used + n <= BUDGET:
+        chosen.append((name, static, n))
+        used += n
+    else:
+        print(f"left out: {name} ({n} tokens)")
+
+# 2) Order: static pieces first (cache-friendly), changing ones last, the customer's message at the very end.
+chosen.sort(key=lambda p: (not p[1], p[0] == "customer's message"))
+for name, static, n in chosen:
+    print(f"{'STATIC  ' if static else 'CHANGING'}  {n:>4} tokens  {name}")
+print("total:", used, "/", BUDGET)
+```
+
+When you run it, you’ll see that the product catalog alone takes around 840 tokens and is left out because it doesn’t fit next to the rest. The remaining six pieces come to roughly 260 tokens, so about a quarter of the budget is enough. If you ran the Turkish version of this script, you’d see the same content take noticeably more tokens, which is the tokenizer effect from LL-02. Look at the order in the output too. The three fixed pieces come first, then the order record and the summary, and the customer’s message comes last. Next, lower `BUDGET` to 200 and see which piece gets sacrificed first. You can also change the priorities, for example moving the example reply up to 1, and see how the desk changes within the same budget.
+
+The second experiment turns the same desk into a real Claude request. It measures the tokens with the provider’s own counter before sending, puts a cache breakpoint on the fixed part, and shows the setting that automatically clears old tool results in long agent loops. Since it needs an API key or a sign-in with `ant auth login`, I didn’t run this code.
+
+```python title="claude_context.py"
+# pip install anthropic
+import anthropic
+
+client = anthropic.Anthropic()        # ANTHROPIC_API_KEY or `ant auth login`
+MODEL = "claude-sonnet-5-6"           # checked in December 2026; change it in one line
+
+FIXED = """You are a customer support assistant for an online store. Write short, polite, clear replies.
+Never promise anything the policy doesn't cover; if unsure, hand the customer to a human agent.
+<returns_policy>
+Items can be returned within 14 days of delivery if unused. We cover return shipping.
+</returns_policy>"""
+
+system = [{"type": "text", "text": FIXED, "cache_control": {"type": "ephemeral"}}]  # the fixed part gets cached
+messages = [{
+    "role": "user",
+    "content": "<order>48213 · Coffee machine · Delivered: Dec 18</order>\n"
+               "<summary>Customer complained about noise and wants a refund rather than a replacement.</summary>\n"
+               "Customer's message: The machine is still really loud. How do I return it?",
+}]
+
+# 1) Count before sending (LL-10: count first, then send)
+n = client.messages.count_tokens(model=MODEL, system=system, messages=messages).input_tokens
+print("input tokens:", n)
+
+# 2) Send, and check whether the cache kicked in
+reply = client.messages.create(model=MODEL, max_tokens=1000, system=system, messages=messages)
+print(next(b.text for b in reply.content if b.type == "text"))
+u = reply.usage
+print("written to cache:", u.cache_creation_input_tokens, "· read from cache:", u.cache_read_input_tokens)
+
+# 3) Clearing old tool results on the API side in a long agent loop (beta):
+# client.beta.messages.create(
+#     model=MODEL, max_tokens=4000, tools=tools, messages=history,
+#     betas=["context-management-2025-06-27"],
+#     context_management={"edits": [{
+#         "type": "clear_tool_uses_20250919",
+#         "trigger": {"type": "input_tokens", "value": 30000},      # clear once past this threshold
+#         "keep": {"type": "tool_uses", "value": 3},                # keep the last 3 tool uses
+#         "clear_at_least": {"type": "input_tokens", "value": 5000} # make breaking the cache worth it
+#     }]},
+# )
+```
+
+In this example the fixed text is short, so it most likely won’t be cached and both cache fields will come back as 0, because, as we saw in LL-15, caching needs a model-dependent minimum length. In a real application, if you replace `FIXED` with a policy text of a few thousand tokens and send the request twice, you should see `cache_read_input_tokens` fill up on the second request. The same ideas hold on the OpenAI side. There, prompt caching kicks in automatically on supported models, and again it only works on identical beginnings.
+
+You can also try this station in a chat window without writing code. At the end of a long chat, ask the model to “write a short summary of the decisions we made in this conversation, the open questions and the important details.” Then open a new chat, paste only that summary and keep working. You’ve just done a manual compaction. Watch how well the model carries on in the new chat and what it forgets, and adjust your summary prompt based on that. Features like Claude Projects, which keep fixed files available in every chat, are the chat-window version of managing the fixed part of the desk. Take care to put only the files every conversation really needs into a project.
+
+<Callout type="hata">
+A common mistake is treating context engineering as a one-time prompt edit. What’s on the desk changes as the application runs, so the real test happens at the end of a long run, not on a single request. Record your agent’s desk at turn 50 and read it. If it holds tool results that are no longer useful, old instructions that contradict each other or a wrong intermediate result, the problem most likely lies in how the desk is managed. The way to measure this is to build an eval set like the one in PR-19, but this time one that includes long runs too.
+</Callout>
+
+With this station we’ve reached the end of the Prompt & Context line. At the start of the line we treated the prompt as a single instruction, and we’re finishing with a desk that gets rebuilt at every step. Next up, PR-21 asks you to bring what you’ve learned together in a small project. And the details of filling the desk with retrieved documents are waiting for you on the RAG line.
+
+## Check yourself
+
+<SelfCheck
+  items={[
+    { q: 'What is the core difference between prompt engineering and context engineering?', a: 'Prompt engineering focuses on writing one instruction text well. Context engineering designs the whole package sent with every request, meaning the system prompt, tools, examples, history, tool results and documents, by deciding what should be on the desk at each step. The second contains the first.' },
+    { q: 'If the window is 1M tokens and everything fits, why not put it all on the desk?', a: 'Because every token adds cost and latency and also takes a share of the model’s attention budget. According to the lost in the middle and context rot findings from LL-10, the model misses important information more easily on a crowded desk. Fitting on the desk doesn’t mean being used well.' },
+    { q: 'What is context poisoning, and why is it dangerous?', a: 'It’s when a hallucination, a faulty tool result or a wrong summary gets onto the desk. Since the model leans on it as fact in later steps, the error keeps repeating and growing for as long as it stays on the desk.' },
+    { q: 'How does just-in-time retrieval work, and what does it cost?', a: 'Instead of the information itself, lightweight pointers such as file paths, IDs or links go on the desk, and the model fetches the content with a tool when it needs it. The desk stays small and relevant, but every fetch is an extra tool round trip, so the work slows down, and a search can miss the right piece. That’s why small, fixed information usually goes in up front and the rest is fetched when needed.' },
+    { q: 'Give one example each of write, select, compress and isolate in a long-running agent.', a: 'Write is saving decisions to a notes file. Select is bringing those notes or a relevant file back when needed. Compress is clearing old tool results or summarizing the history. Isolate is handing a reading-heavy subtask to a sub-agent that runs in its own clean context and taking back only its short report.' },
+    { q: 'What is the difference between clearing tool results and compaction?', a: 'Clearing removes old tool results, puts a short marker in their place and leaves everything else alone, so it’s the lightest touch. Compaction turns the whole history into a summary. It frees more space, but since the summary decides which details survive, the risk of losing information is higher.' },
+    { q: 'How should you lay out the desk to benefit from prompt caching in an agent loop?', a: 'Put the parts that don’t change, such as tool definitions, the system prompt and fixed documents, at the start, put user- or moment-specific information at the end, and grow the desk only at the end whenever you can. Adding something that changes, like the time, at the start, or editing an earlier message, breaks the cache from that point on.' },
+    { q: 'Why does clearing tool results break the prompt cache, and how do you balance that?', a: 'Clearing changes content in the middle of the desk, and since prompt caching only works on the part that is identical from the start, everything after that point gets computed again. To balance it, clear infrequently and in large chunks. The clear_at_least setting in the Claude API applies clearing only when it would free up enough tokens.' },
+  ]}
+/>

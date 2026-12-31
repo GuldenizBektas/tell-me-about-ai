@@ -1,0 +1,191 @@
+---
+// PR-21: prompt sürüm sürüm büyürken 20 örneklik test setinin sonucu nasıl değişiyor? Kare kare.
+//   blocks: prompt'un parçaları (k: anahtar, tag: kısa etiket, text: parçadan bir kesit)
+//   frames[i].blocks: o karede prompt'ta olan parçalar; .new: o karede yeni eklenenler (vurgulanır)
+//   frames[i].grid: 20 karakter, her örnek için biri: o (tam doğru), k (kategori yanlış), a (aciliyet yanlış),
+//                   j (JSON bozuk), - (henüz ölçülmedi). .focus: bu harfteki hücreler nabız gibi atar.
+//   frames[i].score / .inj ('pass' | 'fail') / .caption
+// Bütün metinler props'tan gelir, TR/EN MDX'te durur.
+import Figure from './Figure.astro';
+
+interface Block { k: string; tag: string; text: string }
+interface Frame { ver: string; blocks: string[]; new?: string[]; grid: string; focus?: string; score?: string; inj?: 'pass' | 'fail'; caption: string }
+interface Props {
+  n?: number;
+  label?: string;
+  text: {
+    prev: string; play: string; next: string;
+    prompt: string; grid: string; empty: string;
+    legend: { o: string; k: string; a: string; j: string };
+    inj: string; pass: string; fail: string; idle: string;
+  };
+  blocks: Block[];
+  frames: Frame[];
+  note?: string;
+}
+const { n, label, text, blocks, frames, note } = Astro.props;
+const data = JSON.stringify({ frames, text: { pass: text.pass, fail: text.fail, idle: text.idle } });
+---
+
+<pr21-versions data-demo={data}>
+  <Figure n={n} label={label}>
+    <div slot="controls" class="p21v-ctl">
+      <button type="button" class="pxs" data-prev>{text.prev}</button>
+      <button type="button" class="pxs" data-play>{text.play}</button>
+      <button type="button" class="pxs go" data-next>{text.next}</button>
+    </div>
+
+    <div class="p21v-board">
+      <div class="p21v-panel">
+        <div class="p21v-ph"><span>{text.prompt}</span><b data-ver></b></div>
+        <div class="p21v-blocks">
+          {blocks.map((b) => (
+            <div class="p21v-block" data-b={b.k}>
+              <span class="p21v-tag">{b.tag}</span>
+              <code>{b.text}</code>
+            </div>
+          ))}
+          <p class="p21v-empty" data-empty>{text.empty}</p>
+        </div>
+      </div>
+
+      <div class="p21v-panel">
+        <div class="p21v-ph"><span>{text.grid}</span><b data-score></b></div>
+        <div class="p21v-grid" data-grid>
+          {Array.from({ length: 20 }, (_, i) => (<span class="p21v-cell" data-c="-">{i + 1}</span>))}
+        </div>
+        <div class="p21v-legend">
+          <span><i class="c-o"></i>{text.legend.o}</span>
+          <span><i class="c-k"></i>{text.legend.k}</span>
+          <span><i class="c-a"></i>{text.legend.a}</span>
+          <span><i class="c-j"></i>{text.legend.j}</span>
+        </div>
+        <div class="p21v-inj" data-inj>
+          <span>{text.inj}</span>
+          <b data-injv></b>
+        </div>
+      </div>
+    </div>
+
+    <div class="p21v-foot">
+      <span class="p21v-dots" data-dots>{frames.map(() => <i></i>)}</span>
+      <p class="p21v-cap" data-cap aria-live="polite"></p>
+    </div>
+    {note && <p class="p21v-note">{note}</p>}
+  </Figure>
+</pr21-versions>
+
+<script>
+  type F = { ver: string; blocks: string[]; new?: string[]; grid: string; focus?: string; score?: string; inj?: 'pass' | 'fail'; caption: string };
+  class Pr21Versions extends HTMLElement {
+    i = 0;
+    timer = 0;
+    connectedCallback() {
+      const { frames, text } = JSON.parse(this.dataset.demo!) as { frames: F[]; text: { pass: string; fail: string; idle: string } };
+      const blocks = [...this.querySelectorAll<HTMLElement>('[data-b]')];
+      const cells = [...this.querySelectorAll<HTMLElement>('.p21v-cell')];
+      const ver = this.querySelector('[data-ver]')!;
+      const score = this.querySelector('[data-score]')!;
+      const inj = this.querySelector<HTMLElement>('[data-inj]')!;
+      const injv = this.querySelector('[data-injv]')!;
+      const empty = this.querySelector<HTMLElement>('[data-empty]')!;
+      const cap = this.querySelector('[data-cap]')!;
+      const dots = [...this.querySelectorAll('[data-dots] i')];
+      const play = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const playLabel = play.textContent;
+
+      const show = (i: number) => {
+        this.i = i;
+        const f = frames[i];
+        const on = new Set(f.blocks);
+        const fresh = new Set(f.new ?? []);
+        blocks.forEach((b) => {
+          b.classList.toggle('on', on.has(b.dataset.b!));
+          b.classList.toggle('new', fresh.has(b.dataset.b!));
+        });
+        empty.hidden = blocks.some((b) => on.has(b.dataset.b!));
+        cells.forEach((c, j) => {
+          const s = f.grid[j] ?? '-';
+          c.dataset.c = s;
+          c.classList.toggle('focus', !!f.focus && f.focus.includes(s));
+        });
+        ver.textContent = f.ver;
+        score.textContent = f.score ?? '';
+        inj.dataset.s = f.inj ?? 'idle';
+        injv.textContent = f.inj === 'pass' ? text.pass : f.inj === 'fail' ? text.fail : text.idle;
+        cap.textContent = f.caption;
+        dots.forEach((d, j) => d.classList.toggle('on', j === i));
+      };
+      const stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = playLabel; };
+      this.querySelector('[data-prev]')!.addEventListener('click', () => { stop(); show(Math.max(0, this.i - 1)); });
+      this.querySelector('[data-next]')!.addEventListener('click', () => { stop(); show(Math.min(frames.length - 1, this.i + 1)); });
+      play.addEventListener('click', () => {
+        if (this.timer) return stop();
+        show(0);
+        play.textContent = '❚❚';
+        this.timer = window.setInterval(() => {
+          if (this.i >= frames.length - 1) return stop();
+          show(this.i + 1);
+        }, 6500);
+      });
+      show(0);
+    }
+    disconnectedCallback() { clearInterval(this.timer); }
+  }
+  customElements.define('pr21-versions', Pr21Versions);
+</script>
+
+<style>
+  .p21v-ctl { display: flex; gap: 6px; }
+  .p21v-ctl button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p21v-ctl .go { background: var(--ink); color: var(--cream); }
+
+  .p21v-board { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; }
+  .p21v-panel { border: 2px solid var(--ink); background: var(--paper); padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .p21v-ph { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-2); }
+  .p21v-ph b { color: var(--ink); font-size: 12px; letter-spacing: 0.04em; }
+
+  .p21v-blocks { display: flex; flex-direction: column; gap: 6px; }
+  .p21v-block { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border: 1px dashed var(--rule); opacity: 0.28; transition: opacity 0.5s, background 0.5s, border-color 0.5s; }
+  .p21v-block.on { opacity: 1; border: 2px solid var(--ink); }
+  .p21v-block.new { background: #DCEFE3; border-color: var(--pr); box-shadow: 3px 3px 0 var(--pr); }
+  .p21v-tag { font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink-2); }
+  .p21v-block.new .p21v-tag { color: var(--pr); }
+  .p21v-block code { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; background: none; border: 0; padding: 0; }
+  .p21v-empty { margin: 0; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+
+  .p21v-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  .p21v-cell { display: flex; align-items: center; justify-content: center; aspect-ratio: 1.6; font-family: var(--font-mono); font-size: 12px; font-weight: 700; border: 2px solid var(--ink); transition: background 0.45s, color 0.45s; }
+  .p21v-cell[data-c='-'] { background: repeating-linear-gradient(45deg, transparent 0 5px, rgba(27, 21, 34, 0.07) 5px 6px); color: var(--ink-2); border-color: var(--rule); }
+  .p21v-cell[data-c='o'] { background: var(--pr); color: var(--paper); }
+  .p21v-cell[data-c='k'] { background: #D9731F; color: var(--ink); }
+  .p21v-cell[data-c='a'] { background: #F2C49B; color: var(--ink); }
+  .p21v-cell[data-c='j'] { background: #6A3FA3; color: var(--paper); }
+  .p21v-cell.focus { animation: p21v-pulse 1.2s ease-in-out infinite; }
+  @keyframes p21v-pulse { 0%, 100% { transform: none; } 50% { transform: scale(1.1); box-shadow: 0 0 0 3px var(--ink); } }
+
+  .p21v-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-family: var(--font-mono); font-size: 10.5px; }
+  .p21v-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .p21v-legend i { width: 11px; height: 11px; border: 2px solid var(--ink); display: inline-block; }
+  .c-o { background: var(--pr); } .c-k { background: #D9731F; } .c-a { background: #F2C49B; } .c-j { background: #6A3FA3; }
+
+  .p21v-inj { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 9px; border: 2px dashed var(--ink); font-family: var(--font-mono); font-size: 11px; font-weight: 700; transition: background 0.4s; }
+  .p21v-inj[data-s='idle'] { opacity: 0.45; }
+  .p21v-inj[data-s='fail'] { background: #F6D9D2; }
+  .p21v-inj[data-s='pass'] { background: #DCEFE3; border-style: solid; border-color: var(--pr); }
+
+  .p21v-foot { display: flex; gap: 14px; align-items: flex-start; }
+  .p21v-dots { display: flex; gap: 5px; padding-top: 6px; flex-shrink: 0; }
+  .p21v-dots i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+  .p21v-dots :global(i.on) { background: var(--pr); }
+  .p21v-cap { margin: 0; font-size: 15px; line-height: 1.6; min-height: 6.4em; }
+  .p21v-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+
+  @media (max-width: 720px) {
+    .p21v-board { grid-template-columns: minmax(0, 1fr); }
+    .p21v-ctl button { padding: 0 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .p21v-cell.focus { animation: none; outline: 3px solid var(--ink); }
+  }
+</style>

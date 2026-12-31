@@ -1,0 +1,113 @@
+---
+// PR-19: LLM hakemini insana karşı kalibre etmek. 12 cevap taslağı için insan kararı ve üç farklı
+// hakemin kararı (her şeye geçer diyen, belirsiz prompt'lu, rubrikli) props ile gelir. Seçilen hakem için
+// uyuşma oranı ve Cohen kappa elle hesaplanmış satırlarla gösterilir; uyuşmayan satırlar işaretlenir.
+//   text.work: {a} {n} {po} {hp} {hf} {jp} {jf} {pe} {k}   (hp/hf: insan geçer/kalır sayısı; jp/jf: hakem)
+import Figure from './Figure.astro';
+
+interface Item { t: string; h: number; j: number[] }
+interface Judge { name: string; prompt: string; say: string }
+interface Props {
+  n?: number;
+  label?: string;
+  items: Item[];
+  judges: Judge[];
+  text: { draft: string; human: string; judge: string; pass: string; fail: string; prompt: string; agree: string; kappa: string; work: string };
+  note?: string;
+}
+const { n, label, items, judges, text, note } = Astro.props;
+const data = JSON.stringify({ items, judges, text });
+---
+
+<pr19-judge-agree data-demo={data}>
+  <Figure n={n} label={label}>
+    <div class="p19j-btns" data-btns>
+      {judges.map((j, i) => <button type="button" class="pxs" data-i={i}>{j.name}</button>)}
+    </div>
+    <div><span class="p19j-lab">{text.prompt}</span><pre class="p19j-prompt" data-prompt></pre></div>
+    <div class="p19j-list">
+      <div class="p19j-head"><span>#</span><span>{text.draft}</span><span>{text.human}</span><span>{text.judge}</span></div>
+      <ol data-list>
+        {items.map((it, i) => (
+          <li data-i={i}><span class="p19j-n">{i + 1}</span><span class="p19j-t">{it.t}</span><span class="p19j-b" data-h></span><span class="p19j-b" data-j></span></li>
+        ))}
+      </ol>
+    </div>
+    <div class="p19j-stats">
+      <div><span class="p19j-lab">{text.agree}</span><b data-agree></b></div>
+      <div><span class="p19j-lab">{text.kappa}</span><b data-kappa></b></div>
+    </div>
+    <pre class="p19j-work" data-work></pre>
+    <p class="p19j-say" data-say aria-live="polite"></p>
+    {note && <p class="p19j-note">{note}</p>}
+  </Figure>
+</pr19-judge-agree>
+
+<script>
+  type Item = { t: string; h: number; j: number[] };
+  type Judge = { name: string; prompt: string; say: string };
+  class Pr19JudgeAgree extends HTMLElement {
+    connectedCallback() {
+      const { items, judges, text } = JSON.parse(this.dataset.demo!) as { items: Item[]; judges: Judge[]; text: Record<string, string> };
+      const lang = document.documentElement.lang || 'tr';
+      const f2 = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+      const pc = (v: number) => v.toLocaleString(lang, { style: 'percent', maximumFractionDigits: 0 });
+      const fill = (t: string, m: Record<string, string | number>) => t.replace(/\{(\w+)\}/g, (_, k) => String(m[k] ?? `{${k}}`));
+      const lis = [...this.querySelectorAll<HTMLElement>('[data-list] li')];
+      const btns = [...this.querySelectorAll<HTMLButtonElement>('[data-btns] button')];
+      const badge = (el: Element, v: number) => { el.textContent = v ? text.pass : text.fail; el.className = 'p19j-b ' + (v ? 'ok' : 'bad'); };
+      const show = (k: number) => {
+        btns.forEach((b, i) => b.classList.toggle('on', i === k));
+        this.querySelector('[data-prompt]')!.textContent = judges[k].prompt;
+        const n = items.length;
+        let a = 0;
+        items.forEach((it, i) => {
+          badge(lis[i].querySelector('[data-h]')!, it.h);
+          badge(lis[i].querySelector('[data-j]')!, it.j[k]);
+          const same = it.h === it.j[k];
+          if (same) a++;
+          lis[i].classList.toggle('miss', !same);
+        });
+        const hp = items.filter((it) => it.h).length, jp = items.filter((it) => it.j[k]).length;
+        const hf = n - hp, jf = n - jp;
+        const po = a / n;
+        const pe = (hp / n) * (jp / n) + (hf / n) * (jf / n);
+        const kap = pe === 1 ? 0 : (po - pe) / (1 - pe);
+        const kStr = f2(Math.abs(kap) < 0.005 ? 0 : kap).replace('-', '−');
+        this.querySelector('[data-agree]')!.textContent = `${a}/${n} · ${pc(po)}`;
+        this.querySelector('[data-kappa]')!.textContent = kStr;
+        this.querySelector('[data-work]')!.textContent = fill(text.work, { a, n, po: f2(po), hp, hf, jp, jf, pe: f2(pe), k: kStr });
+        this.querySelector('[data-say]')!.textContent = judges[k].say;
+      };
+      btns.forEach((b, i) => b.addEventListener('click', () => show(i)));
+      show(0);
+    }
+  }
+  customElements.define('pr19-judge-agree', Pr19JudgeAgree);
+</script>
+
+<style>
+  .p19j-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .p19j-btns button { border: 0; min-height: 36px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; background: var(--lavender); color: var(--ink); cursor: pointer; }
+  .p19j-btns button.on { background: var(--ink); color: var(--cream); }
+  .p19j-lab { display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; margin-bottom: 6px; color: var(--ink-2); }
+  .p19j-prompt { margin: 0; padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+  .p19j-list { border: 2px solid var(--ink); background: var(--paper); }
+  .p19j-head, .p19j-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) 62px 62px; gap: 6px; align-items: center; padding: 5px 8px; }
+  .p19j-head { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; background: var(--lavender); border-bottom: 2px solid var(--ink); }
+  .p19j-list ol { list-style: none; margin: 0; padding: 0; }
+  .p19j-list li { margin: 0; border-bottom: 1px solid var(--rule); font-size: 13px; line-height: 1.4; transition: background 0.3s; }
+  .p19j-list li:last-child { border-bottom: 0; }
+  .p19j-list li.miss { background: rgba(217, 115, 31, 0.18); }
+  .p19j-n { font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+  .p19j-b { font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-align: center; padding: 3px 0; }
+  .p19j-b.ok { background: rgba(44, 122, 81, 0.22); }
+  .p19j-b.bad { background: rgba(184, 50, 63, 0.22); }
+  .p19j-stats { display: flex; flex-wrap: wrap; gap: 24px; }
+  .p19j-stats b { font-family: var(--font-mono); font-size: 20px; color: var(--ll); }
+  .p19j-work { margin: 0; padding: 10px 12px; border: 2px solid var(--ink); background: var(--paper); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+  .p19j-say { margin: 0; font-size: 15px; line-height: 1.6; min-height: 3.2em; padding-left: 12px; border-left: 3px solid var(--ll); }
+  .p19j-note { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); border-top: 2px dashed var(--ink); padding-top: 12px; }
+  @media (max-width: 560px) { .p19j-head, .p19j-list li { grid-template-columns: 20px minmax(0, 1fr) 52px 52px; gap: 4px; padding: 5px 6px; } .p19j-list li { font-size: 12.5px; } }
+  @media (max-width: 560px) { .p19j-work { font-size: 11px; padding: 8px 10px; } }
+</style>
